@@ -39,14 +39,19 @@ impl Repository {
     }
 
     pub fn load_remote_federation_monitor_policy(&self) -> Result<RemoteFederationMonitorPolicy> {
-        let connection = self.connection()?;
+        Self::federation_policy_on(&self.connection()?)
+    }
+
+    pub(in crate::repository) fn federation_policy_on(
+        connection: &Connection,
+    ) -> Result<RemoteFederationMonitorPolicy> {
         let default_policy = RemoteFederationMonitorPolicy::enabled_default();
         let policy = RemoteFederationMonitorPolicy {
-            enabled: load_setting(&connection, SETTING_REMOTE_FEDERATION_MONITOR_ENABLED)?
+            enabled: load_setting(connection, SETTING_REMOTE_FEDERATION_MONITOR_ENABLED)?
                 .as_deref()
                 .map_or(default_policy.enabled, parse_bool_setting),
             interval_seconds: load_setting(
-                &connection,
+                connection,
                 SETTING_REMOTE_FEDERATION_MONITOR_INTERVAL_SECONDS,
             )?
             .as_deref()

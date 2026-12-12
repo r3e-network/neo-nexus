@@ -34,6 +34,8 @@ use super::super::{html, pages::metrics_page::collect_snapshot, WebState};
 #[derive(Default, serde::Deserialize)]
 pub struct MonitorQuery {
     #[serde(default)]
+    node: String,
+    #[serde(default)]
     state: String,
     #[serde(default)]
     high_cpu: String,
@@ -49,16 +51,42 @@ pub async fn monitor(
 ) -> Response {
     let body = match collect_snapshot(&state) {
         Ok(snapshot) => {
+            let nodes = state.workspace.list_nodes().unwrap_or_default();
+            let focused_node = find_node(&nodes, &params.node);
+            let mut filter = process_filter(&params);
+            if filter.query.is_empty() {
+                if let Some(node) = focused_node {
+                    filter = ProcessFilter::new(
+                        filter.state,
+                        filter.high_cpu,
+                        filter.high_memory,
+                        &node.name,
+                    );
+                }
+            }
             let rows = filter_process_rows(
                 &snapshot.node_processes,
                 &snapshot.missing_processes,
-                &process_filter(&params),
+                &filter,
             );
-            render_body(&state, &snapshot, &rows, &params)
+            render_body(&state, &snapshot, &rows, &params, focused_node)
         }
         Err(error) => html::note(&format!("failed to collect metrics: {error}")),
     };
     Html(html::layout("Host health", "monitor", "", &body)).into_response()
+}
+
+fn find_node<'a>(
+    nodes: &'a [crate::types::NodeConfig],
+    wanted: &str,
+) -> Option<&'a crate::types::NodeConfig> {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    nodes
+        .iter()
+        .find(|node| node.id == wanted || node.name == wanted)
 }
 
 fn process_filter(params: &MonitorQuery) -> ProcessFilter {
@@ -84,13 +112,14 @@ fn render_body(
     snapshot: &crate::metrics::MetricsSnapshot,
     rows: &[ProcessRow],
     params: &MonitorQuery,
+    focused_node: Option<&crate::types::NodeConfig>,
 ) -> String {
     let system = &snapshot.system;
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Host health", "")]);
     let head = html::page_head(
         "Host health",
         "What this machine and the processes NeoNexus supervises are doing. Chain health — what each node says when asked — is on the node itself.",
-        r#"<a class="btn" href="/">Fleet overview</a> <a class="btn" href="/public-metrics" target="_blank">Prometheus scrape</a>"#,
+        r#"<a class="btn" href="/compare">Compare nodes</a> <a class="btn" href="/">Fleet overview</a> <a class="btn" href="/public-metrics" target="_blank">Prometheus scrape</a>"#,
     );
 
     let cpu_pct = system.cpu_usage_percent.clamp(0.0, 100.0);
@@ -137,6 +166,18 @@ fn render_body(
     let metrics_strip =
         format!(r#"<div class="cards">{cpu_card}{mem_card}{proc_card}{watchdog_card}</div>"#);
     let chart_box = host_chart(&state.metrics().history(), snapshot.captured_at_unix);
+    let node_banner = focused_node.map_or_else(String::new, |node| {
+        format!(
+            r#"<div class="notice info" style="margin-bottom: 12px;">Focused on node <strong>{}</strong> — <a href="/nodes/{}">View node</a> · <a href="/monitor">Show all nodes</a></div>"#,
+            html::escape(&node.name),
+            html::urlencoding_lite(&node.id),
+        )
+    });
+    let hidden_node: Vec<(&str, &str)> = if params.node.trim().is_empty() {
+        Vec::new()
+    } else {
+        vec![("node", params.node.trim())]
+    };
 
     format!(
         r#"{breadcrumb}
@@ -144,15 +185,17 @@ fn render_body(
 {metrics_strip}
 {chart_box}
 <h2>Supervised processes</h2>
+{node_banner}
 {filters}
 {table}"#,
         breadcrumb = breadcrumb,
         head = head,
         metrics_strip = metrics_strip,
         chart_box = chart_box,
+        node_banner = node_banner,
         filters = html::typed_filter_form(
             "/monitor",
-            &[],
+            &hidden_node,
             &[
                 html::FilterControl::Select {
                     label: "Process state",

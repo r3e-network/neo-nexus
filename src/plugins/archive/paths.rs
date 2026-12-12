@@ -75,7 +75,7 @@ pub(super) fn prepare_new_archive_file(root: &Path, relative: &Path) -> Result<P
 }
 
 fn archive_path_targets_control_dir(path: &Path) -> bool {
-    path.components().next().is_some_and(|component| {
+    path.components().any(|component| {
         matches!(component, Component::Normal(part) if part.to_string_lossy().eq_ignore_ascii_case(PLUGIN_CONTROL_DIR))
     })
 }

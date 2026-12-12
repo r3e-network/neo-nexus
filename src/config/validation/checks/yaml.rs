@@ -25,6 +25,28 @@ pub(in crate::config::validation) fn check_yaml_string(
     }
 }
 
+pub(in crate::config::validation) fn check_yaml_bool(
+    report: &mut ConfigValidationReport,
+    value: &serde_yaml::Value,
+    path: &[&str],
+    expected: bool,
+    title: &'static str,
+) {
+    match yaml_path(value, path).and_then(serde_yaml::Value::as_bool) {
+        Some(actual) if actual == expected => {
+            report.pass(title, format!("{} is {expected}.", dotted_path(path)));
+        }
+        Some(actual) => report.critical(
+            title,
+            format!("{} is {actual}, expected {expected}.", dotted_path(path)),
+        ),
+        None => report.critical(
+            title,
+            format!("{} is missing or not a boolean.", dotted_path(path)),
+        ),
+    }
+}
+
 pub(in crate::config::validation) fn check_yaml_u8(
     report: &mut ConfigValidationReport,
     value: &serde_yaml::Value,

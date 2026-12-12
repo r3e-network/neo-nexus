@@ -123,6 +123,14 @@ pub struct ProcessStop {
 }
 
 impl ProcessStop {
+    pub(crate) fn event_severity(&self) -> crate::events::EventSeverity {
+        if self.forced || self.exit_code.is_some_and(|code| code != 0) {
+            crate::events::EventSeverity::Warning
+        } else {
+            crate::events::EventSeverity::Info
+        }
+    }
+
     pub fn operator_summary(&self) -> String {
         let mode = if self.forced {
             "forced"

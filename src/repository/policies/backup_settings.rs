@@ -26,19 +26,27 @@ impl Repository {
     /// current value. All other keys are upserted as-is; the number of rows
     /// written equals the length of the provided input slice.
     pub fn restore_workspace_settings(&self, settings: &[WorkspaceSetting]) -> Result<usize> {
-        use std::collections::HashSet;
-        let keys: HashSet<_> = settings.iter().map(|s| s.key.as_str()).collect();
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
+        let count = Self::restore_workspace_settings_tx(&transaction, settings)?;
+        transaction.commit()?;
+        Ok(count)
+    }
+
+    pub(in crate::repository) fn restore_workspace_settings_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        settings: &[WorkspaceSetting],
+    ) -> Result<usize> {
+        use std::collections::HashSet;
+        let keys: HashSet<_> = settings.iter().map(|s| s.key.as_str()).collect();
         for setting in settings {
             validate_backup_setting_key(&setting.key)?;
-            save_setting(&transaction, &setting.key, &setting.value)?;
+            save_setting(transaction, &setting.key, &setting.value)?;
         }
         // Ensure legacy default if missing from old backup
         if !keys.contains(SETTING_WATCHDOG_JITTER_ENABLED) {
-            save_setting(&transaction, SETTING_WATCHDOG_JITTER_ENABLED, "false")?;
+            save_setting(transaction, SETTING_WATCHDOG_JITTER_ENABLED, "false")?;
         }
-        transaction.commit()?;
         Ok(settings.len())
     }
 }

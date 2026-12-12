@@ -24,6 +24,9 @@ fn export_node_configs(args: &[String], option: &str) -> Result<WorkspaceConfigE
     let nodes = repository
         .list_nodes()
         .with_context(|| format!("failed to load nodes from {}", db_path.display()))?;
+    let roles = repository
+        .list_node_roles()
+        .with_context(|| format!("failed to load node duties from {}", db_path.display()))?;
     let nodes_with_plugins = nodes
         .into_iter()
         .map(|node| {
@@ -34,10 +37,11 @@ fn export_node_configs(args: &[String], option: &str) -> Result<WorkspaceConfigE
         })
         .collect::<Result<Vec<_>>>()?;
 
-    WorkspaceConfigExporter::write(
+    WorkspaceConfigExporter::write_with_roles(
         PathBuf::from(&args[3]),
         &db_path,
         &nodes_with_plugins,
+        &roles,
         env!("CARGO_PKG_VERSION"),
     )
 }

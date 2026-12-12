@@ -206,7 +206,13 @@ fn measurements(view: &NodeChainView) -> String {
         ),
         (
             "Peers",
-            latest.peers_connected.cell(|peers| peers.to_string()),
+            if latest.peers_connected.is_known() {
+                latest.peers_connected.cell(|peers| peers.to_string())
+            } else {
+                view.derived
+                    .peers_connected
+                    .map_or_else(|| latest.peers_connected.cell(|peers| peers.to_string()), |p| p.to_string())
+            },
         ),
         (
             "RPC round trip",
@@ -241,7 +247,13 @@ fn measurements(view: &NodeChainView) -> String {
         ),
         (
             "Network magic",
-            latest.observed_magic.cell(|magic| magic.to_string()),
+            if latest.observed_magic.is_known() {
+                latest.observed_magic.cell(|magic| magic.to_string())
+            } else {
+                view.derived
+                    .observed_magic
+                    .map_or_else(|| latest.observed_magic.cell(|magic| magic.to_string()), |m| m.to_string())
+            },
         ),
         (
             "Client",

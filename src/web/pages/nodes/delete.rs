@@ -53,43 +53,46 @@ pub async fn delete_form(State(state): State<WebState>, Path(id): Path<String>) 
 }
 
 pub async fn delete(State(state): State<WebState>, Path(id): Path<String>) -> Response {
-    let node = state
-        .workspace
-        .list_nodes()
-        .ok()
-        .and_then(|nodes| nodes.into_iter().find(|node| node.id == id));
-    let name = node
-        .as_ref()
-        .map(|node| node.name.clone())
-        .unwrap_or_else(|| id.clone());
+    crate::web::control::blocking(move || {
+        let node = state
+            .workspace
+            .list_nodes()
+            .ok()
+            .and_then(|nodes| nodes.into_iter().find(|node| node.id == id));
+        let name = node
+            .as_ref()
+            .map(|node| node.name.clone())
+            .unwrap_or_else(|| id.clone());
 
-    // Keep the name/id snapshot for the post-delete audit event. Recording a
-    // NodeDeleted event before the guarded delete could leave a false audit
-    // claim when a concurrent Start wins the race.
-    let outcome = (|| -> anyhow::Result<()> {
-        let node = node.ok_or_else(|| anyhow::anyhow!("node {id} was not found"))?;
-        if node.status.is_active() || node.pid.is_some() {
-            crate::supervision::stop_node(&state.engine_state(), &node)?;
-        }
-        state.commands.delete_node(&id)
-    })();
+        // Keep the name/id snapshot for the post-delete audit event. Recording a
+        // NodeDeleted event before the guarded delete could leave a false audit
+        // claim when a concurrent Start wins the race.
+        let outcome = (|| -> anyhow::Result<()> {
+            let node = node.ok_or_else(|| anyhow::anyhow!("node {id} was not found"))?;
+            if node.status.is_active() || node.pid.is_some() {
+                crate::supervision::stop_node(&state.engine_state(), &node)?;
+            }
+            state.commands.delete_node(&id)
+        })();
 
-    let flash = match outcome {
-        Ok(()) => match state.commands.record_event(NewRuntimeEvent {
-            node_id: Some(id.clone()),
-            node_name: Some(name.clone()),
-            kind: EventKind::NodeDeleted,
-            severity: EventSeverity::Warning,
-            message: format!("{name} deleted"),
-        }) {
-            Ok(_) => html::Flash::ok(format!("{name} deleted.")),
-            // The node is gone, but the audit trail did not record it. That is
-            // a partial success and the operator has to be told so.
-            Err(error) => html::Flash::danger(format!(
-                "{name} deleted, but its audit event failed: {error}"
-            )),
-        },
-        Err(error) => html::Flash::danger(format!("delete failed: {error}")),
-    };
-    Redirect::to(&flash.redirect("/nodes")).into_response()
+        let flash = match outcome {
+            Ok(()) => match state.commands.record_event(NewRuntimeEvent {
+                node_id: Some(id.clone()),
+                node_name: Some(name.clone()),
+                kind: EventKind::NodeDeleted,
+                severity: EventSeverity::Warning,
+                message: format!("{name} deleted"),
+            }) {
+                Ok(_) => html::Flash::ok(format!("{name} deleted.")),
+                // The node is gone, but the audit trail did not record it. That is
+                // a partial success and the operator has to be told so.
+                Err(error) => html::Flash::danger(format!(
+                    "{name} deleted, but its audit event failed: {error}"
+                )),
+            },
+            Err(error) => html::Flash::danger(format!("delete failed: {error}")),
+        };
+        Redirect::to(&flash.redirect("/nodes")).into_response()
+    })
+    .await
 }

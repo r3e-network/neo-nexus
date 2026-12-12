@@ -80,4 +80,6 @@ fn restrict_to_owner(path: &Path) {
 }
 
 #[cfg(not(unix))]
-fn restrict_to_owner(_path: &Path) {}
+fn restrict_to_owner(path: &Path) {
+    crate::secret_file::protect_for_test(path).expect("protect token fixture");
+}

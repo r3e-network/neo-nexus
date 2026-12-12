@@ -117,22 +117,10 @@ pub(crate) fn control_redirect(state: &WebState, id: &str, action: LaunchAction)
             return back_to_node(id, &html::Flash::danger(format!("failed: {error}")));
         }
     };
-    match supervision::launch_node(&state.engine_state(), &node, action) {
+    match supervision::operator_launch(&state.engine_state(), &node, action) {
         Ok(message) => back_to_node(id, &html::Flash::ok(message)),
         Err(error) => {
             let message = format!("failed: {error}");
-            // A manual launch failure must leave a trail, not just a flash that
-            // vanishes on the next page load. The watchdog already journals
-            // NodeStartFailed for its automatic retries, so a hand-driven start
-            // or restart that fails records the same way — "why did this never
-            // come up at 03:00?" then has an answer.
-            let _ = state.commands.record_event(NewRuntimeEvent {
-                node_id: Some(node.id.clone()),
-                node_name: Some(node.name.clone()),
-                kind: EventKind::NodeStartFailed,
-                severity: EventSeverity::Warning,
-                message: message.clone(),
-            });
             back_to_node(id, &html::Flash::danger(message))
         }
     }
@@ -175,23 +163,49 @@ pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): Raw
         )
         .into_response();
     }
+    if !matches!(action_slug.as_str(), "start" | "restart" | "stop" | "smoke") {
+        return Redirect::to(
+            &html::Flash::danger(format!("Unknown batch action '{action_slug}'."))
+                .redirect("/nodes"),
+        )
+        .into_response();
+    }
+    let nodes_by_id: std::collections::HashMap<String, NodeConfig> =
+        match state.workspace.list_nodes() {
+            Ok(nodes) => nodes.into_iter().map(|n| (n.id.clone(), n)).collect(),
+            Err(error) => {
+                return Redirect::to(
+                    &html::Flash::danger(format!("Failed to load instances: {error}"))
+                        .redirect("/nodes"),
+                )
+                .into_response();
+            }
+        };
     let mut successes = 0;
     let mut failures = 0;
     for id in &node_ids {
+        let node = match nodes_by_id.get(id).cloned() {
+            Some(node) => node,
+            None => {
+                failures += 1;
+                log::warn!("Batch action {action_slug} failed for {id}: node {id} was not found");
+                continue;
+            }
+        };
         let outcome = match action_slug.as_str() {
             "start" | "restart" | "stop" => {
                 // Same reason as the single-node controls: each of these blocks
                 // on process work, and a batch multiplies it by the selection.
                 let state = state.clone();
-                let id = id.clone();
                 let slug = action_slug.clone();
                 tokio::task::spawn_blocking(move || {
-                    let node = load_node(&state.workspace, &id)?;
                     let engine = state.engine_state();
                     match slug.as_str() {
-                        "start" => supervision::launch_node(&engine, &node, LaunchAction::Start),
+                        "start" => {
+                            supervision::operator_launch(&engine, &node, LaunchAction::Start)
+                        }
                         "restart" => {
-                            supervision::launch_node(&engine, &node, LaunchAction::Restart)
+                            supervision::operator_launch(&engine, &node, LaunchAction::Restart)
                         }
                         _ => supervision::stop_node(&engine, &node),
                     }
@@ -201,19 +215,17 @@ pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): Raw
                 .and_then(|outcome| outcome)
             }
             "smoke" => {
-                let report_res = match load_node(&state.workspace, id) {
-                    Ok(node) => tokio::task::spawn_blocking(move || {
-                        runtime_smoke::smoke_node_binary(&node, Duration::from_secs(3))
-                    })
-                    .await
-                    .map_err(|e| anyhow::anyhow!("smoke test task failed: {e}")),
-                    Err(e) => Err(e),
-                };
+                let node_name = node.name.clone();
+                let report_res = tokio::task::spawn_blocking(move || {
+                    runtime_smoke::smoke_node_binary(&node, Duration::from_secs(3))
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("smoke test task failed: {e}"));
                 match report_res {
                     Ok(report) => {
                         let _ = state.commands.record_event(NewRuntimeEvent {
                             node_id: Some(id.clone()),
-                            node_name: None,
+                            node_name: Some(node_name),
                             kind: EventKind::RuntimeSmokeTested,
                             severity: if report.status.is_success() {
                                 EventSeverity::Info
@@ -231,13 +243,7 @@ pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): Raw
                     Err(e) => Err(e),
                 }
             }
-            other => {
-                return Redirect::to(
-                    &html::Flash::danger(format!("Unknown batch action '{other}'."))
-                        .redirect("/nodes"),
-                )
-                .into_response();
-            }
+            _ => unreachable!(),
         };
         match outcome {
             Ok(_) => successes += 1,
@@ -318,4 +324,161 @@ fn journal_hold(state: &WebState, node: &crate::types::NodeConfig, message: Stri
         severity: crate::events::EventSeverity::Info,
         message,
     });
+}
+
+#[derive(Default, serde::Deserialize)]
+pub struct RebindRuntimeForm {
+    #[serde(default)]
+    pub installation_id: String,
+}
+
+/// Bind a stopped node to one of the workspace's installed runtimes.
+pub async fn rebind_node_runtime(
+    State(state): State<WebState>,
+    Path(node_id): Path<String>,
+    axum::extract::Form(input): axum::extract::Form<RebindRuntimeForm>,
+) -> Response {
+    blocking(move || {
+        let outcome = (|| -> anyhow::Result<String> {
+            let node = load_node(&state.workspace, &node_id)?;
+            if node.status.is_active() || node.pid.is_some() {
+                anyhow::bail!("stop {} before switching its runtime binary", node.name);
+            }
+            let installation_id = input.installation_id.trim();
+            anyhow::ensure!(
+                !installation_id.is_empty(),
+                "choose an installed runtime before applying"
+            );
+            let inst = state
+                .workspace
+                .list_runtime_installations()?
+                .into_iter()
+                .find(|inst| inst.package_id == installation_id)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("runtime installation {installation_id} was not found")
+                })?;
+            anyhow::ensure!(
+                inst.node_type == node.node_type,
+                "runtime {} is for {}, not {}",
+                inst.version,
+                inst.node_type,
+                node.node_type
+            );
+            state
+                .engine_state()
+                .repository
+                .bind_installation(&node, &inst)?;
+            let message = format!(
+                "{} rebound to {} ({})",
+                node.name,
+                inst.version,
+                inst.binary_path.display()
+            );
+            let _ = state.commands.record_event(NewRuntimeEvent {
+                node_id: Some(node.id.clone()),
+                node_name: Some(node.name.clone()),
+                kind: EventKind::NodeUpdated,
+                severity: EventSeverity::Info,
+                message: message.clone(),
+            });
+            Ok(message)
+        })();
+        let flash = match outcome {
+            Ok(message) => html::Flash::ok(message),
+            Err(error) => html::Flash::danger(format!("runtime not rebound: {error:#}")),
+        };
+        back_to_node(&node_id, &flash)
+    })
+    .await
+}
+
+#[derive(Default, serde::Deserialize)]
+pub struct NodeNetworkForm {
+    #[serde(default)]
+    pub network: String,
+    #[serde(default)]
+    pub p2p_port: String,
+    #[serde(default)]
+    pub rpc_configured: String,
+    #[serde(default)]
+    pub enable_rpc: String,
+    #[serde(default)]
+    pub rpc_port: String,
+    #[serde(default)]
+    pub ws_port: String,
+}
+
+/// Update network topology and ports for a stopped node from Tab 4 (Networking).
+pub async fn update_node_network(
+    State(state): State<WebState>,
+    Path(node_id): Path<String>,
+    axum::extract::Form(input): axum::extract::Form<NodeNetworkForm>,
+) -> Response {
+    blocking(move || {
+        let outcome = (|| -> anyhow::Result<String> {
+            let fleet = state.workspace.list_nodes()?;
+            let node = fleet
+                .iter()
+                .find(|n| n.id == node_id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("node {node_id} was not found"))?;
+            if node.status.is_active() || node.pid.is_some() {
+                anyhow::bail!("stop {} before changing its network or ports", node.name);
+            }
+            let mut draft = crate::web::node_form::NodeDraft::from_node(&node);
+            if !input.network.trim().is_empty() {
+                draft.network = input.network.trim().to_string();
+            }
+            draft.p2p_port = input.p2p_port.trim().to_string();
+            draft.rpc_configured = if input.rpc_configured.trim().is_empty() {
+                "1".to_string()
+            } else {
+                input.rpc_configured.trim().to_string()
+            };
+            draft.enable_rpc = input.enable_rpc.trim().to_string();
+            draft.rpc_port = input.rpc_port.trim().to_string();
+            draft.ws_port = input.ws_port.trim().to_string();
+
+            let validated = match draft.validate(&fleet, Some(&node.id)) {
+                crate::web::node_form::DraftOutcome::Valid(new_node) => new_node,
+                crate::web::node_form::DraftOutcome::Invalid(errors) => {
+                    let details = errors
+                        .values()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    anyhow::bail!("{details}");
+                }
+            };
+            state.commands.update_node_network(&node, &validated)?;
+            let rpc_desc = if validated.rpc_port == 0 {
+                "RPC off".to_string()
+            } else {
+                format!("RPC :{}", validated.rpc_port)
+            };
+            let message = format!(
+                "{} network updated — {}, P2P :{}, {}",
+                node.name, validated.network, validated.p2p_port, rpc_desc
+            );
+            let _ = state.commands.record_event(NewRuntimeEvent {
+                node_id: Some(node.id.clone()),
+                node_name: Some(node.name.clone()),
+                kind: EventKind::NodeUpdated,
+                severity: EventSeverity::Info,
+                message: message.clone(),
+            });
+            Ok(message)
+        })();
+        let flash = match outcome {
+            Ok(message) => html::Flash::ok(message),
+            Err(error) => html::Flash::danger(format!("network not updated: {error:#}")),
+        };
+        let target = format!(
+            "/nodes/{}?tab=tab-networking&{}",
+            html::urlencoding_lite(&node_id),
+            flash.query()
+        );
+        Redirect::to(&target).into_response()
+    })
+    .await
 }

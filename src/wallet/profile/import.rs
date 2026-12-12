@@ -5,7 +5,8 @@ use serde_json::Value;
 
 use crate::wallet::{
     crypto::sha256_hex, profile::primary::primary_account_address,
-    validation::validate_wallet_value, NeoWalletProfile,
+    validation::validate_wallet_value, NeoWalletProfile, NeoWalletValidationReport,
+    NeoWalletValidationStatus,
 };
 
 use super::validate_neo_wallet_profile;
@@ -18,6 +19,15 @@ pub(super) fn profile_from_path(
     label: impl Into<String>,
     validated_at_unix: u64,
 ) -> Result<NeoWalletProfile> {
+    profile_with_report_from_path(path, id, label, validated_at_unix).map(|(profile, _)| profile)
+}
+
+pub(super) fn profile_with_report_from_path(
+    path: impl AsRef<Path>,
+    id: impl Into<String>,
+    label: impl Into<String>,
+    validated_at_unix: u64,
+) -> Result<(NeoWalletProfile, NeoWalletValidationReport)> {
     let path = path.as_ref();
     let metadata = fs::metadata(path)
         .with_context(|| format!("failed to inspect Neo wallet {}", path.display()))?;
@@ -37,21 +47,53 @@ pub(super) fn profile_from_path(
     let source_path = path.display().to_string();
     let report = validate_wallet_value(&value, &source_path);
     if !report.is_success() {
+        let failures: Vec<String> = report
+            .checks
+            .iter()
+            .filter(|check| check.status == NeoWalletValidationStatus::Fail)
+            .map(|check| format!("{}: {}", check.label, check.message))
+            .collect();
+        let detail = if failures.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", failures.join("; "))
+        };
         anyhow::bail!(
-            "Neo wallet profile import requires a valid encrypted wallet; {} validation check(s) failed",
+            "Neo wallet profile import requires a valid encrypted wallet; {} validation check(s) failed{detail}",
             report.failed_count
         );
     }
     let primary_address = primary_account_address(&value)
         .context("Neo wallet profile import could not determine primary account address")?;
+    let wallet_sha256 = sha256_hex(&bytes);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let raw_id = id.into();
+    let trimmed_id = raw_id.trim();
+    let resolved_id = if trimmed_id.is_empty() {
+        derive_profile_id(stem, &wallet_sha256)
+    } else {
+        trimmed_id.to_string()
+    };
+    let raw_label = label.into();
+    let trimmed_label = raw_label.trim();
+    let resolved_label = if trimmed_label.is_empty() {
+        stem.map(str::to_string)
+            .unwrap_or_else(|| primary_address.clone())
+    } else {
+        trimmed_label.to_string()
+    };
     let profile = NeoWalletProfile {
-        id: id.into().trim().to_string(),
-        label: label.into().trim().to_string(),
+        id: resolved_id,
+        label: resolved_label,
         source_path,
-        wallet_version: report.wallet_version,
+        wallet_version: report.wallet_version.clone(),
         primary_address,
-        contract_public_keys: report.contract_public_keys,
-        wallet_sha256: sha256_hex(&bytes),
+        contract_public_keys: report.contract_public_keys.clone(),
+        wallet_sha256,
         account_count: report.account_count,
         encrypted_account_count: report.encrypted_account_count,
         default_account_count: report.default_account_count,
@@ -60,5 +102,28 @@ pub(super) fn profile_from_path(
         last_used_at_unix: None,
     };
     validate_neo_wallet_profile(&profile)?;
-    Ok(profile)
+    Ok((profile, report))
+}
+
+fn derive_profile_id(stem: Option<&str>, wallet_sha256: &str) -> String {
+    let mut slug: String = stem
+        .unwrap_or("")
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while slug.contains("--") {
+        slug = slug.replace("--", "-");
+    }
+    let trimmed = slug.trim_matches('-');
+    if trimmed.is_empty() {
+        format!("wallet-{}", &wallet_sha256[..8.min(wallet_sha256.len())])
+    } else {
+        trimmed.chars().take(96).collect()
+    }
 }

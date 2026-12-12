@@ -161,10 +161,10 @@ pub(super) fn parse_timeout(raw_timeout: Option<String>) -> Result<std::time::Du
         Some(raw) => raw
             .parse::<u64>()
             .ok()
-            .filter(|seconds| *seconds > 0)
+            .filter(|seconds| *seconds > 0 && *seconds <= 120)
             .map(std::time::Duration::from_secs)
             .with_context(|| {
-                format!("{TIMEOUT_ENV} must be a whole number of seconds greater than zero")
+                format!("{TIMEOUT_ENV} must be a whole number of seconds between 1 and 120")
             }),
         None => Ok(DEFAULT_TIMEOUT),
     }

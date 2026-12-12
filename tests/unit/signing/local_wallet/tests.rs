@@ -73,6 +73,36 @@ fn encrypted_wallet_signing_is_pinned_and_self_consistent() {
 }
 
 #[test]
+fn native_snapshot_is_encrypted_owner_only_single_account_and_short_lived() {
+    let fixture = wallet_fixture_from_vector(PASSWORD, FIXED_NEP2);
+    let original = fs::read(&fixture.wallet_path).unwrap();
+    let signer = LocalWalletSigner::open(fixture.config()).unwrap();
+    let (path, password) = signer.isolated_node_wallet().unwrap();
+    let snapshot = path.to_path_buf();
+    assert_ne!(snapshot, fixture.wallet_path);
+    let bytes = crate::secret_file::read_secret(&snapshot, 8192, "snapshot").unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains(password.as_str()));
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["accounts"][0]["key"], FIXED_NEP2);
+    assert_eq!(
+        doc["accounts"][0]["contract"]["script"],
+        FIXED_VERIFICATION_SCRIPT
+    );
+    drop(path);
+    assert!(!snapshot.exists());
+    assert_eq!(fs::read(&fixture.wallet_path).unwrap(), original);
+    let mut multi: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    multi["accounts"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"address":"extra","isDefault":false}));
+    fs::write(&fixture.wallet_path, multi.to_string()).unwrap();
+    assert!(signer.isolated_node_wallet().is_err());
+    let signer = LocalWalletSigner::open(fixture.config()).unwrap();
+    assert!(signer.isolated_node_wallet().is_err());
+}
+
+#[test]
 fn opens_an_independent_neo_n3_nep2_vector() {
     // Generated outside this crate from the Neo N3 reference algorithm:
     // P-256 key 07..07, canonical scrypt, AES-256-ECB, address version 0x35.

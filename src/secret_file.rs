@@ -120,6 +120,10 @@ fn validate_permissions(
 
 #[cfg(test)]
 pub(crate) fn protect_for_test(path: &Path) -> Result<()> {
+    protect_secret(path)
+}
+
+pub(crate) fn protect_secret(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -129,7 +133,7 @@ pub(crate) fn protect_for_test(path: &Path) -> Result<()> {
     }
     #[cfg(windows)]
     {
-        windows::replace_test_acl(path, None)
+        windows::replace_acl(path, None)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -357,7 +361,9 @@ mod windows {
     }
 
     #[cfg(test)]
-    pub(super) fn replace_test_acl(
+    pub(super) use replace_acl as replace_test_acl;
+
+    pub(super) fn replace_acl(
         path: &Path,
         extra_reader: Option<windows_sys::Win32::Security::WELL_KNOWN_SID_TYPE>,
     ) -> Result<()> {
@@ -393,11 +399,11 @@ mod windows {
         };
         if status != 0 {
             return Err(std::io::Error::from_raw_os_error(status as i32))
-                .context("read test file owner");
+                .context("read file owner");
         }
         let _descriptor = LocalDescriptor(descriptor);
         if owner.is_null() || unsafe { IsValidSid(owner) } == 0 {
-            bail!("test file has no valid Windows owner SID");
+            bail!("file has no valid Windows owner SID");
         }
 
         let mut extra_sid = [0_u8; SECURITY_MAX_SID_SIZE as usize];
@@ -432,11 +438,11 @@ mod windows {
         let acl = acl_storage.as_mut_ptr().cast::<ACL>();
         // SAFETY: acl_storage is aligned and has at least acl_bytes writable bytes.
         if unsafe { InitializeAcl(acl, acl_bytes as u32, ACL_REVISION) } == 0 {
-            return Err(std::io::Error::last_os_error()).context("initialize test Windows ACL");
+            return Err(std::io::Error::last_os_error()).context("initialize Windows ACL");
         }
         // SAFETY: owner is valid and the initialized ACL has capacity for this ACE.
         if unsafe { AddAccessAllowedAce(acl, ACL_REVISION, FILE_ALL_ACCESS, owner) } == 0 {
-            return Err(std::io::Error::last_os_error()).context("add test owner ACL entry");
+            return Err(std::io::Error::last_os_error()).context("add owner ACL entry");
         }
         if let Some((sid, _)) = extra {
             // SAFETY: sid and the initialized ACL remain live and have reserved capacity.
@@ -459,7 +465,7 @@ mod windows {
         };
         if status != 0 {
             return Err(std::io::Error::from_raw_os_error(status as i32))
-                .context("set test Windows ACL");
+                .context("set Windows ACL");
         }
         Ok(())
     }

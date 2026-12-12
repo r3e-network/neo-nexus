@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use super::{
     client,
-    sample::{sample_node, SampleRound},
+    sample::{sample_node, SampleClass, SampleRound},
     schedule::{ObservationPolicy, Scheduler},
 };
 use crate::types::NodeConfig;
@@ -28,23 +28,71 @@ pub fn run_pass(
     policy: &ObservationPolicy,
     now_unix: u64,
 ) -> SampleRound {
-    let due = scheduler.due(nodes, Instant::now(), policy);
+    scheduler.sync_instances(nodes);
+    let mut due = scheduler.due(nodes, Instant::now(), policy);
     if due.is_empty() {
         return SampleRound::default();
+    }
+    // A failed head stops sample_node immediately. On the first successful
+    // retry also establish identity and connectivity before publishing the
+    // sample, so a restarted process need not wait another head interval.
+    for work in &mut due {
+        if scheduler.consecutive_failures(&work.node_id) > 0 && work.classes == [SampleClass::Head]
+        {
+            work.classes
+                .extend([SampleClass::Peers, SampleClass::Identity]);
+        }
     }
 
     // One agent for the pass: `ureq` pools connections on the agent, and a
     // manager polling the same nodes every fifteen seconds should not open a
     // fresh connection each time.
     let agent = client::agent(policy.probe_timeout);
+    // Poll independent endpoints together but keep both the upper bound and
+    // deterministic scheduler order even when responses finish out of order.
     let mut samples = Vec::with_capacity(due.len());
-    for work in due {
-        let Some(node) = nodes.iter().find(|node| node.id == work.node_id) else {
-            continue;
-        };
-        let sample = sample_node(&agent, node, &work.classes, now_unix);
-        scheduler.record(&node.id, &work.classes, Instant::now(), sample.head_ok);
-        samples.push(sample);
+    for batch in due.chunks(4) {
+        std::thread::scope(|scope| {
+            let mut pending = Vec::with_capacity(batch.len());
+            for work in batch {
+                let Some(node) = nodes.iter().find(|node| node.id == work.node_id) else {
+                    continue;
+                };
+                let probe = || sample_node(&agent, node, &work.classes, now_unix);
+                let handle = if batch.len() > 1 {
+                    std::thread::Builder::new()
+                        .name("neonexus-sample".to_owned())
+                        .spawn_scoped(scope, probe)
+                        .ok()
+                } else {
+                    None
+                };
+                pending.push((work, node, handle));
+            }
+            for (work, node, handle) in pending {
+                let sample = match handle {
+                    Some(task) => match task.join() {
+                        Ok(sample) => sample,
+                        Err(_) => {
+                            log::warn!("Sampling worker failed for {}", node.id);
+                            continue;
+                        }
+                    },
+                    None => sample_node(&agent, node, &work.classes, now_unix),
+                };
+                scheduler.record(&node.id, &work.classes, Instant::now(), sample.head_ok);
+                if sample.head_ok
+                    && work.classes.contains(&SampleClass::Identity)
+                    && matches!(
+                        sample.observed_magic,
+                        super::Observation::Unknown(super::NotSampled::CallFailed { .. })
+                    )
+                {
+                    scheduler.retry_identity(&node.id);
+                }
+                samples.push(sample);
+            }
+        });
     }
     SampleRound { samples }
 }

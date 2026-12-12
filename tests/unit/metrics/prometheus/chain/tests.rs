@@ -151,3 +151,33 @@ fn the_chain_label_carries_the_magic_the_node_actually_joined() {
 fn no_nodes_produces_no_output() {
     assert!(render(&[]).is_empty());
 }
+
+#[test]
+fn prometheus_chain_families_are_grouped_contiguously() {
+    let second = ChainMetricRow {
+        node_id: "node-2".to_string(),
+        node_name: "rpc-2".to_string(),
+        ..answering()
+    };
+    let text = render(&[answering(), second]);
+    let mut seen_families = std::collections::HashSet::new();
+    let mut current_family: Option<String> = None;
+
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("# TYPE ") {
+            let name = rest.split_whitespace().next().unwrap_or("").to_string();
+            assert!(
+                seen_families.insert(name.clone()),
+                "duplicate family header: {name}"
+            );
+            current_family = Some(name);
+        } else if !line.starts_with('#') && !line.trim().is_empty() {
+            let sample_name = line.split(['{', ' ']).next().unwrap_or("");
+            assert_eq!(
+                current_family.as_deref(),
+                Some(sample_name),
+                "sample emitted out of its contiguous family block:\n{text}"
+            );
+        }
+    }
+}

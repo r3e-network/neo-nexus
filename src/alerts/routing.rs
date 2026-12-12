@@ -1,8 +1,8 @@
 use crate::events::{EventSeverity, RuntimeEvent};
 
 use super::{
-    payloads::alert_delivery_request, targets::alert_target_label, text::truncate_for_message,
-    AlertDeliveryReport, AlertDeliveryStatus, AlertRoutingPolicy,
+    payloads::alert_delivery_request, targets::alert_target_label, AlertDeliveryReport,
+    AlertDeliveryStatus, AlertRoutingPolicy,
 };
 
 /// Whether this event is one the operator asked to be told about.
@@ -45,6 +45,16 @@ pub fn deliver_webhook_alert(
     event: &RuntimeEvent,
     application_version: &str,
 ) -> AlertDeliveryReport {
+    dispatch_webhook(policy, event, application_version, &mut None)
+}
+
+pub(crate) fn dispatch_webhook(
+    policy: &AlertRoutingPolicy,
+    event: &RuntimeEvent,
+    application_version: &str,
+    retry_after: &mut Option<u64>,
+) -> AlertDeliveryReport {
+    *retry_after = None;
     let Some(url) = policy.webhook_url.as_deref() else {
         return skipped_delivery(event.id, "Alert routing skipped: no webhook URL");
     };
@@ -129,29 +139,40 @@ pub fn deliver_webhook_alert(
                     ),
                 };
             }
-            let body = response.into_string().unwrap_or_default();
-            let suffix = if body.trim().is_empty() {
-                String::new()
-            } else {
-                format!(": {}", truncate_for_message(body.trim(), 160))
-            };
+            // Response bodies and transport errors can echo the webhook URL,
+            // provider tokens or alert payload. Keep only actionable metadata.
+            if matches!(status, 429 | 503) {
+                *retry_after = match response.header("Retry-After") {
+                    None => Some(0),
+                    Some(raw) => raw.trim().parse::<u64>().ok().filter(|s| *s <= 86400),
+                };
+            }
             AlertDeliveryReport {
                 event_id: event.id,
                 route_label: policy.provider.to_string(),
                 target,
                 status: AlertDeliveryStatus::Failed,
                 http_status: Some(status),
-                message: format!("webhook rejected alert with HTTP {status}{suffix}"),
+                message: format!("webhook rejected alert with HTTP {status}"),
             }
         }
-        Err(error) => AlertDeliveryReport {
-            event_id: event.id,
-            route_label: policy.provider.to_string(),
-            target,
-            status: AlertDeliveryStatus::Failed,
-            http_status: None,
-            message: format!("webhook delivery failed: {error}"),
-        },
+        Err(ureq::Error::Transport(error)) => {
+            let kind = error.kind();
+            if matches!(
+                kind,
+                ureq::ErrorKind::ConnectionFailed | ureq::ErrorKind::Dns
+            ) {
+                *retry_after = Some(0);
+            }
+            AlertDeliveryReport {
+                event_id: event.id,
+                route_label: policy.provider.to_string(),
+                target,
+                status: AlertDeliveryStatus::Failed,
+                http_status: None,
+                message: format!("Webhook transport failed ({kind:?})"),
+            }
+        }
     }
 }
 

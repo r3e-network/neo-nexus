@@ -4,7 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::Result;
+use crate::{core::node_signer::NeoRsUnlock, roles::NodeRole};
+use anyhow::{Context, Result};
 
 use crate::{launch::LaunchPlan, types::NodeConfig};
 
@@ -48,6 +49,9 @@ impl ProcessSupervisor {
     pub fn confirm_startup(&mut self, process_id: &str, window: Duration) -> LaunchConfirmation {
         let deadline = Instant::now() + window;
         loop {
+            // A descheduled caller may resume well past the deadline.
+            // Never return a liveness result measured before the deadline.
+            let finished_window = Instant::now() >= deadline;
             let Some(managed) = self.children.get_mut(process_id) else {
                 return LaunchConfirmation::Survived;
             };
@@ -69,10 +73,12 @@ impl ProcessSupervisor {
                 Ok(None) => {}
                 Err(_) => return LaunchConfirmation::Survived,
             }
-            if Instant::now() >= deadline {
+            if finished_window {
                 return LaunchConfirmation::Survived;
             }
-            std::thread::sleep(LAUNCH_SETTLE_POLL);
+            std::thread::sleep(
+                LAUNCH_SETTLE_POLL.min(deadline.saturating_duration_since(Instant::now())),
+            );
         }
     }
 
@@ -92,12 +98,74 @@ impl ProcessSupervisor {
         spec: &ManagedProcessSpec,
         log_path: impl AsRef<Path>,
     ) -> Result<ProcessStart> {
+        self.start_process_inner(spec, log_path, None)
+    }
+
+    pub(crate) fn start_neo_rs(
+        &mut self,
+        node: &NodeConfig,
+        plan: &LaunchPlan,
+        log_path: &Path,
+        unlock: &NeoRsUnlock,
+    ) -> Result<ProcessStart> {
+        ensure_node_runtime_bound(node)?;
+        self.start_process_inner(
+            &ManagedProcessSpec::for_node(node, plan),
+            log_path,
+            Some(unlock),
+        )
+    }
+
+    /// A running process alone cannot confirm that the wallet and service opened.
+    pub(crate) fn confirm_neo_rs_signing(&mut self, id: &str, role: NodeRole) -> Result<()> {
+        let managed = self.children.get_mut(id).context("neo-rs 进程句柄丢失。")?;
+        let mut file = std::fs::File::open(managed.log_path())?;
+        file.seek(SeekFrom::Start(managed.output_offset()))?;
+        let mut output = Vec::new();
+        let mut evidence = crate::logs::neo_rs::ServiceEvidence::default();
+        let deadline = Instant::now() + Duration::from_secs(45);
+        loop {
+            let exited = managed.try_wait(id)?.is_some();
+            const LIMIT: usize = 256 * 1024;
+            let before = output.len();
+            file.by_ref()
+                .take((LIMIT - output.len()) as u64)
+                .read_to_end(&mut output)?;
+            if before != output.len() {
+                let log = String::from_utf8_lossy(&output);
+                evidence = crate::logs::neo_rs::ServiceEvidence::read(log.lines());
+            }
+            if let Some(message) = evidence.failure {
+                anyhow::bail!("{message}")
+            }
+            anyhow::ensure!(
+                !exited,
+                "neo-rs 在确认签名服务前退出，请检查节点日志、钱包和 RocksDB 支持。"
+            );
+            if evidence.ready(role) {
+                return Ok(());
+            }
+            anyhow::ensure!(
+                output.len() < LIMIT && Instant::now() < deadline,
+                "未能从本次启动日志确认 neo-rs 钱包与签名服务已就绪，已中止启动。"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn start_process_inner(
+        &mut self,
+        spec: &ManagedProcessSpec,
+        log_path: impl AsRef<Path>,
+        unlock: Option<&NeoRsUnlock>,
+    ) -> Result<ProcessStart> {
         if let Some(start) = self.reuse_running_child(spec)? {
+            anyhow::ensure!(unlock.is_none(), "请先停止已有进程再启动 neo-rs 签名服务。");
             return Ok(start);
         }
 
         let log_path = log_path.as_ref().to_path_buf();
-        let (managed, start) = spawn_managed_child(spec, log_path)?;
+        let (managed, start) = spawn_managed_child(spec, log_path, unlock)?;
         self.children.insert(spec.id.clone(), managed);
         // A managed (re)launch invalidates any observation carried over from a
         // previous generation of this node, including PID reuse: the collector
@@ -112,6 +180,33 @@ impl ProcessSupervisor {
     }
 
     pub fn stop_process(&mut self, process_id: &str) -> Result<Option<ProcessStop>> {
+        self.stop_with_policy(process_id, true)
+    }
+
+    /// Automation must never fall back to a recycled PID or force termination
+    /// of a process that may still be flushing chain data.
+    pub(crate) fn stop_for_upgrade(&mut self, node: &NodeConfig) -> Result<ProcessStop> {
+        let managed = self
+            .children
+            .get_mut(&node.id)
+            .context("Automatic maintenance requires a process owned by this supervisor.")?;
+        anyhow::ensure!(
+            node.pid == Some(managed.pid()) && managed.is_running(&node.id)?,
+            "Running process changed before maintenance."
+        );
+        anyhow::ensure!(
+            !self.stop_grace_period.is_zero(),
+            "Automatic maintenance requires a graceful shutdown window."
+        );
+        self.stop_with_policy(&node.id, false)?
+            .context("Managed process is no longer available.")
+    }
+
+    fn stop_with_policy(
+        &mut self,
+        process_id: &str,
+        allow_force: bool,
+    ) -> Result<Option<ProcessStop>> {
         if let Some(mut managed) = self.children.remove(process_id) {
             let log_path = managed.log_path().clone();
             let stop = stop_child(
@@ -119,6 +214,7 @@ impl ProcessSupervisor {
                 managed.child_mut(),
                 log_path,
                 self.stop_grace_period,
+                allow_force,
             );
             return match stop {
                 Ok(stop) => Ok(Some(stop)),
@@ -199,12 +295,16 @@ fn read_startup_output(log_path: &Path, offset: u64, child_pid: u32) -> String {
     let Ok(mut file) = std::fs::File::open(log_path) else {
         return String::new();
     };
-    if file.seek(SeekFrom::Start(offset)).is_err() {
+    // The error usually follows the configuration dump. Read from the end
+    // without including a previous launch, and discard a cut first line.
+    let end = file.metadata().map_or(offset, |meta| meta.len());
+    let start = offset.max(end.saturating_sub(STARTUP_OUTPUT_BUDGET as u64 + 1));
+    if file.seek(SeekFrom::Start(start)).is_err() {
         return String::new();
     }
     let mut buffer = Vec::new();
     if file
-        .take(STARTUP_OUTPUT_BUDGET as u64)
+        .take(STARTUP_OUTPUT_BUDGET as u64 + 1)
         .read_to_end(&mut buffer)
         .is_err()
     {
@@ -214,11 +314,12 @@ fn read_startup_output(log_path: &Path, offset: u64, child_pid: u32) -> String {
     let launch_pid_line = format!("pid: {child_pid}");
     let lines: Vec<&str> = text
         .lines()
+        .skip(usize::from(start > offset))
         .map(str::trim_end)
         .filter(|line| !line.trim().is_empty() && *line != launch_pid_line)
         .collect();
     let tail = lines.len().saturating_sub(STARTUP_OUTPUT_LINES);
-    lines[tail..].join("; ")
+    crate::redaction::redact_sensitive_text(&lines[tail..].join("; "))
 }
 
 fn ensure_node_runtime_bound(node: &NodeConfig) -> Result<()> {

@@ -2,17 +2,15 @@ use anyhow::Result;
 
 use crate::{
     backup::{restore::restored_workspace_setting, schema::WorkspaceBackup},
-    repository::Repository,
+    repository::WorkspaceSetting,
 };
 
-pub(super) fn restore_workspace_settings(
-    repository: &Repository,
+pub(super) fn prepare_workspace_settings(
     backup: &WorkspaceBackup,
-) -> Result<usize> {
-    let workspace_settings = backup
+) -> Result<Vec<WorkspaceSetting>> {
+    backup
         .workspace_settings
         .iter()
         .map(restored_workspace_setting)
-        .collect::<Result<Vec<_>>>()?;
-    repository.restore_workspace_settings(&workspace_settings)
+        .collect()
 }

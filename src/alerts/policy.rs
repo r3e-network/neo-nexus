@@ -94,6 +94,13 @@ impl AlertRoutingPolicy {
     }
 
     pub fn validation_message(&self) -> Option<String> {
+        if self
+            .node_ids
+            .iter()
+            .any(|id| id.contains(',') || id.trim() != id || id.is_empty())
+        {
+            return Some("Invalid alert node ID".to_string());
+        }
         if self.enabled && self.webhook_url.as_deref().unwrap_or("").trim().is_empty() {
             return Some("Enabled alert routing requires a webhook URL".to_string());
         }

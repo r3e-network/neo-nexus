@@ -230,13 +230,27 @@ fn collect_hrefs(text: &str, into: &mut BTreeSet<String>) {
         let after = &rest[at + r#"href=""#.len()..];
         let Some(end) = after.find('"') else { break };
         let target = &after[..end];
-        if target.starts_with('/') && !target.contains('{') {
-            // `/logs?node=…` links to `/logs`.
-            let path = target.split(['?', '#']).next().unwrap_or(target);
+        // Only the path determines the route. A dynamic query or fragment
+        // still points at the same static page.
+        let path = target.split(['?', '#']).next().unwrap_or(target);
+        if path.starts_with('/') && !path.contains('{') {
             into.insert(path.to_string());
         }
         rest = &after[end..];
     }
+}
+
+#[test]
+fn dynamic_query_parameters_keep_static_page_links_discoverable() {
+    let mut linked = BTreeSet::new();
+    collect_hrefs(
+        r#"<a href="/logs/clear?node={id}">Clear</a><a href="/nodes/{id}?tab=logs">Logs</a><a href="/logs#{line}">Line</a>"#,
+        &mut linked,
+    );
+    assert_eq!(
+        linked,
+        BTreeSet::from(["/logs".to_string(), "/logs/clear".to_string()])
+    );
 }
 
 // ── 4th gate: every declared surface has an implementation ──────────────────

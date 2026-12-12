@@ -11,10 +11,20 @@ impl Repository {
     /// carries, so it has to outlive the session that chose it — a role held
     /// only in UI state can never reach the generator.
     pub fn set_node_role(&self, node_id: &str, role: Option<NodeRole>) -> Result<()> {
-        crate::types::validate_node_id(node_id)?;
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
-        ensure_role_change_is_safe(&transaction, node_id)?;
+        Self::set_node_role_tx(&transaction, node_id, role)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub(in crate::repository) fn set_node_role_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        node_id: &str,
+        role: Option<NodeRole>,
+    ) -> Result<()> {
+        crate::types::validate_node_id(node_id)?;
+        ensure_role_change_is_safe(transaction, node_id)?;
         match role {
             Some(role) => transaction.execute(
                 "INSERT INTO node_roles (node_id, role) VALUES (?1, ?2)
@@ -26,7 +36,6 @@ impl Repository {
                 rusqlite::params![node_id],
             )?,
         };
-        transaction.commit()?;
         Ok(())
     }
 
@@ -103,6 +112,15 @@ fn ensure_role_change_is_safe(
     transaction: &rusqlite::Transaction<'_>,
     node_id: &str,
 ) -> Result<(String, String)> {
+    let lab: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM lab_members WHERE node_id=?1)",
+        [node_id],
+        |r| r.get(0),
+    )?;
+    anyhow::ensure!(
+        !lab,
+        "Private lab duties are fixed by the committee and topology"
+    );
     let (node_type, storage, status_raw, pid) = transaction
         .query_row(
             "SELECT node_type, storage_engine, status, pid FROM nodes WHERE id = ?1",

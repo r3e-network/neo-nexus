@@ -4,18 +4,31 @@ impl Repository {
     pub fn restore_runtime_events(&self, events: &[RestoredRuntimeEvent]) -> Result<usize> {
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
+        let restored = Self::restore_runtime_events_tx(&transaction, events)?;
+        transaction.commit()?;
+        Ok(restored)
+    }
+
+    pub(in crate::repository) fn restore_runtime_events_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        events: &[RestoredRuntimeEvent],
+    ) -> Result<usize> {
         let mut restored = 0;
 
         for restored_event in events {
-            if restored_runtime_event_exists(&transaction, restored_event)? {
+            if restored_runtime_event_exists(transaction, restored_event)? {
                 continue;
             }
 
-            insert_restored_runtime_event(&transaction, restored_event)?;
+            insert_restored_runtime_event(transaction, restored_event)?;
+            // Imported history is never a live notification.
+            transaction.execute(
+                "DELETE FROM alert_outbox WHERE event_id=?1",
+                [transaction.last_insert_rowid()],
+            )?;
             restored += 1;
         }
 
-        transaction.commit()?;
         Ok(restored)
     }
 }

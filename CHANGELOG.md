@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-12-13
+
+### Release highlights
+
+- Manage nodes through English and Chinese chat commands, with optional local inference for intent recognition and incident analysis. Sensitive changes require operator confirmation.
+- Create and restart one-, four- and seven-node neo-go labs. Check consensus participation, committee membership, role designations and historical evidence through independent readers.
+- Replay cached N3 blocks into independent neo-go and neo-rs databases. New verified Rust replicas use the execution auditor role to retain full state and application logs.
+- Compare block hashes, state roots and individual transaction outputs. Resume interrupted checks and keep protected operations on hold while confirmed output differences remain unresolved.
+- Monitor NeoFS Storage and Inner Ring services, persist alert deliveries across restarts and gate scheduled upgrades on independent verification.
+- Review and sign N3 transfers, votes and vote withdrawals or Neo X native GAS transfers with explicit approval. Keep transaction details and signing credentials out of model requests.
+- Read-only RPC checks pace requests after throttling and identify affected nodes when evidence remains unavailable.
+
+### Upgrade notes
+
+Stop the manager and supervised processes. Back up the complete workspace before first launch. This release migrates SQLite workspaces to schema 21. Keep the old workspace copy for rollback. A portable inventory export omits chain data, private lab wallets and read routes. Existing neo-rs roles are unchanged. Retaining application logs on an auditor uses additional disk space.
+
+See the [feature checklist](README.md#feature-checklist) and [roadmap](README.md#roadmap).
+
 ### Added
 
 - **A refused snapshot manifest comes back with what you typed.** Registering a

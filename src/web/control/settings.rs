@@ -54,6 +54,8 @@ pub struct DensityForm {
 #[derive(Deserialize)]
 pub struct RuntimeUpgradeForm {
     #[serde(default)]
+    reset_invalid: bool,
+    #[serde(default)]
     enabled: Option<bool>,
     #[serde(default)]
     catalog_profile_id: String,
@@ -123,25 +125,53 @@ impl MonitorDraft {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(try_from = "Vec<(String, String)>")]
 pub struct AlertRoutingForm {
-    #[serde(default)]
     enabled: String,
-    #[serde(default)]
     provider: String,
-    #[serde(default)]
     min_severity: String,
-    #[serde(default)]
     webhook_url: String,
-    #[serde(default)]
     timeout_seconds: String,
     /// The kinds of event worth waking someone for. A multi-select posts one
     /// field per selection, so this is a list; empty means every kind.
-    #[serde(default)]
     kinds: Vec<String>,
     /// Which nodes. Empty means any.
-    #[serde(default)]
     node_ids: Vec<String>,
+}
+
+// Decode repeated HTML fields without losing selections or accepting
+// contradictory singleton settings.
+impl TryFrom<Vec<(String, String)>> for AlertRoutingForm {
+    type Error = &'static str;
+
+    fn try_from(fields: Vec<(String, String)>) -> Result<Self, Self::Error> {
+        let mut form = Self::default();
+        let mut seen = std::collections::HashSet::new();
+        for (name, value) in fields {
+            let field = match name.as_str() {
+                "node_ids" => {
+                    form.node_ids.push(value);
+                    continue;
+                }
+                "kinds" => {
+                    form.kinds.push(value);
+                    continue;
+                }
+                "enabled" => &mut form.enabled,
+                "provider" => &mut form.provider,
+                "min_severity" => &mut form.min_severity,
+                "webhook_url" => &mut form.webhook_url,
+                "timeout_seconds" => &mut form.timeout_seconds,
+                _ => continue,
+            };
+            if !seen.insert(name) {
+                return Err("Duplicate routing setting");
+            }
+            *field = value;
+        }
+        Ok(form)
+    }
 }
 
 /// Save the UI density preference.
@@ -257,7 +287,12 @@ pub async fn save_runtime_upgrade_policy(
 ) -> Response {
     let draft = RuntimeUpgradeDraft::from_form(&input);
     let outcome = (|| -> anyhow::Result<String> {
-        let current = state.workspace.load_runtime_upgrade_policy()?;
+        let repo = state.engine_state().repository;
+        if input.reset_invalid {
+            let message = "Invalid runtime upgrade policy replaced with disabled defaults.";
+            repo.save_upgrade_form(None, message)?;
+            return Ok(message.to_owned());
+        }
         let interval_minutes = whole_number(&input.interval_minutes, "interval")?;
         let max_nodes = whole_number(&input.max_nodes_per_run, "nodes per run")?;
         let window_start =
@@ -282,16 +317,15 @@ pub async fn save_runtime_upgrade_policy(
             maintenance_window_end_minute_utc: u16::try_from(window_end)
                 .map_err(|_| anyhow::anyhow!("window end is out of range"))?,
             wave_delay_minutes: wave_delay,
-            last_checked_at_unix: current.last_checked_at_unix,
-            last_applied_at_unix: current.last_applied_at_unix,
+            last_checked_at_unix: None,
+            last_applied_at_unix: None,
         };
         validate_runtime_upgrade_policy(&policy)?;
         let message = format!(
             "runtime upgrade policy saved \u{2014} {}",
             policy.describe()
         );
-        state.commands.save_runtime_upgrade_policy(&policy)?;
-        journal_policy(&state, EventKind::RuntimeUpgradePolicyUpdated, &message);
+        repo.save_upgrade_form(Some(&policy), &message)?;
         Ok(message)
     })();
     finish(&state, outcome, upgrade_field_for, |workspace, errors| {
@@ -380,11 +414,11 @@ fn upgrade_field_for(error: &anyhow::Error) -> &'static str {
         "catalog_profile_id"
     } else if message.contains("interval") {
         "interval_minutes"
-    } else if message.contains("batch size") {
+    } else if message.contains("batch size") || message.contains("nodes per run") {
         "max_nodes_per_run"
-    } else if message.contains("maintenance window minutes") {
+    } else if message.contains("window start") {
         "maintenance_window_start_minute_utc"
-    } else if message.contains("maintenance window") {
+    } else if message.contains("window end") {
         "maintenance_window_end_minute_utc"
     } else if message.contains("wave delay") {
         "wave_delay_minutes"
@@ -413,7 +447,11 @@ pub async fn save_alert_routing(
         let timeout_seconds = whole_number(&input.timeout_seconds, "timeout")?;
         let submitted = input.webhook_url.trim();
         let policy = AlertRoutingPolicy {
-            enabled: settings::choice_is_enabled(&input.enabled),
+            enabled: match input.enabled.to_ascii_lowercase().as_str() {
+                "enabled" | "true" => true,
+                "disabled" | "false" => false,
+                _ => anyhow::bail!("Choose Enabled or Disabled"),
+            },
             provider,
             min_severity,
             webhook_url: if submitted.is_empty() {
@@ -441,11 +479,11 @@ pub async fn save_alert_routing(
                 .map(|raw| raw.trim().to_string())
                 .filter(|raw| !raw.is_empty())
                 .collect(),
-        }
-        .normalized();
+        };
         if let Some(problem) = policy.validation_message() {
             anyhow::bail!("{problem}");
         }
+        let policy = policy.normalized();
         let message = format!("alert routing saved — {}", policy.describe());
         state.commands.save_alert_routing_policy(policy)?;
         Ok(message)
@@ -488,7 +526,7 @@ fn respond_to(path: &str, outcome: anyhow::Result<String>) -> Response {
 /// This sends nothing. It builds the request and renders it, so a mistyped
 /// Slack hook is caught at configuration time rather than at 03:00.
 pub async fn preview_alert_routing(State(state): State<WebState>) -> Response {
-    let outcome = (|| -> anyhow::Result<String> {
+    let outcome = (|| -> anyhow::Result<crate::alerts::AlertPreviewReport> {
         let policy = state.workspace.load_alert_routing_policy()?;
         let Some(url) = policy.webhook_url.as_deref().filter(|url| !url.is_empty()) else {
             anyhow::bail!("no webhook target is configured, so there is nothing to preview");
@@ -502,19 +540,57 @@ pub async fn preview_alert_routing(State(state): State<WebState>) -> Response {
             severity: policy.min_severity,
             message: "Healthy → Stalled: height 8421 has not advanced in 600s".to_string(),
         };
-        let report = crate::alerts::preview_alert_route(
-            policy.provider,
-            url,
-            &sample,
-            env!("CARGO_PKG_VERSION"),
-        )?;
-        Ok(format!(
-            "preview built for {} → {} ({} headers, {} bytes of payload); nothing was sent",
-            report.provider,
-            report.target,
-            report.header_count,
-            report.payload_json.len(),
-        ))
+        crate::alerts::preview_alert_route(policy.provider, url, &sample, env!("CARGO_PKG_VERSION"))
     })();
-    respond_to("/alerts", outcome)
+    match outcome {
+        Ok(report) => {
+            let breadcrumb = html::breadcrumb(&[
+                ("Operations", "/operations"),
+                ("Alerts", "/alerts"),
+                ("Preview", ""),
+            ]);
+            let head = html::page_head(
+                "Alert routing preview",
+                "Rendered sample delivery with webhook credentials redacted; nothing was sent.",
+                r#"<a class="btn" href="/alerts">Back to alert routing</a>"#,
+            );
+            let header_rows: Vec<String> = report
+                .headers
+                .iter()
+                .map(|header| {
+                    html::row(&[
+                        html::cell(&header.name),
+                        html::cell(&crate::redaction::redact_sensitive_text(&header.value)),
+                    ])
+                })
+                .collect();
+            let headers_table = if header_rows.is_empty() {
+                html::note("No custom request headers.")
+            } else {
+                html::table(&["Header", "Value"], &header_rows)
+            };
+            let redacted_payload = crate::redaction::redact_sensitive_text(&report.payload_json);
+            let body = format!(
+                r#"{breadcrumb}
+{head}
+{tiles}
+<h2>Headers</h2>
+{headers_table}
+<h2>Payload JSON</h2>
+{payload}"#,
+                tiles = html::cards(&[
+                    ("Provider", report.provider.clone()),
+                    ("Severity", report.severity.clone()),
+                    (
+                        "Target",
+                        crate::redaction::redact_sensitive_text(&report.target)
+                    ),
+                    ("Headers", report.header_count.to_string()),
+                ]),
+                payload = html::text_block(&redacted_payload),
+            );
+            Html(html::layout("Alert routing preview", "alerts", "", &body)).into_response()
+        }
+        Err(error) => respond_to("/alerts", Err(error)),
+    }
 }

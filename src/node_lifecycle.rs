@@ -109,6 +109,19 @@ pub fn execute_node_launch(
         };
     }
 
+    let lab = match repository.lab_profile(&node.id) {
+        Ok(profile) if profile.is_none() || managed_config.is_some() => profile,
+        Ok(_) => {
+            return NodeLaunchOutcome::Failed {
+                message: "A lab requires managed configuration".into(),
+            }
+        }
+        Err(error) => {
+            return NodeLaunchOutcome::Failed {
+                message: error.to_string(),
+            }
+        }
+    };
     let signer_plugins = managed_config.as_ref().map_or_else(
         || repository.list_plugin_states(&node.id),
         |config| Ok(config.plugins.to_vec()),
@@ -139,6 +152,20 @@ pub fn execute_node_launch(
         }
     };
 
+    let native = signer_launch.neo_rs_unlock().zip(signer_launch.role());
+    if let Some((unlock, _)) = native {
+        if let Err(error) = unlock.validate_plan(
+            repository,
+            node,
+            plan,
+            managed_config.as_ref().map(|m| m.path),
+        ) {
+            return NodeLaunchOutcome::Failed {
+                message: error.to_string(),
+            };
+        }
+    }
+
     // `Starting` is the operation lease shared by every controller. Keep the
     // old pid during a restart: if this process crashes while rendering config,
     // a later Stop can still reach the untouched old process.
@@ -161,6 +188,21 @@ pub fn execute_node_launch(
         }
     }
 
+    if let Err(error) =
+        crate::core::runtime_change::verify_binding(repository, node, &plan.binary_path)
+    {
+        restore_launch_claim(repository, node, claim_pid);
+        return NodeLaunchOutcome::Failed {
+            message: error.to_string(),
+        };
+    }
+    if let Err(error) = signer_launch.validate_claim(repository, node) {
+        restore_launch_claim(repository, node, claim_pid);
+        return NodeLaunchOutcome::Failed {
+            message: error.to_string(),
+        };
+    }
+
     if let Some(config) = managed_config {
         // Rendered for the duty the workspace records, not as a bare relay. A
         // context-free render here silently overwrote the section an operator
@@ -171,7 +213,7 @@ pub fn execute_node_launch(
             config.path,
             node,
             config.plugins,
-            None,
+            lab.as_ref(),
             &generation,
         ) {
             restore_launch_claim(repository, node, claim_pid);
@@ -223,13 +265,36 @@ pub fn execute_node_launch(
         }
     }
 
-    let start = match action {
-        LaunchAction::Start => supervisor.start(node, plan, &log_path),
-        LaunchAction::Restart => supervisor.restart(node, plan, &log_path),
+    let start = if let Some((unlock, _)) = native {
+        // quiesce_before_restart only replaces an adopted PID. A child
+        // supervised here still owns its wallet and RocksDB lock.
+        if action == LaunchAction::Restart {
+            if let Err(error) = supervisor.stop(&node.id) {
+                restore_launch_claim(repository, node, claim_pid);
+                return NodeLaunchOutcome::Failed {
+                    message: format!("无法停止原 neo-rs 进程，已取消重启。{error}"),
+                };
+            }
+        }
+        supervisor.start_neo_rs(node, plan, &log_path, unlock)
+    } else {
+        match action {
+            LaunchAction::Start => supervisor.start(node, plan, &log_path),
+            LaunchAction::Restart => supervisor.restart(node, plan, &log_path),
+        }
     };
 
     match start {
         Ok(ProcessStart { pid, log_path }) => {
+            if let Some((_, role)) = native {
+                if let Err(error) = supervisor.confirm_neo_rs_signing(&node.id, role) {
+                    let cleanup =
+                        cleanup_uncommitted_start(repository, supervisor, node, claim_pid, pid);
+                    return NodeLaunchOutcome::Failed {
+                        message: format!("{error} {cleanup}"),
+                    };
+                }
+            }
             // `spawn` returning only proves the kernel accepted the executable.
             // Watch the process long enough to notice one that dies of its own
             // arguments, so the row never says Running for something that is
@@ -269,6 +334,21 @@ pub fn execute_node_launch(
                         node.name
                     ),
                 };
+            }
+            // Committing the row can block on another writer. Recheck the
+            // child after that wait and only correct the row for this PID.
+            if let Some(reason) = supervisor
+                .confirm_startup(&node.id, std::time::Duration::ZERO)
+                .failure_summary(&node.name)
+            {
+                let _ = repository.transition_node_status(
+                    &node.id,
+                    NodeStatus::Running,
+                    Some(pid),
+                    NodeStatus::Error,
+                    None,
+                );
+                return NodeLaunchOutcome::Failed { message: reason };
             }
             NodeLaunchOutcome::Started {
                 pid,
@@ -355,6 +435,37 @@ pub fn stop_node_runtime(
     Ok(outcome)
 }
 
+/// Reserve exactly the process that passed staging. On a timeout keep the
+/// child handle for the normal reaper and leave the original binding intact.
+pub(crate) fn stop_for_upgrade(
+    repository: &Repository,
+    supervisor: &mut ProcessSupervisor,
+    node: &NodeConfig,
+) -> Result<crate::supervisor::ProcessStop> {
+    anyhow::ensure!(
+        node.status.is_running()
+            && node.pid.is_some()
+            && load_node(repository, &node.id)? == *node
+            && repository.transition_node_status(
+                &node.id,
+                node.status,
+                node.pid,
+                NodeStatus::Stopped,
+                node.pid
+            )?,
+        "Node changed before maintenance."
+    );
+    let exit = match supervisor.stop_for_upgrade(node) {
+        Ok(exit) => exit,
+        Err(error) => {
+            restore_after_failed_stop(repository, node)?;
+            return Err(error);
+        }
+    };
+    settle_stopped_node(repository, node)?;
+    Ok(exit)
+}
+
 fn claim_stop_intent(repository: &Repository, node_id: &str) -> Result<NodeConfig> {
     for _ in 0..3 {
         let current = load_node(repository, node_id)?;
@@ -431,7 +542,7 @@ fn cleanup_uncommitted_start(
                 NodeStatus::Error,
                 None,
             );
-            "the uncommitted process was stopped".to_string()
+            "已停止此次启动的进程。".to_string()
         }
         Ok(None) => {
             preserve_unsettled_pid(repository, node, claim_pid, pid);

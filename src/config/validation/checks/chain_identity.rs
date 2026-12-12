@@ -24,6 +24,47 @@ use crate::types::{Network, NodeConfig};
 
 use super::super::model::ConfigValidationReport;
 
+pub(in crate::config::validation) fn check_n3_protocol(
+    report: &mut ConfigValidationReport,
+    node: &NodeConfig,
+    profile: Option<&crate::config::RuntimeConfigProfile>,
+    forks: Option<std::collections::BTreeMap<String, u32>>,
+    committee: Option<Vec<String>>,
+) {
+    use crate::config::format::{effective_committee_public_keys, public_hardforks};
+    let prefix = if node.node_type == crate::types::NodeType::NeoCli {
+        "HF_"
+    } else {
+        ""
+    };
+    let expected = public_hardforks(node.network, prefix);
+    if !expected.is_empty() {
+        if forks.as_ref() == Some(&expected) {
+            report.pass(
+                "Hardforks",
+                "Public activation heights match through Huyao.",
+            );
+        } else {
+            report.critical("Hardforks", "Check the public network activation heights and client version before syncing. A missing or different schedule can change execution.");
+        }
+    }
+    let expected = effective_committee_public_keys(node.network, profile);
+    if !expected.is_empty()
+        && !committee.is_some_and(|keys| {
+            keys.len() == expected.len()
+                && keys
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| a.eq_ignore_ascii_case(b))
+        })
+    {
+        report.critical(
+            "Committee identity",
+            "The committee keys or their order differ from the network configuration.",
+        );
+    }
+}
+
 /// What a generated config actually contains, independent of format.
 ///
 /// The three N3 clients disagree about spelling and nesting, so each validator

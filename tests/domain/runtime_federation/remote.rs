@@ -14,6 +14,78 @@ fn remote_federation_urls_normalize_and_reject_unsafe_shapes() {
     assert!(normalize_remote_base_url("https://user:pass@nexus.example.com").is_err());
     assert!(normalize_remote_base_url("https://nexus.example.com?token=secret").is_err());
     assert!(normalize_remote_base_url("https://nexus.example.com/#status").is_err());
+    assert!(normalize_remote_base_url("http://nexus.example.com:9090").is_err());
+    assert!(normalize_remote_base_url("http://169.254.169.254/latest").is_err());
+    assert!(normalize_remote_base_url("https://169.254.169.254/latest").is_err());
+    assert!(normalize_remote_base_url("https://0.0.0.0:9090").is_err());
+    assert!(normalize_remote_base_url("https://[fe80::1]:9090").is_err());
+    assert_eq!(
+        normalize_remote_base_url("http://127.0.0.1:9090/").unwrap(),
+        "http://127.0.0.1:9090"
+    );
+}
+
+#[test]
+fn remote_probe_returns_unreachable_for_redirects_malformed_json_and_zero_node_is_healthy() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+        time::Duration,
+    };
+
+    use neo_nexus::federation::{RemoteFederationClient, RemoteProbeStatus, RemoteServerProfile};
+
+    fn serve_once(status_line: &str, headers: &str, body: &str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let response = format!(
+            "HTTP/1.1 {status_line}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    let profile = |base_url: String| RemoteServerProfile {
+        id: "remote-test".to_string(),
+        name: "Test Remote".to_string(),
+        base_url,
+        description: String::new(),
+        enabled: true,
+        created_at_unix: 1,
+        updated_at_unix: 1,
+    };
+
+    let empty_json_url = serve_once("200 OK", "Content-Type: application/json\r\n", "{}");
+    let report =
+        RemoteFederationClient::probe(&profile(empty_json_url), Duration::from_secs(2)).unwrap();
+    assert_eq!(report.status, RemoteProbeStatus::Unreachable);
+
+    let redirect_url = serve_once(
+        "302 Found",
+        "Location: http://169.254.169.254/latest\r\n",
+        "",
+    );
+    let report =
+        RemoteFederationClient::probe(&profile(redirect_url), Duration::from_secs(2)).unwrap();
+    assert_eq!(report.status, RemoteProbeStatus::Unreachable);
+
+    let valid_zero_url = serve_once(
+        "200 OK",
+        "Content-Type: application/json\r\n",
+        r#"{"totalNodes":0,"runningNodes":0,"errorNodes":0}"#,
+    );
+    let report =
+        RemoteFederationClient::probe(&profile(valid_zero_url), Duration::from_secs(2)).unwrap();
+    assert_eq!(report.status, RemoteProbeStatus::Healthy);
+    assert_eq!(report.total_nodes, Some(0));
 }
 
 #[test]

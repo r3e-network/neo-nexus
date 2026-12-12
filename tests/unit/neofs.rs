@@ -1,0 +1,81 @@
+use super::*;
+use crate::events::RuntimeEventFilter;
+
+// Gauge names reproduced with github.com/nspcc-dev/neofs-node/pkg/metrics v0.59.0.
+const SAMPLE: &str = "neofs_ir_state_epoch 1515
+neofs_ir_state_health 4
+neofs_node_state_epoch 1516
+neofs_node_state_health 2
+neofs_node_state_policer_consistency_state 1
+neofs_node_state_policer_optimal_placement 1
+";
+
+#[test]
+fn upstream_metrics_and_invalid_or_incomplete_samples() -> Result<()> {
+    let sample = parse(SAMPLE, false)?;
+    assert_eq!(sample.health, "ready");
+    assert_eq!(sample.consistent, Some(true));
+    assert_eq!(sample.epoch, 1516);
+    let ir = parse(SAMPLE, true)?;
+    assert_eq!(ir.health, "initializing network");
+    assert_eq!(ir.epoch, 1515);
+    assert_eq!(ir.optimal, None);
+    for s in [
+        "",
+        "neofs_node_state_epoch 20",
+        "neofs_node_state_epoch -5\nneofs_node_state_health 2",
+        "neofs_node_state_epoch 2.5\nneofs_node_state_health 2",
+        "neofs_node_state_epoch NaN\nneofs_node_state_health 2",
+        "neofs_node_state_epoch 1\nneofs_node_state_health 4",
+    ] {
+        assert!(parse(s, false).is_err());
+    }
+    assert!(parse(&format!("{SAMPLE}neofs_node_state_epoch 1"), false).is_err());
+    Ok(())
+}
+
+#[test]
+fn track_neofs_health_transitions_and_epoch_regression_only_once() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let repo = Repository::open(temp.path().join("test.db"))?;
+    let ep = Endpoint::new("storage-1", "storage", 9191)?;
+    repo.set_neofs_monitor(&ep, true)?;
+    assert!(repo.set_neofs_monitor(&ep, true).is_err());
+    let mut tracker = Monitor::default();
+    let mut sample = parse(SAMPLE, false)?;
+    let rows = || {
+        repo.list_events(RuntimeEventFilter::of_kind(
+            EventKind::NeoFsHealthChanged,
+            20,
+        ))
+    };
+    let mut changes = Vec::new();
+    for epoch in [1516, 1517, 1518, 1516, 1517, 1519] {
+        sample.epoch = epoch;
+        if let Some(change) = tracker.record(&repo, ep.clone(), Ok(sample.clone())) {
+            changes.push(change);
+        }
+    }
+    let records = rows()?;
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[1].severity, EventSeverity::Critical);
+    assert!(records[1].message.contains("below previous epoch 1518"));
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].event_id, records[1].id);
+    assert_eq!(
+        changes[0].evidence,
+        serde_json::json!({
+            "service":"storage","epoch":1516,"previous_high":1518,"regressed":true,
+            "health":"ready","consistent":true,"optimal":true
+        })
+    );
+    let unavailable = || Err(anyhow::anyhow!("local-only diagnostic"));
+    let change = tracker.record(&repo, ep.clone(), unavailable()).unwrap();
+    assert!(change.evidence["epoch"].is_null());
+    assert!(!change.evidence.to_string().contains("local-only"));
+    assert!(tracker.record(&repo, ep.clone(), unavailable()).is_none());
+    assert_eq!(rows()?.len(), 4);
+    repo.set_neofs_monitor(&ep, false)?;
+    assert!(repo.neofs_monitors()?.is_empty());
+    Ok(())
+}

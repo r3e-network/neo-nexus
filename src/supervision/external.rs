@@ -6,7 +6,7 @@ use crate::{
     core::node::NodeConfig,
     events::EventKind,
     events::EventSeverity,
-    supervisor::{recorded_process, RecordedProcess},
+    supervisor::{recorded_processes, RecordedProcess},
     types::NodeStatus,
 };
 
@@ -26,9 +26,13 @@ impl LoopState {
         if candidates.is_empty() {
             return;
         }
+        let verdicts = recorded_processes(&candidates);
         for node in candidates {
             let pid = node.pid.unwrap_or_default();
-            let verdict = recorded_process(&node);
+            let verdict = verdicts
+                .get(&node.id)
+                .copied()
+                .unwrap_or(RecordedProcess::Gone);
             if verdict == RecordedProcess::Alive {
                 continue;
             }

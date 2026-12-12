@@ -11,7 +11,7 @@
 //! tells an operator their single-node private chain is perfectly in sync with
 //! a network that does not exist.
 
-use super::sample::NodeSample;
+use super::sample::{carry_forward, NodeSample};
 
 /// Where the chain's head is believed to be, and how confident that belief is.
 ///
@@ -62,6 +62,10 @@ pub struct Derived {
     /// through page an operator. A node producing blocks is not stalled,
     /// whatever its distance from the head.
     pub height_advanced_in_window: bool,
+    /// Carried-forward network magic / chain id across sparse `Identity` rounds.
+    pub observed_magic: Option<u64>,
+    /// Carried-forward peer count across sparse rounds.
+    pub peers_connected: Option<u32>,
 }
 
 /// How far into the future a block may be dated before the clock is suspect.
@@ -78,7 +82,10 @@ pub fn derive(history: &[NodeSample], reference: &ReferenceHead, now_unix: u64) 
         return Derived::default();
     };
     let mut derived = Derived {
-        block_interval_seconds: latest.ms_per_block.value().map(|ms| (ms / 1000).max(1)),
+        block_interval_seconds: carry_forward(history, |sample| &sample.ms_per_block)
+            .map(|ms| (ms / 1000).max(1)),
+        observed_magic: carry_forward(history, |sample| &sample.observed_magic).copied(),
+        peers_connected: carry_forward(history, |sample| &sample.peers_connected).copied(),
         ..Derived::default()
     };
 
@@ -94,7 +101,8 @@ pub fn derive(history: &[NodeSample], reference: &ReferenceHead, now_unix: u64) 
         derived.head_lag = Some(head.saturating_sub(height));
     }
 
-    if let Some(block_time) = latest.head_block_time_unix.value().copied() {
+    if let Some(block_time) = carry_forward(history, |sample| &sample.head_block_time_unix).copied()
+    {
         let lag = now_unix as i64 - block_time as i64;
         if lag < -CLOCK_SKEW_TOLERANCE_SECONDS {
             // A block from the future. Whatever is wrong, chain lag computed
@@ -108,7 +116,7 @@ pub fn derive(history: &[NodeSample], reference: &ReferenceHead, now_unix: u64) 
     derived.height_unchanged_seconds = height_unchanged_seconds(history, now_unix);
     derived.height_regressed = height_regression(history);
     derived.blocks_per_minute = blocks_per_minute(history);
-    derived.mempool_utilisation = mempool_utilisation(latest);
+    derived.mempool_utilisation = mempool_utilisation(history);
     derived.height_advanced_in_window = height_advanced_in_window(history);
     derived
 }
@@ -198,14 +206,17 @@ fn blocks_per_minute(history: &[NodeSample]) -> Option<f64> {
 ///
 /// `None` when the capacity is unknown, which replaces the compile-time 500 and
 /// 2000 thresholds that read "Elevated" on a chain configured for 5,000-tx
-/// blocks.
-fn mempool_utilisation(latest: &NodeSample) -> Option<f64> {
-    let capacity = latest.mempool_capacity.value().copied()?;
+/// blocks. Uses carry-forward across sparse `Identity` and `Pool` cadences so
+/// capacity (900s) and pool depth (120s) combine reliably across rounds.
+fn mempool_utilisation(history: &[NodeSample]) -> Option<f64> {
+    let capacity = carry_forward(history, |sample| &sample.mempool_capacity).copied()?;
     if capacity == 0 {
         return None;
     }
-    let verified = latest.mempool_verified.value().copied()?;
-    let unverified = latest.mempool_unverified.value().copied().unwrap_or(0);
+    let verified = carry_forward(history, |sample| &sample.mempool_verified).copied()?;
+    let unverified = carry_forward(history, |sample| &sample.mempool_unverified)
+        .copied()
+        .unwrap_or(0);
     Some((verified + unverified) as f64 / capacity as f64)
 }
 

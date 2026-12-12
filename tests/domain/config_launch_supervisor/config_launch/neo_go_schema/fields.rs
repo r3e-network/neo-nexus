@@ -111,9 +111,7 @@ pub(super) const NESTED_FIELDS: &[(&str, &[&str])] = &[
         ],
     ),
     ("Prometheus", &["Addresses", "Enabled"]),
-    (
-        "Pprof",
-        &["Addresses", "Enabled", "EnableBlock", "EnableMutex"],
-    ),
+    // The fields emitted by default must work with neo-go v0.117 and v0.122.
+    ("Pprof", &["Addresses", "Enabled"]),
     ("LevelDBOptions", &["DataDirectoryPath", "ReadOnly"]),
 ];

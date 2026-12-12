@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
-use super::super::{decode_fixed_base64, validate_download_request, validate_runtime_manifest};
+use super::super::{
+    validate_download_request, validate_ed25519_public_key, validate_runtime_manifest,
+};
 use super::{
     io::{is_https_source, RuntimeCatalogSource},
     RuntimeCatalogLoadRequest, RuntimeCatalogProfile, RuntimeRelease,
@@ -29,7 +31,7 @@ pub fn validate_catalog_load_request(request: &RuntimeCatalogLoadRequest) -> Res
         RuntimeCatalogSource::parse(signature_source, "runtime catalog signature")?;
     }
     if let Some(public_key) = public_key {
-        decode_fixed_base64::<32>("Ed25519 public key", public_key)?;
+        validate_ed25519_public_key(public_key)?;
     }
     if is_https_source(source) && signature_source.is_none() {
         anyhow::bail!("remote runtime catalogs require an Ed25519 signature and public key");

@@ -7,6 +7,7 @@
 //! in memory would be undone by saving and reloading it.
 
 use rusqlite::Row;
+use std::collections::BTreeMap;
 
 use super::*;
 use crate::observe::{Evidence, NodeSample, NotSampled, Observation};
@@ -66,19 +67,36 @@ impl Repository {
         crate::types::validate_node_id(node_id)?;
         let connection = self.connection()?;
         let limit = limit.clamp(1, SAMPLES_KEPT_PER_NODE) as i64;
-        let mut statement = connection.prepare(
-            "SELECT node_id, sampled_at_unix, endpoint, head_ok, head_latency_ms,
-                    block_height, header_height, syncing, head_block_time_unix,
-                    peers_connected, observed_magic, ms_per_block, mempool_capacity,
-                    mempool_verified, mempool_unverified, validators_count, client_version
-             FROM node_samples
-             WHERE node_id = ?1
-             ORDER BY sampled_at_unix DESC, id DESC
-             LIMIT ?2",
-        )?;
-        let rows = statement.query_map(params![node_id, limit], node_sample_from_row)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-            .context("failed to load node samples")
+        let mut statement = connection.prepare(RECENT_SAMPLES)?;
+        read_history(&mut statement, node_id, limit)
+    }
+
+    /// Share one SQLite snapshot and one prepared index lookup across the fleet.
+    /// The limit applies to each node independently, including unsampled nodes.
+    pub(crate) fn fleet_sample_histories(
+        &self,
+        nodes: &[NodeConfig],
+        limit: usize,
+    ) -> Result<BTreeMap<String, Vec<NodeSample>>> {
+        let mut histories = BTreeMap::new();
+        if nodes.is_empty() {
+            return Ok(histories);
+        }
+        let mut connection = self.connection()?;
+        let tx = connection.transaction()?;
+        let limit = limit.clamp(1, SAMPLES_KEPT_PER_NODE) as i64;
+        {
+            let mut statement = tx.prepare(RECENT_SAMPLES)?;
+            for node in nodes {
+                crate::types::validate_node_id(&node.id)?;
+                histories.insert(
+                    node.id.clone(),
+                    read_history(&mut statement, &node.id, limit)?,
+                );
+            }
+        }
+        tx.commit()?;
+        Ok(histories)
     }
 
     /// The newest round for one node, if any has been taken.
@@ -118,6 +136,25 @@ impl Repository {
         transaction.commit()?;
         Ok(deleted)
     }
+}
+
+const RECENT_SAMPLES: &str = "SELECT node_id, sampled_at_unix, endpoint, head_ok, head_latency_ms,
+                    block_height, header_height, syncing, head_block_time_unix,
+                    peers_connected, observed_magic, ms_per_block, mempool_capacity,
+                    mempool_verified, mempool_unverified, validators_count, client_version
+             FROM node_samples
+             WHERE node_id = ?1
+             ORDER BY sampled_at_unix DESC, id DESC
+             LIMIT ?2";
+
+fn read_history(
+    statement: &mut rusqlite::Statement<'_>,
+    node_id: &str,
+    limit: i64,
+) -> Result<Vec<NodeSample>> {
+    let rows = statement.query_map(params![node_id, limit], node_sample_from_row)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .with_context(|| format!("failed to load node samples for {node_id}"))
 }
 
 /// Rebuild a round, keeping "not read" distinct from zero.

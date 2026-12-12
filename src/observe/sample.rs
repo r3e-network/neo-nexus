@@ -28,6 +28,7 @@ pub(crate) mod neox;
 mod round;
 
 pub(crate) use collect::sample_node;
+pub(crate) use round::{carry_forward, latest_chain_key};
 pub use round::{NodeSample, SampleRound};
 
 use std::time::Duration;

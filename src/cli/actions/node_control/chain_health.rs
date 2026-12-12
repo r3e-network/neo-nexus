@@ -35,7 +35,9 @@ pub(in crate::cli::actions) fn fleet_health_action(args: &[String]) -> Result<Cl
     let mut ordered: Vec<&NodeChainView> = views.iter().collect();
     ordered.sort_by_key(|view| {
         (
-            view.health.as_ref().map(|health| health.state),
+            view.health
+                .as_ref()
+                .map_or(9, |health| health.state.severity_rank()),
             view.health.as_ref().map(|health| health.since_unix),
         )
     });
@@ -98,7 +100,16 @@ pub(in crate::cli::actions) fn fleet_health_json_action(args: &[String]) -> Resu
     let namer = |node_id: &str| name_of(&nodes, node_id);
     let now = current_unix_time()?;
 
-    let entries: Vec<serde_json::Value> = views
+    let mut ordered: Vec<&NodeChainView> = views.iter().collect();
+    ordered.sort_by_key(|view| {
+        (
+            view.health
+                .as_ref()
+                .map_or(9, |health| health.state.severity_rank()),
+            view.health.as_ref().map(|health| health.since_unix),
+        )
+    });
+    let entries: Vec<serde_json::Value> = ordered
         .iter()
         .map(|view| json_for(view, &namer(&view.node_id), now))
         .collect();
@@ -162,6 +173,18 @@ pub(in crate::cli::actions) fn node_health_action(args: &[String]) -> Result<Cli
             "block-height: {}",
             latest.block_height.cell(|height| height.to_string())
         ));
+        if let Some(header_height) = latest.header_height.value() {
+            lines.push(format!("header-height: {header_height}"));
+        }
+        if let Some(head_lag) = view.derived.head_lag {
+            lines.push(format!("head-lag: {head_lag}"));
+        }
+        if let Some(bpm) = view.derived.blocks_per_minute {
+            lines.push(format!("blocks-per-minute: {bpm:.1}"));
+        }
+        if view.derived.clock_suspect {
+            lines.push("clock-suspect: true".to_string());
+        }
         lines.push(format!(
             "peers: {}",
             latest.peers_connected.cell(|peers| peers.to_string())

@@ -46,6 +46,12 @@ pub async fn federation(
 
 fn render_body(state: &WebState, params: &FederationQuery) -> anyhow::Result<String> {
     let profiles = state.workspace.list_remote_servers()?;
+    let mut latest_probes = std::collections::HashMap::with_capacity(profiles.len());
+    for profile in &profiles {
+        if let Some(probe) = state.workspace.latest_remote_server_probe(&profile.id)? {
+            latest_probes.insert(profile.id.clone(), probe);
+        }
+    }
     let filter = RemoteServerProfileFilter::new(tri_state(&params.enabled), params.q.trim());
     let visible = filter_remote_server_profiles(&profiles, &filter);
     Ok(format!(
@@ -67,11 +73,11 @@ fn render_body(state: &WebState, params: &FederationQuery) -> anyhow::Result<Str
             ),
             (
                 "Healthy",
-                count_status(state, &profiles, RemoteProbeStatus::Healthy)?,
+                count_status(&latest_probes, RemoteProbeStatus::Healthy),
             ),
             (
                 "Unreachable",
-                count_status(state, &profiles, RemoteProbeStatus::Unreachable)?,
+                count_status(&latest_probes, RemoteProbeStatus::Unreachable),
             ),
         ]),
         filters = html::typed_filter_form(
@@ -92,79 +98,74 @@ fn render_body(state: &WebState, params: &FederationQuery) -> anyhow::Result<Str
                 },
             ],
         ),
-        table = profile_table(state, &visible)?,
+        table = profile_table(&visible, &latest_probes),
     ))
 }
 
 fn count_status(
-    state: &WebState,
-    profiles: &[RemoteServerProfile],
+    probes: &std::collections::HashMap<String, crate::federation::RemoteServerProbeRecord>,
     wanted: RemoteProbeStatus,
-) -> anyhow::Result<String> {
-    let mut matching = 0;
-    for profile in profiles {
-        if let Some(probe) = state.workspace.latest_remote_server_probe(&profile.id)? {
-            if probe.status == wanted {
-                matching += 1;
-            }
-        }
-    }
-    Ok(matching.to_string())
+) -> String {
+    probes
+        .values()
+        .filter(|probe| probe.status == wanted)
+        .count()
+        .to_string()
 }
 
-fn profile_table(state: &WebState, profiles: &[RemoteServerProfile]) -> anyhow::Result<String> {
+fn profile_table(
+    profiles: &[RemoteServerProfile],
+    probes: &std::collections::HashMap<String, crate::federation::RemoteServerProbeRecord>,
+) -> String {
     if profiles.is_empty() {
-        return Ok(html::empty_state(
+        return html::empty_state(
             "No federation servers",
             "A federation server is another NeoNexus workspace whose fleet summary this one \
              polls. Add its base URL below.",
             "",
-        ));
+        );
     }
-    let mut rows = Vec::new();
-    for profile in profiles {
-        let probe = state.workspace.latest_remote_server_probe(&profile.id)?;
-        rows.push(html::row(&[
-            html::cell(&profile.name),
-            html::cell(&profile.base_url),
-            html::raw_cell(&enabled_badge(profile.enabled)),
-            html::raw_cell(
-                &probe
-                    .as_ref()
-                    .map(|record| status_badge(record.status))
-                    .unwrap_or_else(|| html::status_badge("Unknown")),
-            ),
-            html::raw_cell(&time::time_cell(
-                probe.as_ref().map(|record| record.checked_at_unix),
-            )),
-            html::cell(
-                &probe
-                    .as_ref()
-                    .and_then(|record| record.total_nodes)
-                    .map(|nodes| nodes.to_string())
-                    .unwrap_or_else(|| "—".to_string()),
-            ),
-            html::cell(
-                &probe
-                    .as_ref()
-                    .and_then(|record| record.running_nodes)
-                    .map(|nodes| nodes.to_string())
-                    .unwrap_or_else(|| "—".to_string()),
-            ),
-            html::cell(
-                &probe
-                    .as_ref()
-                    .map(|record| record.message.clone())
-                    .unwrap_or_default(),
-            ),
-            html::raw_cell(&toggle_form(profile)),
-            html::raw_cell(&format!(
-                r#"<a class="btn small" href="/federation/{id}/edit">Edit</a> <a class="btn small" href="/federation/{id}/probes">History</a> <a class="btn small danger" href="/federation/{id}/delete" title="Remove this server and its probe history">Remove</a>"#,
-                id = html::escape(&profile.id)
-            )),
-        ]));
-    }
-    Ok(html::table(
+    let rows = profiles
+        .iter()
+        .map(|profile| {
+            let probe = probes.get(&profile.id);
+            let enc_id = html::urlencoding_lite(&profile.id);
+            html::row(&[
+                html::cell(&profile.name),
+                html::cell(&profile.base_url),
+                html::raw_cell(&enabled_badge(profile.enabled)),
+                html::raw_cell(
+                    &probe
+                        .map(|record| status_badge(record.status))
+                        .unwrap_or_else(|| html::status_badge("Unknown")),
+                ),
+                html::raw_cell(&time::time_cell(probe.map(|record| record.checked_at_unix))),
+                html::cell(
+                    &probe
+                        .and_then(|record| record.total_nodes)
+                        .map(|nodes| nodes.to_string())
+                        .unwrap_or_else(|| "—".to_string()),
+                ),
+                html::cell(
+                    &probe
+                        .and_then(|record| record.running_nodes)
+                        .map(|nodes| nodes.to_string())
+                        .unwrap_or_else(|| "—".to_string()),
+                ),
+                html::cell(
+                    &probe
+                        .map(|record| record.message.clone())
+                        .unwrap_or_default(),
+                ),
+                html::raw_cell(&toggle_form(profile)),
+                html::raw_cell(&format!(
+                    r#"<a class="btn small" href="/federation/{id}/edit">Edit</a> <a class="btn small" href="/federation/{id}/probes">History</a> <a class="btn small danger" href="/federation/{id}/delete" title="Remove this server and its probe history">Remove</a>"#,
+                    id = enc_id
+                )),
+            ])
+        })
+        .collect::<Vec<_>>();
+    html::table(
         &[
             "Server",
             "Base URL",
@@ -175,10 +176,10 @@ fn profile_table(state: &WebState, profiles: &[RemoteServerProfile]) -> anyhow::
             "Running",
             "Message",
             "Control",
-            "History",
+            "Actions",
         ],
         &rows,
-    ))
+    )
 }
 
 /// The form that was missing.
@@ -224,7 +225,7 @@ fn edit_form(profile: &RemoteServerProfile) -> String {
   </form>
 </div>"#,
         name = html::escape(&profile.name),
-        id = html::escape(&profile.id),
+        id = html::urlencoding_lite(&profile.id),
         base_url = html::escape(&profile.base_url),
         description = html::escape(&profile.description),
         checked = if profile.enabled { " checked" } else { "" },
@@ -260,12 +261,13 @@ pub async fn edit(State(state): State<WebState>, Path(id): Path<String>) -> Resp
 
 fn toggle_form(profile: &RemoteServerProfile) -> String {
     let label = if profile.enabled { "Disable" } else { "Enable" };
+    let enc_id = html::urlencoding_lite(&profile.id);
     // Turning a peer off takes it out of the federation; turning it back on
     // puts it back. The two are not the same act and must not look the same.
     if profile.enabled {
-        html::danger_control_form(&format!("/federation/{}/toggle", profile.id), &[], label)
+        html::danger_control_form(&format!("/federation/{enc_id}/toggle"), &[], label)
     } else {
-        html::control_form(&format!("/federation/{}/toggle", profile.id), &[], label)
+        html::control_form(&format!("/federation/{enc_id}/toggle"), &[], label)
     }
 }
 
@@ -280,7 +282,7 @@ pub async fn toggle(State(state): State<WebState>, Path(id): Path<String>) -> Re
         let updated = state
             .commands
             .set_remote_server_enabled(&profile.id, !profile.enabled)?;
-        Ok(format!(
+        let message = format!(
             "{} {}",
             updated.name,
             if updated.enabled {
@@ -288,7 +290,13 @@ pub async fn toggle(State(state): State<WebState>, Path(id): Path<String>) -> Re
             } else {
                 "disabled"
             }
-        ))
+        );
+        journal(
+            &state,
+            crate::events::EventKind::RemoteServerUpdated,
+            format!("federation server {message}"),
+        );
+        Ok(message)
     })();
     let flash = match outcome {
         Ok(message) => html::Flash::ok(message),
@@ -509,7 +517,7 @@ fn edit_form_from_form(id: &str, form: &RemoteServerForm) -> String {
     <a class="btn" href="/federation">Cancel</a>
   </form>
 </div>"#,
-        id = html::escape(id),
+        id = html::urlencoding_lite(id),
         name = html::escape(form.name.trim()),
         base_url = html::escape(form.base_url.trim()),
         description = html::escape(form.description.trim()),

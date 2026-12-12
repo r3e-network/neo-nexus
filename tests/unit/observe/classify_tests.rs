@@ -30,6 +30,26 @@ fn answering(height: u64, at: u64) -> NodeSample {
     sample
 }
 
+#[test]
+fn solo_validator_still_detects_stalls_without_requiring_a_peer() {
+    let mut latest = answering(20, NOW);
+    latest.peers_connected = Observation::Known(
+        0,
+        Evidence::recorded("getconnectioncount", "result", "0", "", NOW),
+    );
+    for (duration, expected) in [(0, HealthState::Healthy), (600, HealthState::Stalled)] {
+        let derived = Derived {
+            height_unchanged_seconds: Some(duration),
+            ..Default::default()
+        };
+        let mut sample = inputs(Some(&latest), &derived);
+        sample.expected_peers = Some(0);
+        let verdict = classify(&sample);
+        assert_eq!(verdict.state(), expected);
+        assert_ne!(verdict.suspected_cause(), Some(&Cause::NoPeers));
+    }
+}
+
 fn inputs<'a>(latest: Option<&'a NodeSample>, derived: &'a Derived) -> HealthInputs<'a> {
     HealthInputs {
         now_unix: NOW,

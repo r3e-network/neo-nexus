@@ -22,10 +22,7 @@ use axum::{
 };
 
 use crate::{
-    core::{
-        node_health::{NodeChainView, NodeHealth},
-        operations::evaluate_fleet,
-    },
+    core::node_health::{NodeChainView, NodeHealth},
     diagnostics::FleetDiagnostics,
     events::{RuntimeEvent, RuntimeEventFilter},
     observe::HealthState,
@@ -40,7 +37,7 @@ pub async fn home(State(state): State<WebState>) -> Response {
         Err(error) => Html(html::layout(
             "Console Home",
             "home",
-            format!("failed to load the fleet overview: {error}"),
+            html::Flash::danger(format!("failed to load the fleet overview: {error}")),
             "",
         ))
         .into_response(),
@@ -51,16 +48,17 @@ fn render(state: &WebState) -> anyhow::Result<String> {
     let now = time::now_unix();
     let nodes = state.workspace.list_nodes()?;
     let views = state.workspace.fleet_chain_view(&nodes, now)?;
-    let plugin_states = nodes
-        .iter()
-        .map(|node| {
-            state
-                .workspace
-                .list_plugin_states(&node.id)
-                .map(|states| (node.id.clone(), states))
-        })
-        .collect::<anyhow::Result<BTreeMap<_, _>>>()?;
-    let diagnostics = evaluate_fleet(&nodes, &plugin_states);
+    let mut plugin_states = state.workspace.list_all_plugin_states()?;
+    for node in &nodes {
+        plugin_states.entry(node.id.clone()).or_default();
+    }
+    let roles: BTreeMap<_, _> = state.workspace.list_node_roles()?.into_iter().collect();
+    let diagnostics = crate::core::operations::evaluate_fleet_with_roles(
+        &nodes,
+        &plugin_states,
+        &roles,
+        &state.workspace_child_dir("nodes"),
+    );
     let events = state
         .workspace
         .list_events(RuntimeEventFilter::new(None, "", 6))?;
@@ -76,7 +74,7 @@ fn render(state: &WebState) -> anyhow::Result<String> {
   {readiness}
   {activity}
 </div>"#,
-        breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Console Home", "/")]),
+        breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Console Home", "")]),
         head = html::page_head(
             "Fleet overview",
             "What every node in this workspace is doing on the chain it joined, \

@@ -4,26 +4,28 @@
 //! programmatic access to protected endpoints via Bearer token headers.
 
 use axum::{
-    extract::{Form, Path, Query, State},
+    extract::{Form, Path, RawQuery, State},
     http::StatusCode,
     response::{Html, IntoResponse, Redirect, Response},
 };
 
 use crate::wallet::TokenPermission;
-use crate::web::{html, WebState};
+use crate::web::{html, time, WebState};
 
-pub async fn api_tokens_page(
-    State(state): State<WebState>,
-    Query(params): Query<std::collections::BTreeMap<String, String>>,
-) -> Response {
+pub async fn api_tokens_page(State(state): State<WebState>, RawQuery(flash): RawQuery) -> Response {
     let body = match render_body(&state.workspace) {
         Ok(b) => b,
         Err(_) => {
             return (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response()
         }
     };
-    let flash = params.get("flash").map(String::as_str).unwrap_or("");
-    Html(html::layout("API Tokens", "settings", flash, &body)).into_response()
+    Html(html::layout(
+        "API Tokens",
+        "api-tokens",
+        html::flash(flash.as_deref()),
+        &body,
+    ))
+    .into_response()
 }
 
 /// Form POST handler for creating new API tokens
@@ -83,7 +85,7 @@ pub async fn create_token(
             // button that reads it is driven by the bundled script, and the
             // script only exists on a rendered page.
             let body = render_with_created_token(&state.workspace, &token, &secret);
-            Html(html::layout("API Tokens", "settings", "", &body)).into_response()
+            Html(html::layout("API Tokens", "api-tokens", "", &body)).into_response()
         }
         Err(e) => render_form(
             &state,
@@ -105,7 +107,7 @@ fn render_form(state: &WebState, form: &TokenCreateForm, reason: &str) -> Respon
                 "danger",
                 &format!("failed to load the access key inventory: {error}"),
             );
-            return Html(html::layout("API Tokens", "settings", "", &body)).into_response();
+            return Html(html::layout("API Tokens", "api-tokens", "", &body)).into_response();
         }
     };
     let notice = html::notice("danger", reason);
@@ -114,7 +116,7 @@ fn render_form(state: &WebState, form: &TokenCreateForm, reason: &str) -> Respon
         &format!("<h2 style=\"margin-top: 0; font-size: 16px;\">Create Access Key</h2>{notice}"),
         1,
     );
-    Html(html::layout("API Tokens", "settings", "", &body)).into_response()
+    Html(html::layout("API Tokens", "api-tokens", "", &body)).into_response()
 }
 
 /// The confirmation step before an access key is revoked.
@@ -136,10 +138,11 @@ pub async fn delete_form(State(state): State<WebState>, Path(token_id): Path<Str
         return Redirect::to(&flash.redirect("/settings/api-tokens")).into_response();
     };
 
-    let created = pretty_timestamp(token.created_at_unix);
-    let expires = token
-        .expires_at_unix
-        .map_or_else(|| "Never".to_string(), pretty_timestamp);
+    let created = time::time_cell(u64::try_from(token.created_at_unix).ok());
+    let expires = token.expires_at_unix.map_or_else(
+        || "Never".to_string(),
+        |ts| time::time_cell(u64::try_from(ts).ok()),
+    );
     // What is being withdrawn matters more than the timestamps: an operator
     // revoking a key they cannot identify is exactly how a deploy breaks.
     let grants = if token.permissions.is_empty() {
@@ -189,14 +192,14 @@ pub async fn delete_form(State(state): State<WebState>, Path(token_id): Path<Str
         ),
         detail = html::notice("danger", detail),
         id = html::escape(&token.display_id()),
-        created = html::escape(&created),
-        expires = html::escape(&expires),
+        created = created,
+        expires = expires,
         grants = html::escape(&grants),
         name = html::escape(&token.name),
     );
     Html(html::layout(
         "Revoke access key",
-        "settings",
+        "api-tokens",
         html::Flash::default(),
         &body,
     ))
@@ -205,20 +208,23 @@ pub async fn delete_form(State(state): State<WebState>, Path(token_id): Path<Str
 
 /// POST handler for deleting a token
 pub async fn delete_token(State(state): State<WebState>, Path(token_id): Path<String>) -> Response {
-    let outcome = (|| -> anyhow::Result<()> {
-        state.commands.delete_api_token(&token_id)?;
-        let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
-            node_id: None,
-            node_name: None,
-            kind: crate::events::EventKind::ApiTokenDeleted,
-            severity: crate::events::EventSeverity::Info,
-            message: format!("deleted API token '{token_id}'"),
-        });
-        Ok(())
+    let outcome = (|| -> anyhow::Result<usize> {
+        let deleted = state.commands.delete_api_token(&token_id)?;
+        if deleted > 0 {
+            let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
+                node_id: None,
+                node_name: None,
+                kind: crate::events::EventKind::ApiTokenDeleted,
+                severity: crate::events::EventSeverity::Info,
+                message: format!("deleted API token '{token_id}'"),
+            });
+        }
+        Ok(deleted)
     })();
 
     let flash = match outcome {
-        Ok(()) => html::Flash::ok(format!("API token {token_id} deleted")),
+        Ok(0) => html::Flash::danger(format!("API token {token_id} was not found")),
+        Ok(_) => html::Flash::ok(format!("API token {token_id} deleted")),
         Err(e) => html::Flash::danger(format!("failed to delete token: {e}")),
     };
 
@@ -280,9 +286,9 @@ fn render_body_with_form_values(
     let token_table = render_token_table(&tokens);
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("API tokens", "")]);
     let head = html::page_head(
-        "IAM Security Credentials & Access Keys",
-        "Manage programmatic access keys, secret tokens, and least-privilege IAM permission boundaries.",
-        r#"<a class="btn" href="/signer">KMS Custody</a>"#,
+        "API Tokens & Security Credentials",
+        "Manage programmatic API tokens and least-privilege bearer permission boundaries.",
+        r#"<a class="btn" href="/signer">Signing Keys</a>"#,
     );
 
     Ok(format!(
@@ -291,7 +297,7 @@ fn render_body_with_form_values(
 <div class="cards" style="margin-bottom: 20px;">
     <div class="card"><div class="stat-label">Active Access Keys</div><div class="stat-value">{}</div><div class="stat-detail">Programmatic service credentials</div></div>
     <div class="card"><div class="stat-label">Permission Enforcement</div><div class="stat-value" style="color: var(--jade);">Strict RBAC</div><div class="stat-detail">Signed Bearer token verification</div></div>
-    <div class="card"><div class="stat-label">Cryptographic Storage</div><div class="stat-value" style="color: var(--cyan);">Argon2id</div><div class="stat-detail">Zero raw secrets in persistent store</div></div>
+    <div class="card"><div class="stat-label">Cryptographic Storage</div><div class="stat-value" style="color: var(--cyan);">SHA-256</div><div class="stat-detail">Zero raw secrets in persistent store</div></div>
 </div>
 <div class="grid" style="grid-template-columns: minmax(300px, 1fr) minmax(420px, 2fr); gap: 20px;">
     <section class="panel" style="padding: 18px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;">
@@ -320,9 +326,9 @@ fn render_with_created_token(
     let token_table = render_token_table(&tokens);
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("API tokens", "")]);
     let head = html::page_head(
-        "IAM Security Credentials & Access Keys",
-        "Manage programmatic access keys, secret tokens, and least-privilege IAM permission boundaries.",
-        r#"<a class="btn" href="/signer">KMS Custody</a>"#,
+        "API Tokens & Security Credentials",
+        "Manage programmatic API tokens and least-privilege bearer permission boundaries.",
+        r#"<a class="btn" href="/signer">Signing Keys</a>"#,
     );
 
     format!(
@@ -361,10 +367,11 @@ fn render_with_created_token(
 
 fn render_token_details(token: &crate::wallet::ApiToken) -> String {
     let id_display = token.display_id();
-    let created_at = pretty_timestamp(token.created_at_unix);
-    let expires = token
-        .expires_at_unix
-        .map_or_else(|| "Never".to_string(), pretty_timestamp);
+    let created_at = time::time_cell(u64::try_from(token.created_at_unix).ok());
+    let expires = token.expires_at_unix.map_or_else(
+        || "Never".to_string(),
+        |ts| time::time_cell(u64::try_from(ts).ok()),
+    );
 
     let permissions_str = token
         .permissions
@@ -399,11 +406,11 @@ fn render_token_details(token: &crate::wallet::ApiToken) -> String {
     <dt class="muted">Status</dt>
     <dd><span class="badge {status_class}">{status}</span></dd>
 </dl>"#,
-        id_display = escape_html(&id_display),
-        name = escape_html(&token.name),
-        created_at = escape_html(&created_at),
-        expires = escape_html(&expires),
-        permissions_str = escape_html(&permissions_str),
+        id_display = html::escape(&id_display),
+        name = html::escape(&token.name),
+        created_at = created_at,
+        expires = expires,
+        permissions_str = html::escape(&permissions_str),
         status_class = status_class,
         status = if token.is_expired() {
             "Expired"
@@ -466,15 +473,15 @@ fn render_token_table(tokens: &[crate::wallet::ApiToken]) -> String {
         .iter()
         .map(|token| {
             let id_display = token.display_id();
-            let created_at = pretty_timestamp(token.created_at_unix);
+            let created_at = time::time_cell(u64::try_from(token.created_at_unix).ok());
             let expires = token.expires_at_unix.map_or_else(
                 || "Never".to_string(),
-                pretty_timestamp
+                |ts| time::time_cell(u64::try_from(ts).ok()),
             );
             let perms = token.permissions.iter().map(|p| format!(r#"<span class="badge">{}</span>"#, html::escape(&p.to_string()))).collect::<Vec<_>>().join(" ");
 
             let status_badge = if token.is_expired() {
-                r#"<span class="badge danger">Expired</span>"#
+                r#"<span class="badge error">Expired</span>"#
             } else {
                 r#"<span class="badge running">Active</span>"#
             };
@@ -487,8 +494,8 @@ fn render_token_table(tokens: &[crate::wallet::ApiToken]) -> String {
                     r#"<code class="mono" style="color: var(--cyan);">{}</code>"#,
                     html::escape(&id_display)
                 )),
-                html::cell(&created_at),
-                html::cell(&expires),
+                html::raw_cell(&created_at),
+                html::raw_cell(&expires),
                 html::raw_cell(&perms),
                 html::raw_cell(status_badge),
                 // The destructive step has a page of its own. A prompt drawn by
@@ -496,7 +503,7 @@ fn render_token_table(tokens: &[crate::wallet::ApiToken]) -> String {
                 // there is nothing between the click and the revocation.
                 html::raw_cell(&format!(
                     r#"<a class="btn small danger" href="/settings/api-tokens/{}/delete">Revoke</a>"#,
-                    html::escape(&token.id.to_string())
+                    html::urlencoding_lite(&token.id.to_string())
                 )),
             ])
         })
@@ -514,16 +521,4 @@ fn render_token_table(tokens: &[crate::wallet::ApiToken]) -> String {
         ],
         &rows,
     )
-}
-
-fn pretty_timestamp(unix_ts: i64) -> String {
-    // Simple formatting - could use chrono for better date handling
-    unix_ts.to_string()
-}
-
-fn escape_html(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }

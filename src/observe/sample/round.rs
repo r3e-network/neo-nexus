@@ -120,6 +120,37 @@ impl NodeSample {
     }
 }
 
+/// Walk `history` (newest-first) on the current endpoint and return the newest
+/// measured value for a sparse-cadence observation, continuing past rounds where
+/// the class was not due (`NotRecorded` / `NeverSampled`) or the whole node
+/// briefly failed liveness (`NodeDidNotAnswer`).
+pub(crate) fn carry_forward<'a, T>(
+    history: &'a [NodeSample],
+    field: impl Fn(&'a NodeSample) -> &'a Observation<T>,
+) -> Option<&'a T> {
+    let endpoint = history.first().map(|sample| sample.endpoint.as_str())?;
+    for sample in history {
+        if !endpoint.is_empty() && !sample.endpoint.is_empty() && sample.endpoint != endpoint {
+            break;
+        }
+        match field(sample) {
+            Observation::Known(value, _) => return Some(value),
+            Observation::Unknown(
+                NotSampled::NotRecorded | NotSampled::NeverSampled | NotSampled::NodeDidNotAnswer,
+            ) => continue,
+            Observation::Unknown(_) | Observation::Unanswerable(_) => return None,
+        }
+    }
+    None
+}
+
+pub(crate) fn latest_chain_key(
+    history: &[NodeSample],
+    family: crate::types::ChainFamily,
+) -> Option<String> {
+    carry_forward(history, |sample| &sample.observed_magic).map(|magic| format!("{family}:{magic}"))
+}
+
 /// One sampling pass over the fleet.
 #[derive(Clone, Debug, Default)]
 pub struct SampleRound {

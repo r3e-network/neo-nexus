@@ -2,14 +2,9 @@ use anyhow::Result;
 
 use crate::{
     backup::{restore::restored_event, schema::WorkspaceBackup},
-    repository::Repository,
+    repository::RestoredRuntimeEvent,
 };
 
-pub(super) fn restore_events(repository: &Repository, backup: &WorkspaceBackup) -> Result<usize> {
-    let restored_events = backup
-        .events
-        .iter()
-        .map(restored_event)
-        .collect::<Result<Vec<_>>>()?;
-    repository.restore_runtime_events(&restored_events)
+pub(super) fn prepare_events(backup: &WorkspaceBackup) -> Result<Vec<RestoredRuntimeEvent>> {
+    backup.events.iter().map(restored_event).collect()
 }

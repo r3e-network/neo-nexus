@@ -75,7 +75,8 @@ pub struct DueWork {
 /// Remembers what has been asked and when, so the next pass can decide.
 #[derive(Default)]
 pub struct Scheduler {
-    last_run: BTreeMap<(String, SampleClass), Instant>,
+    last_run: BTreeMap<String, BTreeMap<SampleClass, Instant>>,
+    instances: BTreeMap<String, (Option<u32>, u16)>,
     /// Consecutive liveness failures, which drive the backoff.
     failures: BTreeMap<String, u32>,
 }
@@ -83,9 +84,8 @@ pub struct Scheduler {
 impl Scheduler {
     /// What to sample this pass.
     ///
-    /// Nodes are considered in the order given and the pass stops at the
-    /// policy's ceiling, so a large fleet is covered across successive ticks
-    /// rather than in one long blocking pass.
+    /// Start with unsampled and least recently polled nodes so busy endpoints
+    /// at the front of a large fleet cannot starve the rest.
     pub fn due(
         &self,
         nodes: &[NodeConfig],
@@ -95,34 +95,33 @@ impl Scheduler {
         if !policy.enabled {
             return Vec::new();
         }
-        let mut work = Vec::new();
+        let mut candidates = Vec::new();
         for node in nodes {
-            if work.len() >= policy.max_nodes_per_tick {
-                break;
-            }
-            // A node with no RPC port is sampled once, so that its row says
-            // "RPC is disabled" rather than staying blank forever, and then
-            // never again — there is nothing to ask and no cost worth paying.
-            if node.rpc_port == 0 {
-                if !self
-                    .last_run
-                    .contains_key(&(node.id.clone(), SampleClass::Head))
-                {
-                    work.push(DueWork {
-                        node_id: node.id.clone(),
-                        classes: vec![SampleClass::Head],
-                    });
-                }
+            let backoff = self.backoff_for(&node.id);
+            let last = self
+                .last_run
+                .get(&node.id)
+                .and_then(|row| row.get(&SampleClass::Head))
+                .copied();
+            // A NodeSample always represents a liveness probe. Running just
+            // Pool or Identity would persist head_ok=false and hide a good tip.
+            if last.is_some()
+                && (node.rpc_port == 0
+                    || !self.is_due(&node.id, SampleClass::Head, now, backoff, policy))
+            {
                 continue;
             }
-
-            let backoff = self.backoff_for(&node.id);
+            candidates.push((last, node, backoff));
+        }
+        candidates.sort_by_key(|(last, _, _)| *last);
+        let mut work = Vec::new();
+        for (_, node, backoff) in candidates.into_iter().take(policy.max_nodes_per_tick) {
             let classes: Vec<SampleClass> = SampleClass::ALL
                 .into_iter()
                 .filter(|class| {
                     // While a node is failing, ask only whether it is back.
                     // Its mempool depth is not the question.
-                    if backoff > 1 && !class.is_liveness() {
+                    if (backoff > 1 || node.rpc_port == 0) && !class.is_liveness() {
                         return false;
                     }
                     self.is_due(&node.id, *class, now, backoff, policy)
@@ -148,7 +147,8 @@ impl Scheduler {
     ) -> bool {
         let period = (class.default_period() * backoff).max(policy.min_period);
         self.last_run
-            .get(&(node_id.to_string(), class))
+            .get(node_id)
+            .and_then(|row| row.get(&class))
             .is_none_or(|last| now.duration_since(*last) >= period)
     }
 
@@ -166,8 +166,16 @@ impl Scheduler {
     /// down: a node that has come back should be watched closely again
     /// immediately, and the cost of being wrong is one extra request.
     pub fn record(&mut self, node_id: &str, classes: &[SampleClass], now: Instant, head_ok: bool) {
-        for class in classes {
-            self.last_run.insert((node_id.to_string(), *class), now);
+        let row = self.last_run.entry(node_id.to_owned()).or_default();
+        if !head_ok && classes.contains(&SampleClass::Head) {
+            // The sampler aborts after a failed head. Recheck identity and
+            // peers on the first full pass after liveness returns.
+            row.clear();
+            row.insert(SampleClass::Head, now);
+        } else {
+            for class in classes {
+                row.insert(*class, now);
+            }
         }
         if !classes.iter().any(|class| class.is_liveness()) {
             return;
@@ -175,7 +183,16 @@ impl Scheduler {
         if head_ok {
             self.failures.remove(node_id);
         } else {
-            *self.failures.entry(node_id.to_string()).or_insert(0) += 1;
+            let failures = self.failures.entry(node_id.to_string()).or_insert(0);
+            *failures = failures.saturating_add(1);
+        }
+    }
+
+    /// A transient getversion / eth_chainId failure must not defer identity
+    /// for fifteen minutes. Retry alongside the next due head, never sooner.
+    pub(super) fn retry_identity(&mut self, node_id: &str) {
+        if let Some(classes) = self.last_run.get_mut(node_id) {
+            classes.remove(&SampleClass::Identity);
         }
     }
 
@@ -190,8 +207,36 @@ impl Scheduler {
     /// Forget a node that no longer exists, so a deleted node's history does
     /// not keep its id alive in memory for the life of the process.
     pub fn forget(&mut self, node_id: &str) {
-        self.last_run.retain(|(id, _), _| id != node_id);
+        self.last_run.remove(node_id);
+        self.instances.remove(node_id);
         self.failures.remove(node_id);
+    }
+
+    /// A new process at a reused address may serve a different network.
+    pub(super) fn sync_instances(&mut self, running: &[NodeConfig]) {
+        if self.instances.len() == running.len()
+            && running
+                .iter()
+                .all(|n| self.instances.get(&n.id) == Some(&(n.pid, n.rpc_port)))
+        {
+            return;
+        }
+        let mut current = BTreeMap::new();
+        for node in running {
+            let instance = (node.pid, node.rpc_port);
+            if self
+                .instances
+                .get(&node.id)
+                .is_some_and(|old| *old != instance)
+            {
+                self.last_run.remove(&node.id);
+                self.failures.remove(&node.id);
+            }
+            current.insert(node.id.clone(), instance);
+        }
+        self.last_run.retain(|id, _| current.contains_key(id));
+        self.failures.retain(|id, _| current.contains_key(id));
+        self.instances = current;
     }
 }
 

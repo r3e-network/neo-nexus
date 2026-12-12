@@ -5,9 +5,8 @@ use super::super::super::{
 };
 use crate::roles::NodeRole;
 
-/// `[consensus]` (which the daemon also accepts as `[dbft]`) takes `enabled`,
-/// `auto_start`, `private_key_hex` and an optional HSM block — and nothing
-/// else.
+/// NeoNexus emits the compatible `[consensus]` switches. Native wallet
+/// credentials are never part of this TOML.
 ///
 /// This used to assert a `validators` array. neo-rs has no such field, and
 /// because it ignores unknown keys rather than rejecting them the check passed

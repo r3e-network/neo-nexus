@@ -28,6 +28,15 @@ pub(in crate::diagnostics) fn chain_identity_checks(node: &NodeConfig) -> Vec<Di
         return Vec::new();
     }
 
+    let displayed_chain_id =
+        if node.network == Network::Private && node.node_type == NodeType::NeoXGeth {
+            extract_flag_value(&node.args, "--networkid")
+                .and_then(|val| val.parse::<u64>().ok())
+                .unwrap_or_else(|| neox_chain_id(node.network, None))
+        } else {
+            neox_chain_id(node.network, None)
+        };
+
     let mut checks = vec![
         DiagnosticCheck::new(
             CheckSeverity::Pass,
@@ -35,7 +44,7 @@ pub(in crate::diagnostics) fn chain_identity_checks(node: &NodeConfig) -> Vec<Di
             format!(
                 "Neo X {}: chain id {}, {}s blocks, {} dBFT consensus nodes.",
                 node.network,
-                neox_chain_id(node.network, None),
+                displayed_chain_id,
                 neox_block_period_secs(node.network),
                 neox_validator_count(node.network),
             ),
@@ -58,7 +67,7 @@ fn private_chain_spec_check(node: &NodeConfig) -> Option<DiagnosticCheck> {
     if node.network != Network::Private {
         return None;
     }
-    if has_chain_argument(&node.args) {
+    if has_valid_private_chain_argument(node.node_type, &node.args) {
         return Some(DiagnosticCheck::new(
             CheckSeverity::Pass,
             "Private chain spec",
@@ -80,14 +89,45 @@ fn private_chain_spec_check(node: &NodeConfig) -> Option<DiagnosticCheck> {
     ))
 }
 
-/// Whether the operator already named a chain. Matches both `--flag value` and
-/// `--flag=value`, and Geth's `--networkid` as well as Reth's `--chain`.
-fn has_chain_argument(args: &[String]) -> bool {
-    args.iter().any(|arg| {
-        ["--chain", "--networkid", "--datadir.chain"]
-            .iter()
-            .any(|flag| arg == flag || arg.starts_with(&format!("{flag}=")))
-    })
+/// Whether the operator supplied a valid private-network chain specifier for
+/// this specific client. Rejects MainNet chain IDs/specs, empty values, and
+/// `--datadir.chain` (which selects a datadir path, not a chain spec).
+fn has_valid_private_chain_argument(node_type: NodeType, args: &[String]) -> bool {
+    const MAINNET_CHAIN_ID: u64 = 47_763;
+    match node_type {
+        NodeType::NeoXGeth => extract_flag_value(args, "--networkid")
+            .and_then(|val| val.parse::<u64>().ok())
+            .is_some_and(|id| id != 0 && id != MAINNET_CHAIN_ID),
+        NodeType::NeoXReth => extract_flag_value(args, "--chain").is_some_and(|val| {
+            let norm = val.trim().to_ascii_lowercase();
+            !norm.is_empty()
+                && norm != "mainnet"
+                && norm != "neox-mainnet"
+                && norm != "testnet"
+                && norm != "neox-testnet"
+                && norm != "47763"
+        }),
+        _ => false,
+    }
+}
+
+fn extract_flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let prefix = format!("{flag}=");
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == flag {
+            let next = iter.next().map(|s| s.trim()).filter(|s| !s.is_empty());
+            if next.is_some() {
+                return next;
+            }
+        } else if let Some(val) = arg.strip_prefix(&prefix) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    None
 }
 
 fn chain_flag_hint(node_type: NodeType) -> &'static str {

@@ -38,8 +38,10 @@ impl MetricsExporterAdapter for NeoCliMetricsAdapter {
     }
 
     fn metrics_url(&self, _rpc_port: u16) -> Option<String> {
-        // neo-cli prometheus-net-adapter always listens on :9090 regardless of rpc_port
-        Some(String::from("http://localhost:9090/metrics"))
+        // NeoNexus does not launch or configure prometheus-net-adapter for neo-cli,
+        // so advertising http://localhost:9090/metrics would point operators at an
+        // unconfigured endpoint.
+        None
     }
 
     fn generate_config(&self, _node: &NodeConfig) -> Result<Vec<u8>> {
@@ -61,12 +63,10 @@ impl MetricsExporterAdapter for NeoGoMetricsAdapter {
         Some(EXPORTER_PROMETHEUS)
     }
 
-    fn metrics_url(&self, rpc_port: u16) -> Option<String> {
-        if rpc_port == 0 {
-            return None;
-        }
-        // neo-go exposes metrics on the same port as RPC
-        Some(format!("http://localhost:{rpc_port}/metrics"))
+    fn metrics_url(&self, _rpc_port: u16) -> Option<String> {
+        // NeoNexus does not currently configure or launch neo-go's Prometheus HTTP
+        // listener (`--prometheus-enabled`), so no HTTP metrics endpoint is exposed.
+        None
     }
 
     fn generate_config(&self, _node: &NodeConfig) -> Result<Vec<u8>> {
@@ -106,8 +106,9 @@ impl MetricsExporterAdapter for NeoXGethMetricsAdapter {
     }
 
     fn metrics_url(&self, _rpc_port: u16) -> Option<String> {
-        // geth exposes metrics on a fixed port separate from RPC
-        Some(String::from("http://localhost:8546/metrics"))
+        // NeoNexus does not pass `--metrics` / `--metrics.addr` to neox-geth, so
+        // no Prometheus HTTP listener is exposed.
+        None
     }
 
     fn generate_config(&self, _node: &NodeConfig) -> Result<Vec<u8>> {
@@ -130,8 +131,9 @@ impl MetricsExporterAdapter for NeoXRethMetricsAdapter {
     }
 
     fn metrics_url(&self, _rpc_port: u16) -> Option<String> {
-        // reth exposes metrics on a fixed port separate from RPC
-        Some(String::from("http://localhost:9091/metrics"))
+        // NeoNexus does not pass `--metrics` to neox-rs, so no Prometheus HTTP
+        // listener is exposed.
+        None
     }
 
     fn generate_config(&self, _node: &NodeConfig) -> Result<Vec<u8>> {

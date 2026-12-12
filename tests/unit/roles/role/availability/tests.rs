@@ -39,6 +39,7 @@ fn neo_rs_supports_the_duties_its_config_has_sections_for() {
         NodeRole::Consensus,
         NodeRole::State,
         NodeRole::Indexer,
+        NodeRole::Auditor,
         NodeRole::Observer,
     ] {
         assert!(
@@ -48,21 +49,23 @@ fn neo_rs_supports_the_duties_its_config_has_sections_for() {
     }
 }
 
-/// These are facts about the client, established by reading it — not gaps in
-/// what we know. neo-rs serves state roots without signing them, and holds an
-/// oracle crate it uses only to validate other nodes' oracle responses.
 #[test]
-fn neo_rs_duties_it_cannot_perform_are_unsupported_with_a_reason() {
-    for role in [NodeRole::StateValidator, NodeRole::Oracle, NodeRole::Notary] {
-        let availability = role_availability(NodeType::NeoRs, role);
-        assert!(
-            matches!(availability, RoleAvailability::Unsupported(_)),
-            "{role} on neo-rs is a known limitation, not an unknown",
+fn neo_rs_native_signing_capabilities_are_distinct_from_managed_launch() {
+    for role in [
+        NodeRole::StateValidator,
+        NodeRole::Oracle,
+        NodeRole::Consensus,
+    ] {
+        assert!(role_availability(NodeType::NeoRs, role).is_supported());
+        assert_eq!(
+            crate::roles::launch_support(NodeType::NeoRs, role).is_launchable(),
+            role != NodeRole::Oracle
         );
-        assert!(availability
-            .reason()
-            .is_some_and(|reason| !reason.is_empty()));
     }
+    assert!(matches!(
+        role_availability(NodeType::NeoRs, NodeRole::Notary),
+        RoleAvailability::Unsupported(_)
+    ));
 }
 
 /// Nothing is left unverified now that every client has been read. The variant
@@ -97,6 +100,7 @@ fn only_designated_duties_report_a_chain_role() {
         NodeRole::RpcApi,
         NodeRole::State,
         NodeRole::Indexer,
+        NodeRole::Auditor,
         NodeRole::Consensus,
         NodeRole::Observer,
     ] {

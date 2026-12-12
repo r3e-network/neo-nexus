@@ -1,6 +1,9 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use sysinfo::{Pid, System};
+use sysinfo::{
+    CpuRefreshKind, MemoryRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind,
+    System,
+};
 
 use crate::types::{NodeConfig, NodeStatus};
 
@@ -22,25 +25,58 @@ pub struct MetricsCollector {
 }
 
 impl MetricsCollector {
-    /// `System::new_all` already takes a full reading, so this deliberately
-    /// does **not** refresh again. `sysinfo` refuses to recompute CPU inside its
-    /// 200 ms minimum interval, so a second refresh here would be discarded and
-    /// the first `refresh` call would return the constructor's sample — which is
-    /// the since-boot average on Linux and effectively zero on macOS, and is
-    /// exactly why every CPU figure in this product used to be inert.
+    /// The first refresh establishes the CPU baseline. Do not scan the host
+    /// twice on the first supervision tick or a cold monitor page request.
     pub fn new(refresh_interval: Duration) -> Self {
-        let system = System::new_all();
         Self {
-            system,
+            system: System::new(),
             refresh_interval,
             last_refresh: None,
         }
     }
 
+    fn read_host(&mut self, _nodes: &[NodeConfig]) -> usize {
+        // Keep the host process count, but skip per-thread records, command
+        // lines, environments, owners and paths on unrelated processes.
+        self.system.refresh_specifics(
+            RefreshKind::nothing()
+                .with_cpu(CpuRefreshKind::nothing().with_cpu_usage())
+                .with_memory(MemoryRefreshKind::nothing().with_ram()),
+        );
+        let fields = ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_cpu()
+            .with_memory();
+        #[cfg(windows)]
+        if let Some(count) = windows_process_count() {
+            // Also refresh previous PIDs so that sysinfo retires exited processes.
+            let mut pids = self.system.processes().keys().copied().collect::<Vec<_>>();
+            pids.extend(
+                _nodes
+                    .iter()
+                    .filter(|n| n.status == NodeStatus::Running)
+                    .filter_map(|n| n.pid.map(Pid::from_u32)),
+            );
+            if !pids.is_empty() {
+                pids.sort_unstable();
+                pids.dedup();
+                self.system.refresh_processes_specifics(
+                    ProcessesToUpdate::Some(&pids),
+                    true,
+                    fields,
+                );
+            }
+            return count;
+        }
+        self.system
+            .refresh_processes_specifics(ProcessesToUpdate::All, true, fields);
+        self.system.processes().len()
+    }
+
     pub fn refresh(&mut self, nodes: &[NodeConfig], now: Instant) -> MetricsSnapshot {
-        self.system.refresh_all();
+        let count = self.read_host(nodes);
         self.last_refresh = Some(now);
-        snapshot_from_system(&self.system, nodes, unix_now())
+        snapshot_from_system(&self.system, nodes, unix_now(), count)
     }
 
     /// Two readings, a real interval apart, for a caller with nowhere to keep a
@@ -54,6 +90,7 @@ impl MetricsCollector {
     /// server uses `MetricsStore` instead and pays nothing.
     pub fn sample_settled(nodes: &[NodeConfig]) -> MetricsSnapshot {
         let mut collector = Self::new(Duration::ZERO);
+        collector.read_host(nodes);
         std::thread::sleep(CPU_SETTLE);
         collector.refresh(nodes, Instant::now())
     }
@@ -74,10 +111,25 @@ impl MetricsCollector {
     }
 }
 
+/// Windows can report the host total without opening every process handle.
+/// If the counter is unavailable, fall back to sysinfo's full process table.
+#[cfg(windows)]
+fn windows_process_count() -> Option<usize> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetPerformanceInfo, PERFORMANCE_INFORMATION,
+    };
+    let mut info = PERFORMANCE_INFORMATION::default();
+    let size = std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32;
+    // SAFETY: The API writes into one aligned, writable struct of the supplied size.
+    let success = unsafe { K32GetPerformanceInfo(&mut info, size) };
+    (success != 0 && info.ProcessCount > 0).then_some(info.ProcessCount as usize)
+}
+
 fn snapshot_from_system(
     system: &System,
     nodes: &[NodeConfig],
     captured_at_unix: u64,
+    process_count: usize,
 ) -> MetricsSnapshot {
     let total_memory_bytes = system.total_memory();
     let used_memory_bytes = system.used_memory();
@@ -87,7 +139,7 @@ fn snapshot_from_system(
         used_memory_bytes,
         available_memory_bytes: system.available_memory(),
         memory_usage_percent: percent(used_memory_bytes, total_memory_bytes),
-        process_count: system.processes().len(),
+        process_count,
     };
 
     let mut node_processes = Vec::new();

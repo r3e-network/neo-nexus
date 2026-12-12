@@ -32,6 +32,7 @@ pub use lifecycle::LAUNCH_SETTLE_WINDOW;
 use child::ManagedChild;
 
 pub struct ProcessSupervisor {
+    pub(crate) neofs: HashMap<String, crate::neofs::Slot>,
     children: HashMap<String, ManagedChild>,
     stop_grace_period: Duration,
     adapters: model::NodeAdapters,
@@ -42,6 +43,7 @@ impl Default for ProcessSupervisor {
     fn default() -> Self {
         Self {
             children: HashMap::new(),
+            neofs: HashMap::new(),
             stop_grace_period: DEFAULT_STOP_GRACE_PERIOD,
             adapters: model::NodeAdapters::initialized(),
             log_observations: Arc::new(LogObservations::default()),
@@ -53,6 +55,7 @@ impl ProcessSupervisor {
     pub fn with_stop_grace_period(stop_grace_period: Duration) -> Self {
         Self {
             children: HashMap::new(),
+            neofs: HashMap::new(),
             stop_grace_period,
             adapters: model::NodeAdapters::initialized(),
             log_observations: Arc::new(LogObservations::default()),
@@ -245,35 +248,52 @@ impl ProcessSupervisor {
             cursor.byte_offset
         };
 
-        // Determine read range and mode
-        let read_start = if is_baseline { 0 } else { byte_offset };
+        let (remaining_bytes, remaining_lines) = cursors.remaining_budget();
+        let max_chunk = crate::logs::cursor::NODE_BUFFER_LIMIT.min(remaining_bytes);
+        if max_chunk == 0 || remaining_lines == 0 {
+            return Ok(());
+        }
 
-        let content_opt = if let Some(file_size) = file_size_opt {
-            if is_baseline {
-                // Baseline: read tail up to BASELINE_READ_WINDOW (64K)
-                let window = BASELINE_READ_WINDOW.min(file_size as usize);
-                let start = file_size.saturating_sub(window as u64);
-                Self::read_range(log_path, start, window).ok()
+        // Determine read range and mode
+        let (read_start, reset_offset) = if is_baseline {
+            let start = file_size_opt
+                .map(|size| size.saturating_sub(BASELINE_READ_WINDOW.min(max_chunk) as u64))
+                .unwrap_or(0);
+            (start, true)
+        } else if file_size_opt.is_some_and(|size| size < byte_offset) {
+            let start = file_size_opt
+                .map(|size| size.saturating_sub(BASELINE_READ_WINDOW.min(max_chunk) as u64))
+                .unwrap_or(0);
+            (start, true)
+        } else {
+            (byte_offset, false)
+        };
+
+        let read_result = if let Some(file_size) = file_size_opt {
+            if is_baseline || file_size < byte_offset {
+                // Baseline or truncation fallback: read tail up to BASELINE_READ_WINDOW (64K)
+                let window = BASELINE_READ_WINDOW.min(max_chunk).min(file_size as usize);
+                Self::read_range(log_path, read_start, window, file_size, remaining_lines).ok()
             } else if file_size == byte_offset {
                 // UpToDate: nothing new since last read
                 None
-            } else if file_size > byte_offset {
-                // Incremental: read from offset to end
-                Self::read_range(log_path, byte_offset, (file_size - byte_offset) as usize).ok()
             } else {
-                // File shrank without generation change (truncation edge case) - treat as baseline
-                let window = BASELINE_READ_WINDOW.min(file_size as usize);
-                let start = file_size.saturating_sub(window as u64);
-                Self::read_range(log_path, start, window).ok()
+                // Incremental: read bounded chunk from offset toward end
+                let pending = usize::try_from(file_size - byte_offset).unwrap_or(max_chunk);
+                let chunk_len = pending.min(max_chunk);
+                Self::read_range(log_path, byte_offset, chunk_len, file_size, remaining_lines).ok()
             }
         } else {
             // File doesn't exist yet or disappeared
             None
         };
 
-        if let Some(content) = content_opt {
+        if let Some((raw_bytes_read, content)) = read_result {
+            if raw_bytes_read == 0 {
+                return Ok(());
+            }
             // Check budget before processing
-            let extra_bytes = content.len();
+            let extra_bytes = raw_bytes_read;
             let extra_lines = content.lines().count();
 
             if !cursors.can_accept(extra_bytes, extra_lines) {
@@ -345,14 +365,14 @@ impl ProcessSupervisor {
             // Advance cursor and bind identity AFTER DB success.
             let identity = crate::logs::cursor::file_identity_from_path(log_path);
             if let Some(cursor) = cursors.get_cursor_mut(&node.id) {
-                if let Some(actual_size) = file_size_opt {
-                    if is_baseline {
-                        // For baseline, cursor moves to end of read
-                        cursor.advance(actual_size.saturating_sub(read_start));
-                    } else {
-                        // For incremental, cursor advances by processed bytes
-                        cursor.advance(content.len() as u64);
+                if reset_offset {
+                    let target_offset = read_start.saturating_add(raw_bytes_read as u64);
+                    if let Some(identity) = identity {
+                        cursor.reset(identity);
                     }
+                    cursor.advance(target_offset);
+                } else {
+                    cursor.advance(raw_bytes_read as u64);
                     // Bind current file identity so the next round is treated as incremental,
                     // not baseline. This makes rotation/truncation detection meaningful.
                     if let Some(identity) = identity {
@@ -366,19 +386,56 @@ impl ProcessSupervisor {
         Ok(())
     }
 
-    /// Helper to read a byte range [start, start+length) from file
-    fn read_range(path: &std::path::Path, start: u64, length: usize) -> anyhow::Result<String> {
+    /// Helper to read a bounded byte range `[start, start+length)` from file,
+    /// aligning partial multi-chunk reads to the last newline boundary when
+    /// more unread bytes follow. Returns `(raw_bytes_consumed, utf8_lossy_text)`.
+    fn read_range(
+        path: &std::path::Path,
+        start: u64,
+        length: usize,
+        file_size: u64,
+        max_lines: usize,
+    ) -> anyhow::Result<(usize, String)> {
         use std::fs::File;
         use std::io::{Read, Seek, SeekFrom};
 
         let mut file = File::open(path)?;
         file.seek(SeekFrom::Start(start))?;
 
-        // Read up to 'length' bytes - handle partial reads gracefully
         let mut buffer = vec![0u8; length];
-        let bytes_read = file.read(&mut buffer)?;
+        let mut bytes_read = file.read(&mut buffer)?;
+        if bytes_read == 0 {
+            return Ok((0, String::new()));
+        }
 
-        Ok(String::from_utf8_lossy(&buffer[..bytes_read]).to_string())
+        // Cap at `max_lines` newlines so dense short-line logs stay within the
+        // line budget and advance cleanly instead of retrying the same offset.
+        if max_lines > 0 {
+            let mut seen_lines = 0usize;
+            for (idx, &byte) in buffer[..bytes_read].iter().enumerate() {
+                if byte == b'\n' {
+                    seen_lines += 1;
+                    if seen_lines >= max_lines {
+                        bytes_read = idx + 1;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // If more unread data follows in the file, stop at the last newline so
+        // lines are not split mid-token across collection rounds.
+        let has_more = start.saturating_add(bytes_read as u64) < file_size;
+        if has_more {
+            if let Some(last_nl) = buffer[..bytes_read].iter().rposition(|&b| b == b'\n') {
+                bytes_read = last_nl + 1;
+            }
+        }
+
+        Ok((
+            bytes_read,
+            String::from_utf8_lossy(&buffer[..bytes_read]).to_string(),
+        ))
     }
 
     /// Queue a sync-progress event when it differs from what was last committed.

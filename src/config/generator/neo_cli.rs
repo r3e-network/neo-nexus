@@ -8,7 +8,7 @@ use crate::{catalog::PluginState, types::NodeConfig};
 use super::super::format::{
     effective_committee_public_keys, effective_network_magic, effective_seed_nodes,
     effective_validators_count, max_transactions_per_block, neo_cli_storage_engine,
-    GenerationContext, RuntimeConfigProfile,
+    public_hardforks, GenerationContext, RuntimeConfigProfile,
 };
 use super::ConfigGenerator;
 
@@ -26,9 +26,10 @@ impl ConfigGenerator {
     pub(super) fn neo_cli_sidecars(
         node: &NodeConfig,
         enabled: &[crate::catalog::PluginId],
+        profile: Option<&RuntimeConfigProfile>,
         context: &GenerationContext,
     ) -> Vec<PluginSidecar> {
-        sidecar::sidecars_for_with_context(node, enabled, context)
+        sidecar::sidecars_for_with_profile_and_context(node, enabled, profile, context)
     }
 
     pub fn neo_cli(node: &NodeConfig, plugins: &[PluginState]) -> Result<Value> {
@@ -76,7 +77,7 @@ impl ConfigGenerator {
         // explicitly means an empty private network produces a node that fails
         // to sync, which is visible and recoverable, rather than one that
         // quietly joins the wrong chain.
-        let protocol = json!({
+        let mut protocol = json!({
             "Network": effective_network_magic(node.network, profile),
             "SeedList": effective_seed_nodes(node.network, profile),
             "ValidatorsCount": effective_validators_count(node.network, profile),
@@ -84,6 +85,10 @@ impl ConfigGenerator {
             "MillisecondsPerBlock": 15_000,
             "MaxTransactionsPerBlock": max_transactions_per_block(node.network),
         });
+        let forks = public_hardforks(node.network, "HF_");
+        if !forks.is_empty() {
+            protocol["Hardforks"] = json!(forks);
+        }
 
         Ok(json!({
             "ProtocolConfiguration": protocol,

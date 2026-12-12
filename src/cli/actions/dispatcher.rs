@@ -2,7 +2,7 @@ use super::*;
 
 pub(in crate::cli) fn action_from_args_vec(args: &[String]) -> Result<CliAction> {
     let Some(first) = args.get(1) else {
-        anyhow::bail!("missing NeoNexus CLI option; run without CLI dispatch to start the GUI");
+        anyhow::bail!("missing NeoNexus CLI option. Run neo-nexus --help for usage");
     };
 
     match first.as_str() {
@@ -19,17 +19,17 @@ pub(in crate::cli) fn action_from_args_vec(args: &[String]) -> Result<CliAction>
             Ok(CliAction::Print(self_check_text()?))
         }
         "--completions" => completions_action(args),
-        "--runtime-smoke" => Ok(CliAction::Print(runtime_smoke_text(args)?)),
+        "--runtime-smoke" => runtime_smoke_action(args),
         "--runtime-smoke-json" => runtime_smoke_json_action(args),
-        "--designation" => Ok(CliAction::Print(designation_text(args)?)),
+        "--designation" => designation_action(args),
         "--designation-json" => designation_json_action(args),
         "--governance" => Ok(CliAction::Print(governance_text(args)?)),
         "--governance-json" => governance_json_action(args),
-        "--rpc-health" => Ok(CliAction::Print(rpc_health_text(args)?)),
+        "--rpc-health" => rpc_health_action(args),
         "--rpc-health-json" => rpc_health_json_action(args),
-        "--peer-health" => Ok(CliAction::Print(peer_health_text(args)?)),
+        "--peer-health" => peer_health_action(args),
         "--peer-health-json" => peer_health_json_action(args),
-        "--mempool-status" => Ok(CliAction::Print(mempool_status_text(args)?)),
+        "--mempool-status" => mempool_status_action(args),
         "--mempool-status-json" => mempool_status_json_action(args),
         "--workspace-readiness" => workspace_readiness_action(args),
         "--workspace-readiness-json" => workspace_readiness_json_action(args),
@@ -84,6 +84,7 @@ pub(in crate::cli) fn action_from_args_vec(args: &[String]) -> Result<CliAction>
         "--node-start" => node_start_action(args),
         "--node-stop" => node_stop_action(args),
         "--node-restart" => node_restart_action(args),
+        "--node-version-json" => node_control::version_action(args),
         "--node-rebind-runtime" => node_rebind_runtime_action(args),
         "--fleet-health" => fleet_health_action(args),
         "--fleet-health-json" => fleet_health_json_action(args),
@@ -93,6 +94,61 @@ pub(in crate::cli) fn action_from_args_vec(args: &[String]) -> Result<CliAction>
         "--node-list-json" => node_list_json_action(args),
         "--node-status" => node_status_action(args),
         "--node-status-json" => node_status_json_action(args),
+        "--node-logs" => node_logs_action(args),
+        "--node-rpc-json" | "--routed-rpc-json" | "--route-query-json" => {
+            node_rpc_json_action(args)
+        }
+        "--switch-read-route-json"
+        | "--route-incidents-json"
+        | "--route-balance-json"
+        | "--route-governance-json"
+        | "--route-receipt-json"
+        | "--guard-read-route-json"
+        | "--create-guarded-route-json"
+        | "--plan-route-handoff-json"
+        | "--handoff-read-route-json"
+        | "--unguard-read-route-json"
+        | "--recover-read-route-json"
+        | "--read-routes-json"
+        | "--remove-read-route-json" => node_control::read_route_action(args),
+        "--compare-nodes-json" => node_control::compare_nodes_action(args),
+        "--inspection-source-json"
+        | "--node-identity-json"
+        | "--identity-watch-json"
+        | "--check-identity-json" => node_control::identity_action(args),
+        "--plan-verified-replica-json" | "--create-verified-replica-json" => {
+            node_control::replica_action(args)
+        }
+        "--replica-report-json" => node_control::replica_action(args),
+        "--cache-blocks-json"
+        | "--block-cache-json"
+        | "--block-cache-review-json"
+        | "--run-cache-review-json"
+        | "--block-cache-backfill-json"
+        | "--block-cache-witness-json"
+        | "--block-cache-policy-json"
+        | "--verify-block-cache-json"
+        | "--replay-blocks-json" => {
+            node_control::block_cache_action(args).map_err(|e| anyhow::anyhow!("{e:#}"))
+        }
+        "--consensus-overview-json" | "--consensus-witnesses-json" | "--consensus-monitor-json" => {
+            node_control::consensus_action(args)
+        }
+        "--trace-execution-json" | "--audit-blocks-json" | "--run-audit-json" => {
+            node_control::audit_blocks_action(args)
+        }
+        "--chain-disputes-json" | "--audit-progress-json" => {
+            node_control::chain_disputes_action(args)
+        }
+        "--node-tx-preview-json" | "--node-tx-check-json" | "--node-tx-sign-json" => {
+            node_transaction_action(args)
+        }
+        "--node-logs-diagnose" => node_logs_diagnose_action(args),
+        "--node-logs-diagnose-json" => node_logs_diagnose_json_action(args),
+        "--node-hold-restarts" => node_hold_restarts_action(args),
+        "--node-release-restarts" => node_release_restarts_action(args),
+        "--plan-ports" => plan_ports_action(args),
+        "--plan-ports-json" => plan_ports_json_action(args),
         "--list-api-tokens" => list_api_tokens_action(args),
         "--list-api-tokens-json" => list_api_tokens_json_action(args),
         "--create-api-token" => create_api_token_action(args),

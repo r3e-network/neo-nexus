@@ -50,6 +50,9 @@ pub(super) fn unpack_plugin_zip(
             continue;
         };
         if let Some(prefix) = &official_prefix {
+            if is_official_container_dir(entry.is_dir(), &relative_path, plugin_dir_name) {
+                continue;
+            }
             let Some(stripped) = strip_prefix_case_insensitive(&relative_path, prefix) else {
                 anyhow::bail!(
                     "official plugin package entry {} escapes the expected {} layout",
@@ -57,10 +60,10 @@ pub(super) fn unpack_plugin_zip(
                     prefix.display()
                 );
             };
-            if stripped.as_os_str().is_empty() {
+            let Some(validated) = safe_archive_relative_path(&stripped)? else {
                 continue;
-            }
-            relative_path = stripped;
+            };
+            relative_path = validated;
         }
 
         if entry.is_dir() {
@@ -93,6 +96,9 @@ fn official_layout_prefix<R: std::io::Read + std::io::Seek>(
             .enclosed_name()
             .context("plugin zip package entry path is unsafe")?;
         if let Some(path) = safe_archive_relative_path(&enclosed)? {
+            if is_official_container_dir(entry.is_dir(), &path, plugin_dir_name) {
+                continue;
+            }
             paths.push(path);
         }
     }
@@ -120,6 +126,23 @@ fn official_layout_prefix<R: std::io::Read + std::io::Seek>(
             "plugin package contains a Plugins directory outside Plugins/{plugin_dir_name}"
         )
     }
+}
+
+fn is_official_container_dir(is_dir: bool, path: &Path, plugin_dir_name: &str) -> bool {
+    if !is_dir {
+        return false;
+    }
+    let parts = path
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().to_string())
+        .collect::<Vec<_>>();
+    matches!(parts.as_slice(), [root] if root.eq_ignore_ascii_case("Plugins"))
+        || matches!(
+            parts.as_slice(),
+            [root, plugin]
+                if root.eq_ignore_ascii_case("Plugins")
+                    && plugin.eq_ignore_ascii_case(plugin_dir_name)
+        )
 }
 
 fn strip_prefix_case_insensitive(path: &Path, prefix: &Path) -> Option<PathBuf> {

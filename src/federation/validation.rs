@@ -1,5 +1,7 @@
+use std::net::Ipv4Addr;
+
 use anyhow::{Context, Result};
-use url::Url;
+use url::{Host, Url};
 
 use super::{NewRemoteServerProfile, RemoteServerProfile};
 
@@ -60,9 +62,7 @@ pub fn normalize_remote_base_url(raw: &str) -> Result<String> {
     if !matches!(url.scheme(), "http" | "https") {
         anyhow::bail!("remote server base URL must use http or https");
     }
-    if url.host_str().is_none() {
-        anyhow::bail!("remote server base URL must include a host");
-    }
+    validate_remote_host(&url)?;
     if !url.username().is_empty() || url.password().is_some() {
         anyhow::bail!("remote server base URL must not include credentials");
     }
@@ -78,4 +78,52 @@ pub fn normalize_remote_base_url(raw: &str) -> Result<String> {
     }
 
     Ok(url.as_str().trim_end_matches('/').to_string())
+}
+
+fn validate_remote_host(url: &Url) -> Result<()> {
+    let scheme = url.scheme();
+    match url.host() {
+        Some(Host::Domain(domain)) => {
+            if domain == "0.0.0.0" || domain == "[::]" {
+                anyhow::bail!(
+                    "remote server base URL cannot target unspecified, link-local, or multicast addresses"
+                );
+            }
+            let lower = domain.to_ascii_lowercase();
+            let is_loopback = lower == "localhost" || lower.ends_with(".localhost");
+            if scheme == "http" && !is_loopback {
+                anyhow::bail!("remote server base URL must use https for non-loopback hosts");
+            }
+            Ok(())
+        }
+        Some(Host::Ipv4(ip)) => validate_remote_ipv4(scheme, ip),
+        Some(Host::Ipv6(ip)) => {
+            if let Some(mapped) = ip.to_ipv4_mapped() {
+                return validate_remote_ipv4(scheme, mapped);
+            }
+            let is_link_local = (ip.segments()[0] & 0xffc0) == 0xfe80;
+            if ip.is_unspecified() || ip.is_multicast() || is_link_local {
+                anyhow::bail!(
+                    "remote server base URL cannot target unspecified, link-local, or multicast addresses"
+                );
+            }
+            if scheme == "http" && !ip.is_loopback() {
+                anyhow::bail!("remote server base URL must use https for non-loopback hosts");
+            }
+            Ok(())
+        }
+        None => anyhow::bail!("remote server base URL must include a host"),
+    }
+}
+
+fn validate_remote_ipv4(scheme: &str, ip: Ipv4Addr) -> Result<()> {
+    if ip.is_unspecified() || ip.is_link_local() || ip.is_multicast() || ip.is_broadcast() {
+        anyhow::bail!(
+            "remote server base URL cannot target unspecified, link-local, or multicast addresses"
+        );
+    }
+    if scheme == "http" && !ip.is_loopback() {
+        anyhow::bail!("remote server base URL must use https for non-loopback hosts");
+    }
+    Ok(())
 }

@@ -66,6 +66,8 @@ fn spawn_server_custody(custody: Custody) -> Server {
 
 fn spawn_server_custody_with_relay_limit(custody: Custody, relay_limit: Option<usize>) -> Server {
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        // Each concurrent test owns a server. Avoid N CPUs × N tests workers.
+        .worker_threads(2)
         .enable_all()
         .build()
         .expect("tokio runtime");
@@ -176,12 +178,12 @@ fn agent() -> ureq::Agent {
 /// is *meant* to answer 401 — so fold both arms back into a response and let
 /// the assertions test the status code itself. Only transport failures abort.
 fn into_response(result: Result<ureq::Response, ureq::Error>) -> ureq::Response {
-    let response = match result {
-        Ok(response) => Some(response),
-        Err(ureq::Error::Status(_, response)) => Some(response),
-        Err(_) => None,
-    };
-    response.expect("request reaches the workbench server")
+    result
+        .or_else(|error| match error {
+            ureq::Error::Status(_, response) => Ok(response),
+            ureq::Error::Transport(error) => Err(Box::new(error)),
+        })
+        .expect("workbench transport failed")
 }
 
 /// Parse a response body as JSON. Asserting on the parsed document keeps the
@@ -194,9 +196,11 @@ fn json_body(response: ureq::Response) -> serde_json::Value {
 }
 
 fn post_form(agent: &ureq::Agent, url: &str, body: &str) -> ureq::Response {
+    let origin = request_origin(url);
     into_response(
         agent
             .post(url)
+            .set("origin", &origin)
             .set("content-type", "application/x-www-form-urlencoded")
             .send_string(body),
     )
@@ -204,6 +208,10 @@ fn post_form(agent: &ureq::Agent, url: &str, body: &str) -> ureq::Response {
 
 /// The same post, signed in. `send_string` already resolves to a response, so
 /// there is no `.call()` step to chain.
+fn get_page(agent: &ureq::Agent, session: &str, url: &str) -> ureq::Response {
+    into_response(agent.get(url).set("cookie", session).call())
+}
+
 fn post_form_as(agent: &ureq::Agent, session: &str, url: &str, body: &str) -> ureq::Response {
     let origin = request_origin(url);
     into_response(
@@ -1080,14 +1088,14 @@ fn a_settings_refusal_that_belongs_to_no_field_is_still_shown() {
         &session,
         &format!("{base}/settings/runtime-upgrade"),
         "enabled=false&catalog_profile_id=&interval_minutes=720\
-&require_signed_catalog=false&max_nodes_per_run=abc\
-&maintenance_window_start_minute_utc=0&maintenance_window_end_minute_utc=360\
-&wave_delay_minutes=30",
+&require_signed_catalog=false&max_nodes_per_run=1\
+&maintenance_window_enabled=true&maintenance_window_start_minute_utc=360\
+&maintenance_window_end_minute_utc=360&wave_delay_minutes=30",
     );
     assert_eq!(refused.status(), 200, "the form comes back, not a redirect");
     let body = refused.into_string().expect("utf-8 body");
     assert!(
-        body.contains("nodes per run must be a whole number"),
+        body.contains("runtime upgrade maintenance window must have a non-zero duration"),
         "a refusal with no field to sit beside was not shown at all: {body}"
     );
     // It is quoted as a policy-wide failure, not counted as a field: "one field
@@ -5559,6 +5567,32 @@ fn an_instance_copilot_cannot_export_the_whole_workspace() {
         !listed.contains("take_snapshot"),
         "a whole-workspace export was advertised to an instance copilot: {listed}"
     );
+    for name in [
+        "list_chain_disputes",
+        "compare_chain_state",
+        "get_audit_progress",
+        "get_consensus_overview",
+        "get_block_cache",
+        "get_replica_report",
+        "get_route_incidents",
+        "query_read_route",
+        "verify_route_view",
+        "plan_route_handoff",
+        "plan_verified_replica",
+        "get_inspection_source",
+        "get_identity_monitor",
+        "get_block_cache_review",
+    ] {
+        assert!(!listed.contains(name));
+        let (status, _) = mcp_call(
+            &http,
+            base,
+            &node_a,
+            &secret,
+            &serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name}}).to_string(),
+        );
+        assert_eq!(status, 403);
+    }
 
     let (status, body) = mcp_call(
         &http,
@@ -5571,6 +5605,32 @@ fn an_instance_copilot_cannot_export_the_whole_workspace() {
         status, 403,
         "an instance copilot exported the whole workspace: {body}"
     );
+    assert!(listed.contains("diagnose_node"));
+    assert!(listed.contains("inspect_node_identity"));
+    assert!(listed.contains("inspect_consensus_witnesses"));
+    assert!(listed.contains("get_consensus_monitor"));
+    assert!(!listed.contains("compare_chain_state"));
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"diagnose_node"}}"#,
+    );
+    assert_eq!(status, 200);
+    let report: serde_json::Value = serde_json::from_str(&body).expect("diagnostic response");
+    let evidence = &report["result"]["structuredContent"];
+    assert_eq!(evidence["node_id"], node_a);
+    assert!(evidence["recommended_checks"].is_array());
+    assert!(!body.contains(&_node_b));
+    let (status, _) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"compare_chain_state"}}"#,
+    );
+    assert_eq!(status, 403);
 }
 
 #[test]
@@ -6520,4 +6580,936 @@ fn an_api_address_that_exists_but_not_for_this_method_answers_in_json() {
     assert_eq!(body["error"], "method_not_allowed");
     assert_eq!(body["method"], "POST");
     assert_eq!(body["path"], "/api/public/status");
+}
+
+#[test]
+fn hermes_stop_start_circuit_breaker_and_non_admin_snapshot_are_enforced() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+
+    // 1. Enrolled with autonomous_healing = false -> stop_node and start_node are forbidden
+    let mut assoc = neo_nexus::agents::HermesAgentAssociation::new(&node_a);
+    assoc.autonomous_healing = false;
+    repository
+        .save_hermes_agent(&assoc)
+        .expect("save association");
+
+    for tool in ["stop_node", "start_node"] {
+        let (status, body) = mcp_call(
+            &http,
+            base,
+            &node_a,
+            &secret,
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{tool}"}}}}"#
+            ),
+        );
+        assert_eq!(
+            status, 403,
+            "{tool} must be forbidden without healing grant: {body}"
+        );
+    }
+
+    // 2. Enable autonomous_healing and record 5 recent restarts for node_a -> breaker trips
+    assoc.autonomous_healing = true;
+    repository
+        .save_hermes_agent(&assoc)
+        .expect("enable autonomous healing");
+    for idx in 0..5 {
+        repository
+            .record_event(neo_nexus::events::NewRuntimeEvent {
+                node_id: Some(node_a.clone()),
+                node_name: Some("alpha".to_string()),
+                kind: neo_nexus::events::EventKind::NodeRestarted,
+                severity: neo_nexus::events::EventSeverity::Warning,
+                message: format!("Hermes Agent executed restart #{idx}"),
+            })
+            .expect("record restart event");
+    }
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"restart_node"}}"#,
+    );
+    assert_eq!(status, 200);
+    assert!(
+        body.contains("Circuit breaker active"),
+        "expected tripped circuit breaker: {body}"
+    );
+
+    // 3. Multi-scope non-admin token (HermesAgent + ReadFleet) cannot list or run take_snapshot
+    let (_tok, multi_secret) = repository
+        .create_api_token(
+            "multi-non-admin",
+            vec![
+                TokenPermission::HermesAgent(node_a.clone()),
+                TokenPermission::ReadFleet,
+            ],
+            None,
+        )
+        .expect("create multi-scope non-admin token");
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &multi_secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200);
+    assert!(!listed.contains("take_snapshot"));
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &multi_secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"take_snapshot"}}"#,
+    );
+    assert_eq!(
+        status, 403,
+        "non-admin multi-scope token allowed snapshot: {body}"
+    );
+}
+
+#[test]
+fn login_submit_rejects_cross_site_origin() {
+    let server = spawn_server();
+    let http = agent();
+    let response = into_response(
+        http.post(&format!("{}/login", server.base_url))
+            .set("Origin", "https://evil.example")
+            .set("Content-Type", "application/x-www-form-urlencoded")
+            .send_string(&format!("token={TOKEN}")),
+    );
+    assert_eq!(response.status(), 403);
+}
+
+#[test]
+fn clone_node_prefills_unique_name_free_ports_and_omits_signer() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let login = post_form(&http, &format!("{base}/login"), &format!("token={TOKEN}"));
+    let session = cookie_value(&login).expect("session cookie set");
+
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    let source = repo
+        .create_node(NewNode {
+            name: "validator-one".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: vec!["--verbose".to_string()],
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 30632,
+            p2p_port: 30633,
+            ws_port: None,
+        })
+        .expect("create source node");
+    repo.set_node_role(&source.id, Some(neo_nexus::roles::NodeRole::Consensus))
+        .expect("set role");
+
+    let detail_body = get_page(&http, &session, &format!("{base}/nodes/{}", source.id))
+        .into_string()
+        .expect("detail html");
+    assert!(
+        detail_body.contains(&format!("/nodes/new?from={}", source.id))
+            && detail_body.contains("Clone"),
+        "expected Clone link on node detail page"
+    );
+
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/new?from={}", source.id),
+    );
+    assert_eq!(page.status(), 200);
+    let body = page.into_string().expect("html body");
+    assert!(
+        body.contains("validator-one-copy"),
+        "missing copy name: {body}"
+    );
+    assert!(
+        body.contains("--verbose"),
+        "expected cloned arguments on form: {body}"
+    );
+    assert!(
+        !body.contains(r#"value="30632""#),
+        "clone reused occupied rpc port: {body}"
+    );
+    assert!(
+        !body.contains(r#"value="30633""#),
+        "clone reused occupied p2p port: {body}"
+    );
+}
+
+#[test]
+fn edit_node_preserves_and_persists_hermes_toggle_and_warns_when_running() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let login = post_form(&http, &format!("{base}/login"), &format!("token={TOKEN}"));
+    let session = cookie_value(&login).expect("session cookie set");
+
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    let node = repo
+        .create_node(NewNode {
+            name: "hermes-toggle-node".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 30732,
+            p2p_port: 30733,
+            ws_port: None,
+        })
+        .expect("create node");
+
+    // Disabled initially -> edit form must not show hermes_enabled checked
+    let form_before = get_page(&http, &session, &format!("{base}/nodes/{}/edit", node.id))
+        .into_string()
+        .expect("html");
+    assert!(form_before.contains(r#"name="hermes_configured" value="1""#));
+    assert!(!form_before.contains(r#"name="hermes_enabled" value="1" checked"#));
+
+    // Save edit with hermes_enabled=1 -> persisted
+    let enable = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/edit", node.id),
+        "name=hermes-toggle-node&node_type=neo-rs&network=testnet&binary_path=.%2Fneo-node&runtime_version=0.8.0&storage_engine=rocksdb&p2p_port=30733&rpc_configured=1&enable_rpc=1&rpc_port=30732&hermes_configured=1&hermes_enabled=1",
+    );
+    assert_eq!(enable.status(), 303);
+    let assoc = repo
+        .load_hermes_agent(&node.id)
+        .expect("load hermes")
+        .expect("assoc created");
+    assert!(assoc.enabled);
+
+    // Disable via unchecked checkbox with hermes_configured=1
+    let disable = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/edit", node.id),
+        "name=hermes-toggle-node&node_type=neo-rs&network=testnet&binary_path=.%2Fneo-node&runtime_version=0.8.0&storage_engine=rocksdb&p2p_port=30733&rpc_configured=1&enable_rpc=1&rpc_port=30732&hermes_configured=1",
+    );
+    assert_eq!(disable.status(), 303);
+    assert!(
+        !repo
+            .load_hermes_agent(&node.id)
+            .expect("load hermes")
+            .expect("assoc")
+            .enabled
+    );
+
+    // Mark running -> edit page displays warning banner
+    repo.update_node_status(&node.id, NodeStatus::Running, Some(42424))
+        .expect("mark running");
+    let form_running = get_page(&http, &session, &format!("{base}/nodes/{}/edit", node.id))
+        .into_string()
+        .expect("html");
+    assert!(form_running.contains("Stop it before saving configuration changes"));
+}
+
+#[test]
+fn node_detail_drift_reconcile_return_to_and_batch_reconcile_all_work() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let login = post_form(&http, &format!("{base}/login"), &format!("token={TOKEN}"));
+    let session = cookie_value(&login).expect("session cookie set");
+
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    let n1 = repo
+        .create_node(NewNode {
+            name: "cfg-node-1".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 30832,
+            p2p_port: 30833,
+            ws_port: None,
+        })
+        .expect("create n1");
+    let n2 = repo
+        .create_node(NewNode {
+            name: "cfg-node-2".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 30932,
+            p2p_port: 30933,
+            ws_port: None,
+        })
+        .expect("create n2");
+
+    let root = server.db_path.parent().expect("workspace dir");
+    for node in [&n1, &n2] {
+        let dir = neo_nexus::types::node_workspace_path(root.join("nodes"), &node.id).expect("dir");
+        let path = neo_nexus::core::workspace::ConfigExporter::managed_target_path(&dir, node);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&path, "# drifted\n[Storage]\nEngine = 'Memory'\n").expect("write drifted");
+    }
+
+    let detail = get_page(&http, &session, &format!("{base}/nodes/{}", n1.id))
+        .into_string()
+        .expect("html");
+    assert!(detail.contains("Drifted"));
+    assert!(detail.contains("Put it back"));
+
+    let single = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/config/reconcile", n1.id),
+        &format!("return_to=%2Fnodes%2F{}", n1.id),
+    );
+    assert_eq!(single.status(), 303);
+    assert!(single
+        .header("location")
+        .unwrap_or("")
+        .starts_with(&format!("/nodes/{}", n1.id)));
+
+    let all = post_form_as(&http, &session, &format!("{base}/config/reconcile-all"), "");
+    assert_eq!(all.status(), 303);
+    let config_page = get_page(&http, &session, &format!("{base}/config"))
+        .into_string()
+        .expect("html");
+    assert!(!config_page.contains("Reconcile all drifted"));
+}
+
+#[path = "web/assistant.rs"]
+mod assistant;
+#[path = "web/read_routes.rs"]
+mod read_routes;
+
+#[test]
+fn labs_and_verified_routes_require_auth_and_valid_inventory() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    for path in ["/compare", "/private-network"] {
+        let res = into_response(http.get(&format!("{base}{path}")).call());
+        assert_ne!(res.status(), 200);
+    }
+    let login = post_form(&http, &format!("{base}/login"), &format!("token={TOKEN}"));
+    let session = cookie_value(&login).expect("login");
+    let labs = get_page(&http, &session, &format!("{base}/private-network"))
+        .into_string()
+        .unwrap();
+    assert!(labs.contains("Install a neo-go runtime"));
+    let response = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/private-network"),
+        "action=7&package=missing",
+    );
+    assert_eq!(response.status(), 303);
+    assert!(response
+        .header("location")
+        .unwrap()
+        .contains("flash_kind=danger"));
+    let repo = Repository::open(&server.db_path).unwrap();
+    assert!(repo.list_nodes().unwrap().is_empty());
+    let compare = get_page(&http, &session, &format!("{base}/compare"))
+        .into_string()
+        .unwrap();
+    assert!(compare.contains("Latest common"));
+    assert!(!compare.contains("Use second node for reads"));
+    let response = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/compare"),
+        "left=missing&right=unknown&name=test",
+    );
+    assert!(response
+        .header("location")
+        .unwrap()
+        .contains("flash_kind=danger"));
+}
+
+#[test]
+fn quick_runtime_rebind_switches_binary_on_stopped_node() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let login = post_form(&http, &format!("{base}/login"), &format!("token={TOKEN}"));
+    let session = cookie_value(&login).expect("session cookie set");
+
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    let node = repo
+        .create_node(NewNode {
+            name: "rebind-web-node".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./old-neo"),
+            args: Vec::new(),
+            runtime_version: "0.7.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 31032,
+            p2p_port: 31033,
+            ws_port: None,
+        })
+        .expect("create node");
+    let binary = server.db_path.with_file_name("new-neo-0.9.0");
+    let package = b"test neo-node version 0.9.0";
+    std::fs::write(&binary, b"changed since installation").expect("write stale binary");
+    repo.upsert_runtime_installation(&neo_nexus::runtime::RuntimeInstallation {
+        package_id: "neo-rs-0.9.0".to_string(),
+        label: "neo-rs 0.9.0".to_string(),
+        node_type: NodeType::NeoRs,
+        version: "0.9.0".to_string(),
+        platform: neo_nexus::runtime::RuntimePlatform::current(),
+        binary_path: binary.clone(),
+        sha256: neo_nexus::snapshots::sha256_bytes(package),
+        signature_verified: true,
+        signer_public_key: None,
+        bytes: package.len() as u64,
+        installed_at_unix: 1_760_000_000,
+    })
+    .expect("save installation");
+
+    let stale = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/rebind-runtime", node.id),
+        "installation_id=neo-rs-0.9.0",
+    );
+    assert_eq!(stale.status(), 303);
+    assert_eq!(repo.node_by_name_or_id(&node.id).expect("same node"), node);
+    std::fs::write(&binary, package).expect("restore verified binary");
+
+    let res = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/rebind-runtime", node.id),
+        "installation_id=neo-rs-0.9.0",
+    );
+    assert_eq!(res.status(), 303);
+
+    let updated = repo
+        .list_nodes()
+        .expect("list")
+        .into_iter()
+        .find(|n| n.id == node.id)
+        .expect("node");
+    assert_eq!(updated.binary_path, binary);
+    assert_eq!(updated.runtime_version, "0.9.0");
+}
+
+#[test]
+fn logs_download_level_filter_and_per_node_clear_work() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let login = post_form(&http, &format!("{base}/login"), &format!("token={TOKEN}"));
+    let session = cookie_value(&login).expect("session cookie set");
+
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    let n1 = repo
+        .create_node(NewNode {
+            name: "log-a".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 31132,
+            p2p_port: 31133,
+            ws_port: None,
+        })
+        .expect("create n1");
+    let n2 = repo
+        .create_node(NewNode {
+            name: "log-b".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 31232,
+            p2p_port: 31233,
+            ws_port: None,
+        })
+        .expect("create n2");
+
+    let logs_dir = server.db_path.parent().expect("root").join("logs");
+    let log_a = neo_nexus::supervisor::log_path_for(&logs_dir, &n1);
+    let log_b = neo_nexus::supervisor::log_path_for(&logs_dir, &n2);
+    std::fs::create_dir_all(&logs_dir).expect("mkdir");
+    std::fs::write(
+        &log_a,
+        "2026-01-01 INFO healthy --password super-secret-pw\n2026-01-01 ERROR failed disk check\n",
+    )
+    .expect("write log a");
+    std::fs::write(&log_b, "2026-01-01 INFO node-b alive\n").expect("write log b");
+
+    let filtered = get_page(
+        &http,
+        &session,
+        &format!("{base}/logs?node={}&level=error", n1.id),
+    )
+    .into_string()
+    .expect("html");
+    assert!(filtered.contains("failed disk check"));
+    assert!(!filtered.contains("INFO healthy"));
+    assert!(filtered.contains("data-log-toggle"));
+    assert!(filtered.contains(&format!("/logs/clear?node={}", n1.id)));
+    assert!(filtered.contains(&format!("/logs?node={}&amp;level=error", n1.id)));
+    let secret_search = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/logs/download?query=super-secret-pw", n1.id),
+    );
+    assert_eq!(secret_search.status(), 200);
+    assert!(secret_search.into_string().expect("text").is_empty());
+    let unknown = get_page(&http, &session, &format!("{base}/logs?node=missing-node"))
+        .into_string()
+        .expect("html");
+    assert!(unknown.contains("selected node no longer exists"));
+    assert!(!unknown.contains("failed disk check"));
+
+    let dl = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/logs/download", n1.id),
+    );
+    assert_eq!(dl.status(), 200);
+    assert!(dl
+        .header("content-disposition")
+        .unwrap_or("")
+        .contains("node-log-a.log"));
+    let dl_body = dl.into_string().expect("text");
+    assert!(dl_body.contains("failed disk check"));
+    assert!(!dl_body.contains("super-secret-pw"));
+
+    let clear = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/logs/clear", n1.id),
+        "",
+    );
+    assert_eq!(clear.status(), 303);
+    assert_eq!(std::fs::read_to_string(&log_a).expect("read a"), "");
+    assert_eq!(
+        std::fs::read_to_string(&log_b).expect("read b"),
+        "2026-01-01 INFO node-b alive\n"
+    );
+    let mut stream = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&log_b)
+        .unwrap();
+    let cleared = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/logs"),
+        &format!("node={}", n2.id),
+    );
+    assert_eq!(cleared.status(), 303);
+    assert!(cleared
+        .header("location")
+        .unwrap()
+        .contains(&format!("&node={}", n2.id)));
+    std::io::Write::write_all(&mut stream, b"after cleanup\n").unwrap();
+    assert_eq!(std::fs::read_to_string(&log_b).unwrap(), "after cleanup\n");
+    assert!(
+        get_page(&http, &session, &format!("{base}/logs?node={}", n2.id))
+            .into_string()
+            .unwrap()
+            .contains("after cleanup")
+    );
+}
+
+#[test]
+fn mcp_check_config_drift_reports_status_for_enrolled_node() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    let node = repo
+        .create_node(NewNode {
+            name: "mcp-drift".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 31332,
+            p2p_port: 31333,
+            ws_port: None,
+        })
+        .expect("create node");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::new(&node.id))
+        .expect("save hermes");
+    let (_tok, secret) = repo
+        .create_api_token(
+            "mcp-drift-tok",
+            vec![TokenPermission::HermesAgent(node.id.clone())],
+            None,
+        )
+        .expect("create token");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node.id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_config_drift"}}"#,
+    );
+    assert_eq!(status, 200);
+    assert!(body.contains("mcp-drift"), "missing node name: {body}");
+    assert!(body.contains("missing"), "expected missing status: {body}");
+}
+
+#[test]
+fn node_network_update_role_plugin_return_to_and_catalog_delete_work() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    let node = repo
+        .create_node(NewNode {
+            name: "ops-node".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Private,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.7.5".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32032,
+            p2p_port: 32033,
+            ws_port: None,
+        })
+        .expect("create node");
+
+    let net_res = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/network", node.id),
+        "network=testnet&p2p_port=32133&rpc_configured=1&enable_rpc=1&rpc_port=32132&ws_port=",
+    );
+    assert_eq!(net_res.status(), 303);
+    let loc = net_res.header("location").unwrap_or("");
+    assert!(
+        loc.contains("tab=tab-networking"),
+        "expected networking tab redirect: {loc}"
+    );
+    let updated = repo
+        .list_nodes()
+        .expect("list")
+        .into_iter()
+        .find(|n| n.id == node.id)
+        .expect("updated node");
+    assert_eq!(updated.network, Network::Testnet);
+    assert_eq!(updated.p2p_port, 32133);
+    assert_eq!(updated.rpc_port, 32132);
+
+    let role_res = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/role", node.id),
+        &format!(
+            "role=full-node&return_to={}",
+            html::urlencoding_lite(&format!("/nodes/{}?tab=tab-details", node.id))
+        ),
+    );
+    assert_eq!(role_res.status(), 303);
+    assert!(role_res
+        .header("location")
+        .unwrap_or("")
+        .contains("tab=tab-details"));
+
+    let plugin_res = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/plugins/{}/toggle", node.id),
+        &format!(
+            "plugin_id=rpc-server&enable=true&return_to={}",
+            html::urlencoding_lite(&format!("/nodes/{}?tab=tab-storage", node.id))
+        ),
+    );
+    assert_eq!(plugin_res.status(), 303);
+    assert!(plugin_res
+        .header("location")
+        .unwrap_or("")
+        .contains("tab=tab-storage"));
+
+    repo.upsert_runtime_catalog_profile(&neo_nexus::runtime::RuntimeCatalogProfile {
+        id: "cat-del-test".to_string(),
+        label: "Temp catalog".to_string(),
+        source: "runtimes-catalog.json".to_string(),
+        signature_source: None,
+        ed25519_public_key: None,
+        max_bytes: 1024,
+        enabled: true,
+        last_loaded_at_unix: None,
+        last_signature_verified: None,
+        last_bytes: None,
+    })
+    .expect("upsert catalog");
+    let del_res = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/runtimes/catalog/cat-del-test/delete"),
+        "",
+    );
+    assert_eq!(del_res.status(), 303);
+    assert!(repo
+        .list_runtime_catalog_profiles()
+        .expect("list")
+        .is_empty());
+}
+
+#[test]
+fn node_rpc_console_and_api_logs_tail_enforce_boundaries() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    let node = repo
+        .create_node(NewNode {
+            name: "rpc-tail".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Private,
+            binary_path: PathBuf::from("./neo-go"),
+            args: Vec::new(),
+            runtime_version: "0.106.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32232,
+            p2p_port: 32233,
+            ws_port: None,
+        })
+        .expect("create node");
+
+    let rpc_res = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/rpc", node.id),
+        "method=getversion&params_json=[]",
+    );
+    assert_eq!(rpc_res.status(), 200);
+    let rpc_body = rpc_res.into_string().expect("html");
+    assert!(rpc_body.contains("neo-nexus --node-logs "));
+    assert!(rpc_body.contains(&format!("&#39;{}&#39; 100", node.id)));
+    assert!(!rpc_body.contains("--node-id "));
+    assert!(!rpc_body.contains("neo-nexus --peer-health "));
+    assert!(
+        rpc_body.contains("Start this node before sending a read-only JSON-RPC query"),
+        "expected stopped node notice in RPC console: {rpc_body}"
+    );
+
+    let logs_dir = server.db_path.parent().expect("root").join("logs");
+    std::fs::create_dir_all(&logs_dir).expect("mkdir");
+    let log_file = neo_nexus::supervisor::log_path_for(&logs_dir, &node);
+    std::fs::write(
+        &log_file,
+        "2026-01-01 INFO boot\n2026-01-01 WARN --password super-secret-pw\n2026-01-01 INFO ready\n",
+    )
+    .expect("write log");
+
+    let tail = get_page(
+        &http,
+        &session,
+        &format!("{base}/api/nodes/{}/logs/tail?lines=2", node.id),
+    );
+    assert_eq!(tail.status(), 200);
+    let payload: serde_json::Value =
+        serde_json::from_str(&tail.into_string().expect("json")).expect("parse json");
+    assert_eq!(payload["node_id"], node.id);
+    assert_eq!(payload["total_lines"], 3);
+    assert_eq!(payload["lines"].as_array().expect("lines array").len(), 2);
+    let joined = payload["lines"].to_string();
+    assert!(!joined.contains("super-secret-pw"));
+    assert!(joined.contains("ready"));
+}
+
+#[test]
+fn wallet_validate_bind_verify_and_security_posture_work() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+
+    let root = server.db_path.parent().expect("data dir");
+    let wallet_path = root.join("validator.nep6.json");
+    let wallet_json = serde_json::json!({
+        "name": "NeoNexus validator wallet",
+        "version": "3.0",
+        "scrypt": {
+            "n": 16384,
+            "r": 8,
+            "p": 8
+        },
+        "accounts": [
+            {
+                "address": "Nemocn5HwBYXiDarSFQ2nJnUC8gHTR2vC3",
+                "label": "validator-1",
+                "isDefault": true,
+                "lock": false,
+                "key": "6PYWB8m1bCnu5bQkRUKAwbZp2BHNvQ3BQRLbpLdTuizpyLkQPSZbtZfoxx",
+                "contract": {
+                    "script": "0c21036dc4bf8f0405dcf5d12a38487b359cb4bd693357a387d74fc438ffc7757948b04156e7b327",
+                    "parameters": [],
+                    "deployed": false
+                }
+            }
+        ]
+    });
+    std::fs::write(
+        &wallet_path,
+        serde_json::to_string_pretty(&wallet_json).expect("json"),
+    )
+    .expect("write wallet");
+    let encoded_path = html::urlencoding_lite(&wallet_path.to_string_lossy());
+
+    let validate_res = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/wallets/validate"),
+        &format!("file_path={encoded_path}"),
+    );
+    assert_eq!(validate_res.status(), 200);
+    let validate_body = validate_res.into_string().expect("html");
+    assert!(
+        validate_body.contains("Dry-Run Validation Report"),
+        "expected dry-run report: {validate_body}"
+    );
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    assert_eq!(
+        repo.list_neo_wallet_profiles().expect("list").len(),
+        0,
+        "dry-run validate must not persist wallet"
+    );
+
+    let import_res = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/wallets/import"),
+        &format!("file_path={encoded_path}&id=val-w1&label=Validator+Wallet"),
+    );
+    assert_eq!(import_res.status(), 303);
+
+    let n1 = repo
+        .create_node(NewNode {
+            name: "w-node-1".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Private,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.7.5".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32332,
+            p2p_port: 32333,
+            ws_port: None,
+        })
+        .expect("create n1");
+    let n2 = repo
+        .create_node(NewNode {
+            name: "w-node-2".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Private,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.7.5".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32432,
+            p2p_port: 32433,
+            ws_port: None,
+        })
+        .expect("create n2");
+
+    let bind_res = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/wallet", n1.id),
+        "wallet_id=val-w1",
+    );
+    assert_eq!(bind_res.status(), 303);
+    assert!(bind_res
+        .header("location")
+        .unwrap_or("")
+        .contains("tab=tab-security"));
+
+    let bind_dup = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/wallet", n2.id),
+        "wallet_id=val-w1",
+    );
+    assert_eq!(bind_dup.status(), 303);
+    assert!(bind_dup
+        .header("location")
+        .unwrap_or("")
+        .contains("flash_kind=danger"));
+
+    let wallets_page = get_page(&http, &session, &format!("{base}/wallets"))
+        .into_string()
+        .expect("html");
+    assert!(wallets_page.contains("Bound node"));
+    assert!(wallets_page.contains("w-node-1"));
+
+    let verify_ok = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/wallets/val-w1/verify"),
+        "",
+    );
+    assert_eq!(verify_ok.status(), 303);
+    assert!(verify_ok
+        .header("location")
+        .unwrap_or("")
+        .contains("verified"));
+
+    let mut mutated = wallet_json;
+    mutated["name"] = serde_json::json!("Mutated Wallet");
+    std::fs::write(
+        &wallet_path,
+        serde_json::to_string_pretty(&mutated).expect("json"),
+    )
+    .expect("mutate wallet");
+    let verify_drift = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/wallets/val-w1/verify"),
+        "",
+    );
+    assert_eq!(verify_drift.status(), 303);
+    assert!(verify_drift
+        .header("location")
+        .unwrap_or("")
+        .contains("SHA-256"));
+
+    let sec_page = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}?tab=tab-security", n1.id),
+    )
+    .into_string()
+    .expect("html");
+    assert!(sec_page.contains("Private Key Protection Posture"));
+    assert!(sec_page.contains("Zero Key Ingress"));
+    assert!(!sec_page.contains(r#"name="private_key""#));
+    assert!(!sec_page.contains(r#"name="passphrase""#));
+    assert!(!sec_page.contains(r#"name="nep2""#));
+    assert!(!sec_page.contains("/signer/keys/import"));
 }

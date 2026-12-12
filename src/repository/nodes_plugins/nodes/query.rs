@@ -2,15 +2,34 @@ use super::*;
 
 impl Repository {
     pub fn list_nodes(&self) -> Result<Vec<NodeConfig>> {
-        let connection = self.connection()?;
-        let mut statement = connection.prepare(
-            "SELECT id, name, node_type, network, binary_path, args,
-                    runtime_version, storage_engine, rpc_port, p2p_port, ws_port, status, pid
-             FROM nodes
-             ORDER BY name COLLATE NOCASE ASC",
-        )?;
+        self.query_nodes(None)
+    }
 
-        let rows = statement.query_map([], |row| {
+    /// A name can also be a different node's ID. Never guess which one to
+    /// operate on, especially for stop, restart or configuration writes.
+    pub fn node_by_name_or_id(&self, selector: &str) -> Result<NodeConfig> {
+        let mut matches = self.query_nodes(Some(selector))?.into_iter();
+        let node = matches
+            .next()
+            .with_context(|| format!("no node named {selector:?} in the workspace"))?;
+        if matches.next().is_some() {
+            anyhow::bail!("ambiguous node name or ID {selector:?}; use a unique name or ID");
+        }
+        Ok(node)
+    }
+
+    fn query_nodes(&self, selector: Option<&str>) -> Result<Vec<NodeConfig>> {
+        let connection = self.connection()?;
+        let columns = "SELECT id, name, node_type, network, binary_path, args,
+                    runtime_version, storage_engine, rpc_port, p2p_port, ws_port, status, pid
+             FROM nodes";
+        let query = match selector {
+            Some(_) => format!("{columns} WHERE id = ?1 OR name COLLATE BINARY = ?1 LIMIT 2"),
+            None => format!("{columns} ORDER BY name COLLATE NOCASE ASC"),
+        };
+        let mut statement = connection.prepare(&query)?;
+
+        let rows = statement.query_map(rusqlite::params_from_iter(selector), |row| {
             let node_type_raw: String = row.get(2)?;
             let network_raw: String = row.get(3)?;
             let storage_engine_raw: String = row.get(7)?;

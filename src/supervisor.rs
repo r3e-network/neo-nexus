@@ -2,6 +2,11 @@ mod logging;
 pub(super) mod model;
 mod process;
 mod termination;
+#[cfg(windows)]
+mod windows_console;
+#[cfg(windows)]
+#[doc(hidden)]
+pub use windows_console::configure_console_shutdown;
 
 use crate::logs::observations::LogObservations;
 use std::sync::LazyLock;
@@ -18,4 +23,6 @@ pub fn log_observations() -> &'static LogObservations {
     &OBS
 }
 
-pub use termination::{live_pids, process_is_live, recorded_process, PidStop, RecordedProcess};
+pub use termination::{
+    live_pids, process_is_live, recorded_process, recorded_processes, PidStop, RecordedProcess,
+};

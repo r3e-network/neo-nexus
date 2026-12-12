@@ -61,8 +61,9 @@ fn render_body(state: &WebState, restore: Option<(&str, &FieldErrors)>) -> anyho
         }
     }
 
-    // Events count from operation log (recent 100)
-    let event_count = state.workspace.list_recent_events(100)?.len();
+    let event_count = state
+        .workspace
+        .count_events(&crate::events::RuntimeEventFilter::new(None, "", 1))?;
 
     // Recent export attempt directory
     let export_dir = state.workspace_child_dir("export").join("backup");
@@ -169,7 +170,7 @@ fn restore_panel(restore: Option<(&str, &FieldErrors)>) -> String {
   <form method="post" action="/backup/import" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end;">
     {path_field}
     <button type="submit" name="mode" value="validate" class="btn">Check it first</button>
-    <button type="submit" name="mode" value="import" class="btn danger">Import and overwrite</button>
+    <button type="submit" name="mode" value="import" class="btn danger" data-confirm="Importing an archive overwrites matching workspace settings, profiles, nodes, and events. Continue?">Import and overwrite</button>
     {pending}
   </form>
 </div>"#,

@@ -21,13 +21,16 @@
 
 use std::{
     collections::VecDeque,
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
 use crate::types::NodeConfig;
 
-use super::{collector::MetricsCollector, types::MetricsSnapshot};
+use super::{
+    collector::MetricsCollector,
+    types::{MetricsSnapshot, NodeProcessMetrics},
+};
 
 /// How often the host is sampled.
 ///
@@ -53,8 +56,9 @@ pub struct HostSample {
 }
 
 /// The shared collector and the readings it has taken.
+#[derive(Default)]
 pub struct MetricsStore {
-    inner: Mutex<Inner>,
+    inner: OnceLock<Mutex<Inner>>,
 }
 
 struct Inner {
@@ -63,19 +67,22 @@ struct Inner {
     history: VecDeque<HostSample>,
 }
 
-impl Default for MetricsStore {
-    fn default() -> Self {
-        Self {
-            inner: Mutex::new(Inner {
-                collector: MetricsCollector::new(SAMPLE_INTERVAL),
-                latest: None,
-                history: VecDeque::with_capacity(HISTORY_SAMPLES),
-            }),
-        }
-    }
-}
-
 impl MetricsStore {
+    /// Reading a node detail must never start a host scan or wait behind one.
+    /// Discard any sample belonging to a previous run of this node.
+    pub(crate) fn latest_node_process(&self, node: &NodeConfig) -> Option<NodeProcessMetrics> {
+        let pid = node.pid.filter(|_| node.status.is_running())?;
+        self.inner
+            .get()?
+            .try_lock()
+            .ok()?
+            .latest
+            .as_ref()?
+            .node_process(&node.id)
+            .filter(|row| row.pid == pid)
+            .cloned()
+    }
+
     /// Take a reading if one is due. Called from the supervision tick.
     pub fn refresh_if_due(&self, nodes: &[NodeConfig]) {
         let mut inner = self.lock();
@@ -88,7 +95,7 @@ impl MetricsStore {
     ///
     /// A page served before the engine's first tick — or in a CLI process with
     /// no engine at all — still gets a snapshot rather than nothing. Its CPU
-    /// figure is the constructor's sample and therefore weak, which is why the
+    /// figure is the first sample and therefore weak, which is why the
     /// surfaces render `captured_at_unix` beside it instead of implying the
     /// reading is instantaneous.
     pub fn snapshot(&self, nodes: &[NodeConfig]) -> MetricsSnapshot {
@@ -103,6 +110,9 @@ impl MetricsStore {
 
     /// Every reading kept, oldest first.
     pub fn history(&self) -> Vec<HostSample> {
+        if self.inner.get().is_none() {
+            return Vec::new();
+        }
         self.lock().history.iter().copied().collect()
     }
 
@@ -110,6 +120,13 @@ impl MetricsStore {
     /// must not take host telemetry down with it for the life of the process.
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner
+            .get_or_init(|| {
+                Mutex::new(Inner {
+                    collector: MetricsCollector::new(SAMPLE_INTERVAL),
+                    latest: None,
+                    history: VecDeque::with_capacity(HISTORY_SAMPLES),
+                })
+            })
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }

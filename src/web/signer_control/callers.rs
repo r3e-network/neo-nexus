@@ -11,14 +11,22 @@ use crate::{
 };
 
 use super::{
-    forms::{amount, entries, flag, grant, workload_caller_form, CallerForm, SwitchForm},
+    forms::{amount, caller_form, entries, flag, grant, workload_caller_form, SwitchForm},
     manage, respond,
 };
 
-pub async fn create_caller(
-    State(state): State<WebState>,
-    Form(form): Form<CallerForm>,
-) -> Response {
+pub async fn create_caller(State(state): State<WebState>, RawForm(body): RawForm) -> Response {
+    let form = match caller_form(&body) {
+        Ok(form) => form,
+        Err(error) => {
+            return signer::render(
+                &state,
+                &html::Flash::danger(format!("not saved: {error}")),
+                None,
+            )
+            .await;
+        }
+    };
     let outcome = state
         .custody()
         .ask(move |admin| {

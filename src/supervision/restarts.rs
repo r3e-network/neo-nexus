@@ -33,6 +33,7 @@ impl LoopState {
         // would wipe a scheduled retry before its delay ever elapsed.
         if policy != self.applied_policy {
             self.watchdog.update_policy(policy);
+            crate::neofs::sync_pending(state, &mut self.watchdog);
             self.applied_policy = policy;
         }
     }
@@ -52,15 +53,24 @@ impl LoopState {
         }
         let nodes = state.nodes();
         for exit in exits {
+            if exit.process_id.starts_with("neofs:") {
+                crate::neofs::exited(state, &mut self.watchdog, &exit);
+                continue;
+            }
             let Some(node) = nodes.iter().find(|node| node.id == exit.node_id) else {
                 continue;
             };
+            // Another launcher may have replaced this process between reaping
+            // and reading the workspace. Never apply an old exit to its successor.
+            if node.pid != Some(exit.pid) {
+                continue;
+            }
             // `Stopped` is also the durable stop intent used by another CLI
             // process. A forced/TERM exit caused by that request is not a crash
             // and must never be scheduled for automatic restart.
             if !node.status.is_active() {
                 self.watchdog.clear(&node.id);
-                if node.status == NodeStatus::Stopped && node.pid == Some(exit.pid) {
+                if node.status == NodeStatus::Stopped {
                     let _ = state.repository.transition_node_status(
                         &node.id,
                         NodeStatus::Stopped,
@@ -72,14 +82,17 @@ impl LoopState {
                 continue;
             }
             if exit_was_clean(&exit) {
-                self.watchdog.clear(&node.id);
-                let _ = state.repository.transition_node_status(
+                let settled = state.repository.transition_node_status(
                     &node.id,
                     node.status,
                     node.pid,
                     NodeStatus::Stopped,
                     None,
                 );
+                if !matches!(settled, Ok(true)) {
+                    continue;
+                }
+                self.watchdog.clear(&node.id);
                 state.journal(
                     node,
                     EventKind::NodeExited,
@@ -188,12 +201,17 @@ impl LoopState {
     }
 
     pub(super) fn run_due_restarts(&mut self, state: &EngineState) {
+        self.watchdog.clear_stable(std::time::Instant::now());
         let due = self.watchdog.due_restarts(std::time::Instant::now());
         if due.is_empty() {
             return;
         }
         let nodes = state.nodes();
         for attempt in due {
+            if attempt.node_id.starts_with("neofs:") {
+                crate::neofs::retry(state, &mut self.watchdog, &attempt.node_id);
+                continue;
+            }
             let Some(node) = nodes.iter().find(|node| node.id == attempt.node_id) else {
                 self.watchdog.clear(&attempt.node_id);
                 continue;
@@ -205,11 +223,26 @@ impl LoopState {
                 self.watchdog.clear(&attempt.node_id);
                 continue;
             }
+            if let Ok(Some((_, hold_reason))) = state.repository.node_restart_hold(&node.id) {
+                self.watchdog.clear(&node.id);
+                state.journal(
+                    node,
+                    EventKind::WatchdogSkipped,
+                    EventSeverity::Warning,
+                    if hold_reason.trim().is_empty() {
+                        "automatic restart is held for this node".to_string()
+                    } else {
+                        format!("automatic restart is held for this node: {hold_reason}")
+                    },
+                );
+                continue;
+            }
             match launch_node(state, node, LaunchAction::Start) {
                 Ok(message) => {
-                    // A successful recovery completes this failure episode.
-                    // A later, unrelated crash starts again at attempt one.
-                    self.watchdog.clear(&node.id);
+                    // Keep attempt count across the immediate settle window so
+                    // crash loops after >600ms still hit max_restart_attempts.
+                    self.watchdog
+                        .mark_restarted(&node.id, std::time::Instant::now());
                     state.journal(
                         node,
                         EventKind::WatchdogRestarted,

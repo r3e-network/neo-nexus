@@ -26,6 +26,10 @@ pub struct NodeListQuery {
     #[serde(default)]
     pub role: String,
     #[serde(default)]
+    pub node_type: String,
+    #[serde(default)]
+    pub network: String,
+    #[serde(default)]
     pub q: String,
 }
 
@@ -93,19 +97,31 @@ fn list_body(
         &all,
         &NodeInventoryFilter::new(status_filter(&params.status), params.q.trim()),
     );
+    let wanted_type = params
+        .node_type
+        .trim()
+        .parse::<crate::types::NodeType>()
+        .ok();
+    let wanted_network = params.network.trim().parse::<crate::types::Network>().ok();
+    let visible: Vec<_> = visible
+        .into_iter()
+        .filter(|node| wanted_type.is_none_or(|nt| node.node_type == nt))
+        .filter(|node| wanted_network.is_none_or(|net| node.network == net))
+        .collect();
+    let all_roles = state.workspace.list_node_roles().unwrap_or_default();
+    let all_hermes = state.workspace.list_hermes_agents().unwrap_or_default();
+    let all_signers = state
+        .workspace
+        .list_all_signer_bindings()
+        .unwrap_or_default();
     let role_query = params.role.trim();
     let visible = if role_query.is_empty() {
         visible
     } else {
-        // One read for the whole page. Asking per node cost a connection per
-        // row for a single column, and this filter runs before anything else
-        // has been loaded — so on a large fleet it was the most expensive way
-        // to answer the cheapest question.
-        let roles = state.workspace.list_node_roles().unwrap_or_default();
         visible
             .into_iter()
             .filter(|node| {
-                roles
+                all_roles
                     .get(&node.id)
                     .is_some_and(|r| r.slug() == role_query || r.persist_key() == role_query)
             })
@@ -128,6 +144,30 @@ fn list_body(
                 ],
             },
             html::FilterControl::Select {
+                label: "Client",
+                name: "node_type",
+                selected: &params.node_type,
+                options: &[
+                    ("", "All clients"),
+                    ("neo-cli", "neo-cli"),
+                    ("neo-go", "neo-go"),
+                    ("neo-rs", "neo-rs"),
+                    ("neox-geth", "neox-geth"),
+                    ("neox-rs", "neox-rs"),
+                ],
+            },
+            html::FilterControl::Select {
+                label: "Network",
+                name: "network",
+                selected: &params.network,
+                options: &[
+                    ("", "All networks"),
+                    ("mainnet", "mainnet"),
+                    ("testnet", "testnet"),
+                    ("private", "private"),
+                ],
+            },
+            html::FilterControl::Select {
                 label: "Role",
                 name: "role",
                 selected: &params.role,
@@ -135,6 +175,10 @@ fn list_body(
                     ("", "All roles"),
                     ("validator", "⚡ Validator"),
                     ("rpc-api", "🌐 RPC Gateway"),
+                    ("auditor", "Execution auditor"),
+                    ("state", "State"),
+                    ("state-validator", "State validator"),
+                    ("notary", "Notary"),
                     ("indexer", "📊 Indexer"),
                     ("oracle", "🔮 Oracle"),
                     ("observer", "👁️ Observer"),
@@ -155,41 +199,47 @@ fn list_body(
             r#"<a class="btn" href="/nodes">Clear the filters</a>"#,
         )
     } else if density == DensityMode::Compact {
-        manager_table_compact(state, fleet, &visible)
+        manager_table_compact(fleet, &visible, &all_roles, &all_signers, &all_hermes)
     } else {
-        manager_table(state, fleet, &visible)
+        manager_table(
+            state,
+            fleet,
+            &visible,
+            &all_roles,
+            &all_signers,
+            &all_hermes,
+        )
     };
     let drawer = if visible.is_empty() {
         String::new()
     } else {
-        ec2_instance_drawer(state, &visible)
+        master_detail_drawer(&visible, &all_roles, &all_signers)
     };
     format!(
         "{breadcrumb}\n{head}\n{}\n{filters}\n{table}\n{drawer}",
-        status_tiles(state, fleet),
+        status_tiles(fleet, &all_roles, &all_hermes),
         table = table,
         drawer = drawer,
     )
 }
 
-fn ec2_instance_drawer(state: &WebState, visible: &[NodeConfig]) -> String {
+fn master_detail_drawer(
+    visible: &[NodeConfig],
+    all_roles: &std::collections::HashMap<String, crate::roles::NodeRole>,
+    all_signers: &[(String, crate::signing::SignerKeyRef)],
+) -> String {
     let first = match visible.first() {
         Some(node) => node,
         None => return String::new(),
     };
     let id = html::urlencoding_lite(&first.id);
-    let role = state.workspace.load_node_role(&first.id).ok().flatten();
+    let role = all_roles.get(&first.id).copied();
     let role_label = role.map_or(NO_DUTY_ATTRIBUTE, crate::roles::NodeRole::label);
     let state_badge = html::status_badge(first.status.label());
-    let signer = state
-        .workspace
-        .list_all_signer_bindings()
-        .ok()
-        .and_then(|all| {
-            all.into_iter()
-                .find(|(nid, _)| nid == &first.id)
-                .map(|(_, k)| k)
-        });
+    let signer = all_signers
+        .iter()
+        .find(|(nid, _)| nid == &first.id)
+        .map(|(_, k)| k);
     let signer_arn = signer.map_or_else(
         || "Unbound".to_string(),
         // The key id is the identifier the signer registry actually uses, and
@@ -205,21 +255,21 @@ fn ec2_instance_drawer(state: &WebState, visible: &[NodeConfig]) -> String {
                 <div style="display: flex; align-items: center; gap: 10px;">
                     <span class="aws-pulse-dot"></span>
                     <span style="font-weight: 700; font-size: 14px; color: #fff;">Instance: <span data-drawer-name>{}</span></span>
-                    <span class="muted mono" style="font-size: 12px;" data-drawer-id>(i-{})</span>
+                    <span class="muted mono" style="font-size: 12px;" data-drawer-id>({})</span>
                     <span data-drawer-status>{}</span>
                 </div>
                 <div style="display: flex; align-items: center; gap: 8px;">
-                    <a class="btn small primary" data-drawer-studio-link href="/nodes/{}">Open EC2 Studio ↗</a>
+                    <a class="btn small primary" data-drawer-studio-link href="/nodes/{}">Open Node Studio ↗</a>
                     <a class="btn small" data-drawer-log-link href="/logs?node={}">View System Log</a>
                 </div>
             </div>
             <div class="aws-drawer-grid">
-                <div><span class="muted">Instance Type:</span> <strong style="color: #fff;" data-drawer-type>t3.{}</strong></div>
-                <div><span class="muted">Platform / AMI:</span> <span class="badge" data-drawer-ami>{}</span></div>
+                <div><span class="muted">Client Engine:</span> <strong style="color: #fff;" data-drawer-type>{}</strong></div>
+                <div><span class="muted">Runtime Version:</span> <span class="badge" data-drawer-ami>{}</span></div>
                 <div><span class="muted">Network / Chain:</span> <span class="badge" data-drawer-net>{}</span></div>
                 <div><span class="muted">Runs on:</span> <strong style="color: #fff;">this host, as a child process</strong></div>
-                <div><span class="muted">RPC Endpoint:</span> <span class="mono" data-drawer-rpc>:{}</span></div>
-                <div><span class="muted">P2P Port:</span> <span class="mono" data-drawer-p2p>:{}</span></div>
+                <div><span class="muted">RPC Endpoint:</span> <span class="mono" data-drawer-rpc>{}</span></div>
+                <div><span class="muted">P2P Port:</span> <span class="mono" data-drawer-p2p>{}</span></div>
                 <div><span class="muted">Signing key:</span> <span class="mono muted" style="font-size: 11px;" data-drawer-signer>{}</span></div>
                 <div><span class="muted">Consensus Role:</span> <strong style="color: var(--jade);" data-drawer-role>{}</strong></div>
             </div>
@@ -232,22 +282,29 @@ fn ec2_instance_drawer(state: &WebState, visible: &[NodeConfig]) -> String {
         html::escape(&first.node_type.to_string()),
         html::escape(&first.runtime_version),
         html::escape(&first.network.to_string()),
-        first.rpc_port,
-        first.p2p_port,
+        if first.rpc_port == 0 {
+            "off".to_string()
+        } else {
+            format!(":{}", first.rpc_port)
+        },
+        if first.p2p_port == 0 {
+            "off".to_string()
+        } else {
+            format!(":{}", first.p2p_port)
+        },
         html::escape(&signer_arn),
         html::escape(role_label),
     )
 }
 
-fn status_tiles(state: &WebState, fleet: &Fleet) -> String {
+fn status_tiles(
+    fleet: &Fleet,
+    roles: &std::collections::HashMap<String, crate::roles::NodeRole>,
+    all_hermes: &[crate::agents::HermesAgentAssociation],
+) -> String {
     let counts = fleet.count_by_status();
-    let all_hermes = state.workspace.list_hermes_agents().unwrap_or_default();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+    let now = crate::web::time::now_unix() as i64;
     let hermes_active = all_hermes.iter().filter(|h| h.is_alive(now)).count();
-    let roles = state.workspace.list_node_roles().unwrap_or_default();
     let validators = fleet
         .rows
         .iter()
@@ -263,7 +320,7 @@ fn status_tiles(state: &WebState, fleet: &Fleet) -> String {
 }
 
 fn add_button() -> String {
-    r#"<a class="btn" href="/api/fleet/iac?format=cloudformation" download="fleet-cloudformation.yaml" title="Export entire fleet as AWS CloudFormation manifest">☁️ Export CloudFormation</a> <a class="btn" href="/api/fleet/iac?format=terraform" download="fleet-main.tf" title="Export entire fleet as Terraform manifest">🏗️ Export Terraform</a> <a class="btn" href="/api/fleet/iac?format=compose" download="docker-compose.yml" title="Export entire fleet as Docker Compose manifest">🐳 Export Compose</a> <a class="btn" href="/api/fleet/iac?format=k8s" download="k8s-fleet.yaml" title="Export entire fleet as Kubernetes Pod manifest">☸️ Export K8s Fleet</a> <a class="btn" href="/api/fleet" download="fleet-inventory.json" title="Export complete cloud fleet inventory as JSON">📥 Fleet JSON</a> <a class="btn primary" href="/nodes/new">+ Launch Instance</a>"#.to_string()
+    r#"<a class="btn" href="/api/fleet/iac?format=cloudformation" download="fleet-cloudformation.yaml" title="Export entire fleet as CloudFormation manifest">☁️ Export CloudFormation</a> <a class="btn" href="/api/fleet/iac?format=terraform" download="fleet-main.tf" title="Export entire fleet as Terraform manifest">🏗️ Export Terraform</a> <a class="btn" href="/api/fleet/iac?format=compose" download="docker-compose.yml" title="Export entire fleet as Docker Compose manifest">🐳 Export Compose</a> <a class="btn" href="/api/fleet/iac?format=k8s" download="k8s-fleet.yaml" title="Export entire fleet as Kubernetes Pod manifest">☸️ Export K8s Fleet</a> <a class="btn" href="/api/fleet" download="fleet-inventory.json" title="Export complete fleet inventory as JSON">📥 Fleet JSON</a> <a class="btn primary" href="/nodes/new">+ Launch Instance</a>"#.to_string()
 }
 
 fn status_filter(raw: &str) -> Option<NodeStatus> {
@@ -276,7 +333,14 @@ fn status_filter(raw: &str) -> Option<NodeStatus> {
     }
 }
 
-fn manager_table(state: &WebState, fleet: &Fleet, visible: &[NodeConfig]) -> String {
+fn manager_table(
+    state: &WebState,
+    fleet: &Fleet,
+    visible: &[NodeConfig],
+    all_roles: &std::collections::HashMap<String, crate::roles::NodeRole>,
+    all_signers: &[(String, crate::signing::SignerKeyRef)],
+    all_hermes: &[crate::agents::HermesAgentAssociation],
+) -> String {
     let now_unix = crate::web::time::now_unix();
     let now = now_unix as i64;
     let all_nodes: Vec<NodeConfig> = fleet.rows.iter().map(|row| row.node.clone()).collect();
@@ -286,12 +350,7 @@ fn manager_table(state: &WebState, fleet: &Fleet, visible: &[NodeConfig]) -> Str
         .workspace
         .fleet_chain_view(&all_nodes, now_unix)
         .unwrap_or_default();
-    let all_signers = state
-        .workspace
-        .list_all_signer_bindings()
-        .unwrap_or_default();
-    let all_hermes = state.workspace.list_hermes_agents().unwrap_or_default();
-    let all_roles = state.workspace.list_node_roles().unwrap_or_default();
+    let held_ids = state.workspace.held_node_ids().unwrap_or_default();
 
     let rows = visible
         .iter()
@@ -369,12 +428,22 @@ fn manager_table(state: &WebState, fleet: &Fleet, visible: &[NodeConfig]) -> Str
                 raw_id = html::escape(&row.node.id),
             );
 
-            let select_cell = format!(r#"<input type="checkbox" name="node_ids" value="{}" style="cursor: pointer;">"#, html::escape(&row.node.id));
+            let select_cell = format!(r#"<input type="checkbox" name="node_ids" value="{}" form="fleet-batch-form" style="cursor: pointer;">"#, html::escape(&row.node.id));
+            let hold_badge = if held_ids.contains(&row.node.id) {
+                r#" <span class="badge stopped" title="Watchdog auto-restart held">Hold</span>"#
+            } else {
+                ""
+            };
+            let process_cell = format!(
+                "{}{}",
+                html::status_badge(row.node.status.label()),
+                hold_badge
+            );
 
             let cells = [
                 html::raw_cell(&select_cell),
                 html::raw_cell(&instance_cell),
-                html::raw_cell(&html::status_badge(row.node.status.label())),
+                html::raw_cell(&process_cell),
                 html::raw_cell(&health_cell),
                 html::raw_cell(&chain_cell),
                 html::raw_cell(&role_badge),
@@ -412,11 +481,11 @@ fn manager_table(state: &WebState, fleet: &Fleet, visible: &[NodeConfig]) -> Str
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
             <button type="button" class="btn small" data-action="toggle-all-nodes">☑ Toggle All</button>
             <span style="font-size: 12px; font-weight: 600; margin-left: 4px; text-transform: uppercase; color: var(--muted);">Instance State:</span>
-            <button type="submit" name="action" value="start" class="btn small primary" title="Start all selected instances">▶ Start</button>
-            <button type="submit" name="action" value="restart" class="btn small" title="Restart all selected instances">🔄 Reboot</button>
-            <button type="submit" name="action" value="stop" class="btn small danger" title="Stop all selected instances">⏹ Stop</button>
+            <button type="submit" form="fleet-batch-form" name="action" value="start" class="btn small primary" title="Start all selected instances">▶ Start</button>
+            <button type="submit" form="fleet-batch-form" name="action" value="restart" class="btn small" title="Restart all selected instances">🔄 Reboot</button>
+            <button type="submit" form="fleet-batch-form" name="action" value="stop" class="btn small danger" title="Stop all selected instances">⏹ Stop</button>
             <span style="font-size: 12px; font-weight: 600; margin-left: 8px; text-transform: uppercase; color: var(--muted);">Actions:</span>
-            <button type="submit" name="action" value="smoke" class="btn small" title="Run supervised smoke test across all selected instances">🩺 Run Diagnostics Sweep</button>
+            <button type="submit" form="fleet-batch-form" name="action" value="smoke" class="btn small" title="Run supervised smoke test across all selected instances">🩺 Run Diagnostics Sweep</button>
         </div>
         <div class="muted" style="font-size: 11px;">
             Select instances to dispatch fleet orchestration commands
@@ -433,7 +502,7 @@ fn manager_table(state: &WebState, fleet: &Fleet, visible: &[NodeConfig]) -> Str
             "Role",
             "Client / Net",
             "Ports (P2P/RPC)",
-            "IAM Signer",
+            "Signing Key",
             "Hermes AI",
             "Actions",
         ],
@@ -441,21 +510,18 @@ fn manager_table(state: &WebState, fleet: &Fleet, visible: &[NodeConfig]) -> Str
     );
 
     format!(
-        r#"<form method="post" action="/nodes/batch-action" id="fleet-batch-form">{batch_bar}{table}</form>"#
+        r#"<form method="post" action="/nodes/batch-action" id="fleet-batch-form"></form>{batch_bar}{table}"#
     )
 }
 
-fn manager_table_compact(state: &WebState, fleet: &Fleet, visible: &[NodeConfig]) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    let all_hermes = state.workspace.list_hermes_agents().unwrap_or_default();
-    let all_signers = state
-        .workspace
-        .list_all_signer_bindings()
-        .unwrap_or_default();
-    let all_roles = state.workspace.list_node_roles().unwrap_or_default();
+fn manager_table_compact(
+    fleet: &Fleet,
+    visible: &[NodeConfig],
+    all_roles: &std::collections::HashMap<String, crate::roles::NodeRole>,
+    all_signers: &[(String, crate::signing::SignerKeyRef)],
+    all_hermes: &[crate::agents::HermesAgentAssociation],
+) -> String {
+    let now = crate::web::time::now_unix() as i64;
 
     let rows = visible
         .iter()
@@ -471,7 +537,8 @@ fn manager_table_compact(state: &WebState, fleet: &Fleet, visible: &[NodeConfig]
             };
             let quick_power = if row.node.status.is_running() {
                 format!(
-                    r#"<form method="post" action="/nodes/{id}/restart" style="display:inline;"><button class="btn small" type="submit" title="Restart">🔄</button></form>"#
+                    r#"<form method="post" action="/nodes/{id}/restart" style="display:inline;"><button class="btn small" type="submit" title="Restart">🔄</button></form>
+<form method="post" action="/nodes/{id}/stop" style="display:inline; margin-left:2px;"><button class="btn small danger" type="submit" title="Stop">⏹</button></form>"#
                 )
             } else {
                 format!(

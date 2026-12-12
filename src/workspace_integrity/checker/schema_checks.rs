@@ -6,7 +6,7 @@
 //! constraint, along with `node_hermes_agents`, `node_runtime_quarantine` and
 //! `api_tokens`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
 use rusqlite::Connection;
@@ -47,12 +47,20 @@ pub(in crate::workspace_integrity) fn required_index_checks(
 ) -> Result<Vec<RequiredIndexCheck>> {
     let mut checks = Vec::new();
     for (table, expected) in &reference.indexes {
-        let present = table_indexes(connection, table)?;
+        let present_specs = table_index_specs(connection, table)?;
         for index in expected {
+            let matches_spec = match (
+                present_specs.get(index),
+                reference.index_specs.get(&(table.clone(), index.clone())),
+            ) {
+                (Some(actual), Some(expected_spec)) => actual == expected_spec,
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
             checks.push(RequiredIndexCheck {
                 table: table.clone(),
                 index: index.clone(),
-                present: present.contains(index),
+                present: matches_spec,
             });
         }
     }
@@ -69,12 +77,30 @@ fn table_columns(connection: &Connection, table: &str) -> Result<BTreeSet<String
     Ok(columns.into_iter().collect())
 }
 
-fn table_indexes(connection: &Connection, table: &str) -> Result<BTreeSet<String>> {
+pub(in crate::workspace_integrity) fn table_index_specs(
+    connection: &Connection,
+    table: &str,
+) -> Result<BTreeMap<String, (bool, Vec<String>)>> {
     let mut statement =
         connection.prepare(&format!("PRAGMA index_list({})", sqlite::identifier(table)))?;
-    let rows = statement.query_map([], |row| row.get::<_, String>(1))?;
-    let indexes = rows
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(1)?, row.get::<_, bool>(2)?))
+    })?;
+    let entries = rows
         .collect::<rusqlite::Result<Vec<_>>>()
         .with_context(|| format!("failed to inspect indexes for table {table}"))?;
-    Ok(indexes.into_iter().collect())
+    let mut specs = BTreeMap::new();
+    for (name, unique) in entries {
+        let mut info_stmt =
+            connection.prepare(&format!("PRAGMA index_info({})", sqlite::identifier(&name)))?;
+        let col_rows = info_stmt.query_map([], |row| row.get::<_, Option<String>>(2))?;
+        let columns = col_rows
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .with_context(|| format!("failed to inspect columns for index {name}"))?
+            .into_iter()
+            .map(|col| col.unwrap_or_default())
+            .collect::<Vec<_>>();
+        specs.insert(name, (unique, columns));
+    }
+    Ok(specs)
 }

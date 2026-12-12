@@ -2,7 +2,6 @@
 //! These tests verify the scheduled upgrade probe respects policies without requiring network access.
 
 use std::{
-    collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
@@ -53,8 +52,6 @@ fn test_probe_runtime_upgrade_disabled_by_default() {
     let mut loop_state = LoopState {
         watchdog: Watchdog::new(default_restart_policy()),
         applied_policy: default_restart_policy(),
-        federation_last_probe: BTreeMap::new(),
-        last_routed_event: 0,
     };
 
     // This should return early because policy.enabled is false by default
@@ -142,8 +139,6 @@ fn test_probe_runtime_upgrade_respects_interval() {
     let mut loop_state = LoopState {
         watchdog: Watchdog::new(default_restart_policy()),
         applied_policy: default_restart_policy(),
-        federation_last_probe: BTreeMap::new(),
-        last_routed_event: 0,
     };
 
     // Should NOT run because we just checked (interval has not elapsed)
@@ -248,8 +243,6 @@ fn test_probe_runtime_upgrade_respects_maintenance_window() {
     let mut loop_state = LoopState {
         watchdog: Watchdog::new(default_restart_policy()),
         applied_policy: default_restart_policy(),
-        federation_last_probe: BTreeMap::new(),
-        last_routed_event: 0,
     };
 
     // Should NOT run because we're outside maintenance window
@@ -300,8 +293,6 @@ fn test_probe_runtime_upgrade_returns_early_without_catalog_config() {
     let mut loop_state = LoopState {
         watchdog: Watchdog::new(default_restart_policy()),
         applied_policy: default_restart_policy(),
-        federation_last_probe: BTreeMap::new(),
-        last_routed_event: 0,
     };
 
     // Should return early due to no catalog profile config

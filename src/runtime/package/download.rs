@@ -1,6 +1,7 @@
 use std::{fs, io::Read, path::Path};
 
 use anyhow::{Context, Result};
+use uuid::Uuid;
 
 use crate::snapshots::normalize_sha256;
 
@@ -54,8 +55,12 @@ impl RuntimePackageManager {
         })?;
 
         let file_name = safe_file_name(&request.file_name)?;
-        let target = download_dir.join(cache_file_name(&file_name, &expected_sha256));
-        let temp = target.with_extension("download");
+        let cached_name = cache_file_name(&file_name, &expected_sha256);
+        let target = download_dir.join(&cached_name);
+        let temp = download_dir.join(format!(
+            "{cached_name}.{}.download",
+            Uuid::new_v4().simple()
+        ));
         let (sha256, bytes) = copy_reader_hashed(reader, &temp, request.max_bytes)?;
         if sha256 != expected_sha256 {
             let _ = fs::remove_file(&temp);
@@ -63,7 +68,10 @@ impl RuntimePackageManager {
                 "runtime download checksum mismatch: expected {expected_sha256}, got {sha256}"
             );
         }
-        replace_file(&temp, &target)?;
+        if let Err(error) = replace_file(&temp, &target) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
 
         Ok(RuntimeDownload {
             url: request.url.trim().to_string(),

@@ -38,9 +38,16 @@ use crate::{
 };
 
 mod api_tokens;
+mod backup_restore;
+mod cache_backfill;
+pub(crate) mod cache_conflicts;
+mod cache_sources;
+mod chain_audits;
 mod events_health;
 mod helpers;
+mod identity;
 mod model;
+mod neofs;
 mod nodes_plugins;
 mod policies;
 mod remote_servers;
@@ -49,6 +56,10 @@ mod runtime_assets;
 mod schema;
 mod settings_keys;
 
+pub use self::backup_restore::{
+    RestoredNodeBundle, WorkspaceBackupRestore, WorkspaceBackupRestoreCounts,
+};
+pub(crate) use self::events_health::outbox;
 pub(crate) use self::events_health::{SAMPLES_KEPT_PER_NODE, TRANSITIONS_KEPT_PER_NODE};
 use self::helpers::*;
 pub(crate) use self::helpers::{validate_backup_setting_key, validate_node_config};

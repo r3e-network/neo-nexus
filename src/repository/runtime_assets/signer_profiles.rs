@@ -2,8 +2,15 @@ use super::*;
 
 impl Repository {
     pub fn upsert_runtime_signer_profile(&self, profile: &RuntimeSignerProfile) -> Result<()> {
-        validate_runtime_signer_profile(profile)?;
         let connection = self.connection()?;
+        Self::upsert_runtime_signer_profile_on(&connection, profile)
+    }
+
+    pub(in crate::repository) fn upsert_runtime_signer_profile_on(
+        connection: &Connection,
+        profile: &RuntimeSignerProfile,
+    ) -> Result<()> {
+        validate_runtime_signer_profile(profile)?;
         connection.execute(
             "INSERT INTO runtime_signer_profiles (
                 id, label, ed25519_public_key, enabled, created_at_unix, last_used_at_unix

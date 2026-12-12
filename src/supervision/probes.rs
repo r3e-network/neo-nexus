@@ -11,27 +11,20 @@ use std::time::{Duration, Instant};
 
 use log::warn;
 
-use crate::{
-    events::{EventKind, NewRuntimeEvent},
-    federation::RemoteFederationClient,
-    health_events::{
-        remote_probe_event_severity, remote_probe_notice, should_record_remote_probe_event,
-    },
-};
+use crate::federation::RemoteFederationClient;
 
-use super::state::{EngineState, LoopState};
+use super::state::EngineState;
+use std::collections::BTreeMap;
 
 const FEDERATION_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const RPC_HEALTH_RETAIN_PER_NODE: usize = 24;
 
-impl LoopState {
-    /// Whether something last done at `seen` is due again. Never having done it
-    /// counts as due.
-    fn due(&self, seen: Option<Instant>, now: Instant, interval: Duration) -> bool {
-        seen.is_none_or(|seen| now.duration_since(seen) >= interval)
-    }
-
-    pub(super) fn probe_federation(&mut self, state: &EngineState) {
+#[derive(Default)]
+pub(super) struct Federation {
+    last: BTreeMap<String, (Instant, String)>,
+}
+impl Federation {
+    pub(super) fn probe(&mut self, state: &EngineState) {
         let Ok(policy) = state.repository.load_remote_federation_monitor_policy() else {
             return;
         };
@@ -43,19 +36,35 @@ impl LoopState {
         let Ok(profiles) = state.repository.list_remote_servers() else {
             return;
         };
-        let Some(profile) = profiles.into_iter().find(|profile| {
-            profile.enabled
-                && self.due(
-                    self.federation_last_probe.get(&profile.id).copied(),
-                    now,
-                    interval,
-                )
-        }) else {
+        let active: std::collections::HashSet<_> = profiles
+            .iter()
+            .filter(|p| p.enabled)
+            .map(|p| p.id.as_str())
+            .collect();
+        self.last.retain(|id, _| active.contains(id.as_str()));
+        // Oldest due first. A slow first endpoint must not indefinitely
+        // starve the tail of a fleet whose scan takes longer than an interval.
+        let Some(profile) = profiles
+            .iter()
+            .filter(|p| p.enabled)
+            .filter_map(|p| {
+                let last = self
+                    .last
+                    .get(&p.id)
+                    .filter(|(_, url)| p.base_url == *url)
+                    .map(|(t, _)| *t);
+                last.is_none_or(|t| now.duration_since(t) >= interval)
+                    .then_some((last, p))
+            })
+            .min_by_key(|(last, _)| *last)
+            .map(|(_, p)| p)
+        else {
             return;
         };
-        self.federation_last_probe.insert(profile.id.clone(), now);
+        self.last
+            .insert(profile.id.clone(), (now, profile.base_url.clone()));
 
-        let report = match RemoteFederationClient::probe(&profile, FEDERATION_TIMEOUT) {
+        let report = match RemoteFederationClient::probe(profile, FEDERATION_TIMEOUT) {
             Ok(report) => report,
             Err(error) => {
                 warn!(
@@ -65,28 +74,8 @@ impl LoopState {
                 return;
             }
         };
-        let previous = state
-            .repository
-            .latest_remote_server_probe(&profile.id)
-            .ok()
-            .flatten()
-            .map(|record| record.status);
-        if state
-            .repository
-            .record_remote_server_probe(&report)
-            .is_err()
-        {
-            return;
-        }
-        if should_record_remote_probe_event(previous, report.status) {
-            let message = remote_probe_notice(&profile.name, report.status, &report.message);
-            let _ = state.repository.record_event(NewRuntimeEvent {
-                node_id: None,
-                node_name: None,
-                kind: EventKind::RemoteServerProbed,
-                severity: remote_probe_event_severity(report.status),
-                message,
-            });
+        if let Err(e) = state.repository.finish_remote_probe(profile, &report) {
+            warn!("Cannot save remote status: {e}");
         }
     }
 }

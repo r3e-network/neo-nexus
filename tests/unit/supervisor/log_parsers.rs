@@ -140,3 +140,47 @@ fn neo_rs_log_parser_reports_a_panic_once_at_its_own_line() {
     assert_eq!(errors[0].line_number, 3);
     assert_eq!(errors[0].pattern, "PANIC/FATAL");
 }
+
+#[test]
+fn log_parsers_handle_unicode_trace_and_real_client_formats() {
+    // Turkish capital İ expands byte length on Unicode .to_lowercase(); must never panic.
+    assert!(extract_bracket_number("İİİ height 42 of 100", "height").is_some());
+    assert_eq!(
+        find_log_level("2026-09-12T00:00:00Z TRACE reth::p2p: ping"),
+        "TRACE"
+    );
+
+    let geth_json = r#"{"t":"2026-09-12T00:00:00+0000","lvl":"crit","msg":"Disk full"}"#;
+    let parsed = NeoXGethLogParser.parse_line(geth_json).unwrap();
+    assert_eq!(parsed.level, "FATAL");
+    assert_eq!(parsed.message, "Disk full");
+    assert!(parsed.timestamp > 1_700_000_000);
+
+    let geth_console =
+        "INFO [09-12|12:34:56.789] Imported new chain segment number=42 target=100 peers=4";
+    let parsed_console = NeoXGethLogParser.parse_line(geth_console).unwrap();
+    assert_eq!(parsed_console.level, "INFO");
+    let sync = NeoXGethLogParser
+        .extract_sync_progress(&[geth_console])
+        .unwrap();
+    assert_eq!(
+        (
+            sync.current_height,
+            sync.target_height,
+            sync.peers_connected
+        ),
+        (42, 100, 4)
+    );
+
+    let reth_json = r#"{"timestamp":"2026-09-12T00:00:05.000Z","level":"WARN","target":"reth::sync","fields":{"message":"Slow peer"}}"#;
+    let parsed_reth = NeoXRethLogParser.parse_line(reth_json).unwrap();
+    assert_eq!(parsed_reth.level, "WARN");
+    assert_eq!(parsed_reth.message, "Slow peer");
+    assert_eq!(parsed_reth.source.as_deref(), Some("reth::sync"));
+
+    let reth_text = "2026-09-12T00:00:00.000000Z  INFO reth::node: Block execution finished";
+    let parsed_reth_text = NeoXRethLogParser.parse_line(reth_text).unwrap();
+    assert_eq!(parsed_reth_text.level, "INFO");
+    assert_eq!(parsed_reth_text.message, "Block execution finished");
+    assert_eq!(parsed_reth_text.source.as_deref(), Some("reth::node"));
+}

@@ -9,21 +9,15 @@ const SENSITIVE_KEY_FRAGMENTS: &[&str] = &[
     "passphrase",
     "secret",
     "token",
-    "api-key",
     "apikey",
-    "access-key",
     "accesskey",
     "auth",
     "authorization",
     "bearer",
-    "routing-key",
-    "chat-id",
     "mnemonic",
     "seed",
     "wif",
-    "private-key",
     "privatekey",
-    "wallet-key",
     "webhook",
     "credential",
     "jwt",
@@ -46,16 +40,14 @@ pub(super) fn redact_embedded_sensitive_values(value: &str) -> Option<String> {
 
     while let Some(segment_start) = next_parameter_delimiter(value, scan_from) {
         let key_start = segment_start + 1;
-        let Some(separator) = next_assignment_separator(value, key_start) else {
-            scan_from = key_start;
-            continue;
+        let Some(end) = value[key_start..].find(['=', '?', '&', ';', '#']) else {
+            break;
         };
-
-        if has_delimiter_before_assignment(value, key_start, separator) {
-            scan_from = key_start;
+        let separator = key_start + end;
+        if !value[separator..].starts_with('=') {
+            scan_from = separator;
             continue;
         }
-
         let key = &value[key_start..separator];
         let value_start = separator + 1;
         let value_end = next_parameter_value_end(value, value_start);
@@ -86,25 +78,19 @@ pub(super) fn sensitive_value_extends_to_next(value: &str) -> bool {
 
 pub(super) fn is_sensitive_arg(value: &str) -> bool {
     let normalized = normalized_sensitive_key(value);
-    let key_segments: Vec<&str> = normalized.split('-').filter(|s| !s.is_empty()).collect();
-    SENSITIVE_KEY_FRAGMENTS.iter().any(|fragment| {
-        let fragment_segments: Vec<&str> = fragment.split('-').collect();
-        contains_segment_run(&key_segments, &fragment_segments)
-    })
-}
-
-/// Reports whether `fragment_segments` appears as a contiguous run of whole
-/// `-`-delimited segments within `key_segments`. Matching on segment
-/// boundaries (rather than raw substrings) keys like `auth-token` or
-/// `x-api-key` while leaving ordinary words such as `author`, `secretary`, or
-/// `oauth` untouched.
-fn contains_segment_run(key_segments: &[&str], fragment_segments: &[&str]) -> bool {
-    if fragment_segments.is_empty() || fragment_segments.len() > key_segments.len() {
-        return false;
+    let mut previous = "";
+    for part in normalized.split('-').filter(|s| !s.is_empty()) {
+        if SENSITIVE_KEY_FRAGMENTS.contains(&part)
+            || matches!(
+                (previous, part),
+                ("api" | "access" | "routing" | "private" | "wallet", "key") | ("chat", "id")
+            )
+        {
+            return true;
+        }
+        previous = part;
     }
-    key_segments
-        .windows(fragment_segments.len())
-        .any(|window| window == fragment_segments)
+    false
 }
 
 fn sensitive_assignment(value: &str) -> Option<(&str, char, &str)> {
@@ -132,14 +118,6 @@ fn next_parameter_delimiter(value: &str, from: usize) -> Option<usize> {
     value[from..]
         .find(['?', '&', ';'])
         .map(|index| from + index)
-}
-
-fn next_assignment_separator(value: &str, from: usize) -> Option<usize> {
-    value[from..].find('=').map(|index| from + index)
-}
-
-fn has_delimiter_before_assignment(value: &str, from: usize, assignment: usize) -> bool {
-    value[from..assignment].contains(['?', '&', ';', '#'])
 }
 
 fn next_parameter_value_end(value: &str, from: usize) -> usize {

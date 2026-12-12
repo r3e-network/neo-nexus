@@ -77,27 +77,11 @@ fn each_node_type_is_read_by_its_own_clients_log_parser() {
 fn each_node_type_advertises_its_own_metrics_endpoint() {
     let adapters = NodeAdapters::initialized();
     for (node_type, endpoint, exporter) in [
-        (
-            NodeType::NeoCli,
-            Some("http://localhost:9090/metrics"),
-            Some("prometheus-net-adapter"),
-        ),
-        (
-            NodeType::NeoGo,
-            Some("http://localhost:20332/metrics"),
-            Some("prometheus-exporter"),
-        ),
+        (NodeType::NeoCli, None, Some("prometheus-net-adapter")),
+        (NodeType::NeoGo, None, Some("prometheus-exporter")),
         (NodeType::NeoRs, None, None),
-        (
-            NodeType::NeoXGeth,
-            Some("http://localhost:8546/metrics"),
-            None,
-        ),
-        (
-            NodeType::NeoXReth,
-            Some("http://localhost:9091/metrics"),
-            None,
-        ),
+        (NodeType::NeoXGeth, None, None),
+        (NodeType::NeoXReth, None, None),
     ] {
         let adapter = adapters
             .get_metrics_adapter(&node_type)

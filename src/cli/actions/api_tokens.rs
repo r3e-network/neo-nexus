@@ -8,7 +8,14 @@ use crate::core::security::TokenPermission;
 /// `--list-api-tokens <db>`: print all API tokens in tabular format.
 pub(in crate::cli::actions) fn list_api_tokens_action(args: &[String]) -> Result<CliAction> {
     require_arg_count(args, 3, "--list-api-tokens")?;
-    let repository = Repository::open(PathBuf::from(&args[2]))
+    let db_path = PathBuf::from(&args[2]);
+    if !db_path.is_file() {
+        anyhow::bail!(
+            "workspace database {} does not exist; pass an existing neonexus.db",
+            db_path.display()
+        );
+    }
+    let repository = Repository::open(db_path)
         .with_context(|| format!("failed to open workspace database {}", args[2]))?;
 
     let tokens = repository.list_api_tokens()?;
@@ -49,7 +56,14 @@ pub(in crate::cli::actions) fn list_api_tokens_action(args: &[String]) -> Result
 /// `--list-api-tokens-json <db>`: print all API tokens as JSON.
 pub(in crate::cli::actions) fn list_api_tokens_json_action(args: &[String]) -> Result<CliAction> {
     require_arg_count(args, 3, "--list-api-tokens-json")?;
-    let repository = Repository::open(PathBuf::from(&args[2]))
+    let db_path = PathBuf::from(&args[2]);
+    if !db_path.is_file() {
+        anyhow::bail!(
+            "workspace database {} does not exist; pass an existing neonexus.db",
+            db_path.display()
+        );
+    }
+    let repository = Repository::open(db_path)
         .with_context(|| format!("failed to open workspace database {}", args[2]))?;
 
     let tokens = repository.list_api_tokens()?;
@@ -115,7 +129,14 @@ pub(in crate::cli::actions) fn create_api_token_action(args: &[String]) -> Resul
 /// `--revoke-api-token <db> <token-id>`: revoke an existing API token by UUID.
 pub(in crate::cli::actions) fn revoke_api_token_action(args: &[String]) -> Result<CliAction> {
     require_arg_count(args, 4, "--revoke-api-token")?;
-    let repository = Repository::open(PathBuf::from(&args[2]))
+    let db_path = PathBuf::from(&args[2]);
+    if !db_path.is_file() {
+        anyhow::bail!(
+            "workspace database {} does not exist; pass an existing neonexus.db",
+            db_path.display()
+        );
+    }
+    let repository = Repository::open(db_path)
         .with_context(|| format!("failed to open workspace database {}", args[2]))?;
 
     let token_id = &args[3];

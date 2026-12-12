@@ -37,7 +37,7 @@ pub async fn roles(
         Err(error) => html::note(&format!("failed to load nodes: {error}")),
     };
     Html(html::layout(
-        "Private network",
+        "Duties",
         "roles",
         html::flash(raw.as_deref()),
         &body,
@@ -48,7 +48,7 @@ pub async fn roles(
 fn render_body(nodes: &[NodeConfig], params: &RoleQuery) -> String {
     format!(
         r#"<h1>Duties</h1>
-<p class="muted">Which duty each client can actually perform, and which duty each node is assigned. The nav called this "Private network", which is a feature this build does not have — while hiding the one it does.</p>
+<p class="muted">Review supported duties and assign a role to a node. <a href="/private-network">Create a private test network</a>.</p>
 <h2>What each client supports</h2>
 {matrix}
 {planner}"#,
@@ -134,7 +134,7 @@ fn role_planner(nodes: &[NodeConfig], params: &RoleQuery) -> String {
     };
     let plan = RolePlanner::plan(node, role);
     let availability = role_availability(node.node_type, role);
-    let launch = launch_support(node.node_type, role);
+    let launch = crate::roles::node_launch_support(node, role);
     let changes = plan
         .plugin_changes
         .iter()
@@ -220,6 +220,24 @@ fn role_planner(nodes: &[NodeConfig], params: &RoleQuery) -> String {
 #[derive(Deserialize)]
 pub struct ApplyRoleForm {
     role: String,
+    #[serde(default)]
+    return_to: String,
+}
+
+fn sanitize_role_redirect(id: &str, role: &str, return_to: &str, flash: &html::Flash) -> String {
+    let enc_id = html::urlencoding_lite(id);
+    let node_tab = format!("/nodes/{enc_id}?tab=tab-details");
+    let node_plain = format!("/nodes/{enc_id}");
+    match return_to.trim() {
+        value if value == node_tab => format!("{node_tab}&{}", flash.query()),
+        value if value == node_plain => flash.redirect(&node_plain),
+        _ => format!(
+            "/roles?node={}&role={}&{}",
+            enc_id,
+            html::urlencoding_lite(role.trim()),
+            flash.query(),
+        ),
+    }
 }
 
 pub async fn apply_role(
@@ -234,6 +252,12 @@ pub async fn apply_role(
             .into_iter()
             .find(|node| node.id == id)
             .ok_or_else(|| anyhow::anyhow!("node {id} was not found"))?;
+        if node.status.is_active() || node.pid.is_some() {
+            anyhow::bail!(
+                "stop {} and confirm its process exited before changing its duty",
+                node.name
+            );
+        }
         let role = NodeRole::from_persist_key(input.role.trim())
             .ok_or_else(|| anyhow::anyhow!("{} is not a supported duty", input.role))?;
         let availability = role_availability(node.node_type, role);
@@ -249,7 +273,7 @@ pub async fn apply_role(
         // launch path despite this module claiming it is, so a duty the client
         // supports but this product cannot configure was silently accepted and
         // simply never took effect.
-        let launch = launch_support(node.node_type, role);
+        let launch = crate::roles::node_launch_support(&node, role);
         if !launch.is_launchable() {
             anyhow::bail!(
                 "{} can perform {}, but NeoNexus cannot set it up: {}",
@@ -276,11 +300,11 @@ pub async fn apply_role(
         |error| crate::web::html::Flash::danger(format!("duty not applied: {error}")),
         crate::web::html::Flash::ok,
     );
-    Redirect::to(&format!(
-        "/roles?node={}&role={}&{}",
-        crate::web::html::urlencoding_lite(&id),
-        crate::web::html::urlencoding_lite(input.role.trim()),
-        flash.query(),
+    Redirect::to(&sanitize_role_redirect(
+        &id,
+        &input.role,
+        &input.return_to,
+        &flash,
     ))
     .into_response()
 }

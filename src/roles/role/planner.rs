@@ -26,7 +26,11 @@ impl RolePlanner {
                 node_type,
                 storage_engine,
                 role,
-                "neo-rs configures RPC, storage and consensus in its generated TOML.",
+                if role.requires_signer() {
+                    "Managed signing requires neo-rs 0.24.0 with RocksDB, a dedicated single-account NEP-6 signer and RPC disabled. The node receives a temporary encrypted wallet path and password in its own environment. Use a dedicated OS account."
+                } else {
+                    "neo-rs configures RPC, storage and consensus in its generated TOML."
+                },
             ),
             NodeType::NeoXGeth => runtime_managed_plan(
                 node_type,

@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn redacts_quoted_values_and_recovery_phrases_even_with_spaces() {
+    for line in [
+        r#"boot --password "first second third" ready"#,
+        "boot password='first second third' ready",
+        "boot --mnemonic first second third",
+        "boot seed_phrase=first second third",
+        "boot authorization=Bearer third",
+        "boot private_key = third",
+        "boot --pass\u{0000}word third",
+    ] {
+        let masked = redact_sensitive_text(line);
+        assert!(masked.contains(REDACTED_VALUE), "{masked}");
+        assert!(!masked.contains("third"), "{masked}");
+    }
+}
+
+#[test]
+fn rpc_redaction_preserves_arrays_hashes_and_whitespace() {
+    let mut data = serde_json::json!({"height":101,"hash":"0x123abc","name":"two  spaces","nested":[{"accessToken":"value1","private_key":"value2","query":"?api_key=value3"}]});
+    redact_rpc_result(&mut data);
+    assert_eq!(data["height"], 101);
+    assert_eq!(data["name"], "two  spaces");
+    assert_eq!(data["hash"], "0x123abc");
+    assert!(!data.to_string().contains("value"));
+}
+
+#[test]
 fn redacts_sensitive_argv_shapes() {
     let redacted = redact_sensitive_args(&[
         "--api-key:abc123".to_string(),

@@ -1,0 +1,418 @@
+//! Run one bounded comparison at a time, off the liveness and restart paths.
+use crate::{
+    core::chain_comparison::{audit, Audit, Verdict, Window},
+    events::{EventKind, EventSeverity},
+    observe::HealthState,
+    roles::NodeRole,
+    supervision::state::EngineState,
+    types::NodeConfig,
+};
+use std::{
+    collections::{BTreeMap, HashMap},
+    thread::JoinHandle,
+    time::Duration,
+};
+
+type PairResult = (NodeConfig, NodeConfig, anyhow::Result<Audit>);
+mod cache;
+mod identity;
+mod witness;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Condition {
+    verdict: Verdict,
+    unresolved: bool,
+    gap: bool,
+    missing: bool,
+    regressed: bool,
+    transaction: Option<(u64, usize)>,
+}
+
+#[derive(Default)]
+pub(super) struct Tracker {
+    advisor: advisor::Advisor,
+    cache: cache::Checks,
+    identity: identity::Checks,
+    witness: witness::Checks,
+    guards: guards::Guards,
+    pending: Option<JoinHandle<PairResult>>,
+    cursor: usize,
+    remaining: usize,
+    unfinished: Vec<(String, String)>,
+    outcomes: HashMap<(String, String), Option<Condition>>,
+    consensus: HashMap<String, String>,
+    groups: HashMap<u32, (crate::core::consensus::quorum::Condition, usize)>,
+}
+
+impl Tracker {
+    pub(super) fn assess_cache(
+        &mut self,
+        state: &EngineState,
+        node: &NodeConfig,
+        evidence: serde_json::Value,
+    ) {
+        self.advisor
+            .enqueue(state, node, "N3 block cache admission", evidence);
+    }
+
+    pub(super) fn assess_neofs(&mut self, state: &EngineState, incident: crate::neofs::Incident) {
+        self.advisor.enqueue_neofs(state, incident);
+    }
+
+    pub(super) fn tick(
+        &mut self,
+        state: &EngineState,
+        nodes: &[NodeConfig],
+        now: u64,
+        histories: &BTreeMap<String, Vec<crate::observe::NodeSample>>,
+    ) {
+        self.guards.tick(state, nodes);
+        self.cache.schedule(state, nodes);
+        self.identity.schedule(state, nodes);
+        self.consensus_health(state, nodes, now);
+        if let Err(err) = self.group_health(state, nodes, now, histories) {
+            log::warn!("Cannot evaluate lab quorum: {err}");
+        }
+        if let Ok(labs) = state.repository.lab_groups() {
+            match state.repository.unfinished_chain_pairs() {
+                Ok(pairs) => self.unfinished = pairs,
+                Err(error) => log::warn!("Cannot load outstanding chain checks: {error}"),
+            }
+            let pairs = cohorts(nodes, &labs, &self.unfinished);
+            let keys = pairs
+                .iter()
+                .map(|(a, b)| (&a.id, &b.id))
+                .collect::<std::collections::HashSet<_>>();
+            self.outcomes.retain(|(a, b), _| keys.contains(&(a, b)));
+            self.remaining = pairs.len();
+        }
+    }
+
+    // Drain an entire pass between monitoring intervals, one bounded worker at
+    // a time. Publish a finished incident on the next wake, even if no new
+    // monitoring round is due.
+    pub(super) fn poll(&mut self, state: &EngineState, nodes: &[NodeConfig]) {
+        self.cache.poll(state, nodes, &mut self.advisor);
+        self.identity.poll(state, nodes, &mut self.advisor);
+        self.witness.poll(state, nodes, &mut self.advisor);
+        if self.pending.as_ref().is_some_and(|t| !t.is_finished()) {
+            return;
+        }
+        if let Some(task) = self.pending.take() {
+            if let Ok((a, b, result)) = task.join() {
+                if nodes.contains(&a) && nodes.contains(&b) {
+                    self.record(state, &a, &b, result);
+                }
+            }
+        }
+        if self.remaining == 0 {
+            return;
+        }
+        let Ok(labs) = state.repository.lab_groups() else {
+            return;
+        };
+        let pairs = cohorts(nodes, &labs, &self.unfinished);
+        if pairs.is_empty() {
+            self.remaining = 0;
+            return;
+        }
+        let (a, b) = pairs[self.cursor % pairs.len()];
+        self.cursor = self.cursor.wrapping_add(1);
+        let (left, right) = (a.clone(), b.clone());
+        self.remaining -= 1;
+        let repository = state.repository.clone();
+        let peers = nodes.to_vec();
+        self.pending = std::thread::Builder::new()
+            .name("neonexus-comparison".into())
+            .spawn(move || {
+                let report = audit(
+                    &labs,
+                    &peers,
+                    &left,
+                    &right,
+                    Window::Monitor(&repository),
+                    Duration::from_secs(5),
+                );
+                (left, right, report)
+            })
+            .map_err(|err| log::warn!("cannot start comparison: {err}"))
+            .ok();
+    }
+
+    fn record(
+        &mut self,
+        state: &EngineState,
+        a: &NodeConfig,
+        b: &NodeConfig,
+        result: anyhow::Result<Audit>,
+    ) {
+        let result = result.and_then(|r| {
+            state.repository.record_chain_audit(&r)?;
+            Ok(r)
+        });
+        let current = result.as_ref().ok().map(|r| Condition {
+            verdict: r.focus.verdict,
+            unresolved: r.unresolved_at.is_some() || r.focus.divergence.is_some(),
+            gap: r.skipped != 0,
+            missing: !r.incomplete.is_empty(),
+            regressed: r.tip_regressed,
+            transaction: r
+                .coverage
+                .first_difference()
+                .and_then(|p| Some((p.height, p.difference_at?))),
+        });
+        let prior = self.outcomes.insert((a.id.clone(), b.id.clone()), current);
+        if prior == Some(current) {
+            return;
+        }
+        let severity = result
+            .as_ref()
+            .map_or(EventSeverity::Warning, Audit::severity);
+        if let Ok(range) = &result {
+            if !range.verified() {
+                self.advisor
+                    .enqueue(state, a, "chain comparison", range.incident());
+            }
+        }
+        let detail = match result {
+            Ok(r) => format!(
+                "{}. {} Hashes {} / {}. Roots {} / {}.",
+                r.summary(),
+                r.focus.summary(),
+                r.focus.left.block_hash,
+                r.focus.right.block_hash,
+                r.focus.left.state_root.as_deref().unwrap_or("unavailable"),
+                r.focus.right.state_root.as_deref().unwrap_or("unavailable")
+            ),
+            Err(err) => format!("Unable to compare chain evidence. {err}"),
+        };
+        for (node, other) in [(a, b), (b, a)] {
+            state.journal(
+                node,
+                EventKind::ChainComparisonChanged,
+                severity,
+                format!(
+                    "Comparison with {}. Left {} / right {}. {detail}",
+                    other.name, a.name, b.name
+                ),
+            );
+        }
+    }
+
+    fn group_health(
+        &mut self,
+        state: &EngineState,
+        nodes: &[NodeConfig],
+        now: u64,
+        histories: &BTreeMap<String, Vec<crate::observe::NodeSample>>,
+    ) -> anyhow::Result<()> {
+        use crate::core::consensus::quorum::{with_samples, Condition as Group};
+        let reports = with_samples(&state.repository, nodes, now, Some(histories))?;
+        self.groups.retain(|magic, _| reports.contains_key(magic));
+        for (magic, report) in reports {
+            if report.condition == Group::Inactive {
+                self.groups.remove(&magic);
+                continue;
+            }
+            let current = (report.condition, report.running);
+            let previous = self.groups.insert(magic, current);
+            if previous == Some(current)
+                || (previous.is_none() && report.condition == Group::Aligned)
+            {
+                continue;
+            }
+            let Some(anchor) = report
+                .members
+                .first()
+                .and_then(|m| nodes.iter().find(|n| n.id == m.node_id))
+            else {
+                continue;
+            };
+            if report.severity() != EventSeverity::Info {
+                self.advisor
+                    .enqueue(state, anchor, "consensus", report.counts());
+            }
+            state.journal(
+                anchor,
+                EventKind::ConsensusHealthChanged,
+                report.severity(),
+                report.summary(),
+            );
+        }
+        Ok(())
+    }
+
+    fn consensus_health(&mut self, state: &EngineState, nodes: &[NodeConfig], now: u64) {
+        let (Ok(roles), Ok(rows)) = (
+            state.repository.list_node_roles(),
+            state.repository.list_node_health(),
+        ) else {
+            return;
+        };
+        let delegated = state
+            .repository
+            .inspection_targets()
+            .unwrap_or_else(|error| {
+                log::warn!("Cannot read N3 inspection sources: {error}");
+                Default::default()
+            });
+        self.witness.schedule(nodes, &roles, &delegated);
+        let health: HashMap<_, _> = rows.iter().map(|r| (r.node_id.as_str(), r)).collect();
+        for node in nodes {
+            let Some(row) = health.get(node.id.as_str()) else {
+                continue;
+            };
+            if row.since_unix == now
+                && row.evaluated_at_unix == now
+                && roles.get(&node.id) != Some(&NodeRole::Consensus)
+                && matches!(
+                    row.state,
+                    HealthState::Stalled
+                        | HealthState::Degraded
+                        | HealthState::Unreachable
+                        | HealthState::Isolated
+                )
+            {
+                self.advisor.enqueue(
+                    state,
+                    node,
+                    "node health",
+                    serde_json::json!({
+                        "client":node.node_type.to_string(),"health":row.state.label(),
+                        "role":roles.get(&node.id).map(|r|r.slug()),"rpc_enabled":node.rpc_port!=0
+                    }),
+                );
+            }
+        }
+        self.consensus
+            .retain(|id, _| roles.get(id) == Some(&NodeRole::Consensus));
+        for node in nodes
+            .iter()
+            .filter(|n| roles.get(&n.id) == Some(&NodeRole::Consensus))
+        {
+            if node.status.is_stopped() {
+                self.consensus.remove(&node.id);
+                continue;
+            }
+            let Some(row) = health.get(node.id.as_str()) else {
+                continue;
+            };
+            if row.evaluated_at_unix != now {
+                continue;
+            }
+            let round = if node.node_type == crate::types::NodeType::NeoGo
+                && node.status.is_running()
+            {
+                let path = crate::supervisor::log_path_for(state.workspace_child_dir("logs"), node);
+                crate::logs::LogReader::snapshot(path, 65536)
+                    .ok()
+                    .and_then(|s| crate::logs::consensus::latest(&s))
+            } else {
+                None
+            };
+            let struggling = round.as_ref().is_some_and(|r| r.struggling());
+            let severity = match row.state {
+                HealthState::Stalled | HealthState::Isolated | HealthState::Unreachable => {
+                    EventSeverity::Critical
+                }
+                HealthState::Degraded | HealthState::Syncing | HealthState::Unknown => {
+                    EventSeverity::Warning
+                }
+                HealthState::Healthy if struggling => EventSeverity::Warning,
+                HealthState::Healthy => EventSeverity::Info,
+                HealthState::Stopped | HealthState::Starting => continue,
+            };
+            let watching = round.as_ref().is_some_and(|r| r.watch_only());
+            let condition = format!("{}:{struggling}:{watching}", row.state.label());
+            let previous = self.consensus.insert(node.id.clone(), condition.clone());
+            if previous.as_ref() == Some(&condition)
+                || (previous.is_none() && row.state == HealthState::Healthy && !struggling)
+            {
+                continue;
+            }
+            if struggling
+                || matches!(
+                    row.state,
+                    HealthState::Stalled
+                        | HealthState::Degraded
+                        | HealthState::Unreachable
+                        | HealthState::Isolated
+                )
+            {
+                self.advisor.enqueue(state,node,"consensus",serde_json::json!({
+                    "health":row.state.label(),"round":round,"client":node.node_type.to_string(),"role":"validator"
+                }));
+            }
+            let evidence = round.map_or_else(String::new, |r| r.summary());
+            state.journal(node, EventKind::ConsensusHealthChanged, severity,
+                format!("Validator node {}. {} {evidence} Check validator membership, signer availability and peer connectivity.",row.state.label(),row.reason));
+        }
+    }
+}
+
+pub(super) mod advisor;
+mod guards;
+
+impl Drop for Tracker {
+    fn drop(&mut self) {
+        if let Some(task) = self.pending.take() {
+            let _ = task.join();
+        }
+    }
+}
+
+// Keep direct comparisons to an anchor and link the other replicas in a
+// chain. If the anchor's RPC is down, the rest still have independent checks.
+fn cohorts<'a>(
+    nodes: &'a [NodeConfig],
+    labs: &HashMap<String, u32>,
+    unfinished: &[(String, String)],
+) -> Vec<(&'a NodeConfig, &'a NodeConfig)> {
+    let mut groups = BTreeMap::new();
+    let mut pairs = Vec::new();
+    for node in nodes
+        .iter()
+        .filter(|n| n.status.is_running() && n.rpc_port != 0)
+    {
+        let key = (
+            node.node_type.family(),
+            node.network.to_string(),
+            labs.get(&node.id),
+        );
+        let (first, last) = groups.entry(key).or_insert((node, node));
+        if first.id != node.id {
+            pairs.push((*first, node));
+            if first.id != last.id {
+                pairs.push((*last, node));
+            }
+            *last = node;
+        }
+    }
+    if !unfinished.is_empty() {
+        let active = nodes
+            .iter()
+            .filter(|n| n.status.is_running() && n.rpc_port > 0)
+            .map(|n| (&n.id, n))
+            .collect::<HashMap<_, _>>();
+        let mut seen = pairs
+            .iter()
+            .map(|(a, b)| (&a.id, &b.id))
+            .collect::<std::collections::HashSet<_>>();
+        for (first, second) in unfinished {
+            let (Some(&a), Some(&b)) = (active.get(first), active.get(second)) else {
+                continue;
+            };
+            if a.id != b.id
+                && a.network == b.network
+                && a.node_type.family() == b.node_type.family()
+                && labs.get(first) == labs.get(second)
+                && a.rpc_port != b.rpc_port
+                && !seen.contains(&(&b.id, &a.id))
+                && seen.insert((&a.id, &b.id))
+            {
+                pairs.push((a, b));
+            }
+        }
+    }
+    pairs
+}

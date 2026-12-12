@@ -45,5 +45,25 @@ pub(in crate::repository::schema) fn create_indexes(connection: &Connection) -> 
          ON node_health_transitions (node_id, at_unix DESC, id DESC)",
         [],
     )?;
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_api_tokens_secret_hash
+         ON api_tokens (secret_hash)",
+        [],
+    )?;
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_runtime_events_node_recent
+         ON runtime_events (node_id, occurred_at_unix DESC, id DESC)",
+        [],
+    )?;
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_runtime_events_kind
+         ON runtime_events (kind, occurred_at_unix DESC, id DESC)",
+        [],
+    )?;
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_alert_deliveries_event_id
+         ON alert_deliveries (event_id)",
+        [],
+    )?;
     Ok(())
 }

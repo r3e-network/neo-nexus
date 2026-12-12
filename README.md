@@ -1,45 +1,85 @@
 # NeoNexus
 
-NeoNexus is a pure Rust operations workbench for Neo N3 node fleets. One
-binary starts a **web workbench**: open the printed address in a browser and
-operate your node fleet from anywhere — a laptop, a bastion host, or a cloud
-server. The same binary also exposes the full headless CLI for scripts and CI.
+NeoNexus manages Neo N3 and Neo X nodes from a browser, a terminal or an operations assistant. One Rust executable serves the workbench and the headless CLI. Node clients and optional signers run separately.
 
-There is no desktop application since 4.0.0. The workbench runs as an HTTP
-service (axum + tokio), renders server-side, and ships its browser assets
-inside the binary — no Node toolchain, no external services, one executable.
+**[Download v4.4.0](https://github.com/r3e-network/neo-nexus/releases/tag/v4.4.0)** · [Start the workbench](#run-the-web-workbench) · [Release notes](CHANGELOG.md#440---2026-12-13) · [Roadmap](#roadmap)
 
-## What Operators Can Do
+中文指南 · [节点运维与故障定位](docs/operations.zh-CN.md) · [聊天指令与本机模型](docs/assistant.zh-CN.md) · [NeoFS 服务](docs/neofs.zh-CN.md)
 
-- **Multi-Engine Node Fleet Management**: First-class support for Neo N3 (`neo-cli`,
-  `neo-go`, `neo-rs` `neo-node`) and Neo X EVM (`neox-geth`, `neox-rs`) from the web
-  workbench or headless CLI.
-- **One-Click & Rolling Fleet Upgrades**: Canary progression, rolling update plans,
-  automated pre/post-upgrade health verification, and zero-downtime rollback.
-- **Configuration Conflict & Drift Reconciliation**: Port conflict planner across P2P,
-  RPC, Prometheus, and sidecar endpoints; real-time configuration drift detection with
-  automated timestamped backup and zero-loss reconciliation.
-- **State Checkpoints & Fast-Sync Snapshots**: Snapshot catalog integration, validated
-  backup archives (a 0600 plaintext JSON workspace export, NOT encrypted), and zero-trust
-  quarantined imports.
-- **Neo-CLI Plugin Lifecycle & Sidecars**: Plugin catalog dependency management,
-  conflict prevention, and automated sidecar configuration injection (`ApplicationLogs`,
-  `StateService`, `RpcServer`, `TokensTracker`).
-- **P2P Topology, Mempool & Dual-Family RPC Probes**: Deep health probes for Neo N3 and Neo X
-  including peer connectivity/isolation warnings, transaction pool congestion monitoring,
-  on-chain role designations, and Prometheus metrics export.
-- **Headless API Token Administration**: Role-based access control (`admin_all`,
-  `read_fleet`, `read_readiness`) for automated CI/CD pipelines and headless operations.
-- **Unified Process Supervision**: Launch, stop, restart, and inspect supervised node
-  processes through the shared core pipeline (readiness → managed config → supervise → persist).
+**Before upgrading**, stop the manager and supervised processes and back up the complete workspace, including node directories. Opening a workspace upgrades its SQLite schema to **21**. The portable inventory export alone cannot restore lab wallets, chain data or read routes. Keep the pre-upgrade copy if you need to revert.
 
-neo-rs is a first-class runtime target. NeoNexus recognizes the `neo-node`
-binary, validates RocksDB-oriented TOML configs, supports Fast Sync snapshot
-catalog entries, and routes neo-rs readiness findings into the same Operations
-workflow used for neo-cli and neo-go. Neo X (`neox-geth` and `neox-rs`) provides
-EVM-compatible execution, dual-family RPC probes, and multi-node orchestration.
+## Feature checklist
 
-**Signing and key custody.** NeoNexus can load named profiles for all three
+Checked boxes describe available operations. **New in 4.4** highlights changes since v4.3.1. [Unchecked items](#roadmap) are future work.
+
+### New in 4.4
+
+#### Assistant and incident response
+
+- [x] [Operate in English or Chinese](docs/assistant.zh-CN.md) with built-in commands. Select a node, inspect logs and health, preview changes and confirm supported actions. An optional local model can interpret requests and explain evidence.
+- [x] Inspect managed nodes through [Hermes and MCP](docs/AGENT_API.md). Workspace tools can compare peers and inspect consensus. Model output cannot approve a change, run arbitrary shell commands or sign a transaction.
+- [x] Detect stalled consensus, missed signatures and conflicting evidence. Inspect validator participation and lab quorum. Verify N3 signatures and supported Neo X seals. Aggregate BLS signatures alone cannot identify individual signers.
+- [x] [Watch committee seats and designated roles](docs/private-labs.md#cross-check-membership-on-two-nodes) with an independent RPC reader and an optional second witness. Keep the last accepted evidence when peers disagree.
+- [x] Persist pending alert deliveries across restarts, review failures and filter notifications by severity, event type or node. Configure bounded restart and protected read failover policies.
+- [x] [Monitor NeoFS Storage and Inner Ring](docs/neofs.zh-CN.md) through local metrics. Register a prepared service directory for supervised start, stop, restart, logs and policy-based recovery.
+
+#### Private networks and client verification
+
+- [x] [Create a local neo-go lab](docs/private-labs.md) from the workbench or chat. Choose one validator, four validators, or seven nodes comprising four validators plus RPC, state and indexing services. Stop, restart and add observers.
+- [x] Run mainnet and testnet nodes side by side. Pin different client versions and compare only peers on the same chain.
+- [x] [Replay a shared N3 block cache](docs/private-labs.md#replay-cached-n3-blocks) into fresh neo-go or neo-rs replicas without downloading those blocks again. Each client builds an independent state database. Verify checkpoints before publishing a replica.
+- [x] Choose **Execution auditor** (`auditor`) to retain full state and application logs on neo-rs without signing or token indexing. New verified Rust replicas use it by default. Allow extra disk space. Earlier logs may require replay into a fresh replica.
+- [x] [Compare up to 64 heights](docs/private-labs.md#check-a-block-range) or trace up to 64 transaction outputs per request. Locate differing execution status, gas, N3 stack or notification fields and Neo X receipt logs. Check up to two additional peers and see their block and transaction results separately.
+- [x] Resume historical checks after restart. Retain confirmed differences until the original outputs are rechecked or both nodes agree on a replacement block and state. Read-only RPC checks back off on throttling and report nodes still limited.
+- [x] [Switch a protected read route](docs/private-labs.md#switch-a-read-route) to a verified replica. Check the witness and prior disagreements before accepting reads or promoting a standby. Switching a route leaves both clients’ data directories intact.
+
+#### Upgrades, wallets and transactions
+
+- [x] Preview a runtime change, pin a version, schedule upgrades from signed catalogs and gate subsequent upgrades on block and state-root agreement. Reverting an executable binding cannot undo a database migration.
+- [x] Configure supported neo-rs 0.24.0 validator and state-validator duties with RocksDB, a dedicated single-account NEP-6 signer and local RPC disabled. Use a separate reader for inspection.
+- [x] [Simulate, review and sign](docs/transactions.md) N3 NEO/GAS transfers, votes and vote withdrawals, or Neo X native GAS transfers. The workbench supports optional submission after operator confirmation. Chat opens a blank transaction form. The N3 CLI returns signed bytes locally.
+
+### Core operations
+
+- [x] Manage `neo-cli`, `neo-go`, `neo-rs` (`neo-node`), `neox-geth` and `neox-rs`. Start, stop, restart and inspect processes through the workbench or [headless CLI](#headless-cli--feature-verification).
+- [x] Plan ports, generate and validate client configurations, detect drift, back up changed files and reconcile settings.
+- [x] Install and configure [neo-cli plugins](docs/PLUGIN_SUPPORT_MATRIX.md), check dependencies and generate sidecars. Other clients use their native service settings.
+- [x] Inspect logs, RPC health, peers, mempool, readiness, metrics and the event journal. Export diagnostic bundles and administer scoped API tokens.
+- [x] Register snapshots, validate workspace backups and quarantine restored executable bindings until explicitly rebound.
+- [x] Bind wallet metadata and signer profiles separately. Route signing to a selected backend and key. Keep wallet passwords, raw keys and service credentials out of chat.
+
+### Try the new checks
+
+With an installed neo-go package, enter `创建私链 4 PACKAGE_ID` in the assistant and review the proposal. Once blocks are advancing, select a member and replace `PEER` with another member’s name.
+
+| Goal | Assistant command |
+| --- | --- |
+| Check whether the lab has enough validators | `共识概览` |
+| Inspect recent block signatures | `共识签名 8` |
+| Compare the first two blocks after both peers reach height 2 | `核验区间 1 2 PEER` |
+| Inspect transaction outputs at height 2 from index 0 | `定位执行分歧 2 0 PEER` |
+| Review saved incidents and progress | `分歧记录` or `核验进度` |
+
+A lab block may be empty. A matching page covers only the transactions it checked. Inspect `all_transaction_outputs_agree` for whole-block transaction coverage.
+
+## Roadmap
+
+These items are **planned** and have no committed release date.
+
+- [ ] Extend conversational coverage to the remaining administrative workflows, including complete plugin installation and upgrade flows. Keep explicit approval for sensitive actions.
+- [ ] Provide an interactive, permission-scoped node terminal beyond today’s CLI and allowlisted RPC commands.
+- [ ] Expand policy-driven recovery to additional incidents, with change previews, rollback checks and an audit trail. Unattended remediation remains limited to supported policies.
+- [ ] Reduce replay time for client changes and expand shared block-cache coverage beyond neo-go and neo-rs. Direct concurrent writes by different clients to one native state database are unsupported.
+- [ ] Localize execution differences to VM instructions and storage writes. Current reports identify differing outputs and fields.
+- [ ] Add managed Neo X validator provisioning and DKG configuration, plus managed neo-rs Oracle startup. Existing consensus and designation checks do not provision those roles.
+- [ ] Add guided NeoFS bootstrap and configuration for new deployments. Current supervision requires prepared native service files.
+- [ ] Qualify additional Neo CLI remote-signer plugin ABIs beyond the supported 3.9.2 build.
+- [ ] Expand long-running multi-client tests, real operator-key signing exercises and platform-specific smoke coverage.
+- [ ] Add optional in-process TLS termination. Use a TLS reverse proxy for remote access today.
+
+## Signing and key custody
+
+NeoNexus can load named profiles for all three
 backend families in one process: process-local encrypted NEP-6 wallets,
 locally deployed signers, and NeoOS signer services. A
 `NEONEXUS_SIGNER_PROFILES_FILE` TOML registry explicitly selects the console,
@@ -53,8 +93,8 @@ profiles keep admin and least-privilege signing credentials separate and use
 authenticated TLS, including for loopback production deployments. The Signer
 page exposes remote administration only for the explicitly selected service
 profile and never exposes key import. See [the registry example](docs/signer-profiles.example.toml),
-`D:\Git\neo-os\neo-os-services\docs\SIGNER_SERVICE.md` for the contract and
-ownership matrix, and `docs/signer-service-audit.md` for the findings that
+[the signer service design](docs/signer-service-design.md) for the contract and
+ownership matrix, and [the signer audit](docs/signer-service-audit.md) for the findings that
 constrain it.
 
 ## Requirements
@@ -62,7 +102,7 @@ constrain it.
 - Rust 1.91 or newer.
 - Linux, macOS, or Windows.
 - Optional node binaries if you want to start real processes:
-  `neo-cli`, `neo-go`, or neo-rs `neo-node`.
+  `neo-cli`, `neo-go`, neo-rs `neo-node`, `neox-geth` or `neox-rs`.
 
 No GUI, WebView, Node.js, or frontend-toolchain dependency is required to
 build NeoNexus. Platform CI compiles and tests the same Rust-only source tree
@@ -148,8 +188,10 @@ cargo run -- --node-restart /path/to/neonexus.db "node-01"
 cargo run -- --node-rebind-runtime /path/to/neonexus.db "node-01" /local/path/to/neo-node
 ```
 
-### 2. Runtime Smoke & One-Click Upgrade Verification
-Smoke check node engine candidates before executing one-click or rolling fleet upgrades:
+### 2. Runtime checks and scheduled upgrades
+
+Before changing a runtime, check its identity, package digest and compatibility
+with the node's data directory and plugins.
 
 ```bash
 # Smoke test candidate runtime binary for any engine (3-second execution probe)
@@ -163,7 +205,46 @@ cargo run -- --package-release dist
 cargo run -- --verify-release-package-integrity dist
 cargo run -- --verify-release-package-integrity-json dist
 cargo run -- --verify-release-package dist "$NEONEXUS_RELEASE_PUBLIC_KEY_B64" dist/manifest.sig
+
+# Inspect a scheduled restart and check whether a prior package is available.
+cargo run -- --node-version-json neonexus.db NODE review
+cargo run -- --node-version-json neonexus.db NODE plan-rollback
 ```
+
+Ask the assistant for `upgrade schedule` to see catalogue IDs, pending reviews
+and the earliest next check. For example, `schedule upgrades releases 60 1
+02:00-04:00 30` requests the configured signed catalogue named `releases`,
+an hourly check within 02:00–04:00 UTC, one attempt per batch and a minimum
+30-minute delay after an applied change. Review the workspace-wide impact before
+confirming. Use `pause scheduled upgrades` to suspend later batches. Checks for
+already committed restarts continue. Use `upgrade review` on the affected node
+to inspect the evidence. [Operator guide](docs/operations.zh-CN.md#运行中节点的验收)
+
+Use `inspect runtime` in chat to check the bound package and its SHA-256
+before confirming probe execution. For a direct neo-node 0.24.0 binary the
+probe checks RocksDB support in a temporary directory. It does not inspect
+the active chain database.
+
+#### Locate execution differences
+
+Select a running node and enter `trace execution 107 0 SECOND` to compare
+up to 64 transaction outputs from block 107 against another workspace node.
+Check the first differing field and the additional peers' transaction results
+alongside their block and state comparisons. [Investigation guide](docs/private-labs.md#check-a-block-range)
+
+#### Diagnose notification delivery
+
+Use `alert status` in chat to check event coverage, pending deliveries and
+the latest result for each event. Select a node to narrow the report. The
+node-scoped MCP tool is `get_alert_status`. Configure the receiver in Alerts.
+Use `set alert severity warning`, `set alert kinds consensus-health-changed consensus-witness-changed`,
+`set alert nodes validator-1`, `pause alerts` or `resume alerts` to preview
+a workspace-wide change before confirmation. Use `all` to clear a kind or
+node filter. Pausing cancels queued deliveries and keeps local monitoring active.
+
+Workspace schema 21 adds a durable queue. Back up the closed workspace
+before upgrading. Previously recorded or restored events are never replayed.
+[Delivery troubleshooting](docs/operations.zh-CN.md#告警未送达时怎样定位)
 
 ### 3. Configuration Generation, Conflict & Drift Reconciliation
 Generate golden node configs, detect port collisions (P2P/RPC/metrics), audit drift, and safely reconcile:
@@ -194,6 +275,13 @@ cargo run -- --launch-pack-sidecars /path/to/private-network/manifest.json
 ```
 
 ### 4. State Checkpoints, Snapshots & Disaster Recovery
+
+Use the [shared N3 block cache](docs/private-labs.md#replay-cached-n3-blocks) to replay the same blocks into fresh neo-go and neo-rs nodes without downloading them again. The clients retain independent state databases. Verify a saved checkpoint after launch or compare a range with both nodes online.
+
+For transaction-level checks, choose **Execution auditor** before replaying into neo-rs. New verified Rust replicas use this role automatically. It retains full state and application logs, so allow extra disk space. Existing roles stay unchanged. Earlier logs may require a fresh replica.
+
+To audit a cache built from a single node, [verify previously cached blocks](docs/private-labs.md#verify-previously-cached-blocks) with a second client. Ask the assistant for `cache backfill` to check progress. [创建副本前逐块补验已有缓存](docs/operations.zh-CN.md#逐块补验已有缓存)。
+
 Manage state snapshots, export workspace backups (a 0600 plaintext JSON workspace export, NOT encrypted), and restore with zero-trust execution quarantine:
 
 ```bash
@@ -371,14 +459,3 @@ Tests are kept out of `src/` so the source tree reads as production only:
 - [Runtime catalog example](docs/runtime-catalog.example.json) and [snapshot catalog example](docs/snapshot-catalog.example.json) are importable schema samples for Runtime Manager and Fast Sync workflows.
 - [Signer service design](docs/signer-service-design.md) maps all three current signer backends, the v1 service client/control-plane contract, and the original custody-engine design retained as historical policy background.
 - [neo-os signer audit](docs/signer-service-audit.md) records the workspace-wide findings those constraints answer to, each with file and line evidence.
-
-## Current Gaps
-
-- More Linux and Windows smoke runs against real neo-cli, neo-go, and neo-rs
-  binaries through the web workbench.
-- The remote-signer Neo CLI adapter is intentionally ABI-locked to official
-  `neo-node` 3.9.2. A separately reviewed build is required for a newer Neo CLI
-  plugin ABI; NeoNexus refuses a version mismatch instead of guessing.
-- More long-running process-supervision tests with real node data directories.
-- Signed catalog and release-distribution exercises with real operator keys.
-- Optional TLS termination in-process (today: put a reverse proxy in front).

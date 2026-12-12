@@ -189,6 +189,16 @@ fn double_signing_hazard_fails_when_another_node_is_running_with_same_signer_key
     )
     .unwrap();
 
+    // A second launch must lose even before the first child has a PID.
+    repository
+        .update_node_status(&node1.id, crate::types::NodeStatus::Starting, None)
+        .unwrap();
+    assert!(!repository.claim_node_launch(&node2).unwrap());
+    let err =
+        prepare_node_signer_launch(&repository, Some(&registry), &node2, &[], directory.path())
+            .unwrap_err();
+    assert!(err.to_string().contains("double-signing hazard"));
+
     // Mark node1 as actively running with a PID
     repository
         .update_node_status(&node1.id, crate::types::NodeStatus::Running, Some(4242))

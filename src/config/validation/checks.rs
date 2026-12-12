@@ -4,7 +4,7 @@ mod paths;
 mod toml;
 mod yaml;
 
-pub(super) use chain_identity::{check_chain_identity, ChainIdentity};
+pub(super) use chain_identity::{check_chain_identity, check_n3_protocol, ChainIdentity};
 pub(super) use paths::{json_path, toml_path, yaml_path};
 
 pub(super) use json::{
@@ -16,6 +16,6 @@ pub(super) use toml::{
     check_toml_u16, check_toml_u32, check_toml_u64_eq,
 };
 pub(super) use yaml::{
-    check_yaml_address_port, check_yaml_array_len_at_least, check_yaml_string, check_yaml_u32,
-    check_yaml_u8,
+    check_yaml_address_port, check_yaml_array_len_at_least, check_yaml_bool, check_yaml_string,
+    check_yaml_u32, check_yaml_u8,
 };

@@ -140,3 +140,99 @@ fn a_backup_without_duty_fields_still_restores() {
     assert_eq!(imported.role_count, 0);
     assert_eq!(target.load_node_role(&id).unwrap(), None);
 }
+
+#[test]
+fn swapped_wallet_leases_restore_atomically_and_mid_restore_conflict_rolls_back_all_writes() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = Repository::open(temp.path().join("source.db")).unwrap();
+    let n1 = node_on(&source, "validator-a", NodeType::NeoGo, 0);
+    let n2 = node_on(&source, "validator-b", NodeType::NeoGo, 1);
+    source.set_node_wallet(&n1, Some("wallet-alpha")).unwrap();
+    source.set_node_wallet(&n2, Some("wallet-beta")).unwrap();
+    let backup = WorkspaceBackupExporter::snapshot(&source, "3.2.0", 1_770_000_000).unwrap();
+
+    // Pre-populate target with swapped wallets (n1 -> beta, n2 -> alpha):
+    // importing backup must swap them atomically without transient collision.
+    let target = Repository::open(temp.path().join("target.db")).unwrap();
+    WorkspaceBackupImporter::import(&target, &backup).unwrap();
+    target.set_node_wallet(&n1, None).unwrap();
+    target.set_node_wallet(&n2, Some("wallet-alpha")).unwrap();
+    target.set_node_wallet(&n1, Some("wallet-beta")).unwrap();
+    WorkspaceBackupImporter::import(&target, &backup).unwrap();
+    assert_eq!(
+        target.load_node_wallet(&n1).unwrap().as_deref(),
+        Some("wallet-alpha")
+    );
+    assert_eq!(
+        target.load_node_wallet(&n2).unwrap().as_deref(),
+        Some("wallet-beta")
+    );
+
+    // Non-restored node holding wallet-alpha conflicts during restore of another workspace:
+    // the entire restore (including earlier profile/node writes) must roll back.
+    let isolated_target = Repository::open(temp.path().join("rollback.db")).unwrap();
+    let untouched = node_on(&isolated_target, "untouched-node", NodeType::NeoGo, 8);
+    isolated_target
+        .set_node_wallet(&untouched, Some("wallet-alpha"))
+        .unwrap();
+    let mut conflicting_backup = backup.clone();
+    conflicting_backup
+        .remote_servers
+        .push(neo_nexus::backup::RemoteServerProfileBackup {
+            id: "remote-rollback-check".to_string(),
+            name: "Rollback Probe".to_string(),
+            base_url: "https://rollback.example.com".to_string(),
+            description: String::new(),
+            enabled: true,
+            created_at_unix: 1,
+            updated_at_unix: 1,
+        });
+    assert!(WorkspaceBackupImporter::import(&isolated_target, &conflicting_backup).is_err());
+    assert!(
+        isolated_target.list_remote_servers().unwrap().is_empty(),
+        "mid-restore failure must roll back earlier profile inserts"
+    );
+    assert!(
+        isolated_target
+            .list_nodes()
+            .unwrap()
+            .iter()
+            .all(|n| n.id != n1),
+        "mid-restore failure must roll back earlier node inserts"
+    );
+
+    // Duplicate wallet binding within the same backup fails validation upfront.
+    let mut dup_wallet = backup.clone();
+    dup_wallet.nodes[1].wallet_profile_id = Some("wallet-alpha".to_string());
+    assert!(WorkspaceBackupImporter::import(&target, &dup_wallet).is_err());
+}
+
+#[test]
+fn latest_backup_discovery_ignores_directories_and_collision_suffixes_win_ties() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let bogus_dir = dir.join("neonexus-backup-9999999999.json");
+    std::fs::create_dir_all(&bogus_dir).unwrap();
+
+    let source = Repository::open(temp.path().join("source.db")).unwrap();
+    let id = node_on(&source, "node-01", NodeType::NeoGo, 0);
+    source.set_node_wallet(&id, Some("wallet-first")).unwrap();
+    let first = WorkspaceBackupExporter::write(&source, dir, "3.2.0").unwrap();
+    source.set_node_wallet(&id, Some("wallet-second")).unwrap();
+    let second = WorkspaceBackupExporter::write(&source, dir, "3.2.0").unwrap();
+    assert_ne!(first.path, second.path);
+
+    let latest = neo_nexus::backup::WorkspaceBackupImporter::latest_backup_path(dir)
+        .unwrap()
+        .unwrap();
+    assert_eq!(latest, second.path);
+
+    let target = Repository::open(temp.path().join("target.db")).unwrap();
+    let imported =
+        neo_nexus::backup::WorkspaceBackupImporter::import_path(&target, latest).unwrap();
+    assert_eq!(imported.source_path.as_deref(), Some(second.path.as_path()));
+    assert_eq!(
+        target.load_node_wallet(&id).unwrap().as_deref(),
+        Some("wallet-second")
+    );
+}

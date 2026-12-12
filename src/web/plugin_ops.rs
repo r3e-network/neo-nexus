@@ -53,7 +53,23 @@ const MAX_PACKAGE_BYTES: u64 = crate::plugins::PLUGIN_PACKAGE_MAX_BYTES;
 /// The handler only ever writes the upload to a temp file and validates the
 /// surrounding facts; every decision that could touch the node's tree is left to
 /// `PluginPackageManager::install` inside the job.
-pub async fn install_plugin(State(state): State<WebState>, mut multipart: Multipart) -> Response {
+pub async fn install_plugin(State(state): State<WebState>, multipart: Multipart) -> Response {
+    receive_package(state, None, multipart).await
+}
+
+pub async fn install_from_chat(
+    State(state): State<WebState>,
+    headers: axum::http::HeaderMap,
+    multipart: Multipart,
+) -> Response {
+    receive_package(state, Some(headers), multipart).await
+}
+
+async fn receive_package(
+    state: WebState,
+    chat: Option<axum::http::HeaderMap>,
+    mut multipart: Multipart,
+) -> Response {
     let upload_dir = state.workspace_child_dir(UPLOAD_DIR);
     let temp_path = upload_dir.join(format!("plugin-{}.zip", uuid::Uuid::new_v4().simple()));
 
@@ -62,6 +78,7 @@ pub async fn install_plugin(State(state): State<WebState>, mut multipart: Multip
     let mut label = String::new();
     let mut expected_sha256 = String::new();
     let mut received_package = false;
+    let mut confirmation = String::new();
 
     loop {
         let field = match multipart.next_field().await {
@@ -76,65 +93,29 @@ pub async fn install_plugin(State(state): State<WebState>, mut multipart: Multip
             }
         };
         match field.name() {
-            Some("node_id") => {
-                if !node_id.is_empty() {
-                    let _ = fs::remove_file(&temp_path);
-                    return redirect_back(
-                        &node_id,
-                        &html::Flash::danger("failed: submit exactly one target node"),
-                    );
-                }
-                node_id = match field.text().await {
-                    Ok(value) => value.trim().to_string(),
-                    Err(error) => {
-                        let _ = fs::remove_file(&temp_path);
-                        return redirect_back(
-                            &node_id,
-                            &html::Flash::danger(format!("failed: {error}")),
-                        );
+            Some(name @ ("confirm" | "node_id" | "plugin_id" | "label" | "expected_sha256")) => {
+                let name = name.to_owned();
+                let result = read_metadata(field).await.and_then(|value| {
+                    let slot = match name.as_str() {
+                        "confirm" => &mut confirmation,
+                        "node_id" => &mut node_id,
+                        "plugin_id" => &mut plugin_id_raw,
+                        "label" => &mut label,
+                        _ => &mut expected_sha256,
+                    };
+                    anyhow::ensure!(slot.is_empty(), "duplicate upload field {name}");
+                    *slot = value;
+                    if name == "node_id" {
+                        load_install_node(&state, &node_id)?;
                     }
-                };
-                if let Err(error) = load_install_node(&state, &node_id) {
+                    Ok(())
+                });
+                if let Err(error) = result {
+                    let _ = fs::remove_file(&temp_path);
                     return redirect_back(
                         &node_id,
                         &html::Flash::danger(format!("failed: {error}")),
                     );
-                }
-            }
-            Some("plugin_id") => {
-                plugin_id_raw = match field.text().await {
-                    Ok(value) => value.trim().to_string(),
-                    Err(error) => {
-                        let _ = fs::remove_file(&temp_path);
-                        return redirect_back(
-                            &node_id,
-                            &html::Flash::danger(format!("failed: {error}")),
-                        );
-                    }
-                }
-            }
-            Some("label") => {
-                label = match field.text().await {
-                    Ok(value) => value.trim().to_string(),
-                    Err(error) => {
-                        let _ = fs::remove_file(&temp_path);
-                        return redirect_back(
-                            &node_id,
-                            &html::Flash::danger(format!("failed: {error}")),
-                        );
-                    }
-                }
-            }
-            Some("expected_sha256") => {
-                expected_sha256 = match field.text().await {
-                    Ok(value) => value.trim().to_string(),
-                    Err(error) => {
-                        let _ = fs::remove_file(&temp_path);
-                        return redirect_back(
-                            &node_id,
-                            &html::Flash::danger(format!("failed: {error}")),
-                        );
-                    }
                 }
             }
             Some("package") => {
@@ -188,6 +169,18 @@ pub async fn install_plugin(State(state): State<WebState>, mut multipart: Multip
         }
     };
 
+    if let Some(headers) = chat {
+        if let Err(error) = super::pages::assistant::confirm_plugin(
+            &state,
+            &headers,
+            &confirmation,
+            &node,
+            manifest.plugin_id,
+        ) {
+            let _ = fs::remove_file(&temp_path);
+            return redirect_back(&node_id, &html::Flash::danger(format!("failed: {error}")));
+        }
+    }
     let node_work_dir = match node_workspace_path(state.workspace_child_dir(NODES_DIR), &node.id) {
         Ok(path) => path,
         Err(error) => {
@@ -232,6 +225,22 @@ pub async fn install_plugin(State(state): State<WebState>, mut multipart: Multip
             )
         }
     }
+}
+
+/// The upload body allowance covers the ZIP. Never buffer that much data
+/// for a label, node id, checksum or confirmation field.
+async fn read_metadata(mut field: axum::extract::multipart::Field<'_>) -> anyhow::Result<String> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = field.chunk().await? {
+        anyhow::ensure!(bytes.len() + chunk.len() <= 1024, "upload field too long");
+        bytes.extend_from_slice(&chunk);
+    }
+    let value = std::str::from_utf8(&bytes)?.trim();
+    anyhow::ensure!(
+        !value.is_empty() && !value.chars().any(char::is_control),
+        "invalid upload field"
+    );
+    Ok(value.into())
 }
 
 /// Stream an uploaded field to `path`, refusing anything past the size cap
@@ -317,9 +326,13 @@ fn install_plugin_job(
 ) -> Result<String, String> {
     let outcome = (|| -> anyhow::Result<String> {
         reporter.stage("re-reading the node");
-        let node = load_install_node(state, &node.id)?;
+        let current = load_install_node(state, &node.id)?;
+        anyhow::ensure!(
+            node == &current,
+            "target node changed before plugin installation"
+        );
         reporter.stage("writing the package into the node workspace");
-        let installation = PluginPackageManager::install(manifest, &node, node_work_dir)
+        let installation = PluginPackageManager::install(manifest, node, node_work_dir)
             .map_err(|error| anyhow::anyhow!("install failed: {error}"))?;
         reporter.stage("recording the installation");
         state.commands.upsert_plugin_installation(&installation)?;

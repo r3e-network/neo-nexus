@@ -295,3 +295,59 @@ signing_workload_key_file = "signing.seed"
 fn restrict_secret(path: &std::path::Path) {
     crate::secret_file::protect_for_test(path).expect("secret permissions");
 }
+
+#[test]
+fn local_wallet_is_accepted_as_console_backend_and_refused_as_relay() -> anyhow::Result<()> {
+    let home = tempfile::tempdir()?;
+    let wallet_path = home.path().join("wallet.json");
+    let password_path = home.path().join("wallet.password");
+    let address = "NZAvnENCGsGZAN2GssPNftitKaKPfFwd5v";
+    fs::write(
+        &wallet_path,
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "name": "console fixture",
+            "version": "3.0",
+            "scrypt": { "n": 16384, "r": 8, "p": 8 },
+            "accounts": [{
+                "address": address,
+                "label": "local",
+                "isDefault": true,
+                "lock": false,
+                "key": "6PYRs1PSxgTKGgoYnCfpMkb93WDTjmPgsneJgRWDxQL8D1RWjS6mAoMUxd",
+                "contract": {
+                    "script": "0c21031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e4156e7b327",
+                    "parameters": [{ "name": "signature", "type": "Signature" }],
+                    "deployed": false
+                },
+                "extra": null
+            }],
+            "extra": null
+        }))?,
+    )?;
+    fs::write(&password_path, "correct horse battery staple\n")?;
+    restrict_secret(&password_path);
+
+    let signer = LocalWalletSigner::open(LocalWalletConfig {
+        wallet_path,
+        password_file: password_path,
+        account: Some(address.to_string()),
+        network: "private".to_string(),
+        network_magic: 1_230_404,
+        allow_transaction: true,
+        allow_consensus: false,
+        allow_raw: false,
+    })?;
+    let wallet = ConfiguredSignerBackend::local_wallet(
+        SignerBackendProfile::new(
+            "local-wallet",
+            "Local wallet",
+            SignerBackendKind::LocalWallet,
+        )?,
+        signer,
+    )?;
+
+    let registry = SignerRegistry::new([wallet.clone()], Some("local-wallet".to_string()), None)?;
+    assert_eq!(registry.console_backend_id(), Some("local-wallet"));
+    assert!(SignerRegistry::new([wallet], None, Some("local-wallet".to_string())).is_err());
+    Ok(())
+}

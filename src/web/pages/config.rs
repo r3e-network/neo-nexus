@@ -5,9 +5,15 @@
 use std::path::PathBuf;
 
 use axum::{
-    extract::{RawQuery, State},
+    extract::{Query, RawQuery, State},
     response::{Html, IntoResponse, Redirect, Response},
 };
+
+#[derive(Default, serde::Deserialize)]
+pub struct ConfigQuery {
+    #[serde(default)]
+    node: String,
+}
 
 use crate::{
     catalog::PluginState,
@@ -19,10 +25,22 @@ use crate::{
 
 use super::super::{html, WebState};
 
-pub async fn config(State(state): State<WebState>, RawQuery(query): RawQuery) -> Response {
-    let body = match state.workspace.list_nodes() {
-        Ok(nodes) => render_body(&state, &nodes),
-        Err(error) => html::note(&format!("failed to load nodes: {error}")),
+pub async fn config(
+    State(state): State<WebState>,
+    RawQuery(query): RawQuery,
+    Query(params): Query<ConfigQuery>,
+) -> Response {
+    let state_for_task = state.clone();
+    let focused = params.node.clone();
+    let body = match tokio::task::spawn_blocking(move || {
+        let nodes = state_for_task.workspace.list_nodes()?;
+        Ok::<String, anyhow::Error>(render_body(&state_for_task, &nodes, focused.trim()))
+    })
+    .await
+    {
+        Ok(Ok(body)) => body,
+        Ok(Err(error)) => html::note(&format!("failed to load nodes: {error}")),
+        Err(error) => html::note(&format!("failed to render configuration: {error}")),
     };
     Html(html::layout(
         "Configuration",
@@ -47,18 +65,32 @@ struct ConfigRow {
 }
 
 fn collect_rows(state: &WebState, nodes: &[NodeConfig]) -> anyhow::Result<Vec<ConfigRow>> {
+    let roles = state.workspace.list_node_roles().unwrap_or_default();
+    let all_plugins = state.workspace.list_all_plugin_states()?;
     nodes
         .iter()
         .map(|node| {
-            let plugins = state.workspace.list_plugin_states(&node.id)?;
+            let plugins = all_plugins.get(&node.id).cloned().unwrap_or_default();
+            let role = roles.get(&node.id).copied();
+            let context = role.map_or_else(
+                crate::config::GenerationContext::default,
+                crate::config::GenerationContext::for_role,
+            );
             let managed_path =
                 ConfigExporter::managed_target_path(node_work_dir(state, node)?, node);
+            let context = state
+                .engine_state()
+                .repository
+                .lab_context(node, context, &managed_path);
             // The page promised "configuration drift verification" and delivered
             // `Path::is_file()`. The real comparator hashes the rendered config
             // against the file and re-validates the file semantically; it was
             // reachable only from `--check-config-drift`. It runs here now, so a
             // node edited by hand since its last launch says so.
-            let drift = ConfigDriftDetector::check(node, &managed_path)
+            let drift = context
+                .and_then(|ctx| {
+                    ConfigDriftDetector::check_with_context(node, &plugins, &ctx, &managed_path)
+                })
                 .map_err(|error| format!("{error:#}"));
             Ok(ConfigRow {
                 node: node.clone(),
@@ -82,15 +114,26 @@ fn drift_badge(row: &ConfigRow) -> String {
             ConfigDriftStatus::InSync => {
                 r#"<span class="badge running">Matches</span>"#.to_string()
             }
-            ConfigDriftStatus::Drifted => format!(
-                r#"<span class="badge error">Drifted</span><div class="muted" style="font-size: 11px;">{}</div>"#,
-                html::escape(
-                    &report
-                        .differences
-                        .first()
-                        .map_or_else(|| "differs from what we would generate".to_string(), |difference| difference.detail.clone())
+            ConfigDriftStatus::Drifted => {
+                let mut items = report
+                    .differences
+                    .iter()
+                    .take(5)
+                    .map(|difference| format!("<div>• {}</div>", html::escape(&difference.detail)))
+                    .collect::<Vec<_>>();
+                if items.is_empty() {
+                    items.push("<div>• differs from what we would generate</div>".to_string());
+                } else if report.differences.len() > 5 {
+                    items.push(format!(
+                        "<div>+{} more difference(s)</div>",
+                        report.differences.len() - 5
+                    ));
+                }
+                format!(
+                    r#"<span class="badge error">Drifted</span><div class="muted" style="font-size: 11px;">{}</div>"#,
+                    items.join("")
                 )
-            ),
+            }
             ConfigDriftStatus::Missing => {
                 r#"<span class="badge stopped">Not written yet</span><div class="muted" style="font-size: 11px;">it will be written on the next start</div>"#.to_string()
             }
@@ -108,14 +151,14 @@ fn node_work_dir(state: &WebState, node: &NodeConfig) -> anyhow::Result<PathBuf>
     node_workspace_path(state.workspace_child_dir("nodes"), &node.id)
 }
 
-fn render_body(state: &WebState, nodes: &[NodeConfig]) -> String {
+fn render_body(state: &WebState, nodes: &[NodeConfig], focused_query: &str) -> String {
     // Three crumbs, two of which linked to the page they were on, none of
     // which was the word "Configuration" that the operator clicked to get here.
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Configuration", "")]);
     let head = html::page_head(
-        "Systems Manager · Application Configuration",
-        "Hierarchical node runtime parameters, configuration drift verification, and deterministic workspace exports.",
-        r#"<a class="btn" href="/operations">OpsCenter</a> <a class="btn" href="/api/fleet/iac?format=cloudformation" download="fleet-cloudformation.yaml">☁️ CloudFormation</a>"#,
+        "Configuration · Node Files",
+        "Managed node runtime parameters, configuration drift verification, and deterministic workspace exports.",
+        r#"<a class="btn" href="/operations">Operations</a> <a class="btn" href="/api/fleet/iac?format=compose" download="docker-compose.yml">🐳 Docker Compose</a>"#,
     );
 
     if nodes.is_empty() {
@@ -149,10 +192,40 @@ fn render_body(state: &WebState, nodes: &[NodeConfig]) -> String {
         })
         .count();
     let unknown = rows.len() - in_sync - drifted;
+    let focused_node = if focused_query.is_empty() {
+        None
+    } else {
+        nodes
+            .iter()
+            .find(|node| node.id == focused_query || node.name == focused_query)
+    };
+    let visible_rows: Vec<&ConfigRow> = if let Some(target) = focused_node {
+        rows.iter().filter(|row| row.node.id == target.id).collect()
+    } else {
+        rows.iter().collect()
+    };
+    let node_banner = focused_node.map_or_else(String::new, |node| {
+        format!(
+            r#"<div class="notice info" style="margin-top: 12px;">Showing configuration for <strong>{}</strong> — <a href="/nodes/{}">View node</a> · <a href="/config">Show all nodes</a></div>"#,
+            html::escape(&node.name),
+            html::urlencoding_lite(&node.id),
+        )
+    });
+    let batch_reconcile = if drifted > 0 {
+        html::pending_control_form(
+            "/config/reconcile-all",
+            &[],
+            "Reconcile all drifted",
+            "Rewriting drifted configs…",
+        )
+    } else {
+        String::new()
+    };
     format!(
         r#"{breadcrumb}
 {head}
 {tiles}
+{node_banner}
 <div class="section-head" style="margin-top: 20px;">
     <h2>Managed configuration</h2>
     <span class="muted" style="font-size: 12px;">Each file is hashed against what this workspace would generate now.</span>
@@ -161,8 +234,9 @@ fn render_body(state: &WebState, nodes: &[NodeConfig]) -> String {
 <div class="panel" style="margin-top: 24px; padding: 18px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;">
     <h3 style="margin-top: 0;">Workspace Configuration Synchronization</h3>
     {export_note}
-    <div style="margin-top: 12px;">
+    <div style="margin-top: 12px; display: flex; gap: 10px; flex-wrap: wrap;">
         {export_form}
+        {batch_reconcile}
     </div>
 </div>"#,
         breadcrumb = breadcrumb,
@@ -189,7 +263,7 @@ fn render_body(state: &WebState, nodes: &[NodeConfig]) -> String {
                 "Matches what we would generate",
                 "",
             ],
-            &rows.iter().map(config_row).collect::<Vec<_>>(),
+            &visible_rows.iter().map(|row| config_row(row)).collect::<Vec<_>>(),
         ),
         export_note = html::note(
             "Export writes every node runtime config plus report files — the same artifact --export-node-configs produces.",
@@ -215,19 +289,19 @@ fn config_row(row: &ConfigRow) -> String {
     // Seeing that a file has drifted and having no way to put it back is half a
     // feature. `ConfigReconciler` keeps a timestamped copy of whatever was
     // there before it writes.
-    let action = if row
-        .drift
-        .as_ref()
-        .is_ok_and(|report| report.status == ConfigDriftStatus::Drifted)
-    {
-        format!(
+    let action = match row.drift.as_ref().map(|report| report.status) {
+        Ok(ConfigDriftStatus::Drifted) => format!(
             r#"<form method="post" action="/nodes/{id}/config/reconcile" style="display:inline;"><button type="submit" class="btn small" title="Rewrite this file from what NeoNexus would generate, keeping a copy of the current one">Put it back</button>{pending}</form>"#,
             id = html::urlencoding_lite(&row.node.id),
             // The reconciler writes the file and checksums what it replaced.
             pending = html::pending_marker("Rewriting…"),
-        )
-    } else {
-        String::new()
+        ),
+        Ok(ConfigDriftStatus::Missing) => format!(
+            r#"<form method="post" action="/nodes/{id}/config/reconcile" style="display:inline;"><button type="submit" class="btn small" title="Write the initial managed configuration to disk now">Write config</button>{pending}</form>"#,
+            id = html::urlencoding_lite(&row.node.id),
+            pending = html::pending_marker("Writing…"),
+        ),
+        _ => String::new(),
     };
     let param_key = format!(
         r#"<div><span class="mono" style="font-weight: 600; color: var(--jade);">/neo/fleet/{name}/config.json</span></div><div class="muted mono" style="font-size: 11px;">{path}</div>"#,
@@ -263,40 +337,45 @@ fn config_row(row: &ConfigRow) -> String {
 }
 
 pub async fn export_all(State(state): State<WebState>) -> Response {
-    let outcome = (|| -> anyhow::Result<String> {
-        let nodes = state.workspace.list_nodes()?;
-        let rows = collect_rows(&state, &nodes)?;
-        let paired = rows
-            .iter()
-            .map(|row| (row.node.clone(), row.plugins.clone()))
-            .collect::<Vec<_>>();
-        let output = state.workspace_child_dir("export").join("configs");
-        let export = WorkspaceConfigExporter::write(
-            &output,
-            database_path(&state),
-            &paired,
-            env!("CARGO_PKG_VERSION"),
-        )?;
-        let message = format!(
-            "exported {} node configs ({} files) to {}",
-            export.report.node_count,
-            export.report.exported_file_count,
-            export.output_dir.display()
-        );
-        let _ = state.commands.record_event(NewRuntimeEvent {
-            node_id: None,
-            node_name: None,
-            kind: EventKind::ConfigExported,
-            severity: EventSeverity::Info,
-            message: message.clone(),
-        });
-        Ok(message)
-    })();
-    let flash = match outcome {
-        Ok(message) => html::Flash::ok(message),
-        Err(error) => html::Flash::danger(format!("export failed: {error}")),
-    };
-    Redirect::to(&flash.redirect("/config")).into_response()
+    crate::web::control::blocking(move || {
+        let outcome = (|| -> anyhow::Result<String> {
+            let nodes = state.workspace.list_nodes()?;
+            let roles = state.workspace.list_node_roles().unwrap_or_default();
+            let rows = collect_rows(&state, &nodes)?;
+            let paired = rows
+                .iter()
+                .map(|row| (row.node.clone(), row.plugins.clone()))
+                .collect::<Vec<_>>();
+            let output = state.workspace_child_dir("export").join("configs");
+            let export = WorkspaceConfigExporter::write_with_roles(
+                &output,
+                database_path(&state),
+                &paired,
+                &roles,
+                env!("CARGO_PKG_VERSION"),
+            )?;
+            let message = format!(
+                "exported {} node configs ({} files) to {}",
+                export.report.node_count,
+                export.report.exported_file_count,
+                export.output_dir.display()
+            );
+            let _ = state.commands.record_event(NewRuntimeEvent {
+                node_id: None,
+                node_name: None,
+                kind: EventKind::ConfigExported,
+                severity: EventSeverity::Info,
+                message: message.clone(),
+            });
+            Ok(message)
+        })();
+        let flash = match outcome {
+            Ok(message) => html::Flash::ok(message),
+            Err(error) => html::Flash::danger(format!("export failed: {error}")),
+        };
+        Redirect::to(&flash.redirect("/config")).into_response()
+    })
+    .await
 }
 
 fn database_path(state: &WebState) -> PathBuf {

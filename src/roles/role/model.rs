@@ -10,6 +10,7 @@ pub enum NodeRole {
     RpcApi,
     State,
     Indexer,
+    Auditor,
     Consensus,
     Oracle,
     StateValidator,
@@ -18,10 +19,11 @@ pub enum NodeRole {
 }
 
 impl NodeRole {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::RpcApi,
         Self::State,
         Self::Indexer,
+        Self::Auditor,
         Self::Consensus,
         Self::Oracle,
         Self::StateValidator,
@@ -34,6 +36,7 @@ impl NodeRole {
             Self::RpcApi => "RPC/API",
             Self::State => "State",
             Self::Indexer => "Indexer",
+            Self::Auditor => "Execution auditor",
             Self::Consensus => "Consensus",
             Self::Oracle => "Oracle",
             Self::StateValidator => "State Validator",
@@ -47,6 +50,7 @@ impl NodeRole {
             Self::RpcApi => "rpc-api",
             Self::State => "state",
             Self::Indexer => "indexer",
+            Self::Auditor => "auditor",
             Self::Consensus => "validator",
             Self::Oracle => "oracle",
             Self::StateValidator => "state-validator",
@@ -59,6 +63,7 @@ impl NodeRole {
         match self {
             Self::RpcApi => "Expose wallet, dApp, and operator JSON-RPC access.",
             Self::State => "Maintain state proof services for verification workflows.",
+            Self::Auditor => "Compare block state and transaction results with a second node. Requires RPC and retained history. No signing.",
             Self::Indexer => "Collect application logs and token transfer indexes.",
             Self::Consensus => "Take part in dBFT block production as a validator.",
             Self::Oracle => "Answer on-chain oracle requests over HTTPS and NeoFS.",
@@ -98,7 +103,12 @@ impl NodeRole {
             Self::Notary => Some(ChainRole::P2PNotary),
             // A validator is elected by NEO holders through the committee vote,
             // not designated through RoleManagement.
-            Self::Consensus | Self::RpcApi | Self::State | Self::Indexer | Self::Observer => None,
+            Self::Consensus
+            | Self::RpcApi
+            | Self::State
+            | Self::Indexer
+            | Self::Auditor
+            | Self::Observer => None,
         }
     }
 }

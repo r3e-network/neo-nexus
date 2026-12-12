@@ -34,8 +34,18 @@ impl WorkspaceQueries {
         self.repository.list_nodes()
     }
 
+    pub fn db_path(&self) -> &std::path::Path {
+        self.repository.db_path()
+    }
+
     pub fn list_plugin_states(&self, node_id: &str) -> Result<Vec<crate::catalog::PluginState>> {
         self.repository.list_plugin_states(node_id)
+    }
+
+    pub fn list_all_plugin_states(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, Vec<crate::catalog::PluginState>>> {
+        self.repository.list_all_plugin_states()
     }
 
     pub fn load_node_role(&self, node_id: &str) -> Result<Option<crate::roles::NodeRole>> {
@@ -274,6 +284,18 @@ impl WorkspaceQueries {
             .list_remote_server_probes(remote_server_id, limit)
     }
 
+    pub(crate) fn alert_evidence(
+        &self,
+        node: Option<&str>,
+        limit: usize,
+    ) -> Result<(
+        crate::alerts::AlertRoutingPolicy,
+        crate::repository::outbox::Summary,
+        crate::repository::outbox::History,
+    )> {
+        self.repository.alert_evidence(node, limit)
+    }
+
     pub fn list_alert_deliveries(&self, limit: usize) -> Result<Vec<crate::alerts::AlertDelivery>> {
         self.repository.list_alert_deliveries(limit)
     }
@@ -287,5 +309,24 @@ impl WorkspaceQueries {
 
     pub fn list_hermes_agents(&self) -> Result<Vec<crate::agents::HermesAgentAssociation>> {
         self.repository.list_hermes_agents()
+    }
+
+    pub fn held_node_ids(&self) -> Result<std::collections::BTreeSet<String>> {
+        self.repository.held_node_ids()
+    }
+
+    pub fn list_plugin_installations(
+        &self,
+        node_id: &str,
+    ) -> Result<Vec<crate::plugins::PluginInstallation>> {
+        self.repository.list_plugin_installations(node_id)
+    }
+
+    pub fn load_node_wallet(&self, node_id: &str) -> Result<Option<String>> {
+        self.repository.load_node_wallet(node_id)
+    }
+
+    pub fn list_all_node_wallets(&self) -> Result<Vec<(String, String)>> {
+        self.repository.list_all_node_wallets()
     }
 }

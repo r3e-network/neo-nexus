@@ -76,11 +76,11 @@ fn collect_findings(snapshot: &LogSnapshot) -> Vec<LogFinding> {
             continue;
         }
         findings.push(finding);
-        if findings.len() >= 5 {
-            break;
-        }
     }
 
+    // A warning early in the window must not hide a later fatal error.
+    findings.sort_by_key(|finding| std::cmp::Reverse(finding.status.rank()));
+    findings.truncate(5);
     findings
 }
 

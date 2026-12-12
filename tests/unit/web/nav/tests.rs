@@ -78,6 +78,7 @@ fn render_lists_every_label_and_groups_them() {
 fn information_architecture_matches_the_operations_console() {
     let expected = [
         ("home", "/", "Fleet overview"),
+        ("assistant", "/assistant", "AI assistant"),
         ("nodes", "/nodes", "Nodes"),
         // "Health" named the host page while chain health lives on each node —
         // one word over two different questions, and the more important one was
@@ -90,8 +91,7 @@ fn information_architecture_matches_the_operations_console() {
         // delivery record.
         ("alerts", "/alerts", "Alert routing"),
         ("federation", "/federation", "Federation"),
-        // Said "Private network", opened the per-node duty matrix — naming a
-        // feature this build does not have while hiding the one it does.
+        ("labs", "/private-network", "Private labs"),
         ("roles", "/roles", "Duties"),
         ("runtimes", "/runtimes", "Runtimes"),
         // Inbound archives a node fast-syncs *from*, not a capture of this

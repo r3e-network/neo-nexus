@@ -148,3 +148,31 @@ fn the_header_names_the_genesis_step() {
     assert!(private.contains("private network"));
     assert!(!private.contains("genesis_mainnet.json"));
 }
+
+#[test]
+fn neox_geth_omits_http_fields_when_rpc_port_is_zero() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::config::ConfigGenerator;
+    use crate::types::{Network, NodeConfig, NodeStatus, NodeType, StorageEngine};
+
+    let node = NodeConfig {
+        id: "geth-no-rpc".to_string(),
+        name: "geth-no-rpc".to_string(),
+        node_type: NodeType::NeoXGeth,
+        network: Network::Mainnet,
+        binary_path: std::path::PathBuf::from("/opt/neox/geth"),
+        args: Vec::new(),
+        runtime_version: "1.0.0".to_string(),
+        storage_engine: StorageEngine::RocksDb,
+        rpc_port: 0,
+        p2p_port: 30303,
+        ws_port: None,
+        status: NodeStatus::Stopped,
+        pid: None,
+    };
+
+    let rendered = ConfigGenerator::render_for_node_with_profile(&node, &[], None)?;
+    assert!(!rendered.text.contains("HTTPHost"));
+    assert!(!rendered.text.contains("HTTPPort"));
+    assert!(!rendered.text.contains("HTTPModules"));
+    Ok(())
+}

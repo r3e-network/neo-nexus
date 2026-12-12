@@ -266,8 +266,9 @@ impl SignerRegistry {
             bail!("an empty signer registry cannot define routes");
         }
         if let Some(id) = &self.console_backend {
-            if self.backend(id)?.service().is_none() {
-                bail!("console backend {id} is not a NeoOS HTTP custody service");
+            let backend = self.backend(id)?;
+            if backend.service().is_none() && backend.local_wallet_signer().is_none() {
+                bail!("console backend {id} is not a NeoOS HTTP custody service or local wallet");
             }
         }
         if let Some(id) = &self.relay_backend {

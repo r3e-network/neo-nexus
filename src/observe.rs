@@ -36,6 +36,7 @@ mod health;
 mod record;
 mod run;
 mod sample;
+pub(crate) use sample::carry_forward;
 mod schedule;
 
 pub use classify::{classify, HealthInputs, HealthPolicy};

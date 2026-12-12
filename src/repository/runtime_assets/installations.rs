@@ -2,7 +2,32 @@ use super::*;
 
 impl Repository {
     pub fn upsert_runtime_installation(&self, installation: &RuntimeInstallation) -> Result<()> {
-        let connection = self.connection()?;
+        Self::write_installation(&self.connection()?, installation)
+    }
+
+    pub(crate) fn register_scheduled_package(
+        &self,
+        installation: &RuntimeInstallation,
+    ) -> Result<()> {
+        let mut db = self.connection()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        anyhow::ensure!(
+            !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runtime_installations WHERE package_id=?1)",
+                [&installation.package_id],
+                |r| r.get::<_, bool>(0)
+            )?,
+            "安装包 ID 已登记，请重新检查版本目录。"
+        );
+        Self::write_installation(&tx, installation)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn write_installation(
+        connection: &Connection,
+        installation: &RuntimeInstallation,
+    ) -> Result<()> {
         connection.execute(
             "INSERT INTO runtime_installations (
                 package_id, label, node_type, version, os, arch, binary_path,

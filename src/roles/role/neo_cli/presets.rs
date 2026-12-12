@@ -26,6 +26,29 @@ pub(super) fn role_plugin_changes(role: NodeRole) -> Vec<RolePluginChange> {
                 "State service nodes do not validate by default.",
             ),
         ],
+        NodeRole::Auditor => vec![
+            enable(PluginId::RpcServer, "Comparison needs local RPC access."),
+            enable(
+                PluginId::StateService,
+                "Compare state roots at a fixed height.",
+            ),
+            enable(
+                PluginId::ApplicationLogs,
+                "Compare per-transaction execution results.",
+            ),
+            disable(
+                PluginId::DBFTPlugin,
+                "Auditors do not participate in consensus.",
+            ),
+            disable(
+                PluginId::OracleService,
+                "Auditors do not sign oracle responses.",
+            ),
+            disable(
+                PluginId::TokensTracker,
+                "Transaction comparison does not require token indexing.",
+            ),
+        ],
         NodeRole::Indexer => vec![
             enable(
                 PluginId::RpcServer,

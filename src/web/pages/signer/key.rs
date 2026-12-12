@@ -152,7 +152,8 @@ fn body(banner: &str, page: &KeyPage, notice: Option<&str>, draft: &PolicyDraft<
         head = html::page_head(
             &format!("{} · {}", key.label, key.network),
             &format!(
-                "{} · chain {} · public key {} · magic {} · signing {}. The private half remains sealed by custody.",
+                "key id {} · {} · chain {} · public key {} · magic {} · signing {}. The private half remains sealed by custody.",
+                key.key_id,
                 key.address,
                 overview::key_chain_identity(key),
                 hex_prefix(&key.public_key),

@@ -21,6 +21,14 @@ impl Repository {
     }
 
     pub fn upsert_remote_server_profile(&self, profile: &RemoteServerProfile) -> Result<()> {
+        let connection = self.connection()?;
+        Self::upsert_remote_server_profile_on(&connection, profile)
+    }
+
+    pub(in crate::repository) fn upsert_remote_server_profile_on(
+        connection: &Connection,
+        profile: &RemoteServerProfile,
+    ) -> Result<()> {
         validate_remote_server_profile(profile)?;
         let input = normalized_remote_input(&NewRemoteServerProfile {
             name: profile.name.clone(),
@@ -28,7 +36,6 @@ impl Repository {
             description: profile.description.clone(),
             enabled: profile.enabled,
         })?;
-        let connection = self.connection()?;
         connection.execute(
             "INSERT INTO remote_servers (
                 id, name, base_url, description, enabled, created_at_unix, updated_at_unix

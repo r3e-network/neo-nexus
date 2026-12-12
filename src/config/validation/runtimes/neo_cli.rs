@@ -36,14 +36,14 @@ pub(in crate::config::validation) fn validate_neo_cli_config(
         effective_network_magic(node.network, profile),
         "Network magic",
     );
+    check_json_u8(
+        report,
+        &value,
+        &["ProtocolConfiguration", "ValidatorsCount"],
+        effective_validators_count(node.network, profile),
+        "Validators count",
+    );
     if profile.is_some() {
-        check_json_u8(
-            report,
-            &value,
-            &["ProtocolConfiguration", "ValidatorsCount"],
-            effective_validators_count(node.network, profile),
-            "Validators count",
-        );
         check_json_array_len_at_least(
             report,
             &value,
@@ -57,6 +57,14 @@ pub(in crate::config::validation) fn validate_neo_cli_config(
     // node's whole ProtocolConfiguration was `{"Network": 1230000}` — and
     // neo-cli then dials MainNet seeds with a private magic.
     check_chain_identity(report, node, &chain_identity(&value));
+    let protocol = &value["ProtocolConfiguration"];
+    check_n3_protocol(
+        report,
+        node,
+        profile,
+        serde_json::from_value(protocol["Hardforks"].clone()).ok(),
+        serde_json::from_value(protocol["StandbyCommittee"].clone()).ok(),
+    );
     check_json_string(
         report,
         &value,

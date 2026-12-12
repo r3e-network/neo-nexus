@@ -184,6 +184,31 @@ fn rounds_in_the_same_second_keep_the_order_they_were_written() {
     assert_eq!(latest.block_height.value().copied(), Some(12));
 }
 
+#[test]
+fn fleet_history_keeps_limits_order_and_empty_nodes_independent() {
+    let (_dir, repository) = workspace();
+    let busy = node(&repository, "busy", 30332);
+    let quiet = node(&repository, "quiet", 30432);
+    let empty = node(&repository, "empty", 30532);
+    for height in [1, 2, 3] {
+        repository
+            .record_node_sample(&answered(&busy, 1_770_000_000, height))
+            .unwrap();
+    }
+    repository
+        .record_node_sample(&answered(&quiet, 1_770_000_000, 20))
+        .unwrap();
+    let nodes = repository.list_nodes().unwrap();
+    let batch = repository.fleet_sample_histories(&nodes, 2).unwrap();
+    assert_eq!(batch.len(), 3);
+    assert_eq!(batch[&busy].len(), 2);
+    assert_eq!(batch[&busy][0].block_height.value(), Some(&3));
+    assert_eq!(batch[&busy][1].block_height.value(), Some(&2));
+    assert_eq!(batch[&quiet].len(), 1);
+    assert_eq!(batch[&quiet][0].block_height.value(), Some(&20));
+    assert!(batch[&empty].is_empty());
+}
+
 /// Pruning is per node. A single global cap would let one node sampled every
 /// fifteen seconds evict the history of a node sampled every two minutes — and
 /// the quiet node is exactly the one whose last known height gets looked up

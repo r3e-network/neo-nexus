@@ -67,13 +67,14 @@ fn ensure_no_active_nodes_for_backup_import(repository: &Repository, db_path: &P
         .list_nodes()
         .with_context(|| format!("failed to inspect target workspace {}", db_path.display()))?
         .into_iter()
-        .find(|node| node.status.is_active())
+        .find(|node| node.status.is_active() || node.pid.is_some())
     {
         anyhow::bail!(
-            "refusing to import backup into {} while node {} is {}; stop active nodes before importing",
+            "refusing to import backup into {} while node {} is {} (pid {:?}); stop active nodes and confirm exit before importing",
             db_path.display(),
             node.name,
-            node.status
+            node.status,
+            node.pid
         );
     }
     Ok(())

@@ -30,11 +30,49 @@ impl Watchdog {
 
     pub fn update_policy(&mut self, policy: RestartPolicy) {
         self.policy = policy.normalized();
-        self.states.clear();
+        if !self.policy.enabled || self.policy.max_restart_attempts == 0 {
+            self.states.clear();
+            return;
+        }
+        for state in self.states.values_mut() {
+            if state.attempts > self.policy.max_restart_attempts {
+                state.exhausted = true;
+                state.next_restart_at = None;
+                state.stable_after = None;
+            } else {
+                state.exhausted = false;
+            }
+        }
     }
 
     pub fn clear(&mut self, node_id: &str) {
         self.states.remove(node_id);
+    }
+
+    /// Record that a watchdog-launched node is running and keep its attempt
+    /// counter until it remains stable past the backoff stability window.
+    pub fn mark_restarted(&mut self, node_id: &str, now: Instant) {
+        let stability_window = self
+            .policy
+            .max_delay
+            .saturating_mul(2)
+            .max(Duration::from_secs(60));
+        let (stable_after, _) = bounded_deadline(now, stability_window);
+        if let Some(state) = self.states.get_mut(node_id) {
+            state.next_restart_at = None;
+            state.exhausted = false;
+            state.stable_after = Some(stable_after);
+        }
+    }
+
+    /// Drop attempt history for nodes that stayed up past the stability window.
+    pub fn clear_stable(&mut self, now: Instant) {
+        self.states.retain(|_, state| {
+            let stabilized = state.next_restart_at.is_none()
+                && !state.exhausted
+                && state.stable_after.is_some_and(|deadline| now >= deadline);
+            !stabilized
+        });
     }
 
     pub fn record_failure(&mut self, node_id: &str, now: Instant) -> RestartOutcome {
@@ -76,6 +114,7 @@ impl Watchdog {
         let (restart_at, delay) = bounded_deadline(now, requested);
         state.attempts = next_attempt;
         state.exhausted = false;
+        state.stable_after = None;
         state.next_restart_at = Some(restart_at);
 
         RestartOutcome::Scheduled {

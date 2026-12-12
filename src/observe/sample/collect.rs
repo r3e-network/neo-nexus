@@ -45,9 +45,15 @@ pub(crate) fn sample_node(
     let mut sample =
         NodeSample::unreachable(&node.id, now_unix, &endpoint, NotSampled::NeverSampled);
 
+    let ran_head = due.contains(&SampleClass::Head);
     for class in due {
         match class {
-            SampleClass::Head => read_head(agent, &endpoint, family, now_unix, &mut sample),
+            SampleClass::Head => {
+                read_head(agent, &endpoint, family, now_unix, &mut sample);
+                if ran_head && !sample.head_ok {
+                    break;
+                }
+            }
             SampleClass::HeadTime => {
                 read_head_time(agent, &endpoint, family, now_unix, &mut sample)
             }
@@ -197,6 +203,10 @@ fn read_identity(
                 sample.observed_magic = absent.clone();
                 sample.ms_per_block = absent.clone();
                 sample.mempool_capacity = absent;
+                let absent_u32 = read(&call, neo_n3::VERSION, |_: &Value| None::<u32>);
+                sample.validators_count = absent_u32;
+                let absent_str = read(&call, neo_n3::VERSION, |_: &Value| None::<String>);
+                sample.client_version = absent_str;
                 return;
             };
             let protocol = neo_n3::protocol(value);
@@ -283,7 +293,8 @@ fn read_pool(
             let call = client::call(agent, endpoint, neo_n3::RAW_MEMPOOL, json!([true]), now);
             match &call.value {
                 Observation::Known(value, _) => {
-                    let (verified, unverified) = neo_n3::mempool_counts(value);
+                    let (verified, unverified) =
+                        neo_n3::mempool_counts_with_context(value, endpoint, now);
                     sample.mempool_verified = verified;
                     sample.mempool_unverified = unverified;
                 }

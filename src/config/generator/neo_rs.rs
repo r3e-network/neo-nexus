@@ -36,6 +36,11 @@ impl ConfigGenerator {
         let consensus = matches!(context.role, Some(NodeRole::Consensus))
             || profile.is_some_and(|profile| profile.consensus_enabled);
         let indexing = matches!(context.role, Some(NodeRole::Indexer));
+        let state = matches!(
+            context.role,
+            Some(NodeRole::State | NodeRole::StateValidator | NodeRole::Auditor)
+        );
+        let signer_service = context.state_signer();
 
         let config = NeoRsConfig {
             network: NeoRsNetworkConfig {
@@ -49,7 +54,6 @@ impl ConfigGenerator {
             },
             p2p: NeoRsP2pConfig {
                 port: node.p2p_port,
-                bind_address: "0.0.0.0".to_string(),
                 max_connections: 40,
                 min_desired_connections: 10,
                 max_connections_per_address: 3,
@@ -68,22 +72,18 @@ impl ConfigGenerator {
                 auto_start: consensus,
             },
             state_service: NeoRsStateServiceConfig {
-                enabled: matches!(context.role, Some(NodeRole::State)),
-                full_state: matches!(context.role, Some(NodeRole::State)),
-                track_during_catchup: false,
+                enabled: state,
+                full_state: state,
+                auto_verify: signer_service.is_some(),
                 path: format!("./data/{}/state-root", node.network),
             },
-            indexer: NeoRsIndexerConfig {
-                enabled: indexing,
-                backfill_on_startup: indexing,
-                store_path: format!("./data/{}/indexer", node.network),
-            },
+            signer_service,
             application_logs: NeoRsApplicationLogsConfig {
-                enabled: indexing,
+                enabled: indexing || context.role == Some(NodeRole::Auditor),
                 path: format!("./data/{}/application-logs", node.network),
                 max_stack_size: 65_535,
                 debug: false,
-                exception_policy: "Ignore".to_string(),
+                unhandled_exception_policy: "Ignore".to_string(),
             },
             tokens_tracker: NeoRsTokensTrackerConfig {
                 enabled: indexing,
@@ -91,7 +91,7 @@ impl ConfigGenerator {
                 track_history: true,
                 max_results: 1000,
                 enabled_trackers: vec!["NEP-17".to_string(), "NEP-11".to_string()],
-                exception_policy: "StopPlugin".to_string(),
+                unhandled_exception_policy: "StopPlugin".to_string(),
             },
             blockchain: NeoRsBlockchainConfig {
                 block_time: 15_000,

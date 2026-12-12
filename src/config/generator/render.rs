@@ -44,6 +44,15 @@ impl ConfigGenerator {
         plugins: &[PluginState],
         context: &GenerationContext,
     ) -> Vec<PluginSidecar> {
+        Self::sidecars_for_node_with_profile_and_context(node, plugins, None, context)
+    }
+
+    pub fn sidecars_for_node_with_profile_and_context(
+        node: &NodeConfig,
+        plugins: &[PluginState],
+        profile: Option<&RuntimeConfigProfile>,
+        context: &GenerationContext,
+    ) -> Vec<PluginSidecar> {
         if node.node_type != NodeType::NeoCli {
             return Vec::new();
         }
@@ -52,7 +61,7 @@ impl ConfigGenerator {
             .filter(|plugin| plugin.enabled)
             .map(|plugin| plugin.plugin_id)
             .collect();
-        Self::neo_cli_sidecars(node, &enabled, context)
+        Self::neo_cli_sidecars(node, &enabled, profile, context)
     }
 
     pub fn render_for_node(node: &NodeConfig, plugins: &[PluginState]) -> Result<RenderedConfig> {
@@ -78,6 +87,7 @@ impl ConfigGenerator {
         profile: Option<&RuntimeConfigProfile>,
         context: &GenerationContext,
     ) -> Result<RenderedConfig> {
+        let profile = profile.or(context.lab_profile.as_ref());
         match node.node_type {
             NodeType::NeoCli => {
                 let value = Self::neo_cli_with_context(node, plugins, profile, context)?;

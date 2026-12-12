@@ -1,9 +1,11 @@
 use std::{
-    fs,
+    fs::{self, File, OpenOptions},
+    io::Write,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result};
+use uuid::Uuid;
 
 use super::WorkspaceBackup;
 
@@ -20,13 +22,31 @@ pub(super) fn write_backup_file(
     let text = serde_json::to_string_pretty(backup).context("failed to render workspace backup")?;
     fs::create_dir_all(output_dir)
         .with_context(|| format!("failed to create backup directory {}", output_dir.display()))?;
-    let path = output_dir.join(format!("neonexus-backup-{exported_at_unix}.json"));
-    fs::write(&path, text.as_bytes())
-        .with_context(|| format!("failed to write backup {}", path.display()))?;
-    // The archive carries the whole fleet: every node's command line, signer
-    // lease, wallet binding and duty. It was landing at the umask default,
-    // which on most hosts means any local user could read it.
-    restrict_to_owner(&path)?;
+    let path = next_backup_path(output_dir, exported_at_unix);
+    let temp_path = output_dir.join(format!(
+        "neonexus-backup-{exported_at_unix}-{}.tmp",
+        Uuid::new_v4().simple()
+    ));
+
+    // Create the temporary file with owner-only permissions before writing so
+    // the backup payload is never briefly readable with umask defaults, then
+    // sync and atomically rename into place.
+    let write_result = (|| -> Result<()> {
+        let mut file = create_restricted_temp_file(&temp_path)?;
+        file.write_all(text.as_bytes())
+            .with_context(|| format!("failed to write backup {}", path.display()))?;
+        file.sync_all()
+            .with_context(|| format!("failed to sync backup {}", path.display()))?;
+        drop(file);
+        fs::rename(&temp_path, &path)
+            .with_context(|| format!("failed to finalize backup {}", path.display()))?;
+        Ok(())
+    })();
+
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(error);
+    }
 
     Ok(WrittenBackup {
         path,
@@ -34,21 +54,40 @@ pub(super) fn write_backup_file(
     })
 }
 
-#[cfg(unix)]
-fn restrict_to_owner(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+fn next_backup_path(output_dir: &Path, exported_at_unix: u64) -> PathBuf {
+    let primary = output_dir.join(format!("neonexus-backup-{exported_at_unix}.json"));
+    if !primary.exists() {
+        return primary;
+    }
+    let mut seq = 1u64;
+    loop {
+        let candidate = output_dir.join(format!("neonexus-backup-{exported_at_unix}-{seq}.json"));
+        if !candidate.exists() {
+            return candidate;
+        }
+        seq += 1;
+    }
+}
 
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).with_context(|| {
-        format!(
-            "failed to restrict permissions on backup {}",
-            path.display()
-        )
-    })
+#[cfg(unix)]
+fn create_restricted_temp_file(path: &Path) -> Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .with_context(|| format!("failed to create temporary backup {}", path.display()))
 }
 
 /// Windows inherits the containing directory's ACL, which the operator chooses
 /// when they pick an export directory; there is no mode to set here.
 #[cfg(not(unix))]
-fn restrict_to_owner(_path: &Path) -> Result<()> {
-    Ok(())
+fn create_restricted_temp_file(path: &Path) -> Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .with_context(|| format!("failed to create temporary backup {}", path.display()))
 }

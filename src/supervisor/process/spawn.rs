@@ -17,6 +17,7 @@ use crate::{
 pub(super) fn spawn_managed_child(
     spec: &ManagedProcessSpec,
     log_path: PathBuf,
+    unlock: Option<&crate::core::node_signer::NeoRsUnlock>,
 ) -> Result<(ManagedChild, ProcessStart)> {
     let mut log_file = open_launch_log(spec, &log_path)?;
     let stdout_log = log_file
@@ -33,18 +34,35 @@ pub(super) fn spawn_managed_child(
         .stdout(Stdio::from(stdout_log))
         .stderr(Stdio::from(stderr_log));
     scrub_control_plane_environment(&mut command);
+    if let Some(unlock) = unlock {
+        unlock.configure(&mut command);
+    }
+    if spec.id.starts_with("neofs:") {
+        crate::neofs::scrub_overrides(&mut command);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Separate invisible console so stopping a single node never sends a
+        // Ctrl+C event to the workbench or to the other managed nodes.
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
     // The boundary between NeoNexus's launch header and the child's own output
     // has to be measured while the child cannot have written yet. Measuring
     // after the spawn loses the race against a child that dies instantly: by
     // the time the length is taken, the child's first line is already in the
     // file, the boundary lands past it, and the failure report would claim a
     // process that did print its reason "wrote nothing to its log".
-    let output_offset = log_file.metadata().map(|meta| meta.len()).unwrap_or(0);
-    let child = command
+    let output_offset = log_file.metadata()?.len();
+    let mut child = command
         .spawn()
         .with_context(|| format!("failed to start {}", spec.binary_path.display()))?;
     let pid = child.id();
-    append_pid(&mut log_file, &log_path, pid)?;
+    if let Err(error) = append_pid(&mut log_file, &log_path, pid) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error);
+    }
 
     Ok((
         ManagedChild::new(

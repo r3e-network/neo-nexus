@@ -183,3 +183,42 @@ fn runtime_catalog_fleet_plan_counts_ready_blocked_and_current_nodes() {
     assert_eq!(plan.blocked_active, 0);
     assert_eq!(plan.current_or_unavailable, 2);
 }
+
+#[test]
+fn runtime_upgrade_plan_outranks_prereleases_with_stable_and_refuses_downgrades() {
+    let platform = RuntimePlatform::current();
+    let prerelease_node = NodeConfig {
+        id: "node-pre".to_string(),
+        name: "neo-rs prerelease".to_string(),
+        node_type: NodeType::NeoRs,
+        network: Network::Testnet,
+        binary_path: PathBuf::from("/old/neo-node"),
+        args: Vec::new(),
+        runtime_version: "v3.8.0-rc1".to_string(),
+        storage_engine: StorageEngine::RocksDb,
+        rpc_port: 10332,
+        p2p_port: 10333,
+        ws_port: None,
+        status: NodeStatus::Stopped,
+        pid: None,
+    };
+    let stable = runtime_install("stable", NodeType::NeoRs, "v3.8.0", platform.clone(), 20);
+    let rc2 = runtime_install("rc2", NodeType::NeoRs, "v3.8.0-rc2", platform.clone(), 30);
+
+    let plan = RuntimePackageManager::plan_node_upgrade(
+        &prerelease_node,
+        &[rc2.clone(), stable.clone()],
+        &platform,
+    )
+    .unwrap();
+    assert_eq!(plan.package_id, "stable");
+
+    let newer_node = NodeConfig {
+        runtime_version: "v3.9.0".to_string(),
+        ..prerelease_node
+    };
+    assert!(
+        RuntimePackageManager::plan_node_upgrade(&newer_node, &[stable, rc2], &platform).is_none(),
+        "plan_node_upgrade must never downgrade a node running a newer version"
+    );
+}

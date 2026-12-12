@@ -1,10 +1,11 @@
 use std::{
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result};
+use uuid::Uuid;
 
 use crate::{repository::Repository, snapshots::sha256_file};
 
@@ -56,23 +57,43 @@ impl WorkspaceSupportBundleExporter {
             generated_at_unix,
         )?;
 
-        let bundle_id = format!("neo-nexus-support-bundle-{generated_at_unix}");
-        let bundle_dir = output_dir.join(&bundle_id);
-        if bundle_dir.exists() {
-            fs::remove_dir_all(&bundle_dir).with_context(|| {
+        let (bundle_id, bundle_dir, archive_path) =
+            next_bundle_paths(output_dir, generated_at_unix);
+        let staging_dir =
+            output_dir.join(format!(".{bundle_id}-{}.staging", Uuid::new_v4().simple()));
+        fs::create_dir_all(&staging_dir).with_context(|| {
+            format!("failed to create support bundle {}", staging_dir.display())
+        })?;
+
+        let write_result = (|| -> Result<(PathBuf, _, String, u64)> {
+            let (staging_manifest_path, manifest) =
+                write_support_bundle_directory(&staging_dir, &context)?;
+            publish_support_bundle_archive(&staging_dir, &archive_path)?;
+            let (archive_sha256, archive_bytes) = sha256_file(&archive_path)?;
+            fs::rename(&staging_dir, &bundle_dir).with_context(|| {
                 format!(
-                    "failed to replace existing support bundle {}",
+                    "failed to publish support bundle directory {}",
                     bundle_dir.display()
                 )
             })?;
-        }
-        fs::create_dir_all(&bundle_dir)
-            .with_context(|| format!("failed to create support bundle {}", bundle_dir.display()))?;
+            let relative_manifest = staging_manifest_path
+                .strip_prefix(&staging_dir)
+                .unwrap_or_else(|_| Path::new("manifest.json"));
+            Ok((
+                bundle_dir.join(relative_manifest),
+                manifest,
+                archive_sha256,
+                archive_bytes,
+            ))
+        })();
 
-        let (manifest_path, manifest) = write_support_bundle_directory(&bundle_dir, &context)?;
-        let archive_path = output_dir.join(format!("{bundle_id}.zip"));
-        publish_support_bundle_archive(&bundle_dir, &archive_path)?;
-        let (archive_sha256, archive_bytes) = sha256_file(&archive_path)?;
+        let (manifest_path, manifest, archive_sha256, archive_bytes) = match write_result {
+            Ok(result) => result,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&staging_dir);
+                return Err(error);
+            }
+        };
 
         let status = bundle_status(
             &context.diagnostics,
@@ -91,6 +112,25 @@ impl WorkspaceSupportBundleExporter {
             manifest_path,
             manifest,
         })
+    }
+}
+
+fn next_bundle_paths(output_dir: &Path, generated_at_unix: u64) -> (String, PathBuf, PathBuf) {
+    let base = format!("neo-nexus-support-bundle-{generated_at_unix}");
+    let first_dir = output_dir.join(&base);
+    let first_zip = output_dir.join(format!("{base}.zip"));
+    if !first_dir.exists() && !first_zip.exists() {
+        return (base, first_dir, first_zip);
+    }
+    let mut seq = 1u64;
+    loop {
+        let id = format!("{base}-{seq}");
+        let dir = output_dir.join(&id);
+        let zip = output_dir.join(format!("{id}.zip"));
+        if !dir.exists() && !zip.exists() {
+            return (id, dir, zip);
+        }
+        seq += 1;
     }
 }
 

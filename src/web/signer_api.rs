@@ -36,15 +36,18 @@
 //! protected. The client this module uses cannot even represent a `detail` outside
 //! an audit row — see [`crate::signer_client::Refusal`].
 
+use std::sync::Arc;
+
 use axum::{
     body::Bytes,
-    extract::{rejection::BytesRejection, OriginalUri, Request, State},
+    extract::{rejection::BytesRejection, OriginalUri, Path, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode, Uri},
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
 };
 use serde::Serialize;
+use tokio::sync::OwnedSemaphorePermit;
 
 use crate::signer_client::{
     Eip191FulfillmentSignature, ForwardedCredentials, KeyPublic, Outcome, RawSignature, Refusal,
@@ -53,11 +56,17 @@ use crate::signer_client::{
 
 use super::WebState;
 
+#[derive(Clone)]
+pub struct RelayPermit(#[allow(dead_code)] Arc<OwnedSemaphorePermit>);
+
 /// Admit public relay work before Axum reads an attacker-controlled body.
-pub async fn admit(State(state): State<WebState>, request: Request, next: Next) -> Response {
-    let Some(_permit) = state.try_signer_relay_permit() else {
+pub async fn admit(State(state): State<WebState>, mut request: Request, next: Next) -> Response {
+    let Some(permit) = state.try_signer_relay_permit() else {
         return overloaded();
     };
+    request
+        .extensions_mut()
+        .insert(RelayPermit(Arc::new(permit)));
     next.run(request).await
 }
 
@@ -102,19 +111,19 @@ struct Relayed {
 impl Relayed {
     /// Copy only the signer's nine authentication inputs. Web cookies, proxy
     /// headers, and NeoNexus's own operator credential are structurally absent.
-    fn from_headers(headers: &HeaderMap) -> Self {
-        Relayed {
-            authorization: header(headers, &header::AUTHORIZATION).map(str::to_string),
-            origin: header(headers, &header::ORIGIN).map(str::to_string),
-            referer: header(headers, &header::REFERER).map(str::to_string),
-            workload_protocol: named_header(headers, "x-neoos-workload-protocol")
-                .map(str::to_string),
-            workload_audience: named_header(headers, "x-neoos-audience").map(str::to_string),
-            workload_caller: named_header(headers, "x-neoos-caller").map(str::to_string),
-            workload_timestamp: named_header(headers, "x-neoos-timestamp").map(str::to_string),
-            workload_nonce: named_header(headers, "x-neoos-nonce").map(str::to_string),
-            workload_signature: named_header(headers, "x-neoos-signature").map(str::to_string),
-        }
+    /// Rejects duplicate header instances so proxy/client smuggling cannot split checks.
+    fn from_headers(headers: &HeaderMap) -> Result<Self, &'static str> {
+        Ok(Relayed {
+            authorization: single_header(headers, &header::AUTHORIZATION)?,
+            origin: single_header(headers, &header::ORIGIN)?,
+            referer: single_header(headers, &header::REFERER)?,
+            workload_protocol: single_named_header(headers, "x-neoos-workload-protocol")?,
+            workload_audience: single_named_header(headers, "x-neoos-audience")?,
+            workload_caller: single_named_header(headers, "x-neoos-caller")?,
+            workload_timestamp: single_named_header(headers, "x-neoos-timestamp")?,
+            workload_nonce: single_named_header(headers, "x-neoos-nonce")?,
+            workload_signature: single_named_header(headers, "x-neoos-signature")?,
+        })
     }
 
     fn credentials(&self) -> ForwardedCredentials<'_> {
@@ -134,46 +143,55 @@ impl Relayed {
 
 pub async fn sign_transaction(
     State(state): State<WebState>,
+    permit: Option<axum::Extension<RelayPermit>>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    relay_post::<Signature>(&state, &headers, uri, body).await
+    relay_post::<Signature>(&state, permit.map(|p| p.0), &headers, uri, body).await
 }
 
 pub async fn sign_consensus(
     State(state): State<WebState>,
+    permit: Option<axum::Extension<RelayPermit>>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    relay_post::<Signature>(&state, &headers, uri, body).await
+    relay_post::<Signature>(&state, permit.map(|p| p.0), &headers, uri, body).await
 }
 
 pub async fn sign_raw(
     State(state): State<WebState>,
+    permit: Option<axum::Extension<RelayPermit>>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    relay_post::<RawSignature>(&state, &headers, uri, body).await
+    relay_post::<RawSignature>(&state, permit.map(|p| p.0), &headers, uri, body).await
 }
 
 pub async fn sign_eip191_fulfillment(
     State(state): State<WebState>,
+    permit: Option<axum::Extension<RelayPermit>>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    relay_post::<Eip191FulfillmentSignature>(&state, &headers, uri, body).await
+    relay_post::<Eip191FulfillmentSignature>(&state, permit.map(|p| p.0), &headers, uri, body).await
 }
 
 pub async fn key_info(
     State(state): State<WebState>,
+    permit: Option<axum::Extension<RelayPermit>>,
+    Path(id): Path<String>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
 ) -> Response {
-    relay::<KeyPublic>(&state, &headers, uri, "GET", None).await
+    if !valid_key_id(&id) {
+        return bad_request("signer key id must contain 1..=128 ASCII letters, digits, '-' or '_'");
+    }
+    relay::<KeyPublic>(&state, permit.map(|p| p.0), &headers, uri, "GET", None).await
 }
 
 // -- the plumbing -----------------------------------------------------------
@@ -186,6 +204,7 @@ pub async fn key_info(
 /// through that would let one stalled custody service stall the console.
 async fn relay_post<T>(
     state: &WebState,
+    permit: Option<RelayPermit>,
     headers: &HeaderMap,
     uri: Uri,
     body: Result<Bytes, BytesRejection>,
@@ -197,11 +216,12 @@ where
         Ok(body) if body.len() <= MAX_REQUEST_BODY_BYTES => body,
         Ok(_) | Err(_) => return too_large(),
     };
-    relay::<T>(state, headers, uri, "POST", Some(body)).await
+    relay::<T>(state, permit, headers, uri, "POST", Some(body)).await
 }
 
 async fn relay<T>(
     state: &WebState,
+    permit: Option<RelayPermit>,
     headers: &HeaderMap,
     uri: Uri,
     method: &'static str,
@@ -214,12 +234,18 @@ where
         Ok(client) => client.clone(),
         Err(error) => return unavailable(&error),
     };
-    let caller = Relayed::from_headers(headers);
+    let caller = match Relayed::from_headers(headers) {
+        Ok(caller) => caller,
+        Err(message) => return bad_request(message),
+    };
     let (path, query) = match signer_target(&uri) {
         Ok(target) => target,
-        Err(error) => return unavailable(&error),
+        Err(error) => return bad_request(&error.to_string()),
     };
     match tokio::task::spawn_blocking(move || {
+        // Hold the semaphore permit until the upstream blocking call completes so
+        // an early client disconnect or TimeoutLayer abort does not leak extra slots.
+        let _held_permit = permit;
         client.relay_raw::<T>(
             &caller.credentials(),
             method,
@@ -249,7 +275,30 @@ fn signer_target(uri: &Uri) -> anyhow::Result<(String, Option<String>)> {
         .strip_prefix(API_PREFIX)
         .filter(|path| path.starts_with('/'))
         .ok_or_else(|| anyhow::anyhow!("the public signer route escaped its contract prefix"))?;
+    if path.contains('%') || path.contains("..") {
+        anyhow::bail!("the public signer route contains forbidden path tokens");
+    }
     Ok((path.to_string(), uri.query().map(str::to_string)))
+}
+
+fn valid_key_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn bad_request(message: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(serde_json::json!({
+            "allowed": false,
+            "code": "signer-bad-request",
+            "message": message,
+        })),
+    )
+        .into_response()
 }
 
 fn overloaded() -> Response {
@@ -265,12 +314,35 @@ fn overloaded() -> Response {
         .into_response()
 }
 
-fn header<'a>(headers: &'a HeaderMap, name: &header::HeaderName) -> Option<&'a str> {
-    headers.get(name).and_then(|value| value.to_str().ok())
+fn single_header(
+    headers: &HeaderMap,
+    name: &header::HeaderName,
+) -> Result<Option<String>, &'static str> {
+    let mut values = headers.get_all(name).iter();
+    let Some(first) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err("duplicate signer authentication header is not allowed");
+    }
+    first
+        .to_str()
+        .map(|s| Some(s.to_string()))
+        .map_err(|_| "signer authentication header contains invalid ASCII")
 }
 
-fn named_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers.get(name).and_then(|value| value.to_str().ok())
+fn single_named_header(headers: &HeaderMap, name: &str) -> Result<Option<String>, &'static str> {
+    let mut values = headers.get_all(name).iter();
+    let Some(first) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err("duplicate signer authentication header is not allowed");
+    }
+    first
+        .to_str()
+        .map(|s| Some(s.to_string()))
+        .map_err(|_| "signer authentication header contains invalid ASCII")
 }
 
 /// A body larger than the relay allocation boundary never reaches custody. This

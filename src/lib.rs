@@ -48,6 +48,7 @@ pub mod events;
 pub mod health_events;
 pub mod logs;
 pub mod metrics;
+mod neofs;
 pub mod observe;
 pub mod readiness_report;
 pub mod redaction;
@@ -76,3 +77,7 @@ pub mod source_purity;
 pub mod source_quality;
 pub mod types;
 pub mod utils;
+
+#[cfg(test)]
+#[path = "../tests/support/stub_runtime.rs"]
+mod stub_runtime;

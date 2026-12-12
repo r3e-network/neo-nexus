@@ -140,3 +140,70 @@ fn reconciliation_skips_when_already_in_sync() {
     let cli_text = reconcile_report.to_cli_text();
     assert!(cli_text.contains("config-reconciliation: already-in-sync"));
 }
+
+#[test]
+fn neo_cli_plugin_sidecar_drift_is_detected_and_reconciled() {
+    use crate::catalog::{PluginId, PluginState};
+
+    let temp_dir = tempdir().unwrap();
+    let mut node = sample_test_node();
+    node.node_type = NodeType::NeoCli;
+    node.storage_engine = StorageEngine::LevelDb;
+    let config_path = temp_dir.path().join("config.json");
+    let plugins = vec![PluginState {
+        plugin_id: PluginId::RpcServer,
+        enabled: true,
+    }];
+    let context = GenerationContext::default().with_node_dir(temp_dir.path());
+    let rendered =
+        ConfigGenerator::render_for_node_with_context(&node, &plugins, None, &context).unwrap();
+    fs::write(&config_path, &rendered.text).unwrap();
+
+    // Primary matches, but sidecars are missing -> must report Drifted (sidecar).
+    let missing_sidecar_report =
+        ConfigDriftDetector::check_with_context(&node, &plugins, &context, &config_path).unwrap();
+    assert_eq!(missing_sidecar_report.status, ConfigDriftStatus::Drifted);
+    assert!(missing_sidecar_report
+        .differences
+        .iter()
+        .any(|diff| diff.category == "sidecar"));
+
+    let reconciled =
+        ConfigReconciler::reconcile_with_context(&node, &plugins, &context, &config_path, true)
+            .unwrap();
+    assert!(reconciled.reconciled);
+    assert_eq!(reconciled.post_check_status, ConfigDriftStatus::InSync);
+
+    let clean_check =
+        ConfigDriftDetector::check_with_context(&node, &plugins, &context, &config_path).unwrap();
+    assert_eq!(clean_check.status, ConfigDriftStatus::InSync);
+    assert!(clean_check.differences.is_empty());
+}
+
+#[test]
+fn reconciliation_avoids_overwriting_existing_backup_file() {
+    let temp_dir = tempdir().unwrap();
+    let node = sample_test_node();
+    let config_path = temp_dir.path().join("config.toml");
+
+    fs::write(&config_path, "# edit 1\n[Storage]\nEngine = 'Memory'\n").unwrap();
+    let first = ConfigReconciler::reconcile(&node, &config_path, true).unwrap();
+    let first_backup = first.backup_path.unwrap();
+    assert_eq!(
+        fs::read_to_string(&first_backup).unwrap(),
+        "# edit 1\n[Storage]\nEngine = 'Memory'\n"
+    );
+
+    fs::write(&config_path, "# edit 2\n[Storage]\nEngine = 'Memory'\n").unwrap();
+    let second = ConfigReconciler::reconcile(&node, &config_path, true).unwrap();
+    let second_backup = second.backup_path.unwrap();
+    assert_ne!(first_backup, second_backup);
+    assert_eq!(
+        fs::read_to_string(&first_backup).unwrap(),
+        "# edit 1\n[Storage]\nEngine = 'Memory'\n"
+    );
+    assert_eq!(
+        fs::read_to_string(&second_backup).unwrap(),
+        "# edit 2\n[Storage]\nEngine = 'Memory'\n"
+    );
+}

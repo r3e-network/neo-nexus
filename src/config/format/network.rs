@@ -2,6 +2,59 @@ use crate::types::Network;
 
 use super::RuntimeConfigProfile;
 
+/// These upstream releases reject the Huyao key before startup. Never
+/// remove an activation to make an older binary accept a public network.
+/// Custom builds with other version labels still need runtime validation.
+pub(crate) fn check_public_runtime(
+    kind: crate::types::NodeType,
+    network: Network,
+    version: &str,
+) -> anyhow::Result<()> {
+    if kind == crate::types::NodeType::NeoGo && network != Network::Private {
+        let version = version.trim().trim_start_matches('v');
+        let release = version.split('+').next().unwrap_or_default();
+        anyhow::ensure!(
+            !matches!(release, "0.116" | "0.116.0" | "0.117" | "0.117.0"),
+            "neo-go {release} 不识别公网上的 Huyao 升级配置。请选用支持 Huyao 的版本，例如 0.122.0。请勿删除公网上的升级高度。"
+        );
+    }
+    Ok(())
+}
+
+/// N3 public activation heights from neo-go config/protocol.{mainnet,testnet}.yml
+/// and neo-node src/Neo.CLI/config{,.testnet}.json, through Huyao.
+/// Omitting this section makes neo-go enable stable forks at genesis.
+/// A private lab must keep its native private-chain activation rules.
+pub(in crate::config) fn public_hardforks(
+    network: Network,
+    prefix: &str,
+) -> std::collections::BTreeMap<String, u32> {
+    let heights = match network {
+        Network::Mainnet => [
+            1_730_000, 4_120_000, 5_450_000, 5_570_000, 7_300_000, 8_800_000, 12_020_000,
+            15_990_000,
+        ],
+        Network::Testnet => [
+            210_000, 2_680_000, 3_967_000, 4_144_000, 5_870_000, 12_960_000, 17_960_000, 21_560_000,
+        ],
+        Network::Private => return Default::default(),
+    };
+    [
+        "Aspidochelone",
+        "Basilisk",
+        "Cockatrice",
+        "Domovoi",
+        "Echidna",
+        "Faun",
+        "Gorgon",
+        "Huyao",
+    ]
+    .into_iter()
+    .zip(heights)
+    .map(|(name, height)| (format!("{prefix}{name}"), height))
+    .collect()
+}
+
 /// Chain identity. Crate-visible because signing is not the only code that
 /// needs it: a witness preimage embeds the magic, so a second copy of this
 /// table in the custody path is how one app ends up with keys that sign for two

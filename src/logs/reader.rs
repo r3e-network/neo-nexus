@@ -39,11 +39,14 @@ impl LogReader {
             .len();
         let max_bytes = max_bytes.max(1) as u64;
         let start = bytes.saturating_sub(max_bytes);
-        file.seek(SeekFrom::Start(start))
+        // Include the preceding byte so a complete first line exactly on
+        // the window boundary is retained. Drop only genuinely partial lines.
+        let offset = start.saturating_sub(1);
+        file.seek(SeekFrom::Start(offset))
             .with_context(|| format!("failed to seek log {}", path.display()))?;
 
         let mut buffer = Vec::new();
-        file.take(max_bytes)
+        file.take(bytes - offset)
             .read_to_end(&mut buffer)
             .with_context(|| format!("failed to read log {}", path.display()))?;
 

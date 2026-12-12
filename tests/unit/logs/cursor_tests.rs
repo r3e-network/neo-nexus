@@ -135,3 +135,33 @@ fn test_file_identity_rotation_detection() {
     assert_eq!(rotated.device_id, 100);
     assert_eq!(rotated.file_size, 0);
 }
+
+#[test]
+fn test_cursor_store_does_not_duplicate_round_robin_entries() {
+    let mut store = CursorStore::new();
+    let node1 = create_test_node("node-1", "Node 1");
+    for _ in 0..10 {
+        store.get_or_create(&node1);
+    }
+    assert_eq!(store.round_robin_queue.len(), 1);
+}
+
+#[test]
+fn test_cursor_store_preserves_other_nodes_across_30s_ticks() {
+    let mut store = CursorStore::new();
+    let node1 = create_test_node("node-1", "Node 1");
+    let node2 = create_test_node("node-2", "Node 2");
+
+    let old_time = super::unix_timestamp().saturating_sub(35);
+    store.get_or_create(&node1);
+    store.get_or_create(&node2);
+    store.get_cursor_mut("node-2").unwrap().updated_at = old_time;
+
+    let (bytes, lines) = store.acquire_budget(128, 2);
+    store.release_budget(bytes, lines);
+
+    assert!(
+        store.get_cursor("node-2").is_some(),
+        "sibling node cursor from 35s ago must survive release_budget"
+    );
+}

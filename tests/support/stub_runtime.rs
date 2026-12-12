@@ -65,6 +65,41 @@ const CRASHING_LATE_SOURCE: &str = concat!(
     "}\n"
 );
 
+/// Exercises the NeoFS launch contract on hosts without NeoFS installed.
+pub fn neofs_binary() -> PathBuf {
+    static STUB: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
+        materialise(
+            r#"
+fn main() {
+    let args=std::env::args().skip(1).collect::<Vec<_>>();
+    if args==["--version"] {
+        println!("NeoFS Storage node\nVersion: fixture");
+        return
+    }
+    let exists=|name:&str|std::path::Path::new(name).exists();
+    if args==["--check","--config","config.yaml"] && exists("config.yaml") {
+        if exists("invalid") {std::process::exit(2)}
+        if exists("verbose") {println!("{}", "fixture-secret-test".repeat(16000))}
+        return
+    }
+    if args!=["--config","config.yaml"] {std::process::exit(3)}
+    eprintln!("fixture storage active");
+    eprintln!("address already in use");
+    eprintln!("password=fixture-secret-test");
+    for _ in 0..1200 {
+        if exists("crash") {
+            let _=std::fs::remove_file("crash");
+            std::process::exit(42)
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+"#,
+        )
+    });
+    STUB.clone()
+}
+
 /// Path to a runtime stand-in that ignores its arguments and stays running.
 pub fn stub_runtime_binary() -> PathBuf {
     use std::sync::LazyLock;

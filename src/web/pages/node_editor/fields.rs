@@ -380,6 +380,7 @@ pub fn hermes_section(draft: &NodeDraft) -> String {
                     <div class="help">Associate an autonomous guest agent to monitor telemetry, tail logs, and execute self-healing via scoped Model Context Protocol (MCP).</div>
                 </div>
             </div>
+            <input type="hidden" name="hermes_configured" value="1">
             <label class="toggle-control" style="margin-top: 10px;">
                 <input type="checkbox" name="hermes_enabled" value="1" {checked}>
                 <span class="toggle-slider"></span>
@@ -463,14 +464,30 @@ pub fn signer_section(
         help: Some(&key_help),
         monospace: true,
         placeholder: known_key.map(String::as_str).or(Some("e.g. 02...")),
-        // The domain accepts 1..=128 ASCII alphanumerics, `-` and `_`. The
-        // field stays optional: a blank value means "use the backend's only
+        // The field stays optional: a blank value means "use the backend's only
         // key", and an empty value is exempt from the pattern anyway.
+        list: Some("signer-key-suggestions"),
         pattern: Some("[A-Za-z0-9_-]{1,128}"),
         maxlength: Some("128"),
         ..html::TextField::default()
     }
     .render();
+
+    let key_suggestions = context
+        .profiles
+        .iter()
+        .filter_map(|profile| {
+            context.sole_keys.get(&profile.id).map(|sole| {
+                format!(
+                    r#"<option value="{}">{} ({})</option>"#,
+                    html::escape(sole),
+                    html::escape(&profile.label),
+                    html::escape(&profile.id),
+                )
+            })
+        })
+        .collect::<String>();
+    let datalist = format!(r#"<datalist id="signer-key-suggestions">{key_suggestions}</datalist>"#);
 
     let unleased_keys_note = if leased_keys.is_empty() {
         String::new()
@@ -491,7 +508,7 @@ pub fn signer_section(
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                 <div style="display: flex; align-items: center; gap: 8px;">
                     <span style="font-size: 18px;">🔒</span>
-                    <strong>IAM Instance Profile & Signer Identity</strong>
+                    <strong>Signer Profile & Key Identity</strong>
                 </div>
                 <span class="badge" style="background: rgba(46, 194, 116, 0.15); color: #2ec274;">Cryptographic Lease Isolation</span>
             </div>
@@ -508,6 +525,7 @@ pub fn signer_section(
                     <span class="help">Signer profiles from the custody registry. A profile already leased to another instance cannot be selected.</span>
                 </label>
                 {signer_key_input}
+                {datalist}
             </div>
             {unleased_keys_note}
         </div>"#,

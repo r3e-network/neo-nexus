@@ -58,13 +58,35 @@ impl HermesAgentAssociation {
 
 /// Generates a ready-to-use Nous Research Hermes config.yaml snippet with scoped MCP transport.
 pub fn generate_hermes_config_snippet(node_id: &str, node_name: &str, mcp_url: &str) -> String {
+    let safe_name: String = node_name
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let mut safe_id: String = node_id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if safe_id.is_empty() || !safe_id.chars().any(|c| c != '_') {
+        safe_id = "node".to_string();
+    }
+    let quoted_url = serde_json::to_string(mcp_url).unwrap_or_else(|_| "\"\"".to_string());
+    let safe_url_comment: String = node_id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+        .collect();
     format!(
-        r#"# Hermes Agent MCP Configuration for Node: {node_name}
+        r#"# Hermes Agent MCP Configuration for Node: {safe_name}
 # Add this to your Hermes profile config.yaml:
 mcp_servers:
   neonexus_{safe_id}:
     transport: http
-    url: "{mcp_url}"
+    url: {quoted_url}
     headers:
       Authorization: "Bearer ${{NEONEXUS_AGENT_TOKEN}}"
     connect_timeout: 10
@@ -83,11 +105,8 @@ mcp_servers:
 #
 # Deliberately NOT granted: take_snapshot writes a whole-workspace backup
 # covering every other instance, so it stays an operator action. The token above
-# is refused on every route outside /api/nodes/{node_id}/, including other
+# is refused on every route outside /api/nodes/{safe_url_comment}/, including other
 # instances' logs and the fleet-wide endpoints.
-"#,
-        node_name = node_name,
-        safe_id = node_id.replace('-', "_"),
-        mcp_url = mcp_url,
+"#
     )
 }

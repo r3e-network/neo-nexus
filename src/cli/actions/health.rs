@@ -1,7 +1,11 @@
 use super::*;
 
-pub(in crate::cli::actions) fn runtime_smoke_text(args: &[String]) -> Result<String> {
-    Ok(runtime_smoke_report(args)?.to_cli_text())
+pub(in crate::cli::actions) fn runtime_smoke_action(args: &[String]) -> Result<CliAction> {
+    let report = runtime_smoke_report(args)?;
+    Ok(CliAction::PrintWithExitCode {
+        text: report.to_cli_text(),
+        exit_code: if report.status.is_success() { 0 } else { 1 },
+    })
 }
 
 pub(in crate::cli::actions) fn runtime_smoke_json_action(args: &[String]) -> Result<CliAction> {
@@ -30,8 +34,13 @@ fn runtime_smoke_report(args: &[String]) -> Result<RuntimeSmokeReport> {
     ))
 }
 
-pub(in crate::cli::actions) fn rpc_health_text(args: &[String]) -> Result<String> {
-    Ok(rpc_health_report(args)?.to_cli_text())
+pub(in crate::cli::actions) fn rpc_health_action(args: &[String]) -> Result<CliAction> {
+    let report = rpc_health_report(args)?;
+    let success = report.status == RpcHealthStatus::Healthy;
+    Ok(CliAction::PrintWithExitCode {
+        text: report.to_cli_text(),
+        exit_code: if success { 0 } else { 1 },
+    })
 }
 
 pub(in crate::cli::actions) fn rpc_health_json_action(args: &[String]) -> Result<CliAction> {

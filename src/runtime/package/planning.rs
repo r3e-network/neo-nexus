@@ -72,11 +72,20 @@ impl RuntimePackageManager {
         let best = installations
             .iter()
             .filter(|installation| {
-                installation.node_type == node.node_type && &installation.platform == platform
+                installation.node_type == node.node_type
+                    && &installation.platform == platform
+                    && crate::config::check_public_runtime(
+                        node.node_type,
+                        node.network,
+                        &installation.version,
+                    )
+                    .is_ok()
             })
             .max_by(|left, right| compare_installations(left, right))?;
 
-        if node.runtime_version == best.version && node.binary_path == best.binary_path {
+        if compare_versions(&best.version, &node.runtime_version) == Ordering::Less
+            || (node.runtime_version == best.version && node.binary_path == best.binary_path)
+        {
             return None;
         }
 
@@ -97,6 +106,7 @@ impl RuntimePackageManager {
         platform: &RuntimePlatform,
     ) -> Option<RuntimeCatalogUpgradePlan> {
         let release = catalog.latest_for(node.node_type, platform)?;
+        crate::config::check_public_runtime(node.node_type, node.network, &release.version).ok()?;
         if compare_versions(&release.version, &node.runtime_version) != Ordering::Greater {
             return None;
         }

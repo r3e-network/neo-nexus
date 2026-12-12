@@ -5,18 +5,18 @@ use std::path::PathBuf;
 use super::super::*;
 
 pub(super) fn open_workspace(db_path: &str) -> Result<Repository> {
-    Repository::open(PathBuf::from(db_path))
-        .with_context(|| format!("failed to open workspace database {db_path}"))
+    let path = PathBuf::from(db_path);
+    if !path.is_file() {
+        anyhow::bail!(
+            "workspace database {} does not exist; pass an existing neonexus.db",
+            path.display()
+        );
+    }
+    Repository::open(path).with_context(|| format!("failed to open workspace database {db_path}"))
 }
 
 pub(super) fn node_by_name(repository: &Repository, name: &str) -> Result<NodeConfig> {
-    let nodes = repository
-        .list_nodes()
-        .context("failed to read nodes from the workspace")?;
-    nodes
-        .into_iter()
-        .find(|node| node.name == name)
-        .with_context(|| format!("no node named {name:?} in the workspace"))
+    repository.node_by_name_or_id(name)
 }
 
 /// A subdirectory beside the database,

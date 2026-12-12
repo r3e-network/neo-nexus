@@ -24,13 +24,26 @@ pub fn parse_public_status(body: &Value) -> ParsedRemoteStatus {
     }
 }
 
-pub(super) fn remote_probe_status(
-    error_nodes: Option<u64>,
-    running_nodes: Option<u64>,
-) -> RemoteProbeStatus {
-    if error_nodes.unwrap_or_default() > 0 {
+pub(super) fn parse_recognized_status(body: &Value) -> anyhow::Result<ParsedRemoteStatus> {
+    let target = body.get("status").unwrap_or(body);
+    if !target.is_object() {
+        anyhow::bail!("remote status endpoint must return a JSON object");
+    }
+    let parsed = parse_public_status(body);
+    if parsed.total_nodes.is_none()
+        && parsed.running_nodes.is_none()
+        && parsed.syncing_nodes.is_none()
+        && parsed.error_nodes.is_none()
+    {
+        anyhow::bail!("remote status response is missing recognized node status fields");
+    }
+    Ok(parsed)
+}
+
+pub(super) fn remote_probe_status(parsed: &ParsedRemoteStatus) -> RemoteProbeStatus {
+    if parsed.error_nodes.unwrap_or_default() > 0 {
         RemoteProbeStatus::Degraded
-    } else if running_nodes.unwrap_or_default() > 0 {
+    } else if parsed.running_nodes.unwrap_or_default() > 0 || parsed.total_nodes == Some(0) {
         RemoteProbeStatus::Healthy
     } else {
         RemoteProbeStatus::Degraded

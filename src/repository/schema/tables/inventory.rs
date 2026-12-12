@@ -18,6 +18,86 @@ pub(super) fn create_inventory_tables(connection: &Connection) -> Result<()> {
             status TEXT NOT NULL,
             pid INTEGER
         );
+        CREATE TABLE IF NOT EXISTS node_upgrade_reviews(
+            node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+            scope TEXT NOT NULL,
+            pending INTEGER NOT NULL CHECK(pending IN (0,1)),
+            report TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS active_upgrade_by_network ON node_upgrade_reviews(scope) WHERE pending=1;
+        CREATE TABLE IF NOT EXISTS node_runtime_pins(
+            node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+            reason TEXT NOT NULL,
+            at_unix INTEGER NOT NULL,
+            revision TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS node_runtime_changes(
+            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+            node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+            current INTEGER NOT NULL CHECK(current IN (0,1)),
+            record TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS runtime_changes_by_node ON node_runtime_changes(node_id,sequence DESC);
+        CREATE TRIGGER IF NOT EXISTS detach_runtime_change
+            AFTER UPDATE OF network,node_type,binary_path,runtime_version,storage_engine ON nodes
+            WHEN OLD.network<>NEW.network OR OLD.node_type<>NEW.node_type
+               OR OLD.binary_path<>NEW.binary_path OR OLD.runtime_version<>NEW.runtime_version
+               OR OLD.storage_engine<>NEW.storage_engine
+            BEGIN UPDATE node_runtime_changes SET current=0 WHERE node_id=OLD.id AND current=1; END;
+        CREATE TABLE IF NOT EXISTS n3_cache_reviews (
+            node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+            magic INTEGER NOT NULL,
+            revision INTEGER NOT NULL,
+            report TEXT NOT NULL,
+            PRIMARY KEY(node_id,magic)
+        );
+        CREATE TABLE IF NOT EXISTS n3_replica_receipts (
+            node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+            receipt TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS clear_replica_after_network_change
+            AFTER UPDATE OF network,node_type ON nodes
+            WHEN OLD.network <> NEW.network OR OLD.node_type <> NEW.node_type
+            BEGIN DELETE FROM n3_replica_receipts WHERE node_id=OLD.id; END;
+        CREATE TABLE IF NOT EXISTS n3_cache_witnesses (
+            magic INTEGER PRIMARY KEY,
+            node_id TEXT NOT NULL UNIQUE REFERENCES nodes(id) ON DELETE RESTRICT,
+            genesis TEXT NOT NULL, generation TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS n3_cache_conflicts (
+            magic INTEGER NOT NULL, height INTEGER NOT NULL CHECK(height>0), genesis TEXT NOT NULL,
+            local_hash TEXT NOT NULL, local_root TEXT, live_hash TEXT NOT NULL, live_root TEXT NOT NULL,
+            baseline INTEGER NOT NULL CHECK(baseline BETWEEN 0 AND 2),
+            PRIMARY KEY(magic,height)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS n3_cache_backfills (
+            magic INTEGER PRIMARY KEY REFERENCES n3_cache_witnesses(magic) ON DELETE RESTRICT,
+            source_id TEXT NOT NULL UNIQUE REFERENCES nodes(id) ON DELETE RESTRICT,
+            generation TEXT NOT NULL, target INTEGER NOT NULL CHECK(target>0),
+            target_hash TEXT NOT NULL, job_id TEXT NOT NULL, failure TEXT
+        );
+        CREATE TRIGGER IF NOT EXISTS protect_cache_backfill
+            BEFORE UPDATE OF network,node_type,rpc_port ON nodes
+            WHEN (OLD.network<>NEW.network OR OLD.node_type<>NEW.node_type OR NEW.rpc_port=0)
+              AND EXISTS(SELECT 1 FROM n3_cache_backfills WHERE source_id=OLD.id)
+            BEGIN SELECT RAISE(ABORT,'请先停止区块库补验。'); END;
+        CREATE TRIGGER IF NOT EXISTS protect_cache_witness
+            BEFORE UPDATE OF network,node_type,rpc_port ON nodes
+            WHEN (OLD.network<>NEW.network OR OLD.node_type<>NEW.node_type OR NEW.rpc_port=0)
+              AND EXISTS(SELECT 1 FROM n3_cache_witnesses WHERE node_id=OLD.id)
+            BEGIN SELECT RAISE(ABORT,'请先切换或解除区块库见证。'); END;
+        CREATE TRIGGER IF NOT EXISTS protect_cache_witness_deletion
+            BEFORE DELETE ON nodes WHEN EXISTS(SELECT 1 FROM n3_cache_witnesses WHERE node_id=OLD.id)
+            BEGIN SELECT RAISE(ABORT,'请先切换或解除区块库见证。'); END;
+        CREATE TABLE IF NOT EXISTS n3_cache_sources (
+            magic INTEGER PRIMARY KEY,
+            node_id TEXT NOT NULL UNIQUE REFERENCES nodes(id) ON DELETE CASCADE,
+            max_mib INTEGER NOT NULL CHECK(max_mib BETWEEN 1 AND 65536)
+        );
+        CREATE TRIGGER IF NOT EXISTS clear_cache_source_after_network_change
+            AFTER UPDATE OF network,node_type ON nodes
+            WHEN OLD.network <> NEW.network OR OLD.node_type <> NEW.node_type
+            BEGIN DELETE FROM n3_cache_sources WHERE node_id=OLD.id; END;
         CREATE TABLE IF NOT EXISTS node_runtime_quarantine (
             node_id TEXT PRIMARY KEY,
             imported_binary_path TEXT NOT NULL,
@@ -54,6 +134,82 @@ pub(super) fn create_inventory_tables(connection: &Connection) -> Result<()> {
             key_id TEXT NOT NULL,
             FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
         );
+        CREATE TABLE IF NOT EXISTS identity_watches (
+            node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+            duty TEXT NOT NULL, fingerprint TEXT NOT NULL,
+            PRIMARY KEY(node_id,duty,fingerprint)
+        );
+        CREATE TABLE IF NOT EXISTS identity_reports (
+            node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+            revision INTEGER NOT NULL, report TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS identity_failures (
+            node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+            failure TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS clear_identity_failure_on_network_change
+            AFTER UPDATE OF network,node_type ON nodes
+            WHEN OLD.network <> NEW.network OR OLD.node_type <> NEW.node_type
+            BEGIN
+                DELETE FROM identity_failures WHERE node_id=OLD.id;
+            END;
+        CREATE TABLE IF NOT EXISTS consensus_samples (
+            node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+            revision INTEGER NOT NULL, report TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS inspection_sources (
+            node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+            source_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE RESTRICT,
+            magic INTEGER NOT NULL, genesis TEXT NOT NULL, generation TEXT NOT NULL,
+            CHECK(node_id<>source_id)
+        );
+        CREATE TABLE IF NOT EXISTS identity_witnesses (
+            node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+            source_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE RESTRICT,
+            magic INTEGER NOT NULL, genesis TEXT NOT NULL, generation TEXT NOT NULL,
+            CHECK(node_id<>source_id)
+        );
+        CREATE INDEX IF NOT EXISTS identity_witness_node ON identity_witnesses(source_id);
+        CREATE TRIGGER IF NOT EXISTS protect_identity_witness
+            BEFORE UPDATE OF network,node_type,rpc_port ON nodes
+            WHEN ((OLD.network<>NEW.network OR OLD.node_type<>NEW.node_type)
+                AND EXISTS(SELECT 1 FROM identity_witnesses WHERE node_id=OLD.id OR source_id=OLD.id))
+            OR (NEW.rpc_port=0 AND EXISTS(SELECT 1 FROM identity_witnesses WHERE source_id=OLD.id))
+            BEGIN
+                SELECT RAISE(ABORT,'请先解除关联节点的身份见证。');
+            END;
+        CREATE TRIGGER IF NOT EXISTS protect_identity_witness_deletion
+            BEFORE DELETE ON nodes WHEN EXISTS(SELECT 1 FROM identity_witnesses WHERE source_id=OLD.id)
+            BEGIN
+                SELECT RAISE(ABORT,'该节点正在提供身份见证，请先解除身份见证。');
+            END;
+        CREATE INDEX IF NOT EXISTS inspection_source_node ON inspection_sources(source_id);
+        CREATE TRIGGER IF NOT EXISTS protect_inspection_source
+            BEFORE UPDATE OF network,node_type,rpc_port ON nodes
+            WHEN ((OLD.network<>NEW.network OR OLD.node_type<>NEW.node_type)
+                AND EXISTS(SELECT 1 FROM inspection_sources WHERE node_id=OLD.id OR source_id=OLD.id))
+            OR (NEW.rpc_port=0 AND EXISTS(SELECT 1 FROM inspection_sources WHERE source_id=OLD.id))
+            BEGIN
+                SELECT RAISE(ABORT,'请先解除关联节点的巡检来源。');
+            END;
+        CREATE TRIGGER IF NOT EXISTS protect_inspection_deletion
+            BEFORE DELETE ON nodes WHEN EXISTS(SELECT 1 FROM inspection_sources WHERE source_id=OLD.id)
+            BEGIN
+                SELECT RAISE(ABORT,'该节点正在提供巡检数据，请先解除巡检来源。');
+            END;
+        CREATE TRIGGER IF NOT EXISTS clear_consensus_on_network_change
+            AFTER UPDATE OF network,node_type ON nodes
+            WHEN OLD.network <> NEW.network OR OLD.node_type <> NEW.node_type
+            BEGIN
+                DELETE FROM consensus_samples WHERE node_id=OLD.id;
+            END;
+        CREATE TRIGGER IF NOT EXISTS clear_identity_on_network_change
+            AFTER UPDATE OF network,node_type ON nodes
+            WHEN OLD.network <> NEW.network OR OLD.node_type <> NEW.node_type
+            BEGIN
+                DELETE FROM identity_watches WHERE node_id=OLD.id;
+                DELETE FROM identity_reports WHERE node_id=OLD.id;
+            END;
         CREATE TABLE IF NOT EXISTS node_hermes_agents (
             node_id TEXT PRIMARY KEY,
             enabled INTEGER NOT NULL DEFAULT 1,
@@ -83,6 +239,60 @@ pub(super) fn create_inventory_tables(connection: &Connection) -> Result<()> {
             PRIMARY KEY (node_id, plugin_id),
             FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
         );
+        CREATE TABLE IF NOT EXISTS neofs_monitors (
+            name TEXT PRIMARY KEY COLLATE NOCASE,
+            service TEXT NOT NULL CHECK(service IN ('storage','ir')),
+            port INTEGER NOT NULL UNIQUE CHECK(port BETWEEN 1 AND 65535)
+        );
+        CREATE TABLE IF NOT EXISTS chain_audits (
+            first_node TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+            second_node TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+            network_id TEXT NOT NULL,
+            genesis TEXT NOT NULL,
+            last_height TEXT NOT NULL,
+            disputed_span TEXT,
+            evidence TEXT,
+            sampled_at INTEGER NOT NULL,
+            coverage TEXT,
+            revision INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(first_node, second_node, network_id, genesis),
+            CHECK(first_node < second_node)
+        );
+        CREATE TABLE IF NOT EXISTS read_routes (
+            name TEXT PRIMARY KEY,
+            node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+            checkpoint TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS route_incidents (
+            route TEXT NOT NULL REFERENCES read_routes(name) ON DELETE CASCADE,
+            request_id BLOB NOT NULL,
+            target TEXT NOT NULL,
+            witness TEXT NOT NULL,
+            method TEXT NOT NULL,
+            height INTEGER NOT NULL,
+            field TEXT NOT NULL,
+            observed INTEGER NOT NULL,
+            PRIMARY KEY(route, request_id)
+        );
+        CREATE TABLE IF NOT EXISTS lab_members (
+            node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+            magic INTEGER NOT NULL,
+            position INTEGER NOT NULL,
+            profile TEXT NOT NULL,
+            wallet_digest TEXT,
+            UNIQUE (magic, position)
+        );
+        CREATE TRIGGER IF NOT EXISTS protect_lab_network BEFORE UPDATE ON nodes
+        WHEN EXISTS(SELECT 1 FROM lab_members WHERE node_id=OLD.id)
+            AND (NEW.network<>OLD.network OR NEW.node_type<>OLD.node_type OR NEW.args<>OLD.args
+            OR NEW.p2p_port<>OLD.p2p_port OR NEW.storage_engine<>OLD.storage_engine)
+        BEGIN SELECT RAISE(ABORT, 'Private lab members require their original network, peers and managed configuration'); END;
+        CREATE TRIGGER IF NOT EXISTS protect_lab_signer BEFORE INSERT ON node_signer_bindings
+        WHEN EXISTS(SELECT 1 FROM lab_members WHERE node_id=NEW.node_id)
+        BEGIN SELECT RAISE(ABORT, 'Private labs cannot use external signer bindings'); END;
+        CREATE TRIGGER IF NOT EXISTS protect_lab_wallet BEFORE INSERT ON node_wallets
+        WHEN EXISTS(SELECT 1 FROM lab_members WHERE node_id=NEW.node_id)
+        BEGIN SELECT RAISE(ABORT, 'Private labs cannot use external wallet profiles'); END;
         CREATE TABLE IF NOT EXISTS workspace_settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL

@@ -19,7 +19,7 @@ pub use self::{
         diagnostic_check_resolution_counts, diagnostic_check_severity_counts,
         filter_diagnostic_checks, DiagnosticCheckFilter,
     },
-    fleet::{evaluate_fleet, evaluate_node},
+    fleet::{evaluate_fleet, evaluate_fleet_with_roles, evaluate_node, evaluate_node_with_role},
     model::{
         CheckSeverity, DiagnosticCheck, DiagnosticCheckKey, DiagnosticResolution, FleetDiagnostics,
         LaunchReadinessReport, NodeDiagnostics,

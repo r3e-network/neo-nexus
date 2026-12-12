@@ -16,10 +16,19 @@ use crate::{
 pub(super) fn validate_backup_nodes(backup: &WorkspaceBackup) -> Result<BackupValidationCounts> {
     let mut node_ids = BTreeSet::new();
     let mut ports = BTreeMap::new();
+    let mut wallet_profiles = BTreeMap::new();
+    let mut signer_keys = BTreeMap::new();
     let mut counts = BackupValidationCounts::default();
 
     for node_backup in &backup.nodes {
-        validate_backup_node(node_backup, &mut node_ids, &mut ports, &mut counts)?;
+        validate_backup_node(
+            node_backup,
+            &mut node_ids,
+            &mut ports,
+            &mut wallet_profiles,
+            &mut signer_keys,
+            &mut counts,
+        )?;
     }
 
     Ok(counts)
@@ -29,12 +38,33 @@ fn validate_backup_node(
     node_backup: &NodeBackup,
     node_ids: &mut BTreeSet<String>,
     ports: &mut BTreeMap<u16, (String, &'static str)>,
+    wallet_profiles: &mut BTreeMap<String, String>,
+    signer_keys: &mut BTreeMap<(String, String), String>,
     counts: &mut BackupValidationCounts,
 ) -> Result<()> {
     insert_unique_value(node_ids, "node id", node_backup.id.trim())?;
-    let (node, plugins, plugin_installations, _bindings) = restored_node(node_backup)?;
+    let (node, plugins, plugin_installations, bindings) = restored_node(node_backup)?;
     validate_node_plugin_inventory(&node, &plugins, &plugin_installations)?;
     validate_node_ports_are_unique(&node, ports)?;
+    if let Some(wallet_id) = bindings.wallet_profile_id {
+        if let Some(existing_node) = wallet_profiles.insert(wallet_id.clone(), node.name.clone()) {
+            anyhow::bail!(
+                "duplicate backup wallet profile {wallet_id}: assigned to both {existing_node} and {}",
+                node.name
+            );
+        }
+    }
+    if let Some(signer_key) = bindings.signer_key {
+        let key = (signer_key.backend_id.clone(), signer_key.key_id.clone());
+        if let Some(existing_node) = signer_keys.insert(key, node.name.clone()) {
+            anyhow::bail!(
+                "duplicate backup signer key {}/{}: assigned to both {existing_node} and {}",
+                signer_key.backend_id,
+                signer_key.key_id,
+                node.name
+            );
+        }
+    }
     counts.plugin_state_count += plugins.len();
     counts.plugin_installation_count += plugin_installations.len();
     Ok(())

@@ -28,6 +28,106 @@ fn fleet(count: usize) -> Vec<NodeConfig> {
         .collect()
 }
 
+#[test]
+fn sparse_classes_wait_for_a_real_liveness_round() {
+    let mut scheduler = Scheduler::default();
+    let start = Instant::now();
+    let nodes = fleet(1);
+    let policy = ObservationPolicy::default();
+    scheduler.record("node-0", &SampleClass::ALL, start, true);
+    scheduler.record(
+        "node-0",
+        &[SampleClass::Head, SampleClass::Peers],
+        start + Duration::from_secs(54),
+        true,
+    );
+    assert!(scheduler
+        .due(&nodes, start + Duration::from_secs(60), &policy)
+        .is_empty());
+    let due = scheduler.due(&nodes, start + Duration::from_secs(70), &policy);
+    assert_eq!(
+        due[0].classes,
+        vec![SampleClass::Head, SampleClass::HeadTime, SampleClass::Peers]
+    );
+}
+
+#[test]
+fn missing_identity_retries_with_the_next_head_without_repolling_pool() {
+    let mut scheduler = Scheduler::default();
+    let t = Instant::now();
+    scheduler.record("node-0", &SampleClass::ALL, t, true);
+    scheduler.retry_identity("node-0");
+    let due = |seconds| {
+        scheduler.due(
+            &fleet(1),
+            t + Duration::from_secs(seconds),
+            &ObservationPolicy::default(),
+        )
+    };
+    assert!(due(14).is_empty());
+    let work = due(16);
+    assert!(work[0].classes.contains(&SampleClass::Identity));
+    assert!(!work[0].classes.contains(&SampleClass::Pool));
+}
+
+#[test]
+fn a_failed_start_does_not_defer_identity_for_fifteen_minutes() {
+    let mut scheduler = Scheduler::default();
+    let start = Instant::now();
+    scheduler.record("node-0", &SampleClass::ALL, start, false);
+    scheduler.record(
+        "node-0",
+        &[SampleClass::Head],
+        start + Duration::from_secs(30),
+        true,
+    );
+    let due = scheduler.due(
+        &fleet(1),
+        start + Duration::from_secs(46),
+        &ObservationPolicy::default(),
+    );
+    assert_eq!(due[0].classes, SampleClass::ALL);
+}
+
+#[test]
+fn pid_and_endpoint_changes_and_restart_clear_prior_backoff() {
+    let mut scheduler = Scheduler::default();
+    let start = Instant::now();
+    let mut nodes = fleet(1);
+    scheduler.sync_instances(&nodes);
+    for change in 0..3 {
+        scheduler.record("node-0", &SampleClass::ALL, start, false);
+        match change {
+            0 => nodes[0].pid = Some(9000),
+            1 => nodes[0].rpc_port += 2,
+            _ => scheduler.sync_instances(&[]),
+        }
+        scheduler.sync_instances(&nodes);
+        assert_eq!(scheduler.consecutive_failures("node-0"), 0);
+        let due = scheduler.due(&nodes, start, &ObservationPolicy::default());
+        assert_eq!(due[0].classes, SampleClass::ALL);
+    }
+}
+
+#[test]
+fn a_long_pass_cannot_starve_an_unsampled_or_older_node() {
+    let mut scheduler = Scheduler::default();
+    let nodes = fleet(9);
+    let start = Instant::now();
+    let policy = ObservationPolicy::default();
+    for pass in 0..2 {
+        let now = start + Duration::from_secs(20 * pass);
+        for row in scheduler.due(&nodes, now, &policy) {
+            scheduler.record(&row.node_id, &row.classes, now, true);
+        }
+    }
+    let next = scheduler.due(&nodes, start + Duration::from_secs(40), &policy);
+    assert_eq!(
+        next.iter().map(|w| w.node_id.as_str()).collect::<Vec<_>>(),
+        ["node-8", "node-0", "node-1", "node-2"]
+    );
+}
+
 /// Nothing has been asked yet, so everything is due.
 #[test]
 fn a_fresh_scheduler_asks_every_class_once() {

@@ -171,14 +171,11 @@ pub(in crate::cli::actions) fn node_status_json_action(args: &[String]) -> Resul
 }
 
 pub(super) fn truncate_node_name(name: &str, max: usize) -> String {
-    if name.len() <= max {
+    if max == 0 {
+        String::new()
+    } else if name.chars().count() <= max {
         name.to_string()
     } else {
-        let end = name.char_indices().take(max - 1).last().map(|(i, _)| i);
-        if let Some(i) = end {
-            format!("{}…", &name[..i])
-        } else {
-            format!("{}…", name.chars().take(max - 1).collect::<String>())
-        }
+        format!("{}…", name.chars().take(max - 1).collect::<String>())
     }
 }

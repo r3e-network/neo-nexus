@@ -1,0 +1,132 @@
+use super::*;
+use crate::types::{NewNode, NodeType, StorageEngine};
+
+fn prior() -> Review {
+    Review {
+        node_id: "test".into(),
+        magic: 7,
+        revision: 1,
+        genesis: "genesis".into(),
+        client: "neo-go".into(),
+        version: "test".into(),
+        checked_at_unix: 1,
+        live_height: 40,
+        cache_height: 40,
+        sampled: vec![1, 40],
+        independent_matches: 2,
+        self_matches: 0,
+        hash_only: 0,
+        next_height: 0,
+        issues: Vec::new(),
+        corroboration: None,
+    }
+}
+
+fn problem(h: u32) -> Issue {
+    Issue {
+        height: h,
+        problem: Problem::DifferentState,
+        requires_root: true,
+        source: None,
+        expected_hash: None,
+        actual_hash: None,
+        expected_root: None,
+        actual_root: None,
+        rechecked_root: None,
+    }
+}
+
+#[test]
+fn rotates_older_boundaries_without_skipping_held_heights_or_the_tip() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    db.execute_batch("CREATE TABLE n3_checkpoints(magic INTEGER,height INTEGER);")?;
+    for h in 1..=40 {
+        db.execute("INSERT INTO n3_checkpoints VALUES(7,?1)", [h])?;
+    }
+    let mut saved = prior();
+    saved.issues.push(problem(17));
+    let mut seen = BTreeSet::new();
+    for _ in 0..10 {
+        let (sampled, next) = schedule(&db, 7, 40, 40, Some(&saved))?;
+        assert!(sampled.contains(&17) && sampled.contains(&40) && sampled.len() <= 8);
+        saved.next_height = next;
+        seen.extend(sampled);
+    }
+    assert_eq!(seen, (1..=40).collect::<BTreeSet<_>>());
+    let (regressed, _) = schedule(&db, 7, 4, 40, Some(&saved))?;
+    assert!(regressed.contains(&17) && regressed.contains(&4));
+    let (missing, _) = schedule(&db, 7, 41, 41, None)?;
+    assert!(missing.contains(&41));
+    Ok(())
+}
+
+#[test]
+fn stale_pass_cannot_clear_an_incident_or_follow_a_deleted_node() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let repo = Repository::open(dir.path().join("test.db"))?;
+    let node = repo.create_node(NewNode {
+        name: "test".into(),
+        network: Network::Testnet,
+        node_type: NodeType::NeoGo,
+        binary_path: "/opt/neo-go".into(),
+        args: vec![],
+        runtime_version: "test".into(),
+        storage_engine: StorageEngine::LevelDb,
+        rpc_port: 20332,
+        p2p_port: 20333,
+        ws_port: None,
+    })?;
+    let mut good = prior();
+    good.node_id = node.id.clone();
+    assert!(good.verified());
+    repo.save_cache_review(&node, &good)?;
+    good.revision = 2;
+    let mut bad = prior();
+    bad.node_id = node.id.clone();
+    bad.revision = 2;
+    bad.issues.push(problem(23));
+    assert_eq!(bad.severity(), EventSeverity::Critical);
+    repo.save_cache_review(&node, &bad)?;
+    assert!(repo.save_cache_review(&node, &good).is_err());
+    let stored = repo.cache_review(&node.id, 7)?.unwrap();
+    assert!(stored.require_clear("genesis").is_err());
+    assert!(!stored.verified());
+    assert!(repo.cache_review(&node.id, 8)?.is_none());
+    repo.delete_node(&node.id)?;
+    assert!(repo.cache_review(&node.id, 7)?.is_none());
+    good.revision = 3;
+    assert!(repo.save_cache_review(&node, &good).is_err());
+    Ok(())
+}
+
+#[test]
+fn hash_only_and_same_source_cannot_claim_independent_verification() {
+    let mut report = prior();
+    report.self_matches = 1;
+    assert!(!report.verified());
+    report.self_matches = 0;
+    report.hash_only = 1;
+    assert_eq!(report.severity(), EventSeverity::Warning);
+    assert!(!report.verified());
+    assert!(report.require_clear("another genesis").is_err());
+}
+
+#[test]
+fn review_visits_missing_supplements_and_continues_into_sparse_tail() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let repo = Repository::open(dir.path().join("review.db"))?;
+    let db = writer(&repo)?;
+    db.execute_batch("INSERT INTO n3_recheck_heads VALUES(7,15,'last');
+        INSERT INTO n3_rechecks VALUES(7,15,'last','root','digest',0,'a','neo-go','1','b','neo-rs','2');
+        INSERT INTO n3_checkpoints VALUES(7,30,'hash','root','a','neo-go','1');")?;
+    let mut saved = prior();
+    let mut seen = BTreeSet::new();
+    for _ in 0..3 {
+        let (sampled, next) = schedule(&db, 7, 40, 40, Some(&saved))?;
+        assert!(sampled.len() <= LIMIT && sampled.contains(&40));
+        seen.extend(sampled);
+        saved.next_height = next;
+    }
+    assert_eq!(seen, (1..=15).chain([30, 40]).collect::<BTreeSet<_>>());
+    Ok(())
+}

@@ -10,23 +10,27 @@ impl RuntimeUpgradePolicy {
     }
 
     pub fn is_due(&self, now_unix: u64) -> bool {
+        self.next_check_at(now_unix) == Some(now_unix)
+    }
+
+    pub(crate) fn next_check_at(&self, mut at: u64) -> Option<u64> {
         if !self.enabled {
-            return false;
+            return None;
         }
-        if !self.is_in_maintenance_window(now_unix) {
-            return false;
+        if let Some(t) = self.last_checked_at_unix {
+            at = at.max(t.checked_add(self.interval_seconds())?);
         }
         if self.wave_delay_minutes > 0 {
-            if let Some(last_applied) = self.last_applied_at_unix {
-                if now_unix < last_applied.saturating_add(self.wave_delay_seconds()) {
-                    return false;
-                }
+            if let Some(t) = self.last_applied_at_unix {
+                at = at.max(t.checked_add(self.wave_delay_seconds())?);
             }
         }
-        let Some(last_checked) = self.last_checked_at_unix else {
-            return true;
-        };
-        now_unix >= last_checked.saturating_add(self.interval_seconds())
+        if !self.is_in_maintenance_window(at) {
+            let day = u64::from(Self::MINUTES_PER_DAY) * 60;
+            let start = u64::from(self.maintenance_window_start_minute_utc) * 60;
+            at = at.checked_add((start + day - at % day) % day)?;
+        }
+        self.is_in_maintenance_window(at).then_some(at)
     }
 
     pub fn is_in_maintenance_window(&self, now_unix: u64) -> bool {

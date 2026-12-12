@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use url::Url;
 
@@ -6,7 +8,11 @@ use super::validate_https_redirect;
 pub(super) fn fetch_https_response(url: Url) -> Result<ureq::Response> {
     const MAX_REDIRECTS: usize = 5;
 
-    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(60))
+        .redirects(0)
+        .build();
     let mut current = url;
     for _ in 0..=MAX_REDIRECTS {
         match agent.get(current.as_str()).call() {

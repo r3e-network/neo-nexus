@@ -84,7 +84,11 @@ pub(super) fn protocol(value: &Value) -> Protocol {
 /// `getrawmempool(true)` answers with both lists. The counts are what matter;
 /// the transaction hashes are discarded rather than stored, because a node
 /// manager has no use for them and they are unbounded.
-pub(super) fn mempool_counts(value: &Value) -> (Observation<u64>, Observation<u64>) {
+pub(super) fn mempool_counts_with_context(
+    value: &Value,
+    endpoint: &str,
+    sampled_at_unix: u64,
+) -> (Observation<u64>, Observation<u64>) {
     let read = |field: &'static str| -> Observation<u64> {
         match value.get(field).and_then(Value::as_array) {
             Some(entries) => Observation::Known(
@@ -93,8 +97,8 @@ pub(super) fn mempool_counts(value: &Value) -> (Observation<u64>, Observation<u6
                     RAW_MEMPOOL,
                     field,
                     entries.len().to_string(),
-                    String::new(),
-                    0,
+                    endpoint,
+                    sampled_at_unix,
                 ),
             ),
             None => Observation::Unknown(NotSampled::CallFailed {
@@ -104,6 +108,11 @@ pub(super) fn mempool_counts(value: &Value) -> (Observation<u64>, Observation<u6
         }
     };
     (read("verified"), read("unverified"))
+}
+
+#[cfg(test)]
+pub(super) fn mempool_counts(value: &Value) -> (Observation<u64>, Observation<u64>) {
+    mempool_counts_with_context(value, "", 0)
 }
 
 #[cfg(test)]

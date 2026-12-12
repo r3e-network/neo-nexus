@@ -9,7 +9,16 @@ use axum::{
 };
 use serde::Deserialize;
 
-use crate::core::security::{filter_neo_wallet_profiles, NeoWalletProfile, NeoWalletProfileFilter};
+use crate::{
+    core::security::{filter_neo_wallet_profiles, NeoWalletProfile, NeoWalletProfileFilter},
+    wallet::{NeoWalletValidationReport, NeoWalletValidationStatus},
+};
+
+/// Result of an inline dry-run wallet validation from POST /wallets/validate.
+pub struct WalletValidationPreview {
+    pub file_path: String,
+    pub report: Result<NeoWalletValidationReport, String>,
+}
 
 use super::super::{
     form_state::{self, FieldErrors, FormDraft},
@@ -67,11 +76,14 @@ pub async fn wallets(
 ) -> Response {
     let body = match state.workspace.list_neo_wallet_profiles() {
         Ok(profiles) => {
+            let bindings = load_wallet_bindings(&state.workspace);
             let filter = NeoWalletProfileFilter::new(tri_state(&params.used), params.q.trim());
             render_body(
                 &profiles,
                 &filter_neo_wallet_profiles(&profiles, &filter),
+                &bindings,
                 &params,
+                None,
                 None,
             )
         }
@@ -86,6 +98,23 @@ pub async fn wallets(
     .into_response()
 }
 
+fn load_wallet_bindings(
+    workspace: &crate::core::workspace_queries::WorkspaceQueries,
+) -> std::collections::HashMap<String, (String, String)> {
+    let nodes = workspace.list_nodes().unwrap_or_default();
+    let pairs = workspace.list_all_node_wallets().unwrap_or_default();
+    pairs
+        .into_iter()
+        .map(|(node_id, wallet_id)| {
+            let node_name = nodes
+                .iter()
+                .find(|n| n.id == node_id)
+                .map_or_else(|| node_id.clone(), |n| n.name.clone());
+            (wallet_id, (node_id, node_name))
+        })
+        .collect()
+}
+
 /// The page again, with the import form holding what was posted and the reason
 /// it was refused.
 ///
@@ -98,6 +127,7 @@ pub(crate) fn render_with_import_draft(
     errors: &FieldErrors,
 ) -> anyhow::Result<String> {
     let profiles = workspace.list_neo_wallet_profiles()?;
+    let bindings = load_wallet_bindings(workspace);
     // A redraw has no query string, so the table is unfiltered. Narrowing is a
     // view concern; losing it costs a click, while losing the form costs three
     // fields.
@@ -106,8 +136,28 @@ pub(crate) fn render_with_import_draft(
     Ok(render_body(
         &profiles,
         &filter_neo_wallet_profiles(&profiles, &filter),
+        &bindings,
         &params,
         Some((draft, errors)),
+        None,
+    ))
+}
+
+pub(crate) fn render_with_validation(
+    workspace: &crate::core::workspace_queries::WorkspaceQueries,
+    preview: &WalletValidationPreview,
+) -> anyhow::Result<String> {
+    let profiles = workspace.list_neo_wallet_profiles()?;
+    let bindings = load_wallet_bindings(workspace);
+    let params = WalletQuery::default();
+    let filter = NeoWalletProfileFilter::new(tri_state(&params.used), params.q.trim());
+    Ok(render_body(
+        &profiles,
+        &filter_neo_wallet_profiles(&profiles, &filter),
+        &bindings,
+        &params,
+        None,
+        Some(preview),
     ))
 }
 
@@ -122,25 +172,30 @@ fn tri_state(raw: &str) -> Option<bool> {
 fn render_body(
     all: &[NeoWalletProfile],
     visible: &[NeoWalletProfile],
+    bindings: &std::collections::HashMap<String, (String, String)>,
     params: &WalletQuery,
     import: Option<(&WalletImportDraft, &FieldErrors)>,
+    validation: Option<&WalletValidationPreview>,
 ) -> String {
     format!(
         r#"<h1>Wallets</h1>
+<div style="display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap; margin-bottom:24px;">
 {import_form}
+{validate_form}
+</div>
+{validation_panel}
 {tiles}
 {filters}
 {table}
 {privacy}"#,
         import_form = render_import_form(import),
+        validate_form = render_validate_form(validation.map(|v| v.file_path.as_str()).unwrap_or("")),
+        validation_panel = validation.map_or_else(String::new, render_validation_panel),
         tiles = html::cards(&[
             ("Profiles", all.len().to_string()),
             (
-                "In use",
-                all.iter()
-                    .filter(|profile| profile.last_used_at_unix.is_some())
-                    .count()
-                    .to_string(),
+                "Bound",
+                bindings.len().to_string(),
             ),
             (
                 "Accounts",
@@ -175,11 +230,85 @@ fn render_body(
                 },
             ],
         ),
-        table = wallet_table(visible),
+        table = wallet_table(visible, bindings),
         privacy = html::note(
             "Only validation metadata is stored: no private keys, passwords, or wallet bytes ever reach this page.",
         ),
     )
+}
+
+fn render_validate_form(value: &str) -> String {
+    format!(
+        r#"<form method="POST" action="/wallets/validate" class="panel" style="flex:1; min-width:300px; max-width:440px; padding:16px;">
+          <div style="font-weight:600; margin-bottom:8px;">Validate file (dry run)</div>
+          <div class="muted" style="font-size:12px; margin-bottom:10px;">Inspect a NEP-6 wallet file under the workspace directory without importing or saving a profile.</div>
+          <div style="margin-bottom: 12px;">{path_field}</div>
+          <button type="submit" class="btn">Validate File</button>
+        </form>"#,
+        path_field = html::TextField {
+            label: "Wallet File Path",
+            name: WALLET_PATH,
+            value,
+            placeholder: Some("/path/to/wallet.json"),
+            monospace: true,
+            required: true,
+            full_width: true,
+            error: None,
+            ..html::TextField::default()
+        }
+        .render(),
+    )
+}
+
+fn render_validation_panel(preview: &WalletValidationPreview) -> String {
+    match &preview.report {
+        Ok(report) => {
+            let badge = if report.is_success() {
+                r#"<span class="badge running">Passed</span>"#
+            } else {
+                r#"<span class="badge error">Failed</span>"#
+            };
+            let rows = report
+                .checks
+                .iter()
+                .map(|c| {
+                    let st = match c.status {
+                        NeoWalletValidationStatus::Pass => {
+                            r#"<span class="badge running">Pass</span>"#
+                        }
+                        NeoWalletValidationStatus::Warn => {
+                            r#"<span class="badge stopped">Warn</span>"#
+                        }
+                        NeoWalletValidationStatus::Fail => {
+                            r#"<span class="badge error">Fail</span>"#
+                        }
+                    };
+                    html::row(&[
+                        html::cell(&c.category),
+                        html::cell(&c.label),
+                        html::raw_cell(st),
+                        html::cell(&c.message),
+                    ])
+                })
+                .collect::<Vec<_>>();
+            format!(
+                r#"<div class="panel" style="padding:14px; margin-bottom:18px; border:1px solid var(--line); border-radius:6px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                        <strong>Dry-Run Validation Report</strong> {badge}
+                        <span class="muted" style="font-size:12px;">accounts: {} · encrypted: {} · watch-only: {} · warnings: {} · failed: {}</span>
+                    </div>
+                    {}
+                </div>"#,
+                report.account_count,
+                report.encrypted_account_count,
+                report.watch_only_account_count,
+                report.warning_count,
+                report.failed_count,
+                html::table(&["Category", "Check", "Status", "Detail"], &rows),
+            )
+        }
+        Err(err) => html::notice("danger", &format!("Dry-run validation refused: {err}")),
+    }
 }
 
 fn render_import_form(import: Option<(&WalletImportDraft, &FieldErrors)>) -> String {
@@ -204,7 +333,7 @@ fn render_import_form(import: Option<(&WalletImportDraft, &FieldErrors)>) -> Str
     // unreadable, and the inline colours here were not the palette the rest
     // of the product uses.
     format!(
-        r#"<form method="POST" action="/wallets/import" class="panel" style="max-width: 420px; margin-bottom: 24px; padding: 16px;">
+        r#"<form method="POST" action="/wallets/import" class="panel" style="min-width:300px; max-width: 420px; padding: 16px;">
           {summary}
           <div style="margin-bottom: 12px;">{path_field}</div>
           <div style="margin-bottom: 12px;">{id_field}</div>
@@ -246,7 +375,10 @@ fn render_import_form(import: Option<(&WalletImportDraft, &FieldErrors)>) -> Str
     )
 }
 
-fn wallet_table(profiles: &[NeoWalletProfile]) -> String {
+fn wallet_table(
+    profiles: &[NeoWalletProfile],
+    bindings: &std::collections::HashMap<String, (String, String)>,
+) -> String {
     if profiles.is_empty() {
         return html::empty_state(
             "No wallet profiles",
@@ -258,9 +390,24 @@ fn wallet_table(profiles: &[NeoWalletProfile]) -> String {
     let rows = profiles
         .iter()
         .map(|profile| {
+            let enc_id = html::urlencoding_lite(&profile.id);
+            let delete = if bindings.contains_key(&profile.id) {
+                "<span class=\"muted\">Unbind before deleting</span>".to_owned()
+            } else {
+                format!(r#"<a class="btn small danger" href="/wallets/{enc_id}/delete">Delete</a>"#)
+            };
+            let bound_cell = match bindings.get(&profile.id) {
+                Some((nid, nname)) => html::raw_cell(&format!(
+                    r#"<a href="/nodes/{}?tab=tab-security">{}</a>"#,
+                    html::urlencoding_lite(nid),
+                    html::escape(nname)
+                )),
+                None => html::cell("Unbound"),
+            };
             html::row(&[
                 html::cell(&profile.label),
                 html::cell(&profile.primary_address),
+                bound_cell,
                 html::cell(&profile.source_path),
                 html::cell(profile.wallet_version.as_deref().unwrap_or("unknown")),
                 html::cell(&profile.account_count.to_string()),
@@ -270,8 +417,7 @@ fn wallet_table(profiles: &[NeoWalletProfile]) -> String {
                 html::cell(&profile.wallet_sha256.chars().take(12).collect::<String>()),
                 html::raw_cell(&time::time_cell(Some(profile.validated_at_unix))),
                 html::raw_cell(&format!(
-                    r#"<a class="btn small danger" href="/wallets/{}/delete">Delete</a>"#,
-                    html::escape(&profile.id)
+                    r#"<div style="display:flex; gap:6px; flex-wrap:wrap;"><form method="post" action="/wallets/{enc_id}/verify" style="display:inline;"><button class="btn small" type="submit">Verify</button></form>{delete}</div>"#,
                 )),
             ])
         })
@@ -280,6 +426,7 @@ fn wallet_table(profiles: &[NeoWalletProfile]) -> String {
         &[
             "Label",
             "Primary address",
+            "Bound node",
             "Source",
             "Version",
             "Accounts",
@@ -288,7 +435,7 @@ fn wallet_table(profiles: &[NeoWalletProfile]) -> String {
             "Keys",
             "File SHA-256",
             "Validated",
-            "Delete",
+            "Actions",
         ],
         &rows,
     )

@@ -2,8 +2,15 @@ use super::*;
 
 impl Repository {
     pub fn upsert_runtime_catalog_profile(&self, profile: &RuntimeCatalogProfile) -> Result<()> {
-        validate_runtime_catalog_profile(profile)?;
         let connection = self.connection()?;
+        Self::upsert_runtime_catalog_profile_on(&connection, profile)
+    }
+
+    pub(in crate::repository) fn upsert_runtime_catalog_profile_on(
+        connection: &Connection,
+        profile: &RuntimeCatalogProfile,
+    ) -> Result<()> {
+        validate_runtime_catalog_profile(profile)?;
         connection.execute(
             "INSERT INTO runtime_catalog_profiles (
                 id, label, source, signature_source, ed25519_public_key, max_bytes,

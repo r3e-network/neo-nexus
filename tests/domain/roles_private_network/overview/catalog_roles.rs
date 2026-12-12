@@ -25,6 +25,26 @@ fn neo_rs_has_no_neo_cli_plugin_catalog_entries() {
 }
 
 #[test]
+fn execution_auditor_keeps_root_and_log_plugins_without_signing_or_token_indexing() {
+    let plan = RolePlanner::plan_for(NodeType::NeoCli, StorageEngine::RocksDb, NodeRole::Auditor);
+    assert!(!plan.role.requires_signer());
+    for id in [
+        PluginId::RpcServer,
+        PluginId::ApplicationLogs,
+        PluginId::StateService,
+    ] {
+        assert_eq!(planned_plugin_enabled(&plan, id), Some(true));
+    }
+    for id in [
+        PluginId::DBFTPlugin,
+        PluginId::OracleService,
+        PluginId::TokensTracker,
+    ] {
+        assert_eq!(planned_plugin_enabled(&plan, id), Some(false));
+    }
+}
+
+#[test]
 fn role_planner_enables_neo_cli_indexer_plugins_and_storage() {
     let repo = create_repo();
     let node_id = create_node(&repo, "neo-cli indexer", NodeType::NeoCli);

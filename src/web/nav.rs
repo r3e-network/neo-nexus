@@ -29,12 +29,20 @@ const SECTIONS: &[Section] = &[
     Section {
         title: "Overview",
         utility: false,
-        destinations: &[Destination {
-            key: "home",
-            href: "/",
-            label: "Fleet overview",
-            icon: "overview",
-        }],
+        destinations: &[
+            Destination {
+                key: "home",
+                href: "/",
+                label: "Fleet overview",
+                icon: "overview",
+            },
+            Destination {
+                key: "assistant",
+                href: "/assistant",
+                label: "AI assistant",
+                icon: "events",
+            },
+        ],
     },
     Section {
         title: "Fleet",
@@ -100,10 +108,12 @@ const SECTIONS: &[Section] = &[
                 label: "Federation",
                 icon: "federation",
             },
-            // This said "Private network" and opened the per-node duty
-            // support matrix. There is no private-network authoring surface in
-            // this build at all, so the label named a feature that does not
-            // exist while hiding the one that does.
+            Destination {
+                key: "labs",
+                href: "/private-network",
+                label: "Private labs",
+                icon: "network",
+            },
             Destination {
                 key: "roles",
                 href: "/roles",

@@ -1,5 +1,4 @@
 use std::{
-    collections::BTreeMap,
     path::PathBuf,
     sync::{atomic::Ordering, Arc, Mutex},
     thread,
@@ -24,6 +23,12 @@ use crate::{
 #[path = "upgrade/tests.rs"]
 mod upgrade;
 
+#[path = "alerts.rs"]
+mod alerts;
+
+#[path = "ownership.rs"]
+mod ownership;
+
 /// Wake the engine's log collector out of its 30-second `park_timeout` so a test
 /// can drive the next sampling round deterministically instead of sleeping. The
 /// handle is private to `supervision`, and this test module is a child of it.
@@ -36,7 +41,7 @@ fn wake_collector(engine: &Engine) {
         .unpark();
 }
 
-fn log_collection_state(directory: &std::path::Path) -> (EngineState, NodeConfig) {
+pub(super) fn log_collection_state(directory: &std::path::Path) -> (EngineState, NodeConfig) {
     let repository = Repository::open(directory.join("workspace.db")).unwrap();
     let node = repository
         .create_node(NewNode {
@@ -257,8 +262,6 @@ fn failed_watchdog_attempt_schedules_the_next_attempt() {
     let mut loop_state = LoopState {
         watchdog: Watchdog::new(policy),
         applied_policy: policy,
-        federation_last_probe: BTreeMap::new(),
-        last_routed_event: 0,
     };
     loop_state.watchdog.record_failure(&node.id, now);
     assert_eq!(
@@ -333,4 +336,78 @@ fn launch_refuses_ports_owned_by_another_active_node() {
         .to_string()
         .contains("overlaps with active active node RPC"));
     assert!(!state.supervisor().is_managing(&target.id));
+}
+
+#[test]
+fn route_alerts_skips_info_burst_and_delivers_later_critical_in_one_tick() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::open(directory.path().join("workspace.db")).unwrap();
+    let policy = crate::alerts::AlertRoutingPolicy {
+        enabled: true,
+        min_severity: crate::events::EventSeverity::Critical,
+        provider: crate::alerts::AlertProvider::Generic,
+        webhook_url: Some("http://127.0.0.1:1/hook".to_string()),
+        ..Default::default()
+    };
+    repository.save_alert_routing_policy(policy).unwrap();
+
+    for idx in 0..5 {
+        repository
+            .record_event(crate::events::NewRuntimeEvent {
+                node_id: None,
+                node_name: None,
+                kind: EventKind::NodeStarted,
+                severity: crate::events::EventSeverity::Info,
+                message: format!("info {idx}"),
+            })
+            .unwrap();
+    }
+    let critical = repository
+        .record_event(crate::events::NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::NodeExited,
+            severity: crate::events::EventSeverity::Critical,
+            message: "critical failure".to_string(),
+        })
+        .unwrap();
+
+    let state = EngineState {
+        repository,
+        data_dir: directory.path().to_path_buf(),
+        supervisor: Arc::new(Mutex::new(ProcessSupervisor::default())),
+        signer_registry: SignerRegistry::empty(),
+        metrics: Arc::new(crate::metrics::MetricsStore::default()),
+    };
+    super::alerts::route_alerts(&state);
+    let deliveries = state.repository.list_alert_deliveries(10).unwrap();
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].event_id, critical.id);
+}
+
+#[test]
+fn watchdog_stability_window_tracks_repeated_crashes_and_respects_hold() {
+    let policy =
+        RestartPolicy::with_enabled(true, 2, Duration::from_secs(1), Duration::from_secs(2));
+    let mut watchdog = Watchdog::new(policy);
+    let now = Instant::now();
+    assert!(matches!(
+        watchdog.record_failure("node-a", now),
+        crate::watchdog::RestartOutcome::Scheduled { attempt: 1, .. }
+    ));
+    let _ = watchdog.due_restarts(now + Duration::from_secs(2));
+    watchdog.mark_restarted("node-a", now + Duration::from_secs(2));
+    // Crash again before stability window expires -> attempt 2, NOT reset to 1.
+    assert!(matches!(
+        watchdog.record_failure("node-a", now + Duration::from_secs(10)),
+        crate::watchdog::RestartOutcome::Scheduled { attempt: 2, .. }
+    ));
+    // Policy update with enabled=true keeps pending schedule.
+    watchdog.update_policy(RestartPolicy::with_enabled(
+        true,
+        4,
+        Duration::from_secs(1),
+        Duration::from_secs(5),
+    ));
+    assert!(watchdog.has_pending_restart());
 }

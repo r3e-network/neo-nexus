@@ -1,12 +1,20 @@
 //! The instance summary ribbon and the details tab.
 
-use crate::{core::node::NodeConfig, roles::NodeRole, signing::SignerKeyRef, web::html};
+use crate::{
+    core::node::NodeConfig,
+    roles::NodeRole,
+    signing::SignerKeyRef,
+    web::{html, WebState},
+};
 
-/// AWS EC2-styled top instance summary ribbon.
+/// Node summary card renderer.
 pub fn summary_banner(
     node: &NodeConfig,
     role: Option<NodeRole>,
     signer: Option<&SignerKeyRef>,
+    lab_validator: bool,
+    restart_held: bool,
+    quarantined: bool,
 ) -> String {
     let rpc_text = if node.rpc_port == 0 {
         "Disabled".to_string()
@@ -27,6 +35,7 @@ pub fn summary_banner(
     );
     let signer_text = match signer {
         Some(s) => format!("{}/{}", s.backend_id, s.key_id),
+        None if lab_validator => "Private lab validator wallet".to_string(),
         None => "Unassigned".to_string(),
     };
 
@@ -48,8 +57,9 @@ pub fn summary_banner(
                     <span class="status-dot {status_class}" style="width: 10px; height: 10px;"></span>
                     <h2 style="margin: 0; font-size: 16px;">Instance Summary: <span class="mono" style="color: var(--jade);">{id}</span> ({name})</h2>
                 </div>
-                <div style="display: flex; gap: 6px; align-items: center;">
+                <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
                     <span class="badge {status_class}">● {status}</span>
+                    {held_badge}{quarantined_badge}
                     <span class="badge" style="background: rgba(255,255,255,0.06);">{client}</span>
                     <span class="badge" style="background: rgba(255,255,255,0.06);">{network}</span>
                 </div>
@@ -60,23 +70,23 @@ pub fn summary_banner(
                     <div class="mono" style="font-size: 13px; font-weight: 500;">{id}</div>
                 </div>
                 <div>
-                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Instance Type</div>
-                    <div style="font-size: 13px; font-weight: 500;">t3.{instance_type}</div>
+                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Profile Signature</div>
+                    <div style="font-size: 13px; font-weight: 500;">{instance_type}</div>
                 </div>
                 <div>
                     <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Role Profile</div>
                     <div style="font-size: 13px; font-weight: 500;">{role_label}</div>
                 </div>
                 <div>
-                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Public IPv4 / RPC</div>
+                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Local RPC</div>
                     <div class="mono" style="font-size: 12px;">{rpc_text}</div>
                 </div>
                 <div>
-                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Private IP / P2P</div>
+                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Local P2P</div>
                     <div class="mono" style="font-size: 12px;">{p2p_text}</div>
                 </div>
                 <div>
-                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">IAM Signer Lease</div>
+                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Signing identity</div>
                     <div class="mono" style="font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{signer_title}">{signer_text}</div>
                 </div>
             </div>
@@ -85,6 +95,16 @@ pub fn summary_banner(
         name = html::escape(&node.name),
         status_class = status_class,
         status = node.status.label(),
+        held_badge = if restart_held {
+            r#"<span class="badge stopped">Restart held</span>"#
+        } else {
+            ""
+        },
+        quarantined_badge = if quarantined {
+            r#"<span class="badge error">Quarantined</span>"#
+        } else {
+            ""
+        },
         client = html::escape(&node.node_type.to_string()),
         network = html::escape(&node.network.to_string()),
         instance_type = html::escape(&instance_type),
@@ -96,10 +116,10 @@ pub fn summary_banner(
     )
 }
 
-/// Tab 1: Details View (AWS EC2 General Details)
-pub fn render_tab_details(node: &NodeConfig) -> String {
+/// Tab 1: General Details View
+pub fn render_tab_details(state: &WebState, node: &NodeConfig, role: Option<NodeRole>) -> String {
     let rpc_value = if node.rpc_port == 0 {
-        "Disabled (Zero attack surface)".to_string()
+        "Disabled in managed configuration".to_string()
     } else {
         node.rpc_port.to_string()
     };
@@ -120,7 +140,7 @@ pub fn render_tab_details(node: &NodeConfig) -> String {
     let facts = [
         ("Instance Identifier", node.id.clone()),
         ("Instance Name", node.name.clone()),
-        ("AMI / Client Engine", node.node_type.to_string()),
+        ("Client Engine", node.node_type.to_string()),
         ("Network Topology", node.network.to_string()),
         ("Storage Engine Driver", node.storage_engine.to_string()),
         ("Binary Image Path", node.binary_path.display().to_string()),
@@ -161,14 +181,249 @@ pub fn render_tab_details(node: &NodeConfig) -> String {
         .collect::<Vec<_>>();
     let table = html::table(&["Attribute", "Configuration Value"], &rows);
 
+    let preflight_section = render_preflight_section(node);
+    let runtime_switch_section = render_runtime_switch_section(state, node);
+    let identity_duty_section = render_identity_duty_section(node, role);
+
     format!(
         r#"<div style="margin-top: 12px;">
             <h3>Instance Attributes</h3>
             {table}
+            <h3 style="margin-top: 18px;">Binary Preflight &amp; Version Control</h3>
+            {preflight_section}
+            {runtime_switch_section}
+            <h3 style="margin-top: 18px;">Identity &amp; Duty Control</h3>
+            {identity_duty_section}
             <h3 style="margin-top: 18px;">Host Process Launch Command</h3>
             {command}
         </div>"#,
         table = table,
+        preflight_section = preflight_section,
+        runtime_switch_section = runtime_switch_section,
+        identity_duty_section = identity_duty_section,
         command = html::text_block(&command),
+    )
+}
+
+fn render_preflight_section(node: &NodeConfig) -> String {
+    let report = crate::preflight::inspect_node_binary(node);
+    let badge_cls = if report.has_blockers() {
+        "error"
+    } else if report.has_warnings() {
+        "stopped"
+    } else {
+        "running"
+    };
+    let resolved = report.resolved_path.as_ref().map_or_else(
+        || "Not resolved on PATH or disk".to_string(),
+        |p| p.display().to_string(),
+    );
+    let rows = report
+        .checks
+        .iter()
+        .map(|check| {
+            let sev_cls = match check.severity {
+                crate::preflight::PreflightSeverity::Critical => "error",
+                crate::preflight::PreflightSeverity::Warning => "stopped",
+                crate::preflight::PreflightSeverity::Info
+                | crate::preflight::PreflightSeverity::Pass => "running",
+            };
+            html::row(&[
+                html::cell(check.title),
+                html::raw_cell(&format!(
+                    r#"<span class="badge {sev_cls}">{}</span>"#,
+                    html::escape(check.severity.label())
+                )),
+                html::cell(&check.detail),
+            ])
+        })
+        .collect::<Vec<_>>();
+    let checks_table = html::table(&["Check", "Status", "Detail"], &rows);
+    format!(
+        r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                <div><strong>Binary preflight:</strong> <span class="badge {badge_cls}">{status}</span></div>
+                <span class="mono muted" style="font-size: 11px;">{resolved}</span>
+            </div>
+            {checks_table}
+        </div>"#,
+        status = html::escape(report.status_label()),
+        resolved = html::escape(&resolved),
+    )
+}
+
+fn render_runtime_switch_section(state: &WebState, node: &NodeConfig) -> String {
+    let all_installations = state
+        .workspace
+        .list_runtime_installations()
+        .unwrap_or_default();
+    let platform = crate::runtime::RuntimePlatform::current();
+    let upgrade_plan = crate::runtime::RuntimePackageManager::plan_node_upgrade(
+        node,
+        &all_installations,
+        &platform,
+    );
+    let mut policy_note = state
+        .workspace
+        .load_runtime_upgrade_policy()
+        .map_or_else(
+            |_| String::new(),
+            |policy| {
+                format!(
+                    r#"<div class="muted" style="font-size: 11px; margin-top: 6px;">Fleet upgrade schedule: {} · <a href="/settings">Settings</a> · <a href="/runtimes">Manage runtimes</a></div>"#,
+                    html::escape(&policy.describe())
+                )
+            },
+        );
+    let repo = state.engine_state().repository;
+    match repo.upgrade_review(&node.id) {
+        Ok(Some(review)) => policy_note.push_str(&format!(
+            r#"<p role="status">{}</p>"#,
+            html::escape(&review.summary())
+        )),
+        Err(_) => policy_note.push_str("<p>Upgrade verification status unavailable.</p>"),
+        Ok(None) => {}
+    }
+    let (pin_label, pin_action, pin_button) = match repo.runtime_pin(&node.id) {
+        Ok(Some(_)) => (
+            "Version pinned · excluded from scheduled upgrades",
+            "unpin version",
+            "Review unpin",
+        ),
+        Ok(None) => ("Version unpinned", "pin version", "Review pin"),
+        Err(_) => ("Pin status unavailable", "version history", "Check status"),
+    };
+    policy_note.push_str(&format!(r#"<form method="post" action="/assistant" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px">
+        <input type="hidden" name="node" value="{}">
+        <strong>{pin_label}</strong>
+        <button class="btn small" name="question" value="upgrade review">Upgrade checks</button>
+        <button class="btn small" name="question" value="version history">Version history</button>
+        <button class="btn small" name="question" value="plan rollback">Preview rollback</button>
+        <button class="btn small" name="question" value="{pin_action}">{pin_button}</button>
+        </form><div class="muted">Review changes in Assistant. Downgrades and rollbacks pin the version. Switching binaries does not restore chain data.</div>"#,html::escape(&node.id)));
+    let upgrade_banner = upgrade_plan
+        .as_ref()
+        .map_or_else(String::new, |plan| {
+            format!(
+                r#"<div style="margin-bottom: 8px;"><span class="badge running">Upgrade available: {} → {}</span></div>"#,
+                html::escape(&plan.from_version),
+                html::escape(&plan.to_version),
+            )
+        });
+    let compatible: Vec<_> = all_installations
+        .into_iter()
+        .filter(|inst| {
+            inst.node_type == node.node_type
+                && inst.platform == platform
+                && crate::config::check_public_runtime(node.node_type, node.network, &inst.version)
+                    .is_ok()
+        })
+        .collect();
+    if compatible.is_empty() {
+        return format!(
+            r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
+                <strong>Installed Runtimes ({node_type})</strong>
+                <div class="muted" style="font-size: 12px; margin-top: 4px;">No compatible {node_type} runtime is installed for this network. <a href="/runtimes">Install one on Runtimes</a>.</div>
+                {policy_note}
+            </div>"#,
+            node_type = html::escape(&node.node_type.to_string()),
+        );
+    }
+    let options = compatible
+        .iter()
+        .map(|inst| {
+            let selected =
+                if inst.binary_path == node.binary_path && inst.version == node.runtime_version {
+                    " disabled"
+                } else {
+                    ""
+                };
+            format!(
+                r#"<option value="{id}"{selected}>{version} · {id} · {signature}</option>"#,
+                signature = if inst.signature_verified {
+                    "Package signature verified"
+                } else {
+                    "Package signature unverified"
+                },
+                id = html::escape(&inst.package_id),
+                version = html::escape(&inst.version),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    let enc_id = html::urlencoding_lite(&node.id);
+    let disabled_attr = if node.status.is_active() || node.pid.is_some() {
+        " disabled"
+    } else {
+        ""
+    };
+    let stop_hint = if disabled_attr.is_empty() {
+        String::new()
+    } else {
+        r#" <span class="muted" style="font-size: 11px;">(Stop node before switching runtime)</span>"#.to_string()
+    };
+    format!(
+        r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
+            {upgrade_banner}
+            <form method="post" action="/nodes/{enc_id}/rebind-runtime" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                <label style="font-size: 12px; font-weight: 600;">Switch installed runtime:</label>
+                <select name="installation_id" aria-label="Installed runtime" required><option value="" selected disabled>Choose a package</option>{options}</select>
+                <button type="submit" class="btn small primary"{disabled_attr}>Apply runtime</button>{stop_hint}
+            </form>
+            {policy_note}
+        </div>"#
+    )
+}
+
+fn render_identity_duty_section(node: &NodeConfig, current_role: Option<NodeRole>) -> String {
+    let enc_id = html::urlencoding_lite(&node.id);
+    let disabled_attr = if node.status.is_active() || node.pid.is_some() {
+        " disabled"
+    } else {
+        ""
+    };
+    let stop_hint = if disabled_attr.is_empty() {
+        String::new()
+    } else {
+        r#" <span class="muted" style="font-size: 11px;">(Stop node before changing duty)</span>"#
+            .to_string()
+    };
+    let options = NodeRole::ALL
+        .iter()
+        .map(|candidate| {
+            let selected = if current_role == Some(*candidate) {
+                " selected"
+            } else {
+                ""
+            };
+            let availability =
+                crate::core::workspace::role_availability(node.node_type, *candidate);
+            let launch = crate::roles::node_launch_support(node, *candidate);
+            let note = if !availability.is_supported() {
+                " [unsupported]"
+            } else if !launch.is_launchable() {
+                " [cannot auto-configure]"
+            } else {
+                ""
+            };
+            format!(
+                r#"<option value="{key}"{selected}>{label}{note}</option>"#,
+                key = html::escape(candidate.persist_key()),
+                label = html::escape(candidate.label()),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("");
+
+    format!(
+        r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
+            <form method="post" action="/nodes/{enc_id}/role" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                <input type="hidden" name="return_to" value="/nodes/{enc_id}?tab=tab-details">
+                <label style="font-size: 12px; font-weight: 600;">Assign node duty:</label>
+                <select name="role">{options}</select>
+                <button type="submit" class="btn small primary"{disabled_attr}>Apply duty</button>{stop_hint}
+                <a class="btn small" href="/roles?node={enc_id}">Compare plugins &amp; matrix</a>
+            </form>
+        </div>"#
     )
 }

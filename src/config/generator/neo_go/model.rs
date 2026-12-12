@@ -55,6 +55,13 @@ pub(super) struct NeoGoConfig {
 pub(super) struct NeoGoProtocolConfiguration {
     #[serde(rename = "Magic")]
     pub(super) magic: u32,
+    #[serde(
+        rename = "Hardforks",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub(super) hardforks: std::collections::BTreeMap<String, u32>,
+    #[serde(rename = "MaxBlockSize", skip_serializing_if = "Option::is_none")]
+    pub(super) max_block_size: Option<u32>,
     #[serde(rename = "SeedList")]
     pub(super) seed_list: Vec<String>,
     #[serde(rename = "StandbyCommittee")]
@@ -71,6 +78,8 @@ pub(super) struct NeoGoProtocolConfiguration {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct NeoGoApplicationConfiguration {
+    #[serde(rename = "SkipBlockVerification")]
+    pub(super) skip_block_verification: bool,
     #[serde(rename = "LogLevel")]
     pub(super) log_level: String,
     #[serde(rename = "LogEncoding")]
@@ -88,7 +97,7 @@ pub(super) struct NeoGoApplicationConfiguration {
     #[serde(rename = "Prometheus")]
     pub(super) prometheus: NeoGoBasicService,
     #[serde(rename = "Pprof")]
-    pub(super) pprof: NeoGoPprofConfiguration,
+    pub(super) pprof: NeoGoBasicService,
     /// The duty sections. Flattened so each lands as a key of
     /// `ApplicationConfiguration`, and each is omitted when the node does not
     /// perform that duty.
@@ -152,16 +161,4 @@ pub(super) struct NeoGoBasicService {
     pub(super) enabled: bool,
     #[serde(rename = "Addresses")]
     pub(super) addresses: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct NeoGoPprofConfiguration {
-    #[serde(rename = "Enabled")]
-    pub(super) enabled: bool,
-    #[serde(rename = "Addresses")]
-    pub(super) addresses: Vec<String>,
-    #[serde(rename = "EnableBlock")]
-    pub(super) enable_block: bool,
-    #[serde(rename = "EnableMutex")]
-    pub(super) enable_mutex: bool,
 }

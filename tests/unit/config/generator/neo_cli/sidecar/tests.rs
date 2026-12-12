@@ -200,3 +200,120 @@ fn remote_consensus_writes_exact_sign_client_profile_without_wallet_autostart() 
     );
     assert_eq!(bootstrap["PluginConfiguration"]["Network"], 894_710_606u32);
 }
+
+#[test]
+fn sidecar_activation_flags_and_profile_network_magic_follow_context_and_profile(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use crate::catalog::PluginId;
+    use crate::config::{ConfigGenerator, GenerationContext, RuntimeConfigProfile, ServiceWallet};
+    use crate::roles::NodeRole;
+    use crate::types::{Network, NodeConfig, NodeStatus, NodeType, StorageEngine};
+
+    let mut base_node = NodeConfig {
+        id: "neo-cli-test".to_string(),
+        name: "neo-cli-test".to_string(),
+        node_type: NodeType::NeoCli,
+        network: Network::Private,
+        binary_path: std::path::PathBuf::from("/opt/neo/neo-cli"),
+        args: Vec::new(),
+        runtime_version: "3.9.0".to_string(),
+        storage_engine: StorageEngine::RocksDb,
+        rpc_port: 10332,
+        p2p_port: 10333,
+        ws_port: None,
+        status: NodeStatus::Stopped,
+        pid: None,
+    };
+    let plugins = [
+        crate::catalog::PluginState {
+            plugin_id: PluginId::StateService,
+            enabled: true,
+        },
+        crate::catalog::PluginState {
+            plugin_id: PluginId::OracleService,
+            enabled: true,
+        },
+        crate::catalog::PluginState {
+            plugin_id: PluginId::DBFTPlugin,
+            enabled: true,
+        },
+    ];
+    let profile = RuntimeConfigProfile {
+        network_magic: 123_456,
+        seed_nodes: vec!["127.0.0.1:20333".to_string()],
+        validators_count: 1,
+        committee_public_keys: Vec::new(),
+        consensus_enabled: true,
+    };
+
+    let state_ctx = GenerationContext::for_role(NodeRole::StateValidator)
+        .with_wallet(ServiceWallet::at("wallet.json").unlocked_with("pw"));
+    let state_sidecars = ConfigGenerator::sidecars_for_node_with_profile_and_context(
+        &base_node,
+        &plugins,
+        Some(&profile),
+        &state_ctx,
+    );
+    let state_json: serde_json::Value = serde_json::from_str(
+        &state_sidecars
+            .iter()
+            .find(|s| s.relative_path.ends_with("StateService.json"))
+            .ok_or("missing StateService sidecar")?
+            .text,
+    )?;
+    assert_eq!(state_json["PluginConfiguration"]["AutoVerify"], true);
+
+    let oracle_sidecars_inactive: serde_json::Value = serde_json::from_str(
+        &state_sidecars
+            .iter()
+            .find(|s| s.relative_path.ends_with("OracleService.json"))
+            .ok_or("missing OracleService sidecar")?
+            .text,
+    )?;
+    assert_eq!(
+        oracle_sidecars_inactive["PluginConfiguration"]["AutoStart"],
+        false
+    );
+
+    let oracle_ctx = GenerationContext::for_role(NodeRole::Oracle)
+        .with_wallet(ServiceWallet::at("wallet.json").unlocked_with("pw"));
+    let oracle_sidecars = ConfigGenerator::sidecars_for_node_with_profile_and_context(
+        &base_node,
+        &plugins,
+        Some(&profile),
+        &oracle_ctx,
+    );
+    let oracle_json: serde_json::Value = serde_json::from_str(
+        &oracle_sidecars
+            .iter()
+            .find(|s| s.relative_path.ends_with("OracleService.json"))
+            .ok_or("missing OracleService sidecar")?
+            .text,
+    )?;
+    assert_eq!(oracle_json["PluginConfiguration"]["AutoStart"], true);
+
+    let dbft_json: serde_json::Value = serde_json::from_str(
+        &oracle_sidecars
+            .iter()
+            .find(|s| s.relative_path.ends_with("DBFTPlugin.json"))
+            .ok_or("missing DBFTPlugin sidecar")?
+            .text,
+    )?;
+    assert_eq!(dbft_json["PluginConfiguration"]["Network"], 123_456);
+
+    base_node.runtime_version = "3.10.0".to_string();
+    let dbft_310: serde_json::Value = serde_json::from_str(
+        &ConfigGenerator::sidecars_for_node_with_profile_and_context(
+            &base_node,
+            &plugins,
+            Some(&profile),
+            &oracle_ctx,
+        )
+        .iter()
+        .find(|s| s.relative_path.ends_with("DBFTPlugin.json"))
+        .ok_or("missing 3.10 DBFTPlugin sidecar")?
+        .text,
+    )?;
+    assert!(dbft_310["PluginConfiguration"].get("Network").is_none());
+    Ok(())
+}

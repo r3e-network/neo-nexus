@@ -7,6 +7,8 @@ mod routing;
 mod targets;
 mod text;
 
+pub(crate) use self::routing::dispatch_webhook;
+
 pub use self::{
     delivery::{
         filter_alert_deliveries, AlertDelivery, AlertDeliveryFilter, AlertDeliveryReport,

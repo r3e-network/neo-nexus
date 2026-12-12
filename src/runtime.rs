@@ -34,5 +34,5 @@ pub use self::validation::{
 
 use self::clock::current_unix_time;
 use self::http::fetch_https_response;
-use self::security::{decode_fixed_base64, verify_detached_signature_bytes};
-use self::version::compare_versions;
+use self::security::{validate_ed25519_public_key, verify_detached_signature_bytes};
+pub(crate) use self::version::compare_versions;

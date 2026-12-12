@@ -56,6 +56,16 @@ impl Repository {
     ) -> Result<()> {
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
+        Self::replace_plugin_installations_tx(&transaction, node_id, installations)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub(in crate::repository) fn replace_plugin_installations_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        node_id: &str,
+        installations: &[PluginInstallation],
+    ) -> Result<()> {
         transaction.execute(
             "DELETE FROM plugin_installations WHERE node_id = ?1",
             params![node_id],
@@ -81,7 +91,6 @@ impl Repository {
                 ],
             )?;
         }
-        transaction.commit()?;
         Ok(())
     }
 }

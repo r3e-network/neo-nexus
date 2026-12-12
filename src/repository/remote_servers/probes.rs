@@ -1,4 +1,10 @@
 use super::*;
+use crate::{
+    events::EventKind,
+    health_events::{
+        remote_probe_event_severity, remote_probe_notice, should_record_remote_probe_event,
+    },
+};
 
 impl Repository {
     pub fn record_remote_server_probe(
@@ -6,6 +12,51 @@ impl Repository {
         report: &RemoteServerProbeReport,
     ) -> Result<RemoteServerProbeRecord> {
         let connection = self.connection()?;
+        Self::insert_remote_reading(&connection, report)?;
+        self.get_remote_server_probe_record(&connection, connection.last_insert_rowid())
+    }
+
+    /// No network I/O while the writer is reserved. Reject a late reply
+    /// from a removed, changed or disabled profile. Persist the transition
+    /// and the reading together so that the next scan cannot hide an alert.
+    pub(crate) fn finish_remote_probe(
+        &self,
+        profile: &RemoteServerProfile,
+        report: &RemoteServerProbeReport,
+    ) -> Result<()> {
+        let mut db = self.connection()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !profile.enabled
+            || profile.id != report.profile_id
+            || profile.base_url != report.base_url
+            || !Self::federation_policy_on(&tx)?.enabled
+            || self.get_remote_server(&tx, &profile.id)? != *profile
+        {
+            return Ok(());
+        }
+        let previous =
+            Self::latest_probe_on(&tx, &profile.id)?.filter(|p| p.base_url == report.base_url);
+        if previous
+            .as_ref()
+            .is_some_and(|p| p.checked_at_unix > report.checked_at_unix)
+        {
+            return Ok(());
+        }
+        Self::insert_remote_reading(&tx, report)?;
+        if should_record_remote_probe_event(previous.map(|p| p.status), report.status) {
+            tx.execute("INSERT INTO runtime_events(occurred_at_unix,kind,severity,message) VALUES(?1,?2,?3,?4)",
+                params![current_unix_time()?,EventKind::RemoteServerProbed.label(),remote_probe_event_severity(report.status).label(),remote_probe_notice(&profile.name,report.status,&report.message)])?;
+        }
+        tx.execute("DELETE FROM remote_server_probe_records WHERE remote_server_id=?1 AND id NOT IN
+            (SELECT id FROM remote_server_probe_records WHERE remote_server_id=?1 ORDER BY checked_at_unix DESC,id DESC LIMIT 100)",[&profile.id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn insert_remote_reading(
+        connection: &Connection,
+        report: &RemoteServerProbeReport,
+    ) -> Result<()> {
         connection.execute(
             "INSERT INTO remote_server_probe_records (
                 checked_at_unix, remote_server_id, remote_server_name, base_url, status,
@@ -29,15 +80,20 @@ impl Repository {
                 &report.message,
             ],
         )?;
-        let id = connection.last_insert_rowid();
-        self.get_remote_server_probe_record(&connection, id)
+        Ok(())
     }
 
     pub fn latest_remote_server_probe(
         &self,
         remote_server_id: &str,
     ) -> Result<Option<RemoteServerProbeRecord>> {
-        let connection = self.connection()?;
+        Self::latest_probe_on(&self.connection()?, remote_server_id)
+    }
+
+    fn latest_probe_on(
+        connection: &Connection,
+        remote_server_id: &str,
+    ) -> Result<Option<RemoteServerProbeRecord>> {
         connection
             .query_row(
                 "SELECT id, checked_at_unix, remote_server_id, remote_server_name, base_url,

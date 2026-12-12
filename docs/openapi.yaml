@@ -18,7 +18,7 @@ info:
     For comprehensive documentation including rate limiting, error handling, 
     and complete code examples, see [AGENT_API.md](./AGENT_API.md).
   
-  version: 4.3.1
+  version: 4.4.0
   contact:
     name: NeoNexus Technical Team
     email: ops@neonex.example.com
@@ -34,11 +34,15 @@ servers:
 
 tags:
   - name: Fleet Management
-    description: Endpoints for querying fleet-wide node inventory and status
+    description: Endpoints for querying fleet-wide node inventory, status, and IaC exports
   - name: Node Metrics
-    description: Endpoint-specific operational metrics and health data
+    description: Endpoint-specific operational metrics and Prometheus exposition
   - name: Readiness Monitoring
-    description: Workspace-level diagnostic and readiness checks
+    description: Workspace-level diagnostic, readiness, and job status checks
+  - name: Plugin Management
+    description: Endpoints for inspecting catalog plugin compatibility
+  - name: Guest Agent & MCP
+    description: Instance-scoped Hermes guest agent MCP and heartbeat endpoints
   - name: Lifecycle Operations
     description: Browser-form node control operations (session cookie required). Not REST API endpoints — use HTML form POST.
 
@@ -56,7 +60,7 @@ paths:
       security:
         - bearerAuth:
             - read_fleet
-          sessionAuth: []
+        - sessionAuth: []
       responses:
         "200":
           description: Successful fleet snapshot
@@ -68,16 +72,28 @@ paths:
                 nodes:
                   - id: mainnet-validator-01
                     name: Validator Alpha
+                    role: validator
+                    flavor: 4 vCPU · 16 GB RAM · NVMe · Leased Signer
+                    client: neo-cli
                     status: running
                     network: mainnet
-                    rpc_port: 8545
+                    p2p_port: 10333
+                    rpc_port: 10332
                     rpc_health: healthy
+                    signer_binding: local-wallet/wallet-N123
+                    hermes_connected: false
                   - id: testnet-seeder-02
                     name: Testnet Beta
+                    role: ""
+                    flavor: General Purpose VM
+                    client: neo-go
                     status: stopped
                     network: testnet
-                    rpc_port: 8546
+                    p2p_port: 20333
+                    rpc_port: 20332
                     rpc_health: unreachable
+                    signer_binding: null
+                    hermes_connected: false
         
         "401":
           description: Unauthorized - invalid or missing credentials
@@ -86,11 +102,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
               example:
-                error:
-                  code: "UNAUTHORIZED"
-                  message: "Authentication required"
-                  details: []
-                  suggestion: "Provide valid session cookie or bearer token"
+                error: "authentication required"
         
         "500":
           description: Internal server error
@@ -113,7 +125,7 @@ paths:
       security:
         - bearerAuth:
             - read_readiness
-          sessionAuth: []
+        - sessionAuth: []
       responses:
         "200":
           description: Ready status information
@@ -191,7 +203,7 @@ paths:
       security:
         - bearerAuth:
             - read_fleet
-          sessionAuth: []
+        - sessionAuth: []
       responses:
         "200":
           description: The job list
@@ -214,14 +226,16 @@ paths:
         - Node Metrics
       summary: Collect metrics for specific node
       description: |
-        Retrieves detailed operational metrics for a single node, including 
-        sync progress, peer connections, PID, and metrics endpoint availability.
+        Retrieves detailed operational metrics in JSON format for a single node,
+        including sync progress, peer connections, PID, and metrics endpoint
+        availability. For Prometheus text exposition across the fleet, use
+        `GET /api/metrics-prometheus` or `GET /public-metrics`.
       
       operationId: getNodeMetrics
       security:
         - bearerAuth:
             - read_fleet
-          sessionAuth: []
+        - sessionAuth: []
       parameters:
         - name: node_id
           in: path
@@ -233,44 +247,11 @@ paths:
           x-example-values:
             - mainnet-validator-01
             - testnet-seeder-02
-            
-        - name: format
-          in: query
-          required: false
-          description: Output format preference
-          schema:
-            type: string
-            enum:
-              - prometheus
-              - json
-            default: prometheus
-            example: json
       
       responses:
         "200":
           description: Metrics data returned successfully
           content:
-            text/plain; version=0.0.4:  # Prometheus text format
-              schema:
-                type: string
-                description: Prometheus-formatted metrics
-              example: |
-                # HELP neo_node_pid Process ID of runtime
-                # TYPE neo_node_pid gauge
-                neo_node_pid{node_id="mainnet-validator-01"} 12345
-                
-                # HELP neo_node_sync_current_height Current blockchain height
-                # TYPE neo_node_sync_current_height gauge
-                neo_node_sync_current_height{node_id="mainnet-validator-01"} 18456234
-                
-                # HELP neo_node_sync_target_height Target blockchain height
-                # TYPE neo_node_sync_target_height gauge
-                neo_node_sync_target_height{node_id="mainnet-validator-01"} 18456500
-                
-                # HELP neo_node_sync_peers Connected peer count
-                # TYPE neo_node_sync_peers gauge
-                neo_node_sync_peers{node_id="mainnet-validator-01"} 47
-            
             application/json:
               schema:
                 $ref: "#/components/schemas/NodeMetricsResponse"
@@ -278,7 +259,7 @@ paths:
                 node_id: mainnet-validator-01
                 node_name: Validator Alpha
                 pid: 12345
-                metrics_endpoint: http://localhost:9090/metrics
+                metrics_endpoint: http://127.0.0.1:9090/metrics
                 sync_progress:
                   current_height: 18456234
                   target_height: 18456500
@@ -306,14 +287,73 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
               example:
-                error:
-                  code: "NODE_NOT_FOUND"
-                  message: "Node 'test-node' not found in workspace"
-                  details: ["node_id must exist before lifecycle operations"]
-                  suggestion: "List available nodes first via GET /api/fleet"
-        
-        "429":
-          description: Rate limit exceeded
+                error: "Node test-node not found"
+
+  /api/nodes/{node_id}/logs/tail:
+    get:
+      tags:
+        - Fleet Management
+      summary: Read redacted log tail for a specific node
+      description: |
+        Returns the last `N` lines (default 50, clamped 1..=200) from the node's
+        supervised stdout/stderr log file within a 64 KiB read window, with secrets redacted.
+      operationId: getNodeLogsTail
+      security:
+        - bearerAuth:
+            - read_fleet
+        - sessionAuth: []
+      parameters:
+        - name: node_id
+          in: path
+          required: true
+          description: Unique identifier for the target node
+          schema:
+            type: string
+        - name: lines
+          in: query
+          required: false
+          description: Number of tail lines to return (default 50, max 200)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: Redacted log tail returned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  node_id:
+                    type: string
+                  node_name:
+                    type: string
+                  exists:
+                    type: boolean
+                  total_lines:
+                    type: integer
+                  truncated:
+                    type: boolean
+                  lines:
+                    type: array
+                    items:
+                      type: string
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden - insufficient token permissions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Node not found
           content:
             application/json:
               schema:
@@ -323,35 +363,36 @@ paths:
     get:
       tags:
         - Node Metrics
-      summary: Public endpoint for Prometheus scraping
+      summary: Fleet Prometheus metrics endpoint
       description: |
-        Workspace-wide aggregate metrics endpoint. Requires either an active browser session
-        or a Bearer API token with read_fleet permission.
+        Workspace-wide Prometheus metrics exposition (shared handler with
+        `/api/metrics-prometheus`). Protected by `require_session` and requires
+        either an active browser session or a Bearer API token with `read_fleet` permission.
       
       operationId: getPublicMetrics
       security:
         - bearerAuth:
             - read_fleet
-          sessionAuth: []
+        - sessionAuth: []
       responses:
         "200":
-          description: Prometheis-formatted metrics
+          description: Prometheus-formatted metrics
           content:
             text/plain; version=0.0.4:
               schema:
                 type: string
               example: |
-                # HELP neo_fleet_total_nodes Total number of configured nodes
-                # TYPE neo_fleet_total_nodes gauge
-                neo_fleet_total_nodes 5
+                # HELP neonexus_workspace_status Workspace metrics status, 1 when all running nodes have live processes.
+                # TYPE neonexus_workspace_status gauge
+                neonexus_workspace_status 1
                 
-                # HELP neo_fleet_running_nodes Number of running nodes
-                # TYPE neo_fleet_running_nodes gauge
-                neo_fleet_running_nodes 3
+                # HELP neonexus_workspace_node_processes Managed node processes found by NeoNexus.
+                # TYPE neonexus_workspace_node_processes gauge
+                neonexus_workspace_node_processes 3
                 
-                # HELP neo_workspace_ready_score Overall readiness score
-                # TYPE neo_workspace_ready_score gauge
-                neo_workspace_ready_score 85
+                # HELP neonexus_node_running 1 when NeoNexus believes a process is running for this node, 0 otherwise.
+                # TYPE neonexus_node_running gauge
+                neonexus_node_running{node_id="mainnet-validator-01",node_name="Validator Alpha",client="neo-cli",network="mainnet",chain="860833102"} 1
         
         "401":
           description: Unauthorized - invalid or missing credentials
@@ -364,16 +405,15 @@ paths:
     get:
       tags:
         - Plugin Management
-      summary: List available plugins per node type
+      summary: List available catalog plugins
       description: |
-        Returns plugin inventory filtered by node type, including version compatibility 
-        matrix and deployment status.
+        Returns catalog plugin inventory, optionally filtered by target node type.
       
       operationId: listPlugins
       security:
         - bearerAuth:
             - read_fleet
-          sessionAuth: []
+        - sessionAuth: []
       parameters:
         - name: node_type
           in: query
@@ -382,11 +422,12 @@ paths:
           schema:
             type: string
             enum:
-              - neochain
-              - ethereum
-              - bitcoin
-              - cosmos
-            example: neochain
+              - neo-cli
+              - neo-go
+              - neo-rs
+              - neox-geth
+              - neox-rs
+            example: neo-cli
       
       responses:
         "200":
@@ -396,12 +437,274 @@ paths:
               schema:
                 $ref: "#/components/schemas/PluginListResponse"
         
-        "500":
-          description: Server error listing plugins
+        "400":
+          description: Unsupported node_type filter
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+
+  /healthz:
+    get:
+      tags:
+        - Readiness Monitoring
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: Process is alive
+
+  /api/public/status:
+    get:
+      tags:
+        - Readiness Monitoring
+      summary: Public redacted workspace status summary
+      security: []
+      responses:
+        "200":
+          description: Public summary payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicStatusEnvelope"
+              example:
+                status:
+                  totalNodes: 2
+                  runningNodes: 1
+                  syncingNodes: 1
+                  errorNodes: 0
+                  totalBlocks: null
+                  totalPeers: null
+                  nodesNeedingAttention: 0
+                  timestamp: 1760000000000
+
+  /api/metrics-prometheus:
+    get:
+      tags:
+        - Node Metrics
+      summary: Export fleet Prometheus metrics (session or bearer)
+      security:
+        - bearerAuth:
+            - read_fleet
+        - sessionAuth: []
+      responses:
+        "200":
+          description: Prometheus text exposition
+          content:
+            text/plain; version=0.0.4:
+              schema:
+                type: string
+
+  /api/logs:
+    get:
+      tags:
+        - Fleet Management
+      summary: Read redacted node log view (`?node=`)
+      security:
+        - bearerAuth:
+            - read_fleet
+        - sessionAuth: []
+      parameters:
+        - name: node
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Rendered log page
+
+  /api/fleet/iac:
+    get:
+      tags:
+        - Fleet Management
+      summary: Export fleet Infrastructure-as-Code bundle (`?format=`)
+      security:
+        - bearerAuth:
+            - read_fleet
+        - sessionAuth: []
+      parameters:
+        - name: format
+          in: query
+          required: false
+          description: Export format (defaults to `compose`)
+          schema:
+            type: string
+            enum:
+              - compose
+              - k8s
+              - cloudformation
+              - terraform
+      responses:
+        "200":
+          description: Rendered IaC bundle
+        "400":
+          description: Unsupported IaC format
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/nodes/{id}/iac:
+    get:
+      tags:
+        - Fleet Management
+      summary: Export node Infrastructure-as-Code manifest (`?format=`)
+      security:
+        - bearerAuth:
+            - read_fleet
+        - sessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: format
+          in: query
+          required: false
+          description: Export format (defaults to `json`)
+          schema:
+            type: string
+            enum:
+              - json
+              - k8s
+              - docker
+              - cli
+              - cloudformation
+              - terraform
+      responses:
+        "200":
+          description: Rendered IaC manifest
+        "400":
+          description: Unsupported IaC format
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Node not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/nodes/{id}/mcp:
+    post:
+      tags:
+        - Guest Agent & MCP
+      summary: Execute node-scoped MCP JSON-RPC tool call
+      description: |
+        Requires an active browser session, an `admin_all` Bearer token, or an
+        instance-confined `hermes_agent:<node-id>` Bearer token, with guest
+        agent association enabled on the target node.
+      security:
+        - bearerAuth:
+            - hermes_agent:<node-id>
+        - sessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: JSON-RPC tool response
+
+  /api/nodes/{id}/agent:
+    get:
+      tags:
+        - Guest Agent & MCP
+      summary: Read Hermes agent association status for a node
+      security:
+        - bearerAuth:
+            - hermes_agent:<node-id>
+        - sessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Hermes agent status payload
+
+  /api/nodes/{id}/agent/heartbeat:
+    post:
+      tags:
+        - Guest Agent & MCP
+      summary: Record Hermes agent heartbeat for a node
+      security:
+        - bearerAuth:
+            - hermes_agent:<node-id>
+        - sessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated heartbeat state
+
+  /signer/api/v1/sign/transaction:
+    post:
+      tags:
+        - Fleet Management
+      summary: Relay Neo N3 or Neo X transaction signing request to custody service
+      security: []
+      responses:
+        "200":
+          description: Relayed signature envelope
+
+  /signer/api/v1/sign/consensus:
+    post:
+      tags:
+        - Fleet Management
+      summary: Relay Neo N3 dBFT consensus payload signing request to custody service
+      security: []
+      responses:
+        "200":
+          description: Relayed signature envelope
+
+  /signer/api/v1/sign/eip191-fulfillment:
+    post:
+      tags:
+        - Fleet Management
+      summary: Relay Neo X EIP-191 personal message signing request to custody service
+      security: []
+      responses:
+        "200":
+          description: Relayed signature envelope
+
+  /signer/api/v1/sign/raw:
+    post:
+      tags:
+        - Fleet Management
+      summary: Relay raw digest signing request to custody service
+      security: []
+      responses:
+        "200":
+          description: Relayed signature envelope
+
+  /signer/api/v1/keys/{id}:
+    get:
+      tags:
+        - Fleet Management
+      summary: Inspect signer key public metadata via custody relay
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Relayed public key metadata
 
 components:
   securitySchemes:
@@ -414,10 +717,10 @@ components:
         
         Generate tokens via CLI:
         ```bash
-        neo-nexus generate-api-token --name "My Token" --permission admin_all
+        neo-nexus --create-api-token workspace.db "My Token" read_fleet,read_readiness
         ```
         
-        Minimum token length: 32 bytes entropy recommended.
+        Minimum operator token length: 32 bytes (`MIN_OPERATOR_TOKEN_BYTES`).
     
     sessionAuth:
       type: apiKey
@@ -425,11 +728,15 @@ components:
       name: neonexus_session
       description: |
         Session cookie authentication for browser-based clients.
-        Sessions expire after 12 hours of inactivity.
+        Sessions expire after 12 hours of inactivity (`SESSION_TTL`), have a
+        24-hour absolute maximum lifetime (`SESSION_MAX_LIFETIME`), and are
+        bounded to 1,024 concurrent server-side sessions (`MAX_SESSIONS`).
 
   schemas:
     FleetNode: { $ref: "./openapi/schemas.yaml#/FleetNode" }
     FleetPayload: { $ref: "./openapi/schemas.yaml#/FleetPayload" }
+    PublicStatusEnvelope: { $ref: "./openapi/schemas.yaml#/PublicStatusEnvelope" }
+    PublicStatus: { $ref: "./openapi/schemas.yaml#/PublicStatus" }
     NodeMetricsResponse: { $ref: "./openapi/schemas.yaml#/NodeMetricsResponse" }
     SyncProgress: { $ref: "./openapi/schemas.yaml#/SyncProgress" }
     ReadinessPayload: { $ref: "./openapi/schemas.yaml#/ReadinessPayload" }
@@ -442,48 +749,22 @@ components:
     JobProgress: { $ref: "./openapi/schemas.yaml#/JobProgress" }
     PluginListResponse: { $ref: "./openapi/schemas.yaml#/PluginListResponse" }
     PluginInfo: { $ref: "./openapi/schemas.yaml#/PluginInfo" }
-    VersionCompatibilityMatrix: { $ref: "./openapi/schemas.yaml#/VersionCompatibilityMatrix" }
     ErrorResponse: { $ref: "./openapi/schemas.yaml#/ErrorResponse" }
-    ErrorDetail: { $ref: "./openapi/schemas.yaml#/ErrorDetail" }
 security:
   - bearerAuth: []
   - sessionAuth: []
 
-x-rate-limiting:
-  global:
-    requests_per_minute: 100
-    concurrent_connections: 50
-    max_payload_size_bytes: 1048576
-  
-  per_endpoint:
-    # Note: Node lifecycle operations (/nodes/{id}/start|stop|restart) are browser-form
-    # controls requiring session cookies, not available as REST API endpoints.
-    # See AGENT_API.md "Lifecycle Operations" section for details.
-    # The following rate limits are documented for future reference only:
-    
-    # [FUTURE WORK] - Not implemented as REST endpoint
-    # "/api/nodes/{id}/start":
-    #   limit: "1/second/node"
-    #   idempotent: true
-    # 
-    # [FUTURE WORK] - Not implemented as REST endpoint  
-    # "/api/nodes/{id}/stop":
-    #   limit: "1/second/node"
-    #   graceful_shutdown: true
-    # 
-    # [FUTURE WORK] - Not implemented as REST endpoint
-    # "/api/nodes/{id}/restart":
-    #   limit: "1/second/node"
-    #   conflicts_with:
-    #     - start
-    #     - stop
-    
-    "/api/metrics-prometheus":
-      limit: "10/minute/IP"
-      recommendation: "Prometheus scrape interval: 15-30 seconds"
+x-operational-boundaries:
+  signer_relay:
+    max_request_body_bytes: 262144
+    max_response_body_bytes: 1048576
+    timeout_seconds_default: 15
+    timeout_seconds_env: NEONEXUS_SIGNER_SERVICE_TIMEOUT_SECONDS
+    timeout_seconds_range: "1..=120 (+2s relay layer margin)"
+    concurrency_limit: "bounded OwnedSemaphorePermit via signer_api::admit"
 
 x-authentication-notes:
-  token_requirements:
+  operator_token_requirements:
     minimum_length_bytes: 32
     maximum_length_bytes: 4096
     hash_algorithm: SHA256
@@ -494,40 +775,25 @@ x-authentication-notes:
     initial_backoff_seconds: 5
     backoff_multiplier: 2
     maximum_backoff_seconds: 300
+    retention_seconds: 900
   
   session_management:
-    ttl_hours: 12
+    idle_ttl_hours: 12
+    max_lifetime_hours: 24
+    max_sessions: 1024
     cookie_flags:
       - HttpOnly
       - SameSite=Strict
-      - Secure (HTTPS only)
+      - Secure (HTTPS origin)
 
-x-cors-policy:
+x-origin-hardening:
   enabled: true
   configuration_variable: NEONEXUS_WEB_PUBLIC_ORIGIN
-  bypass_development: true
+  default_origin: http://127.0.0.1:8080
+  enforcement: "Unsafe session-authenticated methods require matching Origin or Referer"
   recommended_proxy_configuration: |
     location /api/ {
-      proxy_pass http://localhost:3456;
-      add_header 'Access-Control-Allow-Origin' '$remote_addr' always;
+      proxy_pass http://127.0.0.1:8080;
+      proxy_set_header Host $host;
+      proxy_set_header Origin $http_origin;
     }
-
-x-changelog:
-  v4_3_0:
-    additions:
-      - "Complete OpenAPI specification"
-      - "Enhanced error response structures"
-      - "Detailed rate limiting policies"
-      - "Python and JavaScript SDK support"
-  
-  v4_2_0:
-    additions:
-      - "Token scoping system"
-      - "Per-endpoint permission levels"
-      - "Improved metrics performance"
-  
-  v4_1_0:
-    additions:
-      - "Initial REST API support"
-      - "Basic authentication"
-      - "Prometheus integration"

@@ -9,7 +9,10 @@ fn runtime_smoke_cli_reports_blocked_missing_binary() -> Result<()> {
         "/definitely/missing/neo-node",
     ])?;
 
-    assert!(matches!(action, CliAction::Print(text) if text.contains("runtime-smoke: blocked")));
+    assert!(matches!(
+        action,
+        CliAction::PrintWithExitCode { text, exit_code: 1 } if text.contains("runtime-smoke: blocked")
+    ));
     Ok(())
 }
 

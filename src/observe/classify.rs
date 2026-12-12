@@ -60,6 +60,15 @@ impl HealthPolicy {
             latency_degraded_ms: 1000,
         }
     }
+
+    /// Ensure `stale_sample_seconds` never falls below 3x the configured monitor
+    /// interval so slow polling cadences do not flap healthy nodes to `Unknown`.
+    pub fn with_monitor_interval(mut self, interval_seconds: u64) -> Self {
+        self.stale_sample_seconds = self
+            .stale_sample_seconds
+            .max(interval_seconds.saturating_mul(3));
+        self
+    }
 }
 
 /// Everything the guard chain is allowed to look at.
@@ -86,7 +95,24 @@ pub struct HealthInputs<'a> {
 
 /// Decide what state a node is in, and what to do about it.
 pub fn classify(inputs: &HealthInputs<'_>) -> Verdict {
-    let node_link = |id: &str| format!("/nodes/{id}");
+    let node_id = inputs
+        .latest
+        .map(|sample| sample.node_id.clone())
+        .unwrap_or_default();
+    let node_link = |id: &str| {
+        if id.is_empty() {
+            "/nodes".to_string()
+        } else {
+            format!("/nodes/{id}")
+        }
+    };
+    let logs_link = |id: &str| {
+        if id.is_empty() {
+            "/logs".to_string()
+        } else {
+            format!("/logs?node={id}")
+        }
+    };
     let evidence = |sample: Option<&NodeSample>| {
         sample
             .into_iter()
@@ -101,10 +127,6 @@ pub fn classify(inputs: &HealthInputs<'_>) -> Verdict {
             .cloned()
             .collect::<Vec<_>>()
     };
-    let node_id = inputs
-        .latest
-        .map(|sample| sample.node_id.clone())
-        .unwrap_or_default();
 
     // 1. The operator stopped it. Not news.
     if !inputs.wants_running && !inputs.process_running {
@@ -128,7 +150,7 @@ pub fn classify(inputs: &HealthInputs<'_>) -> Verdict {
                     inputs.starting_grace_seconds
                 ),
                 Vec::new(),
-                NextStep::here("Watch the log", format!("/logs?node={node_id}")),
+                NextStep::here("Watch the log", logs_link(&node_id)),
             );
         }
     }
@@ -164,7 +186,7 @@ pub fn classify(inputs: &HealthInputs<'_>) -> Verdict {
                 inputs.consecutive_failures
             ),
             Vec::new(),
-            NextStep::here("Read the log", format!("/logs?node={node_id}")),
+            NextStep::here("Read the log", logs_link(&node_id)),
         );
     }
 
@@ -202,7 +224,14 @@ pub fn classify(inputs: &HealthInputs<'_>) -> Verdict {
     }
 
     // 6. Answering, with nobody to talk to. Ranked above the stall it causes.
-    if latest.peers_connected.value() == Some(&0) {
+    if inputs.expected_peers != Some(0)
+        && latest
+            .peers_connected
+            .value()
+            .copied()
+            .or(inputs.derived.peers_connected)
+            == Some(0)
+    {
         return Verdict::new(
             HealthState::Isolated,
             "the node is answering but has no connected peers, so it cannot receive new blocks",
@@ -304,10 +333,14 @@ fn stall_scope(inputs: &HealthInputs<'_>) -> Option<StallScope> {
 fn stall_cause(inputs: &HealthInputs<'_>) -> Option<Cause> {
     let latest = inputs.latest?;
     match (
-        latest.peers_connected.value().copied(),
+        latest
+            .peers_connected
+            .value()
+            .copied()
+            .or(inputs.derived.peers_connected),
         inputs.expected_peers,
     ) {
-        (Some(0), _) => Some(Cause::NoPeers),
+        (Some(0), expected) if expected != Some(0) => Some(Cause::NoPeers),
         (Some(connected), Some(expected)) if connected < expected => {
             Some(Cause::PeersBelowExpected {
                 connected,
@@ -376,7 +409,11 @@ fn degraded(
         }
     }
     if let (Some(connected), Some(expected)) = (
-        latest.peers_connected.value().copied(),
+        latest
+            .peers_connected
+            .value()
+            .copied()
+            .or(inputs.derived.peers_connected),
         inputs.expected_peers,
     ) {
         if connected > 0 && connected < expected {

@@ -15,6 +15,11 @@ pub(in crate::config::validation) fn validate_neo_go_config(
     profile: Option<&RuntimeConfigProfile>,
     report: &mut ConfigValidationReport,
 ) {
+    if let Err(e) =
+        crate::config::check_public_runtime(node.node_type, node.network, &node.runtime_version)
+    {
+        report.critical("Runtime compatibility", e.to_string());
+    }
     let value: serde_yaml::Value = match serde_yaml::from_str(text) {
         Ok(value) => {
             report.pass("Parse", "YAML parsed successfully.");
@@ -51,6 +56,37 @@ pub(in crate::config::validation) fn validate_neo_go_config(
     // generate, which cannot catch a workspace that generates an unusable file:
     // `effective_seed_nodes(Private, None)` is empty and `len >= 0` passes.
     check_chain_identity(report, node, &chain_identity(&value));
+    check_yaml_bool(
+        report,
+        &value,
+        &["ProtocolConfiguration", "VerifyTransactions"],
+        node.network == crate::types::Network::Private,
+        "Historical transaction replay",
+    );
+    check_yaml_bool(
+        report,
+        &value,
+        &["ApplicationConfiguration", "SkipBlockVerification"],
+        false,
+        "Block verification",
+    );
+    let protocol = &value["ProtocolConfiguration"];
+    check_n3_protocol(
+        report,
+        node,
+        profile,
+        serde_yaml::from_value(protocol["Hardforks"].clone()).ok(),
+        serde_yaml::from_value(protocol["StandbyCommittee"].clone()).ok(),
+    );
+    if node.network == crate::types::Network::Testnet {
+        check_yaml_u32(
+            report,
+            &value,
+            &["ProtocolConfiguration", "MaxBlockSize"],
+            2_097_152,
+            "Testnet block size",
+        );
+    }
     check_yaml_string(
         report,
         &value,
@@ -80,13 +116,30 @@ pub(in crate::config::validation) fn validate_neo_go_config(
         node.p2p_port,
         "P2P port",
     );
-    check_yaml_address_port(
-        report,
-        &value,
-        &["ApplicationConfiguration", "RPC", "Addresses"],
-        node.rpc_port,
-        "RPC port",
-    );
+    if node.rpc_port == 0 {
+        check_yaml_bool(
+            report,
+            &value,
+            &["ApplicationConfiguration", "RPC", "Enabled"],
+            false,
+            "RPC disabled",
+        );
+    } else {
+        check_yaml_bool(
+            report,
+            &value,
+            &["ApplicationConfiguration", "RPC", "Enabled"],
+            true,
+            "RPC enabled",
+        );
+        check_yaml_address_port(
+            report,
+            &value,
+            &["ApplicationConfiguration", "RPC", "Addresses"],
+            node.rpc_port,
+            "RPC port",
+        );
+    }
     check_yaml_string(
         report,
         &value,

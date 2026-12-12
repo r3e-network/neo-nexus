@@ -67,3 +67,20 @@ fn a_non_base64_key_is_rejected() {
     });
     assert!(parse_designated(&item).is_err());
 }
+
+#[test]
+fn designation_matches_keys_case_insensitively_and_ignores_0x_prefix() {
+    use super::key_in_designated;
+
+    let designated = vec![KEY_HEX.to_string()];
+    assert!(key_in_designated(KEY_HEX, &designated));
+    assert!(key_in_designated(
+        &KEY_HEX.to_ascii_uppercase(),
+        &designated
+    ));
+    assert!(key_in_designated(
+        &format!(" 0x{} ", KEY_HEX.to_ascii_uppercase()),
+        &designated
+    ));
+    assert!(!key_in_designated(OTHER_HEX, &designated));
+}

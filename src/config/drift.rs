@@ -6,16 +6,22 @@
 
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use anyhow::{Context, Result};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::types::{NodeConfig, NodeType};
+use crate::{
+    catalog::PluginState,
+    types::{NodeConfig, NodeType},
+};
 
-use super::{export::StagedWrite, ConfigGenerator, ConfigValidationSeverity, ConfigValidator};
+use super::{
+    export::StagedWrite, format::GenerationContext, ConfigGenerator, ConfigValidationSeverity,
+    ConfigValidator,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -94,7 +100,17 @@ impl ConfigDriftDetector {
     /// Detects configuration drift between the node's expected configuration
     /// and the actual file currently stored on disk.
     pub fn check(node: &NodeConfig, config_path: &Path) -> Result<ConfigDriftReport> {
-        let rendered = ConfigGenerator::render_for_node(node, &[])?;
+        Self::check_with_context(node, &[], &GenerationContext::default(), config_path)
+    }
+
+    /// Context-aware drift detection using the node's active plugins and duty.
+    pub fn check_with_context(
+        node: &NodeConfig,
+        plugins: &[PluginState],
+        context: &GenerationContext,
+        config_path: &Path,
+    ) -> Result<ConfigDriftReport> {
+        let rendered = ConfigGenerator::render_for_node_with_context(node, plugins, None, context)?;
         let expected_hash = sha256_hex(rendered.text.as_bytes());
 
         if !config_path.exists() {
@@ -118,44 +134,85 @@ impl ConfigDriftDetector {
         let actual_text = fs::read_to_string(config_path)
             .with_context(|| format!("failed to read config file {}", config_path.display()))?;
         let actual_hash = sha256_hex(actual_text.as_bytes());
+        let mut differences = Vec::new();
 
-        if actual_hash == expected_hash {
+        if actual_hash != expected_hash {
+            differences.push(ConfigDifference {
+                category: "content-hash".to_string(),
+                detail: format!("hash divergence (expected {expected_hash}, actual {actual_hash})"),
+            });
+
+            let expected_line_count = rendered.text.lines().count();
+            let actual_line_count = actual_text.lines().count();
+            if expected_line_count != actual_line_count {
+                differences.push(ConfigDifference {
+                    category: "line-count".to_string(),
+                    detail: format!(
+                        "expected {expected_line_count} lines, actual file has {actual_line_count} lines"
+                    ),
+                });
+            }
+
+            let validation = ConfigValidator::validate_text_with_context(
+                node,
+                rendered.format,
+                &actual_text,
+                None,
+                context,
+            );
+            for check in &validation.checks {
+                if check.severity != ConfigValidationSeverity::Pass {
+                    differences.push(ConfigDifference {
+                        category: "semantic-validation".to_string(),
+                        detail: format!("{}: {}", check.title, check.detail),
+                    });
+                }
+            }
+        }
+
+        if node.node_type == NodeType::NeoCli {
+            if let Some(node_dir) = config_path.parent() {
+                let sidecars = ConfigGenerator::sidecars_for_node_with_profile_and_context(
+                    node, plugins, None, context,
+                );
+                for sidecar in &sidecars {
+                    let sidecar_path = checked_sidecar_path(node_dir, &sidecar.relative_path)?;
+                    if !sidecar_path.exists() {
+                        differences.push(ConfigDifference {
+                            category: "sidecar".to_string(),
+                            detail: format!("missing plugin sidecar {}", sidecar.relative_path),
+                        });
+                    } else {
+                        let actual_sidecar =
+                            fs::read_to_string(&sidecar_path).with_context(|| {
+                                format!("failed to read plugin sidecar {}", sidecar_path.display())
+                            })?;
+                        let expected_sidecar_hash = sha256_hex(sidecar.text.as_bytes());
+                        let actual_sidecar_hash = sha256_hex(actual_sidecar.as_bytes());
+                        if actual_sidecar_hash != expected_sidecar_hash {
+                            differences.push(ConfigDifference {
+                                category: "sidecar".to_string(),
+                                detail: format!(
+                                    "plugin sidecar {} differs (expected {expected_sidecar_hash}, actual {actual_sidecar_hash})",
+                                    sidecar.relative_path
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if differences.is_empty() {
             return Ok(ConfigDriftReport {
                 node_name: node.name.clone(),
                 node_type: node.node_type,
                 config_path: config_path.to_path_buf(),
                 status: ConfigDriftStatus::InSync,
-                differences: Vec::new(),
+                differences,
                 expected_hash,
                 actual_hash: Some(actual_hash),
             });
-        }
-
-        let mut differences = Vec::new();
-        differences.push(ConfigDifference {
-            category: "content-hash".to_string(),
-            detail: format!("hash divergence (expected {expected_hash}, actual {actual_hash})"),
-        });
-
-        let expected_line_count = rendered.text.lines().count();
-        let actual_line_count = actual_text.lines().count();
-        if expected_line_count != actual_line_count {
-            differences.push(ConfigDifference {
-                category: "line-count".to_string(),
-                detail: format!(
-                    "expected {expected_line_count} lines, actual file has {actual_line_count} lines"
-                ),
-            });
-        }
-
-        let validation = ConfigValidator::validate_text(node, rendered.format, &actual_text);
-        for check in &validation.checks {
-            if check.severity != ConfigValidationSeverity::Pass {
-                differences.push(ConfigDifference {
-                    category: "semantic-validation".to_string(),
-                    detail: format!("{}: {}", check.title, check.detail),
-                });
-            }
         }
 
         Ok(ConfigDriftReport {
@@ -168,6 +225,18 @@ impl ConfigDriftDetector {
             actual_hash: Some(actual_hash),
         })
     }
+}
+
+fn checked_sidecar_path(node_dir: &Path, relative: &str) -> Result<PathBuf> {
+    let rel = Path::new(relative);
+    if rel.as_os_str().is_empty()
+        || rel
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        anyhow::bail!("plugin sidecar path {relative:?} must be a contained relative path");
+    }
+    Ok(node_dir.join(rel))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -217,7 +286,25 @@ impl ConfigReconciler {
         config_path: &Path,
         create_backup: bool,
     ) -> Result<ConfigReconciliationReport> {
-        let initial_check = ConfigDriftDetector::check(node, config_path)?;
+        Self::reconcile_with_context(
+            node,
+            &[],
+            &GenerationContext::default(),
+            config_path,
+            create_backup,
+        )
+    }
+
+    /// Context-aware configuration reconciliation preserving duty and plugin sections.
+    pub fn reconcile_with_context(
+        node: &NodeConfig,
+        plugins: &[PluginState],
+        context: &GenerationContext,
+        config_path: &Path,
+        create_backup: bool,
+    ) -> Result<ConfigReconciliationReport> {
+        let initial_check =
+            ConfigDriftDetector::check_with_context(node, plugins, context, config_path)?;
         if initial_check.status == ConfigDriftStatus::InSync {
             return Ok(ConfigReconciliationReport {
                 node_name: node.name.clone(),
@@ -229,6 +316,21 @@ impl ConfigReconciler {
             });
         }
 
+        let rendered = ConfigGenerator::render_for_node_with_context(node, plugins, None, context)?;
+        let validation = ConfigValidator::validate_text_with_context(
+            node,
+            rendered.format,
+            &rendered.text,
+            None,
+            context,
+        );
+        if !validation.is_success() {
+            anyhow::bail!(
+                "refusing to write invalid configuration: {}",
+                validation.operator_summary()
+            );
+        }
+
         let mut backup_path = None;
         if create_backup && config_path.exists() {
             let timestamp = current_unix_time();
@@ -236,23 +338,14 @@ impl ConfigReconciler {
                 .file_name()
                 .map(|name| name.to_string_lossy().to_string())
                 .unwrap_or_else(|| "config".to_string());
-            let backup_name = format!("{base_name}.drift-bak.{timestamp}");
-            let target_backup = config_path.with_file_name(backup_name);
-            fs::copy(config_path, &target_backup).with_context(|| {
-                format!(
-                    "failed to back up drifted config to {}",
-                    target_backup.display()
-                )
-            })?;
-            // `fs::copy` carries the source mode across, so a file written by
-            // an older, wider reconcile would keep its permissions in a copy
-            // that is never cleaned up. State the mode rather than inherit it.
-            restrict_to_owner(&target_backup)?;
+            let target_backup = unique_backup_path(config_path, &base_name, timestamp)?;
+            let data = fs::read(config_path).context("failed to read config for backup")?;
+            StagedWrite::new(&target_backup, &data, true)?.commit()?;
             backup_path = Some(target_backup);
         }
 
-        let rendered = ConfigGenerator::render_for_node(node, &[])?;
         let contents = rendered.text.as_bytes();
+        let mut bytes_written = contents.len();
         // Owner-only, matching `ConfigExporter`. Reconciling is a rewrite of the
         // same managed config, and writing it at the umask default silently
         // widened a 0600 file that can carry a wallet unlock password to 0644
@@ -260,17 +353,48 @@ impl ConfigReconciler {
         let staged = StagedWrite::new(config_path, contents, true)?;
         staged.commit()?;
 
-        let post_check = ConfigDriftDetector::check(node, config_path)?;
+        if node.node_type == NodeType::NeoCli {
+            if let Some(node_dir) = config_path.parent() {
+                let sidecars = ConfigGenerator::sidecars_for_node_with_profile_and_context(
+                    node, plugins, None, context,
+                );
+                for sidecar in &sidecars {
+                    let sidecar_path = checked_sidecar_path(node_dir, &sidecar.relative_path)?;
+                    let staged_sidecar =
+                        StagedWrite::new(&sidecar_path, sidecar.text.as_bytes(), true)?;
+                    staged_sidecar.commit()?;
+                    bytes_written += sidecar.text.len();
+                }
+            }
+        }
+
+        let post_check =
+            ConfigDriftDetector::check_with_context(node, plugins, context, config_path)?;
 
         Ok(ConfigReconciliationReport {
             node_name: node.name.clone(),
             config_path: config_path.to_path_buf(),
             reconciled: true,
             backup_path,
-            bytes_written: contents.len(),
+            bytes_written,
             post_check_status: post_check.status,
         })
     }
+}
+
+fn unique_backup_path(config_path: &Path, base_name: &str, timestamp: u64) -> Result<PathBuf> {
+    let first = config_path.with_file_name(format!("{base_name}.drift-bak.{timestamp}"));
+    if !first.exists() {
+        return Ok(first);
+    }
+    for seq in 1..=1_000 {
+        let candidate =
+            config_path.with_file_name(format!("{base_name}.drift-bak.{timestamp}.{seq}"));
+        if !candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+    anyhow::bail!("could not allocate a unique drift backup file after 1000 attempts");
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -283,22 +407,6 @@ fn current_unix_time() -> u64 {
         .duration_since(std::time::SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
-}
-
-/// Restrict a managed config file to its owner, matching `ConfigExporter`.
-#[cfg(unix)]
-fn restrict_to_owner(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("failed to restrict permissions for {}", path.display()))
-}
-
-/// Windows inherits the parent directory's ACL, which the workspace directory
-/// already restricts; there is no mode to set here.
-#[cfg(not(unix))]
-fn restrict_to_owner(_path: &Path) -> Result<()> {
-    Ok(())
 }
 
 #[cfg(test)]

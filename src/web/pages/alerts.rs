@@ -25,6 +25,8 @@ const DELIVERY_WINDOW: usize = 50;
 #[derive(Default, Deserialize)]
 pub struct AlertQuery {
     #[serde(default)]
+    node: String,
+    #[serde(default)]
     status: String,
     #[serde(default)]
     q: String,
@@ -50,12 +52,40 @@ pub async fn alerts(
 
 fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Result<String> {
     let nodes = workspace.list_nodes()?;
-    let policy = workspace.load_alert_routing_policy()?;
-    let deliveries = workspace.list_alert_deliveries(DELIVERY_WINDOW)?;
+    let focused_node = find_node(&nodes, &params.node);
+    if !params.node.trim().is_empty() && focused_node.is_none() {
+        return Ok(html::note(
+            "Node not found. Clear the node filter to see workspace deliveries.",
+        ));
+    }
+    let id = focused_node.map(|n| n.id.as_str());
+    let (policy, queue, history) = workspace.alert_evidence(id, DELIVERY_WINDOW)?;
+    let deliveries = history.attempts;
+    let pause = queue
+        .cooldown_until
+        .map(|t| {
+            format!(
+                "The receiver requested a pause until {}. ",
+                time::utc_label(t)
+            )
+        })
+        .unwrap_or_default();
     let visible = filter_alert_deliveries(
         &deliveries,
         &AlertDeliveryFilter::new(status_filter(&params.status), params.q.trim()),
     );
+    let node_banner = focused_node.map_or_else(String::new, |node| {
+        format!(
+            r#"<div class="notice info" style="margin-bottom: 12px;">Showing alert deliveries for <strong>{}</strong> — <a href="/nodes/{}">View node</a> · <a href="/alerts">All deliveries</a></div>"#,
+            html::escape(&node.name),
+            html::urlencoding_lite(&node.id),
+        )
+    });
+    let hidden_node: Vec<(&str, &str)> = if params.node.trim().is_empty() {
+        Vec::new()
+    } else {
+        vec![("node", params.node.trim())]
+    };
     let breadcrumb = html::breadcrumb(&[("Operations", "/operations"), ("Alerts", "")]);
     let head = html::page_head(
         "Alert routing",
@@ -65,7 +95,9 @@ fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Res
     Ok(format!(
         r#"{breadcrumb}
 {head}
+{node_banner}
 {tiles}
+{queue_note}
 {no_alarms}
 {policy_form}
 <h2>Delivery journal</h2>
@@ -80,6 +112,7 @@ fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Res
         // page as evidence their fleet was being watched for chain liveness.
         tiles = html::cards(&[
             ("Provider", policy.provider.label().to_string()),
+            ("Pending",queue.pending.to_string()),
             (
                 "Delivered",
                 count_status(&deliveries, AlertDeliveryStatus::Delivered)
@@ -108,10 +141,12 @@ fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Res
              kind to page on a node that stops producing blocks. Nothing is evaluated on a \
              schedule of its own beyond that: these are journal events, not independent alarms.",
         ),
+        queue_note=html::notice("info",&format!("{pause}{} in flight · {} waiting to retry · earliest retry {}. Counts cover the latest {} delivery attempts. An accepted request confirms HTTP delivery only.",queue.in_flight,queue.delayed,queue.next_retry.map(time::utc_label).unwrap_or_else(||"none".into()),deliveries.len())),
         policy_form = policy_form(&policy, &nodes),
+        node_banner = node_banner,
         filters = html::typed_filter_form(
             "/alerts",
-            &[],
+            &hidden_node,
             &[
                 html::FilterControl::Select {
                     label: "Delivery status",
@@ -132,7 +167,7 @@ fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Res
                 },
             ],
         ),
-        table = delivery_table(&visible),
+        table = delivery_table(&visible,&history.origins),
     ))
 }
 
@@ -140,6 +175,7 @@ fn policy_form(policy: &AlertRoutingPolicy, nodes: &[crate::types::NodeConfig]) 
     format!(
         r#"<h2>Where events are sent</h2>
 <p class="muted">{describe}</p>
+<p class="muted">Disabling delivery or changing provider or destination cancels queued notifications. Scope changes only cancel excluded events. Requests already sent may finish. Timeouts with an unknown outcome are recorded for review.</p>
 <form method="post" action="/alerts/routing">
 <div class="filters">
 {enabled}
@@ -184,8 +220,8 @@ fn policy_form(policy: &AlertRoutingPolicy, nodes: &[crate::types::NodeConfig]) 
             "timeout_seconds",
             &policy.timeout_seconds.to_string()
         ),
-        kinds = multi_select("kinds", &kind_options(), &selected_kinds(policy)),
-        node_scope = multi_select("node_ids", &node_options(nodes), &policy.node_ids),
+        kinds = multi_select("kinds", &kind_options(policy), &selected_kinds(policy)),
+        node_scope = multi_select("node_ids", &node_options(nodes, policy), &policy.node_ids),
         masked = html::escape(&masked_target(policy)),
         warning = policy
             .validation_message()
@@ -196,6 +232,20 @@ fn policy_form(policy: &AlertRoutingPolicy, nodes: &[crate::types::NodeConfig]) 
 
 /// A multi-select. Nothing selected posts no field at all, which the handler
 /// reads as "no scope" — that is, everything.
+fn find_node<'a>(
+    nodes: &'a [crate::types::NodeConfig],
+    wanted: &str,
+) -> Option<&'a crate::types::NodeConfig> {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    nodes
+        .iter()
+        .find(|node| node.id == wanted)
+        .or_else(|| nodes.iter().find(|node| node.name == wanted))
+}
+
 fn multi_select(name: &str, options: &[(String, String)], selected: &[String]) -> String {
     let rendered = options
         .iter()
@@ -220,10 +270,17 @@ fn multi_select(name: &str, options: &[(String, String)], selected: &[String]) -
 /// Every one of the 93 would be a wall of names, most of which no code path
 /// constructs. These are the ones that describe something happening *to a
 /// node* — which is what an operator routes on.
-fn kind_options() -> Vec<(String, String)> {
+fn kind_options(policy: &AlertRoutingPolicy) -> Vec<(String, String)> {
     use crate::events::EventKind;
-    [
+    let common = [
         EventKind::NodeHealthChanged,
+        EventKind::ConsensusHealthChanged,
+        EventKind::ConsensusWitnessChanged,
+        EventKind::AgentAssessment,
+        EventKind::NeoFsHealthChanged,
+        EventKind::ChainComparisonChanged,
+        EventKind::RouteResponseMismatch,
+        EventKind::RouteResponseMatched,
         EventKind::NodeExited,
         EventKind::NodeStartFailed,
         EventKind::NodeStarted,
@@ -234,11 +291,16 @@ fn kind_options() -> Vec<(String, String)> {
         EventKind::RpcHealthChecked,
         EventKind::RemoteServerProbed,
         EventKind::RuntimeApplied,
+        EventKind::RuntimeUpgradeReview,
+        EventKind::RuntimeUpgradePolicyRun,
+        EventKind::RuntimeRecovered,
         EventKind::NodeSignerBound,
-    ]
-    .into_iter()
-    .map(|kind| (kind.label().to_string(), kind.label().to_string()))
-    .collect()
+    ];
+    common
+        .into_iter()
+        .chain(policy.kinds.iter().copied().filter(|k| !common.contains(k)))
+        .map(|kind| (kind.label().to_string(), kind.label().to_string()))
+        .collect()
 }
 
 fn selected_kinds(policy: &AlertRoutingPolicy) -> Vec<String> {
@@ -249,10 +311,20 @@ fn selected_kinds(policy: &AlertRoutingPolicy) -> Vec<String> {
         .collect()
 }
 
-fn node_options(nodes: &[crate::types::NodeConfig]) -> Vec<(String, String)> {
+fn node_options(
+    nodes: &[crate::types::NodeConfig],
+    policy: &AlertRoutingPolicy,
+) -> Vec<(String, String)> {
     nodes
         .iter()
         .map(|node| (node.id.clone(), node.name.clone()))
+        .chain(
+            policy
+                .node_ids
+                .iter()
+                .filter(|id| !nodes.iter().any(|n| &n.id == *id))
+                .map(|id| (id.clone(), format!("{id} (removed)"))),
+        )
         .collect()
 }
 
@@ -280,7 +352,10 @@ fn masked_target(policy: &AlertRoutingPolicy) -> String {
         .unwrap_or_else(|| "not configured".to_string())
 }
 
-fn delivery_table(deliveries: &[AlertDelivery]) -> String {
+fn delivery_table(
+    deliveries: &[AlertDelivery],
+    origins: &std::collections::HashMap<i64, crate::repository::outbox::Origin>,
+) -> String {
     if deliveries.is_empty() {
         return html::empty_state(
             "No deliveries yet",
@@ -292,7 +367,13 @@ fn delivery_table(deliveries: &[AlertDelivery]) -> String {
     let rows = deliveries
         .iter()
         .map(|delivery| {
+            let o = &origins[&delivery.event_id];
             html::row(&[
+                html::cell(&format!(
+                    "#{} · {} · {}",
+                    delivery.event_id, o.kind, o.severity
+                )),
+                html::cell(o.name.as_deref().unwrap_or("Workspace")),
                 html::raw_cell(&time::time_cell(Some(delivery.attempted_at_unix))),
                 html::raw_cell(&delivery_badge(delivery.status)),
                 html::cell(&delivery.route_label),
@@ -307,7 +388,16 @@ fn delivery_table(deliveries: &[AlertDelivery]) -> String {
         })
         .collect::<Vec<_>>();
     html::table(
-        &["Attempted", "Status", "Route", "Target", "HTTP", "Message"],
+        &[
+            "Event",
+            "Node",
+            "Attempted",
+            "Status",
+            "Route",
+            "Target",
+            "HTTP",
+            "Message",
+        ],
         &rows,
     )
 }

@@ -249,20 +249,7 @@ impl MagicOverrideRequest {
             });
         }
 
-        // Reject a token that has already been consumed for this node. This is
-        // the one-time-token guarantee: an override applied once can never be
-        // replayed, whether by an automation retry, a cached manifest, or an
-        // attacker holding a copy of the token.
-        if check_duplicate_consumption(&self.token, &self.node_id, self.generation) {
-            bail!(MagicReplayError::AlreadyConsumed {
-                node_id: self.node_id.clone(),
-                generation: self.generation,
-                token: self.token.id,
-            });
-        }
-
-        // Mark as consumed by writing to shared state
-        mark_override_as_consumed(&self.token, &self.node_id, self.generation);
+        self.try_consume().map_err(anyhow::Error::from)?;
 
         Ok(ConsumedMagicOverride {
             node_id: self.node_id.clone(),
@@ -274,6 +261,29 @@ impl MagicOverrideRequest {
             consensus_enabled: self.consensus_enabled,
             generation: self.generation,
         })
+    }
+
+    fn try_consume(&self) -> Result<(), MagicReplayError> {
+        let mut storage = CONSUMED_TOKENS
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let replay_key = (self.token.id, self.node_id.clone(), self.generation);
+        let stale_generation = storage
+            .highest_generation
+            .get(&self.node_id)
+            .is_some_and(|&prev| self.generation <= prev);
+        if stale_generation || storage.consumed.contains(&replay_key) {
+            return Err(MagicReplayError::AlreadyConsumed {
+                node_id: self.node_id.clone(),
+                generation: self.generation,
+                token: self.token.id,
+            });
+        }
+        storage.consumed.insert(replay_key);
+        storage
+            .highest_generation
+            .insert(self.node_id.clone(), self.generation);
+        Ok(())
     }
 }
 
@@ -336,37 +346,15 @@ impl std::error::Error for MagicReplayError {}
 /// Global storage for consumed tokens (in-memory, not persistent)
 #[derive(Default)]
 struct ConsumedTokensStorage {
-    /// Maps (token_uuid, node_id) -> generation for duplicate detection
+    /// Maps (token_uuid, node_id, generation) for duplicate detection
     consumed: std::collections::HashSet<(Uuid, String, u64)>,
+    /// Tracks the highest consumed generation per node to prevent out-of-order replay
+    highest_generation: std::collections::HashMap<String, u64>,
 }
 
 // Thread-safe singleton storage
 static CONSUMED_TOKENS: std::sync::LazyLock<std::sync::RwLock<ConsumedTokensStorage>> =
-    std::sync::LazyLock::new(|| {
-        std::sync::RwLock::new(ConsumedTokensStorage {
-            consumed: std::collections::HashSet::new(),
-        })
-    });
-
-/// Track that a specific token was consumed by a specific node
-fn mark_override_as_consumed(token: &MagicOverrideToken, node_id: &str, generation: u64) {
-    let mut storage = CONSUMED_TOKENS
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    storage
-        .consumed
-        .insert((token.id, node_id.to_string(), generation));
-}
-
-/// Check if a token has already been consumed for a node
-fn check_duplicate_consumption(token: &MagicOverrideToken, node_id: &str, generation: u64) -> bool {
-    let storage = CONSUMED_TOKENS
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    storage
-        .consumed
-        .contains(&(token.id, node_id.to_string(), generation))
-}
+    std::sync::LazyLock::new(|| std::sync::RwLock::new(ConsumedTokensStorage::default()));
 
 /// Successfully consumed magic override data ready for application
 #[derive(Debug, Clone, PartialEq, Eq)]

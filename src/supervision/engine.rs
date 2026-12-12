@@ -27,6 +27,9 @@ const TICK: Duration = Duration::from_secs(1);
 
 /// Handle to the running engine.
 pub struct Engine {
+    maintenance: Option<JoinHandle<()>>,
+    alerts: Option<JoinHandle<()>>,
+    federation: Option<JoinHandle<()>>,
     pub(super) stop: Arc<AtomicBool>,
     pub(super) worker: Option<JoinHandle<()>>,
     pub(super) log_collection_stop: Arc<AtomicBool>,
@@ -63,37 +66,83 @@ impl Engine {
         // would put a dozen seconds of unreachable-node timeouts in front of
         // every crash restart, which is the one thing the tick must do promptly.
         let observation_stop = Arc::new(AtomicBool::new(false));
-        let observation_handle = {
+        // Attach each worker to its shutdown guard before spawning the next.
+        // A failed spawn must not leave detached workers polling the workspace.
+        let mut engine = Self {
+            maintenance: None,
+            alerts: None,
+            federation: None,
+            stop: Arc::new(AtomicBool::new(false)),
+            worker: None,
+            log_collection_stop,
+            log_collection_handle: Some(log_worker),
+            observation_stop,
+            observation_handle: None,
+        };
+        engine.observation_handle = Some({
             let state = state.clone();
-            let stop = Arc::clone(&observation_stop);
+            let stop = Arc::clone(&engine.observation_stop);
             thread::Builder::new()
                 .name("neonexus-observation".to_string())
                 .spawn(move || run_observation_loop(state, stop))
                 .context("failed to start the NeoNexus observation loop")?
-        };
+        });
 
-        let stop = Arc::new(AtomicBool::new(false));
-        let closing = Arc::clone(&stop);
-        let worker = thread::Builder::new()
-            .name("neonexus-supervision".to_string())
-            .spawn(move || {
-                let mut loop_state = LoopState::bootstrap(&state);
-                while !closing.load(Ordering::Relaxed) {
-                    loop_state.tick(&state);
-                    thread::sleep(TICK);
-                }
-            })
-            .context("failed to start the NeoNexus supervision engine")?;
-
-        Ok(Self {
-            stop,
-            worker: Some(worker),
-            log_collection_stop,
-            log_collection_handle: Some(log_worker),
-            observation_stop,
-            observation_handle: Some(observation_handle),
-        })
+        // Neither a slow public status endpoint nor an alert destination
+        // should delay another network, or the local process watchdog.
+        engine.alerts = Some(periodic(
+            "neonexus-alerts",
+            state.clone(),
+            engine.stop.clone(),
+            super::alerts::route_alerts,
+        )?);
+        let mut remote = super::probes::Federation::default();
+        engine.federation = Some(periodic(
+            "neonexus-federation",
+            state.clone(),
+            engine.stop.clone(),
+            move |state| remote.probe(state),
+        )?);
+        let closing = Arc::clone(&engine.stop);
+        let maintenance_state = state.clone();
+        let maintenance_stop = engine.stop.clone();
+        engine.worker = Some(
+            thread::Builder::new()
+                .name("neonexus-supervision".to_string())
+                .spawn(move || {
+                    let mut loop_state = LoopState::bootstrap(&state);
+                    while !closing.load(Ordering::Relaxed) {
+                        loop_state.tick(&state);
+                        thread::park_timeout(TICK);
+                    }
+                })
+                .context("failed to start the NeoNexus supervision engine")?,
+        );
+        engine.maintenance = Some(
+            thread::Builder::new()
+                .name("neonexus-maintenance".into())
+                .spawn(move || super::upgrade::worker(maintenance_state, maintenance_stop))
+                .context("failed to start maintenance worker")?,
+        );
+        Ok(engine)
     }
+}
+
+fn periodic(
+    name: &str,
+    state: EngineState,
+    stop: Arc<AtomicBool>,
+    mut tick: impl FnMut(&EngineState) + Send + 'static,
+) -> anyhow::Result<JoinHandle<()>> {
+    thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                tick(&state);
+                thread::park_timeout(TICK);
+            }
+        })
+        .with_context(|| format!("failed to start {name}"))
 }
 
 impl Drop for Engine {
@@ -103,7 +152,19 @@ impl Drop for Engine {
         self.log_collection_stop.store(true, Ordering::Relaxed);
         self.observation_stop.store(true, Ordering::Relaxed);
 
+        for worker in [self.alerts.take(), self.federation.take()]
+            .into_iter()
+            .flatten()
+        {
+            worker.thread().unpark();
+            let _ = worker.join();
+        }
+        if let Some(worker) = self.maintenance.take() {
+            worker.thread().unpark();
+            let _ = worker.join();
+        }
         if let Some(worker) = self.worker.take() {
+            worker.thread().unpark();
             let _ = worker.join();
         }
         if let Some(observer) = self.observation_handle.take() {

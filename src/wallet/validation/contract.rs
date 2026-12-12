@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use crate::wallet::{
-    crypto::{extract_single_sig_contract_public_key, is_even_hex, script_hash_from_hex},
+    crypto::{contract_script_hex, extract_single_sig_contract_public_key, script_hash_from_hex},
     NeoWalletValidationCheck, NeoWalletValidationStatus,
 };
 
@@ -30,10 +30,10 @@ pub(super) fn check_contract(
     };
 
     let script = contract.get("script").and_then(Value::as_str);
-    match script {
-        Some(script) if is_even_hex(script) => {
-            let public_key = extract_single_sig_contract_public_key(script);
-            let script_hash = script_hash_from_hex(script);
+    match script.and_then(contract_script_hex) {
+        Some(script) => {
+            let public_key = extract_single_sig_contract_public_key(&script);
+            let script_hash = script_hash_from_hex(&script);
             add_check(
                 checks,
                 "account-contract",
@@ -41,7 +41,7 @@ pub(super) fn check_contract(
                 NeoWalletValidationStatus::Pass,
                 match public_key.as_deref() {
                     Some(public_key) => format!("contract script binds public key {public_key}"),
-                    None => format!("contract script has {} hex chars", script.len()),
+                    None => format!("contract script has {} bytes", script.len() / 2),
                 },
             );
             ContractStats {
@@ -49,13 +49,13 @@ pub(super) fn check_contract(
                 script_hash,
             }
         }
-        Some(_) => {
+        None if script.is_some() => {
             add_check(
                 checks,
                 "account-contract",
                 label,
                 NeoWalletValidationStatus::Fail,
-                "contract script must be even-length hexadecimal".to_string(),
+                "contract script must be hexadecimal or Base64".to_string(),
             );
             ContractStats::default()
         }

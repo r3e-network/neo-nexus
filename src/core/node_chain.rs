@@ -6,7 +6,8 @@
 pub use crate::roles::ChainRole;
 
 pub use crate::chain_state::{
-    designation_status, governance_snapshot, mempool_telemetry, peer_telemetry, CandidateStanding,
-    ChainQueryError, DesignationStatus, GovernanceSnapshot, MempoolCongestion, MempoolTelemetry,
-    PeerConnectivity, PeerEndpoint, PeerTelemetry, RoleDesignation,
+    call_read_only_rpc, designation_status, governance_snapshot, mempool_telemetry, peer_telemetry,
+    CandidateStanding, ChainQueryError, DesignationStatus, GovernanceSnapshot, MempoolCongestion,
+    MempoolTelemetry, PeerConnectivity, PeerEndpoint, PeerTelemetry, RoleDesignation,
+    NEOX_READ_ONLY_RPC_METHODS, NEO_N3_READ_ONLY_RPC_METHODS,
 };

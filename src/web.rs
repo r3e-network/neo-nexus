@@ -9,6 +9,7 @@
 //! keeps JS/CSS/HTML out of the tree as standalone files), and the JSON API
 //! powers light polling from the embedded script.
 
+pub(crate) mod alert_status;
 pub mod api;
 pub mod api_tokens;
 pub mod assets;

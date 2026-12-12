@@ -18,9 +18,16 @@ impl NodeConfigCliSpec {
         if !node_type.supports_storage_engine(storage_engine) {
             anyhow::bail!("{node_type} does not support {storage_engine} storage in NeoNexus");
         }
-        let rpc_port = parse_u16_arg(&args[5], "rpc-port")?;
+        let rpc_port = if args[5].eq_ignore_ascii_case("off") {
+            anyhow::ensure!(matches!(node_type,NodeType::NeoGo|NodeType::NeoRs|NodeType::NeoXGeth),
+                "Cannot verify that RPC is disabled from the primary {node_type} file alone. Check launch flags or the RPC plugin.");
+            0
+        } else {
+            let port = parse_u16_arg(&args[5], "rpc-port")?;
+            validate_node_port(port, "RPC")?;
+            port
+        };
         let p2p_port = parse_u16_arg(&args[6], "p2p-port")?;
-        validate_node_port(rpc_port, "RPC")?;
         validate_node_ports(rpc_port, p2p_port, None)?;
 
         Ok(Self {

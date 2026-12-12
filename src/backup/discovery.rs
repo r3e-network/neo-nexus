@@ -11,30 +11,39 @@ pub(super) fn latest_backup_path(input_dir: impl AsRef<Path>) -> Result<Option<P
         return Ok(None);
     }
 
-    let mut latest: Option<(u64, PathBuf)> = None;
+    let mut latest: Option<((u64, u64), PathBuf)> = None;
     for entry in fs::read_dir(input_dir)
         .with_context(|| format!("failed to read backup directory {}", input_dir.display()))?
     {
         let entry = entry?;
         let path = entry.path();
-        let Some(timestamp) = backup_timestamp_from_path(&path) else {
+        if !path.is_file() {
+            continue;
+        }
+        let Some(order_key) = backup_order_key_from_path(&path) else {
             continue;
         };
         if latest
             .as_ref()
-            .is_none_or(|(latest_timestamp, _)| timestamp > *latest_timestamp)
+            .is_none_or(|(latest_key, _)| order_key > *latest_key)
         {
-            latest = Some((timestamp, path));
+            latest = Some((order_key, path));
         }
     }
 
     Ok(latest.map(|(_, path)| path))
 }
 
-fn backup_timestamp_from_path(path: &Path) -> Option<u64> {
+fn backup_order_key_from_path(path: &Path) -> Option<(u64, u64)> {
     let file_name = path.file_name()?.to_str()?;
-    let timestamp = file_name
+    let body = file_name
         .strip_prefix("neonexus-backup-")?
         .strip_suffix(".json")?;
-    timestamp.parse::<u64>().ok()
+    if let Some((timestamp_raw, seq_raw)) = body.split_once('-') {
+        let timestamp = timestamp_raw.parse::<u64>().ok()?;
+        let seq = seq_raw.parse::<u64>().ok()?;
+        return Some((timestamp, seq));
+    }
+    let timestamp = body.parse::<u64>().ok()?;
+    Some((timestamp, 0))
 }

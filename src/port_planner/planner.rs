@@ -49,7 +49,7 @@ where
         }
     }
 
-    for base in 1..=max_base {
+    for base in 1024..=max_base {
         if visited.insert(base) {
             if let Some(assignment) =
                 available_assignment(base, include_ws, &reserved_ports, &mut is_port_available)

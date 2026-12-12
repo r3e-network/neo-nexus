@@ -38,51 +38,13 @@ pub async fn save_signer_binding(
             .into_iter()
             .find(|node| node.id == id)
             .ok_or_else(|| anyhow::anyhow!("node {id} was not found"))?;
-        let key = match (backend_id.is_empty(), key_id.is_empty()) {
-            (true, true) => None,
-            (false, false) => {
-                let key = SignerKeyRef::new(backend_id, key_id)?;
-                let backend = state.custody().registry().backend(&key.backend_id)?;
-                // A process-local wallet has exactly one key. Reject a typo at
-                // save time; service keys are authoritatively checked by the
-                // service on the first dispatch.
-                if let Some(local) = backend.local_wallet_signer() {
-                    let actual = local.key_info();
-                    if actual.key_id != key.key_id {
-                        anyhow::bail!(
-                            "local wallet profile {} owns key {}, not {}",
-                            key.backend_id,
-                            actual.key_id,
-                            key.key_id
-                        );
-                    }
-                }
-                if let Some(local) = backend.local_signer_config() {
-                    if local.public_key() != key.key_id {
-                        anyhow::bail!(
-                            "local signer profile {} owns public key {}, not {}",
-                            key.backend_id,
-                            local.public_key(),
-                            key.key_id
-                        );
-                    }
-                }
-                Some(key)
-            }
-            _ => anyhow::bail!("signer backend and key id must be set or cleared together"),
-        };
-        if let Some(ref k) = key {
-            let all_leases = state.workspace.list_all_signer_bindings()?;
-            let fleet = state.workspace.list_nodes()?;
-            if let Err(violation) = crate::signing::check_signer_binding_allowed(
-                &node.id,
-                k,
-                &all_leases,
-                crate::web::fleet::instance_namer(&fleet),
-            ) {
-                anyhow::bail!("{violation}");
-            }
+        if node.status.is_active() || node.pid.is_some() {
+            anyhow::bail!(
+                "stop {} and confirm its process exited before changing its signer binding",
+                node.name
+            );
         }
+        let key = plan_signer_binding(&state, &node, backend_id, key_id)?;
         state.commands.set_node_signer_key(&node.id, key.as_ref())?;
         let message = key.as_ref().map_or_else(
             || format!("{} signer binding cleared", node.name),
@@ -106,8 +68,151 @@ pub async fn save_signer_binding(
         |error| html::Flash::danger(format!("signer binding not saved: {error}")),
         html::Flash::ok,
     );
-    Redirect::to(&flash.redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))))
-        .into_response()
+    Redirect::to(&flash.redirect(&format!(
+        "/nodes/{}?tab=tab-security",
+        html::urlencoding_lite(&id)
+    )))
+    .into_response()
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+pub struct WalletBindingForm {
+    pub wallet_id: String,
+}
+
+/// Persist or clear the NEP-6 wallet profile bound to a stopped node.
+pub async fn save_wallet_binding(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+    Form(input): Form<WalletBindingForm>,
+) -> Response {
+    let wallet_id = input.wallet_id.trim();
+    let result = (|| -> anyhow::Result<String> {
+        let node = state
+            .workspace
+            .list_nodes()?
+            .into_iter()
+            .find(|node| node.id == id)
+            .ok_or_else(|| anyhow::anyhow!("node {id} was not found"))?;
+        if node.status.is_active() || node.pid.is_some() {
+            anyhow::bail!(
+                "stop {} and confirm its process exited before changing its wallet binding",
+                node.name
+            );
+        }
+        let target_wallet = plan_wallet_binding(&state, &node, wallet_id)?;
+        state
+            .commands
+            .set_node_wallet(&node.id, target_wallet.as_deref())?;
+        let message = match &target_wallet {
+            Some(wid) => {
+                let msg = format!("{} bound to NEP-6 wallet profile {}", node.name, wid);
+                let _ = state.commands.record_event(NewRuntimeEvent {
+                    node_id: Some(node.id),
+                    node_name: Some(node.name),
+                    kind: EventKind::NeoWalletProfileUsed,
+                    severity: EventSeverity::Info,
+                    message: msg.clone(),
+                });
+                msg
+            }
+            None => {
+                let msg = format!("{} NEP-6 wallet binding cleared", node.name);
+                let _ = state.commands.record_event(NewRuntimeEvent {
+                    node_id: Some(node.id),
+                    node_name: Some(node.name),
+                    kind: EventKind::NodeUpdated,
+                    severity: EventSeverity::Info,
+                    message: msg.clone(),
+                });
+                msg
+            }
+        };
+        Ok(message)
+    })();
+    let flash = result.map_or_else(
+        |error| html::Flash::danger(format!("wallet binding not saved: {error}")),
+        html::Flash::ok,
+    );
+    Redirect::to(&flash.redirect(&format!(
+        "/nodes/{}?tab=tab-security",
+        html::urlencoding_lite(&id)
+    )))
+    .into_response()
+}
+
+pub fn wallet_binding(state: &WebState, node: &NodeConfig, selected: Option<&str>) -> String {
+    if node.node_type.family() == crate::types::ChainFamily::NeoX && selected.is_none() {
+        return html::note(
+            "NEP-6 profiles are for Neo N3. Configure Neo X custody using the signer settings.",
+        );
+    }
+    let profiles = state
+        .workspace
+        .list_neo_wallet_profiles()
+        .unwrap_or_default();
+    let current = match selected {
+        Some(wid) => profiles.iter().find(|p| p.id == wid).map_or_else(
+            || format!("Bound to wallet profile {wid} (metadata missing from catalog)"),
+            |p| format!("{} ({}) · {}", p.label, p.id, p.primary_address),
+        ),
+        None => "No NEP-6 wallet profile bound.".to_string(),
+    };
+    if node.status.is_active() || node.pid.is_some() {
+        return format!(
+            "<h2>NEP-6 wallet profile binding</h2>{}{}",
+            html::note(&current),
+            super::stop_first(
+                node,
+                "Stop this node before associating or changing its NEP-6 wallet profile.",
+            )
+        );
+    }
+    let all_bindings = state.workspace.list_all_node_wallets().unwrap_or_default();
+    let fleet = state.workspace.list_nodes().unwrap_or_default();
+    let name_of = crate::web::fleet::instance_namer(&fleet);
+    let options = std::iter::once(r#"<option value="">No wallet bound</option>"#.to_string())
+        .chain(profiles.iter().map(|profile| {
+            let is_selected = selected == Some(profile.id.as_str());
+            if let Some((owner_id, _)) = all_bindings
+                .iter()
+                .find(|(nid, wid)| nid != &node.id && wid == &profile.id)
+            {
+                format!(
+                    r#"<option value="{}" disabled>{} · {} (bound to {})</option>"#,
+                    html::escape(&profile.id),
+                    html::escape(&profile.label),
+                    html::escape(&profile.primary_address),
+                    html::escape(&name_of(owner_id)),
+                )
+            } else {
+                let chosen = if is_selected { " selected" } else { "" };
+                format!(
+                    r#"<option value="{}"{chosen}>{} · {} ({})</option>"#,
+                    html::escape(&profile.id),
+                    html::escape(&profile.label),
+                    html::escape(&profile.primary_address),
+                    html::escape(&profile.id),
+                )
+            }
+        }))
+        .collect::<String>();
+    let empty_hint = if profiles.is_empty() {
+        r#"<div class="muted" style="font-size:12px; margin-bottom:8px;">No validated wallet profiles yet. Import one on <a href="/wallets">Wallets</a>.</div>"#
+    } else {
+        ""
+    };
+    format!(
+        r#"<h2>NEP-6 wallet profile binding</h2>
+{current}
+{empty_hint}
+<form method="post" action="/nodes/{id}/wallet"><div class="panel"><div class="grid">
+<label class="field" for="node-wallet-id"><span>NEP-6 Wallet Profile</span><select id="node-wallet-id" name="wallet_id">{options}</select><span class="help">Metadata reference only: private keys and NEP-6 passphrases are never copied or stored here.</span></label>
+</div><div class="form-actions"><button type="submit">Save wallet binding</button></div></div></form>"#,
+        current = html::note(&current),
+        id = html::urlencoding_lite(&node.id),
+    )
 }
 
 pub fn signer_binding(
@@ -149,14 +254,27 @@ pub fn signer_binding(
         .unwrap_or_default();
     let fleet = state.workspace.list_nodes().unwrap_or_default();
     let name_of = crate::web::fleet::instance_namer(&fleet);
+    let sole_keys = state.custody().registry().sole_key_ids();
+    let effective_key = if selected_key.is_empty() {
+        sole_keys
+            .get(selected_backend)
+            .map(String::as_str)
+            .unwrap_or("")
+    } else {
+        selected_key
+    };
     let options = std::iter::once(
         r#"<option value="">No signer (signing duties disabled)</option>"#.to_string(),
     )
     .chain(profiles.iter().map(|profile| {
         let is_selected = profile.id == selected_backend;
-        let other_owner = all_leases
-            .iter()
-            .find(|(nid, b)| b.backend_id == profile.id && nid != &node.id);
+        // Only disable the whole profile when its sole key is already leased
+        // to another node; multi-key custody services stay selectable.
+        let other_owner = sole_keys.get(&profile.id).and_then(|sole| {
+            all_leases
+                .iter()
+                .find(|(nid, b)| nid != &node.id && b.backend_id == profile.id && &b.key_id == sole)
+        });
         if let Some((owner_id, _)) = other_owner {
             format!(
                 r#"<option value="{}" disabled>🔒 {} · {} (leased to {})</option>"#,
@@ -177,6 +295,27 @@ pub fn signer_binding(
         }
     }))
     .collect::<String>();
+    let datalist_options = profiles
+        .iter()
+        .filter_map(|profile| {
+            sole_keys.get(&profile.id).map(|sole| {
+                format!(
+                    r#"<option value="{}">{} ({})</option>"#,
+                    html::escape(sole),
+                    html::escape(&profile.label),
+                    html::escape(&profile.id),
+                )
+            })
+        })
+        .collect::<String>();
+    let datalist =
+        format!(r#"<datalist id="signer-key-suggestions">{datalist_options}</datalist>"#);
+    let key_help = match sole_keys.get(selected_backend) {
+        Some(sole) => format!(
+            "Leave blank to use {selected_backend}'s only key ({sole}).",
+        ),
+        None => "The key owned by that backend (leave blank for single-key backends; both values form one durable route).".to_string(),
+    };
     let availability = if profiles.is_empty() {
         html::note("No signer profile is configured. Configure the signer registry before binding this node.")
     } else {
@@ -187,15 +326,138 @@ pub fn signer_binding(
 {current}
 {availability}
 <div class="notice" style="border-left: 3px solid #2ec274; background: rgba(46, 194, 116, 0.08); margin-bottom: 16px; padding: 12px;">
-    <strong>🔒 IAM Instance Profile Security Boundary</strong>
+    <strong>🔒 Signer Key Isolation Boundary</strong>
     <div class="help" style="margin-top: 4px;">Signer identities are leased exclusively to exactly one node instance. Cross-node key usage, usurpation, and concurrent consensus signing are strictly blocked.</div>
 </div>
 <form method="post" action="/nodes/{id}/signer"><div class="panel"><div class="grid">
 <label class="field" for="node-signer-backend"><span>Signer backend</span><select id="node-signer-backend" name="backend_id">{options}</select><span class="help">Exactly one local wallet, local signer, or NeoOS signer profile. Unavailable/locked profiles are disabled.</span></label>
-<label class="field" for="node-signer-key"><span>Key id</span><input class="mono" id="node-signer-key" name="key_id" value="{key}"><span class="help">The key owned by that backend; both values form one durable route.</span></label>
+<label class="field" for="node-signer-key"><span>Key id</span><input class="mono" id="node-signer-key" name="key_id" list="signer-key-suggestions" value="{key}"><span class="help">{key_help}</span></label>
+{datalist}
 </div><div class="form-actions"><button type="submit">Save signer binding</button></div></div></form>"#,
         current = html::note(&current),
         id = html::urlencoding_lite(&node.id),
-        key = html::escape(selected_key),
+        key = html::escape(effective_key),
+        key_help = html::escape(&key_help),
     )
+}
+
+pub(crate) fn plan_signer_binding(
+    state: &WebState,
+    node: &NodeConfig,
+    backend_id: &str,
+    key_id: &str,
+) -> anyhow::Result<Option<SignerKeyRef>> {
+    anyhow::ensure!(
+        state
+            .engine_state()
+            .repository
+            .lab_profile(&node.id)?
+            .is_none(),
+        "Private labs cannot use external signer bindings"
+    );
+    let key = match (backend_id.is_empty(), key_id.is_empty()) {
+        (true, true) => None,
+        (false, _) => {
+            let backend = state.custody().registry().backend(backend_id)?;
+            let resolved_key_id = if key_id.is_empty() {
+                backend.sole_key_id().ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "signer backend {backend_id} holds multiple keys; specify the key id"
+                    )
+                })?
+            } else {
+                key_id.to_string()
+            };
+            let key = SignerKeyRef::new(backend_id, &resolved_key_id)?;
+            // A process-local wallet has exactly one key. Reject a typo at
+            // save time; service keys are authoritatively checked by the
+            // service on the first dispatch.
+            if let Some(local) = backend.local_wallet_signer() {
+                let actual = local.key_info();
+                if actual.key_id != key.key_id {
+                    anyhow::bail!(
+                        "local wallet profile {} owns key {}, not {}",
+                        key.backend_id,
+                        actual.key_id,
+                        key.key_id
+                    );
+                }
+            }
+            if let Some(local) = backend.local_signer_config() {
+                if local.public_key() != key.key_id {
+                    anyhow::bail!(
+                        "local signer profile {} owns public key {}, not {}",
+                        key.backend_id,
+                        local.public_key(),
+                        key.key_id
+                    );
+                }
+            }
+            Some(key)
+        }
+        (true, false) => {
+            anyhow::bail!("signer backend and key id must be set or cleared together")
+        }
+    };
+    if let Some(ref k) = key {
+        let all_leases = state.workspace.list_all_signer_bindings()?;
+        let fleet = state.workspace.list_nodes()?;
+        if let Err(violation) = crate::signing::check_signer_binding_allowed(
+            &node.id,
+            k,
+            &all_leases,
+            crate::web::fleet::instance_namer(&fleet),
+        ) {
+            anyhow::bail!("{violation}");
+        }
+    }
+    Ok(key)
+}
+
+pub(crate) fn plan_wallet_binding(
+    state: &WebState,
+    node: &NodeConfig,
+    wallet_id: &str,
+) -> anyhow::Result<Option<String>> {
+    anyhow::ensure!(
+        state
+            .engine_state()
+            .repository
+            .lab_profile(&node.id)?
+            .is_none(),
+        "Private labs cannot use external wallet profiles"
+    );
+    anyhow::ensure!(
+        wallet_id.is_empty() || node.node_type.family() == crate::types::ChainFamily::NeoN3,
+        "NEP-6 profiles require a Neo N3 node"
+    );
+    let target_wallet = if wallet_id.is_empty() {
+        None
+    } else {
+        let profiles = state.workspace.list_neo_wallet_profiles()?;
+        let selected = profiles
+            .iter()
+            .find(|p| p.id == wallet_id)
+            .ok_or_else(|| anyhow::anyhow!("wallet profile {wallet_id} was not found"))?;
+        let bindings = state.workspace.list_all_node_wallets()?;
+        let fleet = state.workspace.list_nodes()?;
+        if let Some((owner_id, _)) = bindings.iter().find(|(nid, wid)| {
+            nid != &node.id
+                && (wid == wallet_id
+                    || profiles.iter().any(|p| {
+                        p.id == *wid
+                            && (p.primary_address == selected.primary_address
+                                || p.wallet_sha256
+                                    .eq_ignore_ascii_case(&selected.wallet_sha256))
+                    }))
+        }) {
+            let owner_name = fleet
+                .iter()
+                .find(|n| &n.id == owner_id)
+                .map_or_else(|| owner_id.as_str(), |n| n.name.as_str());
+            anyhow::bail!("wallet profile {wallet_id} is already leased to {owner_name}");
+        }
+        Some(wallet_id.to_string())
+    };
+    Ok(target_wallet)
 }

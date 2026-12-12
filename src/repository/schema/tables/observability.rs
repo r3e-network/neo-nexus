@@ -49,6 +49,39 @@ pub(super) fn create_observability_tables(connection: &Connection) -> Result<()>
             message TEXT NOT NULL,
             FOREIGN KEY (event_id) REFERENCES runtime_events(id) ON DELETE CASCADE
         );
+        CREATE TABLE IF NOT EXISTS alert_cooldown (
+            route INTEGER PRIMARY KEY CHECK(route=1),
+            until_unix INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS alert_outbox (
+            event_id INTEGER PRIMARY KEY REFERENCES runtime_events(id) ON DELETE CASCADE,
+            priority INTEGER NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            ready_at INTEGER NOT NULL DEFAULT 0,
+            lease TEXT,
+            cancelled INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS alert_outbox_next ON alert_outbox(priority DESC,event_id,ready_at);
+        CREATE INDEX IF NOT EXISTS alert_outbox_due ON alert_outbox(ready_at);
+        -- Every journal writer, including atomic health and upgrade transitions,
+        -- queues only events within the current scope. No URL or payload copy.
+        CREATE VIEW IF NOT EXISTS eligible_alert_events AS
+            SELECT e.id FROM runtime_events e
+            WHERE CASE COALESCE((SELECT value FROM workspace_settings WHERE key='alert_routing.min_severity'),'warning')
+                WHEN 'critical' THEN e.severity='critical'
+                WHEN 'warning' THEN e.severity IN ('critical','warning')
+                WHEN 'info' THEN 1 ELSE 0 END
+            AND NOT EXISTS(SELECT 1 FROM workspace_settings WHERE key='alert_routing.kinds' AND value<>''
+                AND instr(',' || value || ',', ',' || e.kind || ',')=0)
+            AND NOT EXISTS(SELECT 1 FROM workspace_settings WHERE key='alert_routing.node_ids' AND value<>''
+                AND (e.node_id IS NULL OR instr(',' || value || ',', ',' || e.node_id || ',')=0));
+        CREATE TRIGGER IF NOT EXISTS enqueue_runtime_alert AFTER INSERT ON runtime_events
+        WHEN (SELECT value FROM workspace_settings WHERE key='alert_routing.enabled')='true'
+        BEGIN
+            INSERT INTO alert_outbox(event_id,priority)
+            SELECT NEW.id,CASE NEW.severity WHEN 'critical' THEN 2 WHEN 'warning' THEN 1 ELSE 0 END
+            WHERE EXISTS (SELECT 1 FROM eligible_alert_events WHERE id=NEW.id);
+        END;
         CREATE TABLE IF NOT EXISTS rpc_health_checks (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             checked_at_unix INTEGER NOT NULL,

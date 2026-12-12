@@ -20,7 +20,7 @@ pub fn page_head() -> String {
     let head = html::page_head(
         "Signing keys",
         "The keys this workspace can sign with, and which node each one is bound to. What a key is protected by depends on its backend.",
-        r#"<a class="btn" href="/settings/api-tokens">🔑 IAM API Tokens</a>"#,
+        r#"<a class="btn" href="/settings/api-tokens">🔑 API Tokens</a>"#,
     );
     format!("{breadcrumb}\n{head}")
 }
@@ -32,8 +32,9 @@ pub fn overview_panel(keys: &[KeyPublic], callers: &[Caller], audit: &[AuditRow]
         .take(4)
         .map(|key| {
             format!(
-                r#"<li><a href="/signer/keys/{id}">{label}</a><span>{network} · {state}</span></li>"#,
+                r#"<li><a href="/signer/keys/{id}">{label}</a> <code class="mono">{raw_id}</code><span>{network} · {state}</span></li>"#,
                 id = html::urlencoding_lite(&key.key_id),
+                raw_id = html::escape(&key.key_id),
                 label = html::escape(&key.label),
                 network = html::escape(&key.network),
                 state = if key.signing_enabled { "enabled" } else { "disabled" },
@@ -113,6 +114,10 @@ pub fn key_table(keys: &[KeyPublic]) -> String {
                     r#"<a href="/signer/keys/{path}">{}</a>"#,
                     html::escape(&key.label)
                 )),
+                html::raw_cell(&format!(
+                    r#"<code class="mono">{}</code>"#,
+                    html::escape(&key.key_id)
+                )),
                 html::cell(&key.address),
                 html::cell(&key.network),
                 html::cell(&key_chain_identity(key)),
@@ -125,7 +130,9 @@ pub fn key_table(keys: &[KeyPublic]) -> String {
         })
         .collect::<Vec<_>>();
     html::table(
-        &["Label", "Address", "Network", "Chain", "Signing", "Actions"],
+        &[
+            "Label", "Key ID", "Address", "Network", "Chain", "Signing", "Actions",
+        ],
         &rows,
     )
 }

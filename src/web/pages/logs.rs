@@ -3,14 +3,15 @@
 //! files requires a deliberate POST with explicit confirmation.
 
 use axum::{
-    extract::{Query, State},
+    extract::{Query, RawQuery, State},
+    http::{header, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
 };
 
 use crate::{
     core::{
         operations::format_bytes,
-        runtime::{log_path_for, LogDiagnosis, LogLine, LogReader},
+        runtime::{log_path_for, LogDiagnosis, LogLine, LogReader, LogSnapshot},
     },
     types::NodeConfig,
 };
@@ -30,15 +31,77 @@ pub struct LogQuery {
     #[serde(default)]
     query: String,
     #[serde(default)]
+    level: String,
+    #[serde(default)]
     lines: String,
 }
 
-pub async fn logs(State(state): State<WebState>, Query(params): Query<LogQuery>) -> Response {
-    let body = match state.workspace.list_nodes() {
+pub async fn logs(
+    State(state): State<WebState>,
+    RawQuery(flash): RawQuery,
+    Query(params): Query<LogQuery>,
+) -> Response {
+    let body = tokio::task::spawn_blocking(move || match state.workspace.list_nodes() {
         Ok(nodes) => render_body(&state, &nodes, &params),
         Err(error) => html::note(&format!("failed to load nodes: {error}")),
+    })
+    .await
+    .unwrap_or_else(|_| html::note("Log reader unavailable."));
+    Html(html::layout(
+        "Logs",
+        "logs",
+        html::flash(flash.as_deref()),
+        &body,
+    ))
+    .into_response()
+}
+
+/// Download the redacted tail of the selected node's log as plain text.
+pub async fn download_logs(
+    State(state): State<WebState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Query(params): Query<LogQuery>,
+) -> Response {
+    let nodes = match state.workspace.list_nodes() {
+        Ok(nodes) => nodes,
+        Err(error) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to load nodes: {error}"),
+            )
+                .into_response();
+        }
     };
-    Html(html::layout("Logs", "logs", "", &body)).into_response()
+    let Some(selected) = nodes.iter().find(|node| node.id == id) else {
+        return (StatusCode::NOT_FOUND, format!("node {id} was not found")).into_response();
+    };
+    let log_path = log_path_for(state.workspace_child_dir("logs"), selected);
+    let snapshot = match LogReader::snapshot(&log_path, READ_BUDGET_BYTES) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to read log: {error}"),
+            )
+                .into_response();
+        }
+    };
+    let visible = visible_lines(&params.lines);
+    let (_, shown) = matching_tail(&snapshot, &params, visible);
+    let body = numbered_lines(&shown);
+
+    let slug = super::nodes::sanitize_k8s_slug(&selected.name);
+    let filename = format!("node-{slug}.log");
+    let mut response = body.into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    if let Ok(val) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
+        headers.insert(header::CONTENT_DISPOSITION, val);
+    }
+    response
 }
 
 /// The confirmation page for the one destructive action on this page.
@@ -69,11 +132,17 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], params: &LogQuery) -> Str
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Logs", "")]);
     let head = html::page_head(
         "Logs",
-        "Live CloudWatch stdout/stderr stream with pattern diagnosis, error clustering, and high-frequency search filtering.",
-        r#"<a class="btn" href="/monitor">CloudWatch Metrics</a> <a class="btn" href="/alerts">🚨 Alarms</a>"#,
+        "Search recent node output, review diagnostics and download masked logs.",
+        r#"<a class="btn" href="/monitor">Health Metrics</a> <a class="btn" href="/alerts">🚨 Alarms</a>"#,
     );
 
     let Some(selected) = pick_node(nodes, &params.node) else {
+        if !params.node.trim().is_empty() {
+            return format!(
+                "{breadcrumb}{head}{}<a class=\"btn\" href=\"/logs\">Choose a node</a>",
+                html::notice("warn", "The selected node no longer exists.")
+            );
+        }
         return format!(
             "{breadcrumb}\n{head}\n{}",
             html::empty_state(
@@ -84,12 +153,43 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], params: &LogQuery) -> Str
         );
     };
 
-    let log_stream_name = format!("aws/ec2/nexus/{}", selected.name);
+    let log_stream_name = format!("neonexus/nodes/{}", selected.name);
     let log_stream_breadcrumb =
         html::breadcrumb(&[("NeoNexus", "/"), ("Logs", "/logs"), (&log_stream_name, "")]);
 
     let visible = visible_lines(&params.lines);
     let log_path = log_path_for(state.workspace_child_dir("logs"), selected);
+    let enc_id = html::urlencoding_lite(&selected.id);
+    let mut dl_query = Vec::new();
+    if !params.query.trim().is_empty() {
+        dl_query.push(format!(
+            "query={}",
+            html::urlencoding_lite(params.query.trim())
+        ));
+    }
+    if !params.level.trim().is_empty() {
+        dl_query.push(format!(
+            "level={}",
+            html::urlencoding_lite(params.level.trim())
+        ));
+    }
+    if !params.lines.trim().is_empty() {
+        dl_query.push(format!(
+            "lines={}",
+            html::urlencoding_lite(&visible.to_string())
+        ));
+    }
+    let dl_suffix = if dl_query.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", dl_query.join("&"))
+    };
+    let download_link = format!(
+        r#"<a class="btn" href="/nodes/{enc_id}/logs/download{dl_suffix}" download>Download log</a>"#
+    );
+    let clear_node_form = format!(
+        r#"<form method="post" action="/nodes/{enc_id}/logs/clear" data-confirm="Clear the log file for this node? This cannot be undone." style="display:inline;"><button class="btn danger" type="submit">Clear this node's log</button></form>"#
+    );
     format!(
         r#"{breadcrumb}
 {head}
@@ -100,19 +200,39 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], params: &LogQuery) -> Str
     </div>
     <div class="actions" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
         {picker}
+        {download_link}
+        {clear_node_form}
         {clear_button}
     </div>
 </div>
 {filters}
-{content}"#,
+<div class="actions">
+    <a class="btn small" data-log-refresh href="/logs?node={enc_id}{refresh_filters}">Refresh</a>
+    <button type="button" class="btn small" data-log-toggle aria-pressed="false" hidden>Auto-refresh every 5s</button>
+    <span class="muted" role="status" data-log-status>Snapshot</span>
+</div>
+<section data-log-node="{enc_id}">{content}</section>"#,
+        refresh_filters = html::escape(&dl_suffix.replace('?', "&")),
         breadcrumb = log_stream_breadcrumb,
         head = head,
         picker = node_picker(nodes, selected),
-        clear_button = clear_logs_link(),
+        download_link = download_link,
+        clear_node_form = clear_node_form,
+        clear_button = clear_logs_link(&enc_id),
         filters = html::typed_filter_form(
             "/logs",
             &[("node", &selected.id)],
             &[
+                html::FilterControl::Select {
+                    label: "Level",
+                    name: "level",
+                    selected: &params.level,
+                    options: &[
+                        ("", "All levels"),
+                        ("warn", "Warnings & errors"),
+                        ("error", "Errors only"),
+                    ],
+                },
                 html::FilterControl::Search {
                     label: "Filter pattern",
                     name: "query",
@@ -154,10 +274,13 @@ fn node_picker(nodes: &[NodeConfig], selected: &NodeConfig) -> String {
 
 fn pick_node<'a>(nodes: &'a [NodeConfig], wanted: &str) -> Option<&'a NodeConfig> {
     let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return nodes.first();
+    }
     nodes
         .iter()
-        .find(|node| !wanted.is_empty() && (node.name == wanted || node.id == wanted))
-        .or_else(|| nodes.first())
+        .find(|node| node.id == wanted)
+        .or_else(|| nodes.iter().find(|node| node.name == wanted))
 }
 
 fn visible_lines(raw: &str) -> usize {
@@ -165,6 +288,28 @@ fn visible_lines(raw: &str) -> usize {
         .parse::<usize>()
         .unwrap_or(DEFAULT_VISIBLE_LINES)
         .clamp(1, MAX_VISIBLE_LINES)
+}
+
+fn matches_level(line: &str, level: &str) -> bool {
+    let lower = level.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return true;
+    }
+    let line_lower = line.to_ascii_lowercase();
+    match lower.as_str() {
+        "error" => {
+            line_lower.contains("error")
+                || line_lower.contains("fatal")
+                || line_lower.contains("panic")
+        }
+        "warn" => {
+            line_lower.contains("warn")
+                || line_lower.contains("error")
+                || line_lower.contains("fatal")
+                || line_lower.contains("panic")
+        }
+        _ => true,
+    }
 }
 
 fn render_log(
@@ -180,15 +325,12 @@ fn render_log(
         }
     };
     let diagnosis = LogReader::diagnose(&snapshot);
-    let matched = LogReader::filtered_lines(&snapshot, &params.query);
-    let shown: Vec<&LogLine> = matched.iter().rev().take(visible).rev().collect();
+    let (matching, shown) = matching_tail(&snapshot, params, visible);
 
     let stream_header = format!(
         r#"<div class="aws-log-header" style="margin-top: 18px; margin-bottom: 10px;">
             <div style="display: flex; align-items: center; gap: 8px;">
-                <span class="aws-log-live-dot"></span>
                 <strong style="color: #fff; font-size: 13px;">Log Stream: {}</strong>
-                <span class="badge running" style="font-size: 10px;">● Live Tail</span>
             </div>
             <span class="mono muted" style="font-size: 11px;">Path: {}</span>
         </div>"#,
@@ -205,7 +347,7 @@ fn render_log(
         tiles = html::cards(&[
             ("Size", format_bytes(snapshot.bytes)),
             ("Lines", snapshot.lines.len().to_string()),
-            ("Matching", matched.len().to_string()),
+            ("Matching", matching.to_string()),
             ("Diagnosis", diagnosis.status.label().to_string()),
         ]),
         diagnosis = diagnosis_panel(&diagnosis),
@@ -213,46 +355,74 @@ fn render_log(
     )
 }
 
-fn log_body(node: &NodeConfig, lines: &[&LogLine], truncated: bool, params: &LogQuery) -> String {
+// Search the same masked representation used by display and download.
+// Retain only the requested tail, even for a window with many short lines.
+fn matching_tail(
+    snapshot: &LogSnapshot,
+    params: &LogQuery,
+    visible: usize,
+) -> (usize, Vec<LogLine>) {
+    let query = params.query.trim().to_ascii_lowercase();
+    let mut matching = 0;
+    let mut shown = Vec::new();
+    for (index, line) in snapshot.lines.iter().enumerate().rev() {
+        if query.is_empty() && params.level.trim().is_empty() && shown.len() == visible {
+            matching += index + 1;
+            break;
+        }
+        let text = crate::redaction::redact_sensitive_text(line);
+        if (!query.is_empty() && !text.to_ascii_lowercase().contains(&query))
+            || !matches_level(&text, &params.level)
+        {
+            continue;
+        }
+        matching += 1;
+        if shown.len() < visible {
+            shown.push(LogLine {
+                number: index + 1,
+                text,
+            });
+        }
+    }
+    shown.reverse();
+    (matching, shown)
+}
+
+fn numbered_lines(lines: &[LogLine]) -> String {
+    lines
+        .iter()
+        .map(|line| format!("{:>6} | {}\n", line.number, line.text))
+        .collect()
+}
+
+fn log_body(node: &NodeConfig, lines: &[LogLine], truncated: bool, params: &LogQuery) -> String {
     if lines.is_empty() {
         // Two different empties: the instance has written nothing, or the
         // search matched nothing. The second has a way out the first does not.
-        let (title, body, actions) = if params.query.trim().is_empty() {
-            (
-                "No log output yet",
-                format!("{} has not written anything to its log yet.", node.name),
-                String::new(),
-            )
-        } else {
-            (
-                "No matching lines",
-                format!("No line in {}'s log matches {:?}.", node.name, params.query),
-                format!(
-                    r#"<a class="btn" href="/logs?node={}">Clear the search</a>"#,
-                    html::escape(&node.name)
-                ),
-            )
-        };
+        let (title, body, actions) =
+            if params.query.trim().is_empty() && params.level.trim().is_empty() {
+                (
+                    "No log output yet",
+                    format!("{} has not written anything to its log yet.", node.name),
+                    String::new(),
+                )
+            } else {
+                (
+                    "No matching lines",
+                    format!("No line in {}'s log matches the active filter.", node.name),
+                    format!(
+                        r#"<a class="btn" href="/logs?node={}">Clear the search</a>"#,
+                        html::urlencoding_lite(&node.id)
+                    ),
+                )
+            };
         return format!(
             "{}\n{}",
             html::empty_state(title, &body, &actions),
             truncation_note(truncated)
         );
     }
-    // A node's log is its own output plus the launch header NeoNexus writes,
-    // and either can carry a credential the runtime echoed. The support bundle
-    // redacts this same content before it leaves the host; a page that serves
-    // it over HTTP has no reason to be laxer.
-    let text = lines
-        .iter()
-        .map(|line| {
-            format!(
-                "{:>6} | {}\n",
-                line.number,
-                crate::redaction::redact_sensitive_text(&line.text)
-            )
-        })
-        .collect::<String>();
+    let text = numbered_lines(lines);
     format!(
         "{}\n{}",
         html::text_block(&text),
@@ -262,7 +432,7 @@ fn log_body(node: &NodeConfig, lines: &[&LogLine], truncated: bool, params: &Log
 
 fn truncation_note(truncated: bool) -> String {
     if truncated {
-        html::note("Older content sits outside the read window; raise the line count or read the file directly.")
+        html::note("Only complete lines from the last 256 KiB are shown. Read the log file on the node host for older entries.")
     } else {
         String::new()
     }
@@ -280,7 +450,7 @@ fn diagnosis_panel(diagnosis: &LogDiagnosis) -> String {
                 html::cell(finding.status.label()),
                 html::cell(&finding.label),
                 html::cell(&finding.line_number.to_string()),
-                html::cell(&finding.excerpt),
+                html::cell(&crate::redaction::redact_sensitive_text(&finding.excerpt)),
                 html::cell(&finding.recommendation),
             ])
         })
@@ -295,16 +465,9 @@ fn diagnosis_panel(diagnosis: &LogDiagnosis) -> String {
     )
 }
 
-/// A link to the confirmation page. A GET, so the destructive step is never
-/// one click away and the intermediate state is bookmarkable and shareable.
-///
-/// The target is a plain path. The node the operator was reading does not
-/// travel in the link: the confirmation page states which stream it refers to
-/// and carries the selection in its own form, which is where it belongs — a
-/// link whose destination is assembled from a placeholder is a link nothing
-/// that reads the source can recognise as pointing here.
-fn clear_logs_link() -> String {
-    r#"<a class="btn danger" href="/logs/clear">Clear Logs</a>"#.to_string()
+/// Keep the selected stream when returning from workspace cleanup.
+fn clear_logs_link(enc_id: &str) -> String {
+    format!(r#"<a class="btn danger" href="/logs/clear?node={enc_id}">Clear all logs</a>"#)
 }
 
 /// The destructive action needs a confirmation step of its own.
@@ -323,22 +486,17 @@ fn clear_logs_confirmation_page(selected: Option<&NodeConfig>) -> String {
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Logs", "/logs"), ("Clear", "")]);
     let head = html::page_head(
         "Clear all logs?",
-        "This permanently deletes every log file in the workspace logs directory.",
+        "This permanently clears saved log output across the workspace.",
         "",
     );
     // The action clears the whole directory, so the page must not read as
     // though it were about the stream of a single instance.
     let scope = match selected {
         Some(node) => format!(
-            "Every log file under the workspace logs directory is truncated, for all instances — not \
-             just {name}. The running nodes keep their file handles, so the next write may recreate \
-             an empty file. This cannot be undone, and there is no archive of the deleted output.",
-            name = html::escape(&node.name)
+            "Registered node and NeoFS log files will be truncated, for all instances including {}. Running processes can continue writing. Other .log files directly in the logs directory will be removed. This cannot be undone.",
+            node.name
         ),
-        None => "Every log file under the workspace logs directory is truncated, for every instance. \
-                  No instance is registered, so nothing is writing to it right now, but any file \
-                  left there is deleted. This cannot be undone."
-            .to_string(),
+        None => "All registered streams will be cleared. Other .log files directly in the logs directory will be removed. This cannot be undone.".to_string(),
     };
     let cancel = match selected {
         Some(node) => format!("/logs?node={}", html::urlencoding_lite(&node.id)),

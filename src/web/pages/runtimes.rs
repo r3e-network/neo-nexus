@@ -7,7 +7,7 @@
 //! signature posture — before the button is offered.
 
 use axum::{
-    extract::{Form, Query, RawQuery, State},
+    extract::{Form, Path, Query, RawQuery, State},
     response::{Html, IntoResponse, Redirect, Response},
 };
 use serde::Deserialize;
@@ -47,9 +47,15 @@ pub async fn runtimes(
     RawQuery(flash): RawQuery,
     Query(params): Query<RuntimeQuery>,
 ) -> Response {
-    let body = match render_body(&state, &params, None) {
-        Ok(body) => body,
-        Err(error) => html::note(&format!("failed to load runtime inventory: {error}")),
+    let state_for_task = state.clone();
+    let body = match tokio::task::spawn_blocking(move || {
+        render_body(&state_for_task, &params, None)
+    })
+    .await
+    {
+        Ok(Ok(body)) => body,
+        Ok(Err(error)) => html::note(&format!("failed to load runtime inventory: {error}")),
+        Err(error) => html::note(&format!("failed to render runtime inventory: {error}")),
     };
     Html(html::layout(
         "Runtimes",
@@ -132,6 +138,25 @@ pub async fn save_catalog(
         // being guessed onto one of three controls.
         Err(error) => redraw_catalog(&state, &draft, GENERAL, &format!("{error:#}")),
     }
+}
+
+/// Remove a saved runtime catalogue profile from the workspace.
+pub async fn delete_catalog(State(state): State<WebState>, Path(id): Path<String>) -> Response {
+    let flash = match state.commands.delete_runtime_catalog_profile(&id) {
+        Ok(()) => {
+            let message = format!("runtime catalog \"{id}\" removed");
+            let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
+                node_id: None,
+                node_name: None,
+                kind: crate::events::EventKind::RuntimeUpgradePolicyUpdated,
+                severity: crate::events::EventSeverity::Info,
+                message: message.clone(),
+            });
+            html::Flash::ok(message)
+        }
+        Err(error) => html::Flash::danger(format!("catalog not removed: {error:#}")),
+    };
+    Redirect::to(&flash.redirect("/runtimes")).into_response()
 }
 
 /// The page again, with the catalogue form as posted and the reason it was
@@ -330,7 +355,7 @@ fn render_body(
         installations = installation_table(&installations),
         profiles = profile_table(&profiles),
         catalog_form = catalog_form(refused),
-        staged = catalogue_section(state, params, busy_job.is_some())?,
+        staged = catalogue_section(state, params, &profiles, busy_job.is_some()),
     ))
 }
 
@@ -418,23 +443,19 @@ fn status_badge(status: &JobStatus) -> String {
 fn catalogue_section(
     state: &WebState,
     params: &RuntimeQuery,
+    profiles: &[RuntimeCatalogProfile],
     busy: bool,
-) -> anyhow::Result<String> {
+) -> String {
     let profile_id = params.profile.trim();
     if profile_id.is_empty() {
-        return browse_prompt(state);
+        return browse_prompt(profiles);
     }
-    let Some(profile) = state
-        .workspace
-        .list_runtime_catalog_profiles()?
-        .into_iter()
-        .find(|profile| profile.id == profile_id)
-    else {
-        return Ok(html::note("That catalog profile no longer exists."));
+    let Some(profile) = profiles.iter().find(|profile| profile.id == profile_id) else {
+        return html::note("That catalog profile no longer exists.");
     };
     let header = format!("<h2>Catalogue: {}</h2>", html::escape(&profile.label));
     let Ok(load) = RuntimePackageManager::load_release_catalog(&profile.load_request()) else {
-        return Ok(format!(
+        return format!(
             "{header}\n{}",
             html::notice(
                 "danger",
@@ -443,12 +464,12 @@ fn catalogue_section(
                     profile.source
                 )
             ),
-        ));
+        );
     };
     let platform = RuntimePlatform::current();
     let compatible = load.catalog.compatible_releases(&platform);
     if compatible.is_empty() {
-        return Ok(format!(
+        return format!(
             "{header}\n{}",
             html::empty_state(
                 "No compatible releases",
@@ -458,7 +479,7 @@ fn catalogue_section(
                 ),
                 r#"<a class="btn" href="/runtimes">Choose another catalogue</a>"#,
             )
-        ));
+        );
     }
     let rows = compatible
         .iter()
@@ -492,16 +513,14 @@ fn catalogue_section(
             Err(error) => html::notice("danger", &error.to_string()),
         }
     };
-    Ok(format!("{header}\n{list}\n{review}"))
+    format!("{header}\n{list}\n{review}")
 }
 
 /// With no profile chosen, offer the enabled ones. Browsing is a deliberate
 /// click because it reaches out to the profile's source.
-fn browse_prompt(state: &WebState) -> anyhow::Result<String> {
-    let links = state
-        .workspace
-        .list_runtime_catalog_profiles()?
-        .into_iter()
+fn browse_prompt(profiles: &[RuntimeCatalogProfile]) -> String {
+    let links = profiles
+        .iter()
         .filter(|profile| profile.enabled)
         .map(|profile| {
             format!(
@@ -512,13 +531,13 @@ fn browse_prompt(state: &WebState) -> anyhow::Result<String> {
         })
         .collect::<Vec<_>>();
     if links.is_empty() {
-        return Ok(String::new());
+        return String::new();
     }
-    Ok(format!(
+    format!(
         "<h2>Catalogue</h2>\n{}\n<div class=\"actions\">{}</div>",
         html::note("Reading a catalogue fetches it from its configured source. Nothing is written to this host."),
         links.join("")
-    ))
+    )
 }
 
 /// The review step: what would be installed, and the only place the button is.
@@ -614,6 +633,11 @@ fn profile_table(profiles: &[RuntimeCatalogProfile]) -> String {
     let rows = profiles
         .iter()
         .map(|profile| {
+            let remove = format!(
+                r#"<form method="post" action="/runtimes/catalog/{}/delete" data-confirm="Remove runtime catalog '{}'?" style="display:inline;"><button type="submit" class="btn small danger">Remove</button></form>"#,
+                html::urlencoding_lite(&profile.id),
+                html::escape(&profile.label),
+            );
             html::row(&[
                 html::cell(&profile.label),
                 html::cell(&profile.id),
@@ -628,6 +652,7 @@ fn profile_table(profiles: &[RuntimeCatalogProfile]) -> String {
                 })),
                 html::raw_cell(&time::time_cell(profile.last_loaded_at_unix)),
                 html::cell(&profile.last_bytes.map_or("—".to_string(), format_bytes)),
+                html::raw_cell(&remove),
             ])
         })
         .collect::<Vec<_>>();
@@ -640,6 +665,7 @@ fn profile_table(profiles: &[RuntimeCatalogProfile]) -> String {
             "Signature",
             "Last loaded",
             "Last size",
+            "Actions",
         ],
         &rows,
     )

@@ -5,12 +5,12 @@ use crate::types::{NodeConfig, StorageEngine};
 use super::{
     super::super::format::{
         effective_committee_public_keys, effective_network_magic, effective_seed_nodes,
-        effective_validators_count, max_transactions_per_block, GenerationContext,
-        RuntimeConfigProfile,
+        effective_validators_count, max_transactions_per_block, public_hardforks,
+        GenerationContext, RuntimeConfigProfile,
     },
     model::{
         bind_address, GoDuration, NeoGoApplicationConfiguration, NeoGoBasicService, NeoGoConfig,
-        NeoGoDbConfiguration, NeoGoLevelDbOptions, NeoGoP2pConfiguration, NeoGoPprofConfiguration,
+        NeoGoDbConfiguration, NeoGoLevelDbOptions, NeoGoP2pConfiguration,
         NeoGoProtocolConfiguration, NeoGoRpcConfiguration,
     },
 };
@@ -31,14 +31,32 @@ pub(super) fn neo_go_config(
     profile: Option<&RuntimeConfigProfile>,
     context: &GenerationContext,
 ) -> Result<NeoGoConfig> {
+    crate::config::check_public_runtime(node.node_type, node.network, &node.runtime_version)?;
     if node.storage_engine != StorageEngine::LevelDb {
         anyhow::bail!("neo-go supports LevelDB storage in NeoNexus");
     }
 
-    Ok(NeoGoConfig {
+    let mut config = NeoGoConfig {
         protocol_configuration: protocol_configuration(node, profile),
         application_configuration: application_configuration(node, context),
-    })
+    };
+    if node.network == crate::types::Network::Private
+        && profile.is_some_and(|p| {
+            (!p.seed_nodes.is_empty() || (p.validators_count == 1 && p.consensus_enabled))
+                && p.seed_nodes.iter().all(|s| s.starts_with("127.0.0.1:"))
+        })
+    {
+        let p2p = &mut config.application_configuration.p2p;
+        p2p.addresses = vec![bind_address(LOOPBACK_HOST, node.p2p_port)];
+        p2p.min_peers = u16::from(
+            config
+                .protocol_configuration
+                .validators_count
+                .saturating_sub(u8::from(profile.is_some_and(|p| p.consensus_enabled))),
+        )
+        .min(2);
+    }
+    Ok(config)
 }
 
 fn protocol_configuration(
@@ -47,12 +65,17 @@ fn protocol_configuration(
 ) -> NeoGoProtocolConfiguration {
     NeoGoProtocolConfiguration {
         magic: effective_network_magic(node.network, profile),
+        hardforks: public_hardforks(node.network, ""),
+        max_block_size: (node.network == crate::types::Network::Testnet).then_some(2_097_152),
         seed_list: effective_seed_nodes(node.network, profile),
         standby_committee: effective_committee_public_keys(node.network, profile),
         time_per_block: GoDuration::seconds(15),
         max_transactions_per_block: max_transactions_per_block(node.network),
         validators_count: effective_validators_count(node.network, profile),
-        verify_transactions: true,
+        // Match upstream public-network replay rules. Strict per-transaction
+        // revalidation rejects historical MainNet block 5209. Block signature
+        // and Merkle checks remain enabled independently on every network.
+        verify_transactions: node.network == crate::types::Network::Private,
     }
 }
 
@@ -61,6 +84,7 @@ fn application_configuration(
     context: &GenerationContext,
 ) -> NeoGoApplicationConfiguration {
     NeoGoApplicationConfiguration {
+        skip_block_verification: false,
         // neo-go spells the warning level `warn`; `warning` is rejected.
         log_level: "info".to_string(),
         log_encoding: "console".to_string(),
@@ -126,14 +150,14 @@ fn prometheus_configuration(node: &NodeConfig) -> NeoGoBasicService {
     }
 }
 
-fn pprof_configuration(node: &NodeConfig) -> NeoGoPprofConfiguration {
-    NeoGoPprofConfiguration {
+// neo-go v0.117 strictly decodes Pprof as BasicService. Later optional
+// profiling flags default to false and break older clients if emitted.
+fn pprof_configuration(node: &NodeConfig) -> NeoGoBasicService {
+    NeoGoBasicService {
         enabled: false,
         addresses: vec![bind_address(
             LOOPBACK_HOST,
             node.rpc_port.saturating_add(PPROF_PORT_OFFSET),
         )],
-        enable_block: false,
-        enable_mutex: false,
     }
 }

@@ -18,6 +18,8 @@
 //! a second probe, so the two can never disagree, and the status-change journal
 //! entry an operator is used to seeing keeps arriving.
 
+mod consistency;
+pub(super) use consistency::advisor::Advisor as UpgradeAdvisor;
 mod evaluate;
 
 use std::{
@@ -53,6 +55,10 @@ const WAKE: Duration = Duration::from_secs(1);
 /// What the loop carries between passes.
 #[derive(Default)]
 pub(super) struct ObservationState {
+    neofs: crate::neofs::Monitor,
+    block_cache: crate::core::block_cache::Monitor,
+    backfill: crate::core::block_cache::backfill::Monitor,
+    consistency: consistency::Tracker,
     scheduler: Scheduler,
     health: HealthTracker,
     /// Node ids seen, so ones that disappear can be forgotten.
@@ -123,20 +129,41 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
     let due = observation
         .last_evaluation
         .is_none_or(|last| last.elapsed() >= monitor.interval_duration());
+    observation
+        .block_cache
+        .tick(&state.repository, &nodes, due, |node, evidence| {
+            observation.consistency.assess_cache(state, node, evidence)
+        });
+    observation
+        .backfill
+        .tick(&state.repository, &nodes, due, |node, evidence| {
+            observation.consistency.assess_cache(state, node, evidence)
+        });
+    for incident in observation.neofs.tick(&state.repository, due) {
+        observation.consistency.assess_neofs(state, incident);
+    }
     if due {
         observation.last_evaluation = Some(Instant::now());
-        evaluate_fleet(
+        let histories = evaluate_fleet(
             state,
             &observation.scheduler,
             &nodes,
             &mut observation.health,
             now_unix,
         );
+        observation
+            .consistency
+            .tick(state, &nodes, now_unix, &histories);
     }
+    observation.consistency.poll(state, &nodes);
 }
 
 fn record(state: &EngineState, node: &NodeConfig, sample: &NodeSample) {
-    if state.repository.record_node_sample(sample).is_err() {
+    if let Err(error) = state.repository.record_node_sample(sample) {
+        log::warn!(
+            "neo-nexus: failed to record sample for {}: {error}",
+            node.id
+        );
         return;
     }
     // A node with no RPC port has nothing to say in the legacy table, and the
@@ -154,7 +181,11 @@ fn record(state: &EngineState, node: &NodeConfig, sample: &NodeSample) {
         .ok()
         .flatten()
         .map(|record| record.status);
-    if state.repository.record_rpc_health(node, &report).is_err() {
+    if let Err(error) = state.repository.record_rpc_health(node, &report) {
+        log::warn!(
+            "neo-nexus: failed to record rpc health for {}: {error}",
+            node.id
+        );
         return;
     }
     let _ = state

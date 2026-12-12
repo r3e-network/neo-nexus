@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 
 use axum::{
     extract::{ConnectInfo, RawQuery, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
     Form,
 };
@@ -31,8 +31,16 @@ pub async fn login_page(RawQuery(query): RawQuery) -> Response {
 pub async fn login_submit(
     State(state): State<super::super::WebState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Form(input): Form<LoginInput>,
 ) -> Response {
+    if !state.web_security().allows_unsafe_request(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Html(login_html("Cross-site login requests are blocked.")),
+        )
+            .into_response();
+    }
     match state.auth.authenticate(peer.ip(), input.token.trim()) {
         LoginDecision::Rejected => return Redirect::to("/login?error=1").into_response(),
         LoginDecision::Throttled {

@@ -83,13 +83,7 @@ pub fn fleet_chain_view(
     nodes: &[NodeConfig],
     now_unix: u64,
 ) -> Result<Vec<NodeChainView>> {
-    let mut histories: BTreeMap<String, Vec<NodeSample>> = BTreeMap::new();
-    for node in nodes {
-        histories.insert(
-            node.id.clone(),
-            repository.recent_node_samples(&node.id, CHAIN_VIEW_WINDOW)?,
-        );
-    }
+    let mut histories = repository.fleet_sample_histories(nodes, CHAIN_VIEW_WINDOW)?;
     let references = reference_heads(nodes, &histories);
     let health: BTreeMap<String, NodeHealth> = repository
         .list_node_health()?

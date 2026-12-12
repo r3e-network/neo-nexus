@@ -6,6 +6,8 @@
 //! or an old process is stopped. The three signer kinds remain distinct and a
 //! failed choice never falls through to another profile.
 
+mod neo_rs;
+pub use neo_rs::NeoRsUnlock;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -35,6 +37,7 @@ pub const REMOTE_SIGNER_NEO_CLI_VERSION: &str = "3.9.2";
 /// fallback variant and no ordered list.
 #[derive(Clone, PartialEq, Eq)]
 pub enum NodeSignerRuntime {
+    NeoRs(NeoRsUnlock),
     LocalWallet {
         wallet: ServiceWallet,
         public_key: String,
@@ -51,6 +54,7 @@ pub enum NodeSignerRuntime {
 impl std::fmt::Debug for NodeSignerRuntime {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::NeoRs(_) => formatter.write_str("NeoRs(<protected>)"),
             Self::LocalWallet {
                 wallet,
                 public_key,
@@ -80,6 +84,7 @@ impl std::fmt::Debug for NodeSignerRuntime {
 /// Complete signer decision made before launch has side effects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeSignerLaunch {
+    binding: Option<SignerKeyRef>,
     role: Option<NodeRole>,
     runtime: Option<NodeSignerRuntime>,
 }
@@ -87,9 +92,26 @@ pub struct NodeSignerLaunch {
 impl NodeSignerLaunch {
     pub fn inert(role: Option<NodeRole>) -> Self {
         Self {
+            binding: None,
             role,
             runtime: None,
         }
+    }
+
+    /// Recheck the prepared duty after claiming Starting. Neither the role
+    /// nor the key can be rebound while this launch owns that lease.
+    pub(crate) fn validate_claim(&self, repository: &Repository, node: &NodeConfig) -> Result<()> {
+        anyhow::ensure!(
+            repository.load_node_role(&node.id)? == self.role,
+            "Duty changed during launch. Review the node again"
+        );
+        if let Some(binding) = &self.binding {
+            anyhow::ensure!(
+                repository.load_node_signer_key(&node.id)?.as_ref() == Some(binding),
+                "Signer changed during launch. Review the node again"
+            );
+        }
+        Ok(())
     }
 
     pub fn role(&self) -> Option<NodeRole> {
@@ -100,11 +122,22 @@ impl NodeSignerLaunch {
         self.runtime.as_ref()
     }
 
+    pub(crate) fn neo_rs_unlock(&self) -> Option<&NeoRsUnlock> {
+        match &self.runtime {
+            Some(NodeSignerRuntime::NeoRs(unlock)) => Some(unlock),
+            _ => None,
+        }
+    }
+
     pub fn generation_context(&self) -> GenerationContext {
         let context = self
             .role
             .map_or_else(GenerationContext::default, GenerationContext::for_role);
         match &self.runtime {
+            Some(NodeSignerRuntime::NeoRs(unlock)) => GenerationContext {
+                neo_rs_identity: Some((unlock.public_key.clone(), unlock.account.clone())),
+                ..context
+            },
             Some(NodeSignerRuntime::LocalWallet { wallet, .. }) => {
                 context.with_wallet(wallet.clone())
             }
@@ -151,29 +184,55 @@ pub fn prepare_node_signer_launch(
     working_dir: &Path,
 ) -> Result<NodeSignerLaunch> {
     let role = repository.load_node_role(&node.id)?;
+    if let Some(assigned_role) = role {
+        let availability = crate::roles::role_availability(node.node_type, assigned_role);
+        if !availability.is_supported() {
+            anyhow::bail!(
+                "{} cannot perform {}: {}",
+                node.node_type,
+                assigned_role.label(),
+                availability.reason().unwrap_or("duty is unavailable")
+            );
+        }
+    }
+    if let Some(profile) = repository.lab_profile(&node.id)? {
+        anyhow::ensure!(
+            node.node_type == crate::types::NodeType::NeoGo
+                && node.network == crate::types::Network::Private
+                && node.args.is_empty()
+                && repository.load_node_signer_key(&node.id)?.is_none()
+                && repository.load_node_wallet(&node.id)?.is_none()
+                && role.is_some_and(|r| r.requires_signer() == profile.consensus_enabled)
+                && (role == Some(NodeRole::Consensus)) == profile.consensus_enabled,
+            "private lab identity or configuration changed"
+        );
+        if !profile.consensus_enabled {
+            return Ok(NodeSignerLaunch::inert(role));
+        }
+        let (wallet, public_key, network_magic) = repository.lab_wallet(node, working_dir)?;
+        return Ok(NodeSignerLaunch {
+            binding: None,
+            role,
+            runtime: Some(NodeSignerRuntime::LocalWallet {
+                wallet,
+                public_key,
+                network_magic,
+            }),
+        });
+    }
     let key = node_signer_key(repository, node)?;
     let Some(role) = role.filter(|role| role.requires_signer()) else {
         return Ok(NodeSignerLaunch::inert(role));
     };
     let key = key.context("the signing duty has no signer backend and key binding")?;
 
-    // Slashing & Double-Signing Prevention: Ensure no other running node holds this same signer lease.
-    if let Ok(nodes) = repository.list_nodes() {
-        for other in nodes {
-            if other.id != node.id && (other.status.is_running() || other.pid.is_some()) {
-                if let Ok(Some(other_key)) = repository.load_node_signer_key(&other.id) {
-                    if other_key == key {
-                        anyhow::bail!(
-                            "double-signing hazard: signer {}/{} is currently leased to active running node {} ({})",
-                            key.backend_id,
-                            key.key_id,
-                            other.name,
-                            other.id
-                        );
-                    }
-                }
-            }
-        }
+    if let Some(peer) = repository.active_signer_peer(&node.id, &key)? {
+        anyhow::bail!(
+            "double-signing hazard: signer {}/{} is already leased to active node {}",
+            key.backend_id,
+            key.key_id,
+            peer
+        );
     }
 
     let registry = registry.context(
@@ -204,10 +263,14 @@ pub fn prepare_node_signer_launch(
             if node.node_type == NodeType::NeoCli {
                 ensure_neo_cli_runtime_root(node, working_dir, &[role_plugin_name(role)?])?;
             }
-            NodeSignerRuntime::LocalWallet {
-                wallet: signer.native_service_wallet()?,
-                public_key: identity.public_key,
-                network_magic,
+            if node.node_type == NodeType::NeoRs {
+                NodeSignerRuntime::NeoRs(NeoRsUnlock::prepare(repository, node, signer)?)
+            } else {
+                NodeSignerRuntime::LocalWallet {
+                    wallet: signer.native_service_wallet()?,
+                    public_key: identity.public_key,
+                    network_magic,
+                }
             }
         }
         ConfiguredSignerBackend::LocalSigner { config, .. } => {
@@ -273,6 +336,7 @@ pub fn prepare_node_signer_launch(
         }
     };
     Ok(NodeSignerLaunch {
+        binding: Some(key),
         role: Some(role),
         runtime: Some(runtime),
     })
@@ -282,7 +346,7 @@ fn ensure_local_wallet_runtime(node: &NodeConfig, role: NodeRole) -> Result<()> 
     // One table, consulted here and by the duty picker, so a duty the picker
     // offers is one this path can reach. The picker used to claim Neo X
     // Consensus was supported while every branch below refused it.
-    if let Some(reason) = crate::roles::launch_support(node.node_type, role).reason() {
+    if let Some(reason) = crate::roles::node_launch_support(node, role).reason() {
         anyhow::bail!(
             "{} cannot perform {} in NeoNexus: {reason}",
             node.node_type,
@@ -303,9 +367,7 @@ fn ensure_local_wallet_runtime(node: &NodeConfig, role: NodeRole) -> Result<()> 
             "neo-cli cannot perform {} with a local wallet in NeoNexus",
             role.label()
         ),
-        NodeType::NeoRs => anyhow::bail!(
-            "neo-rs has no safe NEP-6 wallet integration; its plaintext private_key_hex path is not supported"
-        ),
+        NodeType::NeoRs => Ok(()),
         NodeType::NeoXGeth | NodeType::NeoXReth => anyhow::bail!(
             "{} uses NeoX key material and cannot consume a Neo N3 NEP-6 signer profile",
             node.node_type
@@ -343,7 +405,7 @@ fn ensure_bound_key(key: &SignerKeyRef, actual: &str, label: &str) -> Result<()>
     Ok(())
 }
 
-fn ensure_neo_n3_identity(
+pub(super) fn ensure_neo_n3_identity(
     node: &NodeConfig,
     chain_family: Option<&str>,
     magic: Option<u32>,
@@ -401,6 +463,55 @@ fn role_plugin_name(role: NodeRole) -> Result<&'static str> {
         NodeRole::Oracle => Ok("OracleService"),
         NodeRole::StateValidator => Ok("StateService"),
         _ => anyhow::bail!("{} has no neo-cli signer plugin", role.label()),
+    }
+}
+
+/// Read-only readiness check verifying whether a `neo-cli` node assigned a
+/// signing duty has its runtime binary and required plugin assembly placed in
+/// its working directory rather than a shared `runtimes/` directory.
+pub fn check_neo_cli_signing_runtime_root(
+    node: &NodeConfig,
+    role: Option<NodeRole>,
+    working_dir: &Path,
+) -> Option<String> {
+    if node.node_type != NodeType::NeoCli {
+        return None;
+    }
+    let role = role.filter(|role| role.requires_signer())?;
+    let plugin = match role_plugin_name(role) {
+        Ok(plugin) => plugin,
+        Err(error) => return Some(error.to_string()),
+    };
+    // Missing binary is already reported by binary_checks.
+    let path = resolve_command_path(&node.binary_path)?;
+    let binary = std::fs::canonicalize(&path).unwrap_or(path);
+    let Some(runtime_root) = binary.parent() else {
+        return Some("neo-cli runtime has no parent directory".to_string());
+    };
+    let resolved_working_dir =
+        std::fs::canonicalize(working_dir).unwrap_or_else(|_| working_dir.to_path_buf());
+    if !same_path(runtime_root, &resolved_working_dir) {
+        return Some(format!(
+            "neo-cli {} duty loads plugins beside its binary, but this node writes isolated plugin config under {}; place a per-node neo-cli runtime in that directory or update the node binary path (current binary root: {})",
+            role.label(),
+            working_dir.display(),
+            runtime_root.display()
+        ));
+    }
+    let assembly = runtime_root
+        .join("Plugins")
+        .join(plugin)
+        .join(format!("{plugin}.dll"));
+    match std::fs::symlink_metadata(&assembly) {
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => None,
+        Ok(_) => Some(format!(
+            "required neo-cli plugin assembly {} must be a regular non-symlink file",
+            assembly.display()
+        )),
+        Err(_) => Some(format!(
+            "required neo-cli plugin assembly {} is not installed",
+            assembly.display()
+        )),
     }
 }
 
@@ -474,6 +585,9 @@ pub fn resolve_node_signer<'a>(
     registry: &'a SignerRegistry,
     node: &NodeConfig,
 ) -> Result<Option<NodeSignerRoute<'a>>> {
+    if repository.lab_profile(&node.id)?.is_some() {
+        return Ok(None);
+    }
     let Some(key) = node_signer_key(repository, node)? else {
         return Ok(None);
     };
@@ -487,12 +601,16 @@ pub fn resolve_node_signer<'a>(
         registry,
         key,
         repository,
+        node_id: node.id.clone(),
+        node_name: node.name.clone(),
     }))
 }
 
 /// The only application-level signer dispatch handle for a node.
 #[derive(Debug)]
 pub struct NodeSignerRoute<'a> {
+    node_id: String,
+    node_name: String,
     registry: &'a SignerRegistry,
     key: SignerKeyRef,
     repository: &'a Repository,
@@ -507,31 +625,43 @@ impl<'a> NodeSignerRoute<'a> {
         self.registry.backend(&self.key.backend_id)
     }
 
-    fn record_signing_usage(&self, operation: &str) {
+    fn record_signing_usage<T>(&self, operation: &str, result: &Outcome<T>) {
+        let decision = if result.is_allowed() {
+            "allowed"
+        } else {
+            "refused"
+        };
         let _ = self.repository.record_event(NewRuntimeEvent {
-            node_id: None,
-            node_name: None,
+            node_id: Some(self.node_id.clone()),
+            node_name: Some(self.node_name.clone()),
             kind: crate::events::EventKind::NeoWalletProfileUsed,
-            severity: crate::events::EventSeverity::Info,
-            message: format!("wallet profile '{}' used for {operation}", self.key.key_id),
+            severity: if result.is_allowed() {
+                crate::events::EventSeverity::Info
+            } else {
+                crate::events::EventSeverity::Warning
+            },
+            message: format!(
+                "{operation} {decision} by signer {}/{}",
+                self.key.backend_id, self.key.key_id
+            ),
         });
     }
 
     pub fn sign_transaction(&self, request: &SignRequest) -> Result<Outcome<Signature>> {
         let result = self.registry.sign_transaction(&self.key, request)?;
-        self.record_signing_usage("transaction signing");
+        self.record_signing_usage("transaction signing", &result);
         Ok(result)
     }
 
     pub fn sign_consensus(&self, request: &SignRequest) -> Result<Outcome<Signature>> {
         let result = self.registry.sign_consensus(&self.key, request)?;
-        self.record_signing_usage("consensus signing");
+        self.record_signing_usage("consensus signing", &result);
         Ok(result)
     }
 
     pub fn sign_raw(&self, request: &RawSignRequest) -> Result<Outcome<RawSignature>> {
         let result = self.registry.sign_raw(&self.key, request)?;
-        self.record_signing_usage("raw signing");
+        self.record_signing_usage("raw signing", &result);
         Ok(result)
     }
 
@@ -540,7 +670,7 @@ impl<'a> NodeSignerRoute<'a> {
         request: &Eip191FulfillmentRequest,
     ) -> Result<Outcome<Eip191FulfillmentSignature>> {
         let result = self.registry.sign_eip191_fulfillment(&self.key, request)?;
-        self.record_signing_usage("EIP-191 fulfillment");
+        self.record_signing_usage("EIP-191 fulfillment", &result);
         Ok(result)
     }
 

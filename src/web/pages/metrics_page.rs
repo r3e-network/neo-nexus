@@ -22,7 +22,7 @@ pub async fn metrics(State(state): State<WebState>) -> Response {
         Err(error) => Html(html::layout(
             "Metrics",
             "metrics",
-            format!("failed to collect metrics: {error}"),
+            html::Flash::danger(format!("failed to collect metrics: {error}")),
             "",
         ))
         .into_response(),
@@ -31,6 +31,7 @@ pub async fn metrics(State(state): State<WebState>) -> Response {
 
 fn render(state: &WebState) -> anyhow::Result<String> {
     let snapshot = collect_snapshot(state)?;
+    let prom = crate::web::api::collect_metrics_snapshot(state)?;
     Ok(format!(
         r#"<h1>Metrics</h1>
 <h2>Snapshot</h2>
@@ -39,7 +40,7 @@ fn render(state: &WebState) -> anyhow::Result<String> {
 <pre>{prom}</pre>
 <p class="muted">Scrape the same exposition from <code>/api/metrics-prometheus</code>.</p>"#,
         text = html::escape(snapshot.to_cli_text().trim_end()),
-        prom = html::escape(snapshot.to_prometheus_text().trim_end()),
+        prom = html::escape(prom.trim_end()),
     ))
 }
 

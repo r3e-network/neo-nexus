@@ -7,6 +7,22 @@ use crate::{
 };
 
 #[test]
+fn a_long_startup_banner_does_not_hide_the_final_error_or_expose_passwords() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let path = temp_dir.path().join("startup.log");
+    let banner = "X".repeat(STARTUP_OUTPUT_BUDGET + 50);
+    std::fs::write(
+        &path,
+        format!("{banner}\npassword=do-not-echo\nError: RocksDB provider is not compiled in\n"),
+    )
+    .unwrap();
+    let output = read_startup_output(&path, 0, 12);
+    assert!(!output.contains("do-not-echo"));
+    assert!(!output.contains("XXXX"));
+    assert!(output.contains("RocksDB provider is not compiled in"));
+}
+
+#[test]
 fn start_and_restart_refuse_an_unbound_imported_runtime_before_spawn() {
     let node = NodeConfig {
         id: "node-imported".to_string(),

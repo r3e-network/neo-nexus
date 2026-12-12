@@ -32,15 +32,48 @@ fn neox_consensus_is_supported_by_the_client_and_not_by_this_product() {
     }
 }
 
-/// neo-rs takes its consensus key as plaintext hex in its config, which this
-/// workspace will not write.
+/// Native NEP-6 support and managed isolated wallet startup are separate.
 #[test]
-fn neo_rs_consensus_is_refused_for_a_reason_that_names_the_obstacle() {
-    let launch = launch_support(NodeType::NeoRs, NodeRole::Consensus);
-    assert!(!launch.is_launchable());
-    assert!(launch
-        .reason()
-        .is_some_and(|reason| reason.contains("plaintext")));
+fn neo_rs_signing_requires_a_supported_isolated_launch() {
+    use crate::types::{Network, NodeConfig, NodeStatus, StorageEngine};
+    let mut node = NodeConfig {
+        id: "test".into(),
+        name: "test".into(),
+        node_type: NodeType::NeoRs,
+        binary_path: "neo-node".into(),
+        args: Vec::new(),
+        network: Network::Testnet,
+        runtime_version: "0.24.0".into(),
+        rpc_port: 0,
+        p2p_port: 20333,
+        ws_port: None,
+        storage_engine: StorageEngine::RocksDb,
+        status: NodeStatus::Stopped,
+        pid: None,
+    };
+    for role in [NodeRole::Consensus, NodeRole::StateValidator] {
+        let allowed = |n: &NodeConfig| node_launch_support(n, role).is_launchable();
+        assert!(allowed(&node));
+        node.runtime_version = "0.20.0".into();
+        assert!(!allowed(&node));
+        node.runtime_version = "v0.24.0".into();
+        node.rpc_port = 20332;
+        assert!(!allowed(&node));
+        node.rpc_port = 0;
+        node.ws_port = Some(20334);
+        assert!(!allowed(&node));
+        node.ws_port = None;
+        node.args = vec!["--config".into(), "custom.toml".into()];
+        assert!(!allowed(&node));
+        node.network = Network::Private;
+        node.args.clear();
+        assert!(!allowed(&node));
+        node.args = vec!["--seed".into(), "127.0.0.1:1".into()];
+        assert!(allowed(&node));
+        node.args.clear();
+        node.network = Network::Testnet;
+    }
+    assert!(!node_launch_support(&node, NodeRole::Oracle).is_launchable());
 }
 
 /// The two Neo N3 clients that take a wallet can perform every signing duty

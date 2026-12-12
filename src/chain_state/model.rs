@@ -10,6 +10,10 @@ use crate::roles::ChainRole;
 pub enum ChainQueryError {
     /// The RPC endpoint could not be reached or returned a transport error.
     Unreachable(String),
+    /// A reachable node requested a pause. Never mistake this for absent history.
+    RateLimited {
+        retry_after: Option<std::time::Duration>,
+    },
     /// The node answered, but not in a shape this version understands.
     Unexpected(String),
 }
@@ -17,6 +21,9 @@ pub enum ChainQueryError {
 impl ChainQueryError {
     pub fn message(&self) -> &str {
         match self {
+            Self::RateLimited { .. } => {
+                "RPC request limit reached. Allow the node to recover and retry."
+            }
             Self::Unreachable(message) | Self::Unexpected(message) => message,
         }
     }
@@ -87,18 +94,22 @@ pub struct GovernanceSnapshot {
 impl GovernanceSnapshot {
     /// Whether a key sits on the committee.
     pub fn is_committee_member(&self, public_key: &str) -> bool {
-        self.committee.iter().any(|key| key == public_key)
+        self.committee
+            .iter()
+            .any(|key| key.eq_ignore_ascii_case(public_key))
     }
 
     /// Whether a key is producing blocks this round.
     pub fn is_validator(&self, public_key: &str) -> bool {
-        self.next_validators.iter().any(|key| key == public_key)
+        self.next_validators
+            .iter()
+            .any(|key| key.eq_ignore_ascii_case(public_key))
     }
 
     pub fn candidate_standing(&self, public_key: &str) -> Option<&CandidateStanding> {
         self.candidates
             .iter()
-            .find(|candidate| candidate.public_key == public_key)
+            .find(|candidate| candidate.public_key.eq_ignore_ascii_case(public_key))
     }
 }
 

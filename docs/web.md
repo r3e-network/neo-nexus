@@ -243,7 +243,7 @@ or not anyone remembers to write a test for it.
 | | `/nodes/{id}/delete` | Confirmation step before an irreversible removal |
 | | `/monitor` | Health: managed process CPU/memory/uptime, missing-process first |
 | | `/logs` | One node's supervised log tail with pattern diagnosis |
-| | `/logs/clear` | Confirmation step before every log file in the workspace is truncated |
+| | `/logs/clear` | Confirm workspace log cleanup. Registered node and NeoFS streams stay open. Other regular `.log` files directly in the logs directory are removed. |
 | Operations | `/operations` | Fleet readiness summary and launch blockers |
 | | `/events` | Searchable event journal with severity and row-limit filters |
 | | `/alerts` | Routing policy, delivery history (targets redacted) |

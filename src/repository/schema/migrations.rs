@@ -1,6 +1,13 @@
 use super::*;
 
 pub(in crate::repository::schema) fn apply_migrations(connection: &Connection) -> Result<()> {
+    add_column_if_missing(connection, "chain_audits", "coverage", "TEXT")?;
+    add_column_if_missing(
+        connection,
+        "chain_audits",
+        "revision",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
     add_column_if_missing(
         connection,
         "nodes",

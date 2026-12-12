@@ -1,6 +1,21 @@
 use super::*;
 
 impl Repository {
+    pub(super) fn check_route_binding(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
+        let name: Option<String> = tx
+            .query_row(
+            "SELECT name FROM read_routes WHERE node_id = ?1 OR json_extract(checkpoint,'$.guard.witness_id')=?1
+             OR json_extract(checkpoint,'$.guard.standby_id')=?1 ORDER BY name LIMIT 1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(route) = name {
+            anyhow::bail!("Move or remove read route {route} on the Compare nodes page first");
+        }
+        Ok(())
+    }
+
     pub fn delete_node(&self, id: &str) -> Result<()> {
         crate::types::validate_node_id(id)?;
         let mut connection = self.connection()?;
@@ -16,6 +31,7 @@ impl Repository {
         if status.is_active() || pid.is_some() {
             anyhow::bail!("stop node {id} and confirm its process exited before deleting it");
         }
+        Self::check_route_binding(&transaction, id)?;
         transaction.execute(
             "DELETE FROM plugin_installations WHERE node_id = ?1",
             params![id],

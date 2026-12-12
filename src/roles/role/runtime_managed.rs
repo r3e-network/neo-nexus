@@ -21,7 +21,11 @@ pub(super) fn runtime_managed_plan(
         Some(reason) => notes.push(reason),
         None => {
             notes.push(runtime_note);
-            notes.push(service_note(role));
+            notes.push(match (node_type, role) {
+                (NodeType::NeoRs,NodeRole::Auditor) => "Enables full state and application logs without token indexing. Allow extra disk space. To cover earlier blocks, replay them into a new replica.",
+                (NodeType::NeoGo,NodeRole::Auditor) => "Uses the built-in state root and application log RPC methods. Check history retention before comparing older blocks.",
+                (_, role) => service_note(role),
+            });
         }
     }
 
@@ -42,6 +46,7 @@ fn service_note(role: NodeRole) -> &'static str {
             "RPC posture is carried by the generated configuration, not by plugin state."
         }
         NodeRole::State => "State retention is a ledger setting in the generated configuration.",
+        NodeRole::Auditor => "Uses block state roots and transaction receipts from the existing RPC service. Check the client history retention range.",
         NodeRole::Indexer => {
             "Application log and token index queries are served by the built-in RPC server."
         }

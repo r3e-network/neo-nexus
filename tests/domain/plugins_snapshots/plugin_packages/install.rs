@@ -177,3 +177,70 @@ fn official_layout_cannot_install_files_for_another_plugin() {
 
     assert!(error.to_string().contains("outside Plugins/RpcServer"));
 }
+
+#[test]
+fn official_layout_allows_container_dirs_and_rejects_nested_control_dir() {
+    use std::io::Write;
+    let temp_dir = tempfile::tempdir().unwrap();
+    let repo = Repository::open(temp_dir.path().join("neonexus.db")).unwrap();
+    let node_id = create_node(&repo, "neo-cli-dirs", NodeType::NeoCli);
+    let node = repo
+        .list_nodes()
+        .unwrap()
+        .into_iter()
+        .find(|node| node.id == node_id)
+        .unwrap();
+
+    // Archive containing explicit Plugins/ and Plugins/RpcServer/ dir entries succeeds.
+    let ok_zip = temp_dir.path().join("ok-with-dirs.zip");
+    {
+        let file = std::fs::File::create(&ok_zip).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        zip.add_directory("Plugins/", options).unwrap();
+        zip.add_directory("Plugins/RpcServer/", options).unwrap();
+        zip.start_file("Plugins/RpcServer/RpcServer.dll", options)
+            .unwrap();
+        zip.write_all(b"official-dll").unwrap();
+        zip.finish().unwrap();
+    }
+    let (sha_ok, _) = sha256_file(&ok_zip).unwrap();
+    let installed = PluginPackageManager::install(
+        &PluginPackageManifest {
+            plugin_id: PluginId::RpcServer,
+            label: "JSON-RPC API".to_string(),
+            source_path: ok_zip,
+            expected_sha256: sha_ok,
+        },
+        &node,
+        temp_dir.path().join("nodes").join(&node.id),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(installed.installed_path.join("RpcServer.dll")).unwrap(),
+        "official-dll"
+    );
+
+    // Archive smuggled with Plugins/RpcServer/.neonexus/... is rejected.
+    let bad_zip = temp_dir.path().join("nested-control.zip");
+    write_zip_snapshot(
+        &bad_zip,
+        &[
+            ("Plugins/RpcServer/RpcServer.dll", b"dll"),
+            ("Plugins/RpcServer/.neonexus/manifest.json", b"{}"),
+        ],
+    );
+    let (sha_bad, _) = sha256_file(&bad_zip).unwrap();
+    let err = PluginPackageManager::install(
+        &PluginPackageManifest {
+            plugin_id: PluginId::RpcServer,
+            label: "JSON-RPC API".to_string(),
+            source_path: bad_zip,
+            expected_sha256: sha_bad,
+        },
+        &node,
+        temp_dir.path().join("nodes").join(&node.id),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("control data"));
+}

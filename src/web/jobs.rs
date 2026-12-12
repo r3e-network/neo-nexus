@@ -208,10 +208,15 @@ impl Jobs {
                 registry: Arc::clone(&shared),
                 id: finished.id.clone(),
             };
-            let (status, detail) = match work(&reporter) {
-                Ok(detail) => (JobStatus::Succeeded, detail),
-                Err(detail) => (JobStatus::Failed, detail),
-            };
+            let (status, detail) =
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&reporter))) {
+                    Ok(Ok(detail)) => (JobStatus::Succeeded, detail),
+                    Ok(Err(detail)) => (JobStatus::Failed, detail),
+                    Err(_) => (
+                        JobStatus::Failed,
+                        "background task aborted unexpectedly".to_string(),
+                    ),
+                };
             let mut registry = shared
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -264,9 +269,12 @@ impl Jobs {
 
 impl Registry {
     fn trim(&mut self) {
-        if self.jobs.len() > HISTORY {
-            let excess = self.jobs.len() - HISTORY;
-            self.jobs.drain(..excess);
+        // Evict only finished jobs so active lanes keep their mutual-exclusion guard.
+        while self.jobs.len() > HISTORY {
+            let Some(pos) = self.jobs.iter().position(|job| !job.status.is_open()) else {
+                break;
+            };
+            self.jobs.remove(pos);
         }
     }
 }

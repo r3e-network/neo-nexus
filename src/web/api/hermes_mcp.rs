@@ -109,9 +109,13 @@ pub async fn mcp_endpoint(
             .into_response();
     }
 
-    // Everything a credential confined to this instance must not reach, even
-    // through a tool call it is otherwise entitled to make.
-    let confined = auth.is_some_and(|identity| identity.confined_to_node().is_some());
+    // Whole-workspace exports are strictly operator/admin authority (`Session` or
+    // `AdminAll`), never instance-scoped or read-only multi-scope tokens.
+    let confined = !matches!(auth, Some(AuthIdentity::Session))
+        && !matches!(
+            auth,
+            Some(AuthIdentity::Token(token)) if token.has_permission(&TokenPermission::AdminAll)
+        );
 
     match req.method.as_str() {
         "tools/list" => super::hermes_tools::list(&req, confined),
@@ -138,9 +142,13 @@ pub async fn agent_heartbeat(
     if !check_node_authorization(auth, &id) {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
+    let agent_version = match validate_agent_version(payload.agent_version.as_deref()) {
+        Ok(version) => version,
+        Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
+    };
     match state
         .commands
-        .record_hermes_heartbeat(&id, payload.agent_version.as_deref())
+        .record_hermes_heartbeat(&id, agent_version.as_deref())
     {
         Ok(true) => {
             let assoc = state.workspace.load_hermes_agent(&id).ok().flatten();
@@ -162,8 +170,22 @@ pub async fn agent_heartbeat(
             format!("the guest agent is not enabled for instance {id}"),
         )
             .into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Err(e) => {
+            log::error!("Failed to record Hermes agent heartbeat for {id}: {e:#}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "internal server error").into_response()
+        }
     }
+}
+
+fn validate_agent_version(raw: Option<&str>) -> Result<Option<String>, &'static str> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 || trimmed.chars().any(char::is_control) {
+        return Err("agent_version must be 1..=64 printable characters");
+    }
+    Ok(Some(trimmed.to_string()))
 }
 
 /// GET /api/nodes/{id}/agent

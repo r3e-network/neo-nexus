@@ -25,6 +25,15 @@ use neo_nexus::{
 
 use super::common::{stub_runtime_binary, LaunchInputs, Workspace};
 
+#[path = "public_networks.rs"]
+mod public_networks;
+#[path = "route_recovery.rs"]
+mod route_recovery;
+#[path = "shared_cache.rs"]
+mod shared_cache;
+#[path = "version_change.rs"]
+mod version_change;
+
 /// Launch `node` through the shared core, rendering its managed config first,
 /// as `--node-start` and the workbench's Start button do.
 fn launch(

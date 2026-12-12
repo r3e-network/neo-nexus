@@ -31,8 +31,88 @@ impl FromStr for IacFormat {
             "cli" | "cmd" | "txt" => Ok(Self::Cli),
             "cfn" | "cloudformation" | "aws" => Ok(Self::CloudFormation),
             "tf" | "terraform" | "hcl" => Ok(Self::Terraform),
-            _ => Ok(Self::Json),
+            _ => Err(()),
         }
+    }
+}
+
+pub(crate) fn sanitize_k8s_slug(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_dash = false;
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_end_matches('-');
+    if trimmed.is_empty() {
+        "node".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub(crate) fn sanitize_hcl_ident(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('_') && !out.is_empty() {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() {
+        "node".to_string()
+    } else if trimmed.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        format!("node_{trimmed}")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub(crate) fn sanitize_cfn_logical_id(raw: &str) -> String {
+    let out: String = raw
+        .trim()
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .collect();
+    if out.is_empty() {
+        "Node".to_string()
+    } else if out.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        format!("Node{out}")
+    } else {
+        out
+    }
+}
+
+pub(crate) fn sanitize_image_tag(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+        .collect();
+    let trimmed = cleaned.trim_matches('.');
+    if trimmed.is_empty() {
+        "latest".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub(crate) fn shell_arg(raw: &str) -> String {
+    if !raw.is_empty()
+        && raw.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/' | b'@')
+        })
+    {
+        raw.to_string()
+    } else {
+        format!("'{}'", raw.replace('\'', "'\"'\"'"))
     }
 }
 
@@ -82,7 +162,7 @@ pub fn iac_spec_card(
     let cfn_yaml = generate_cloudformation_spec(node, role);
     let tf_hcl = generate_terraform_spec(node, role);
 
-    let safe_name = node.name.to_lowercase().replace(' ', "-");
+    let safe_name = sanitize_k8s_slug(&node.name);
     let enc_id = html::urlencoding_lite(&node.id);
 
     format!(

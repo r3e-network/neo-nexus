@@ -32,10 +32,19 @@ fn remove_control_plane_environment(
 ) {
     for name in names {
         let name = name.as_ref();
-        if is_control_plane_environment(name) {
+        // A managed observer, smoke probe or helper must never unlock a
+        // native validator wallet from the *parent* shell's configuration.
+        if is_control_plane_environment(name) || is_native_wallet_environment(name) {
             command.env_remove(name);
         }
     }
+}
+
+fn is_native_wallet_environment(name: &OsStr) -> bool {
+    let name = name.to_string_lossy();
+    ["NEO_WALLET", "NEO_WALLET_PASSWORD"]
+        .iter()
+        .any(|key| name.eq_ignore_ascii_case(key))
 }
 
 fn is_control_plane_environment(name: &OsStr) -> bool {

@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use uuid::Uuid;
+
 fn safe_fragment(value: &str) -> String {
     let fragment: String = value
         .chars()
@@ -25,9 +27,10 @@ pub(in crate::plugins) fn staging_dir(
     installed_at_unix: u64,
 ) -> PathBuf {
     control_root.join("staging").join(format!(
-        "{}-{}",
+        "{}-{}-{}",
         safe_fragment(plugin_dir_name),
-        installed_at_unix
+        installed_at_unix,
+        Uuid::new_v4().simple()
     ))
 }
 
@@ -37,8 +40,9 @@ pub(in crate::plugins) fn backup_dir(
     installed_at_unix: u64,
 ) -> PathBuf {
     control_root.join("replace-backups").join(format!(
-        "{}-{}",
+        "{}-{}-{}",
         safe_fragment(plugin_dir_name),
-        installed_at_unix
+        installed_at_unix,
+        Uuid::new_v4().simple()
     ))
 }

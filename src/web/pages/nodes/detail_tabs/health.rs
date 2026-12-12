@@ -51,7 +51,18 @@ pub fn render_tab_health(
     } = *facts;
     let now_unix = now.max(0) as u64;
     let verdict = view
-        .map(|view| chain_view::verdict_panel(view, now_unix))
+        .map(|view| {
+            if node.status.is_running()
+                && view
+                    .health
+                    .as_ref()
+                    .is_some_and(|h| h.state == crate::observe::HealthState::Stopped)
+            {
+                html::note("The node has started. Waiting for fresh chain health samples.")
+            } else {
+                chain_view::verdict_panel(view, now_unix)
+            }
+        })
         .unwrap_or_else(|| {
             html::notice(
                 "info",
@@ -67,6 +78,17 @@ pub fn render_tab_health(
             html::escape(&key.backend_id),
             html::escape(&key.key_id)
         ),
+        None if requires_signer
+            && state
+                .engine_state()
+                .repository
+                .lab_validator_key(&node.id)
+                .ok()
+                .flatten()
+                .is_some() =>
+        {
+            "Dedicated lab validator wallet".into()
+        }
         None if requires_signer => format!(
             "none bound, and {} cannot do its job without one",
             role.map_or("this role", NodeRole::label)
@@ -81,10 +103,70 @@ pub fn render_tab_health(
         "not enrolled".to_string()
     };
 
+    let membership = if node.node_type.family() == crate::types::ChainFamily::NeoN3 {
+        match crate::core::identity::status_at(&state.engine_state().repository, node, now_unix) {
+            Ok(view) if view["target"] == true => html::notice(
+                if view["severity"] == "info" {
+                    "info"
+                } else {
+                    "warn"
+                },
+                view["notice"].as_str().unwrap_or("身份巡检不可用。"),
+            ),
+            Ok(_) => String::new(),
+            Err(_) => html::notice("warn", "无法读取身份巡检记录。"),
+        }
+    } else {
+        String::new()
+    };
+    let witness = if crate::core::consensus::monitor::eligible(node, role) {
+        match crate::core::consensus::monitor::status(
+            &state.engine_state().repository,
+            node,
+            now_unix,
+        ) {
+            Ok(report) => html::notice(
+                if report["current"] == true && report["severity"] == "info" {
+                    "info"
+                } else {
+                    "warn"
+                },
+                report["summary"]
+                    .as_str()
+                    .unwrap_or("Witness check unavailable"),
+            ),
+            Err(_) => html::note("Unable to load the last consensus witness check."),
+        }
+    } else {
+        String::new()
+    };
+    let dbft = if role == Some(NodeRole::Consensus)
+        && node.node_type == crate::types::NodeType::NeoGo
+        && node.status.is_running()
+    {
+        let path = crate::supervisor::log_path_for(state.workspace_child_dir("logs"), node);
+        crate::logs::LogReader::snapshot(path, 65536)
+            .ok()
+            .and_then(|s| crate::logs::consensus::latest(&s))
+            .map_or_else(
+                || html::note("No dBFT round was found in the recent log."),
+                |round| {
+                    html::notice(
+                        if round.struggling() { "warn" } else { "info" },
+                        &round.summary(),
+                    )
+                },
+            )
+    } else {
+        String::new()
+    };
     let enc_id = html::urlencoding_lite(&node.id);
     format!(
         r#"<div style="margin-top: 12px;">
 {verdict}
+{membership}
+{witness}
+{dbft}
 <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 16px;">
   <div style="padding: 10px 12px; background: var(--bg-subtle); border-radius: 6px; border: 1px solid var(--line);">
     <div class="muted" style="font-size: 11px; margin-bottom: 4px;">PROCESS</div>

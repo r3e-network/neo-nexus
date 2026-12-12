@@ -11,8 +11,13 @@ use crate::core::node_chain::{
 /// waiting at a terminal should get an answer or a failure quickly.
 const CHAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
-pub(in crate::cli::actions) fn designation_text(args: &[String]) -> Result<String> {
-    Ok(designation_report(args)?.to_cli_text())
+pub(in crate::cli::actions) fn designation_action(args: &[String]) -> Result<CliAction> {
+    let report = designation_report(args)?;
+    let designated = report.is_designated();
+    Ok(CliAction::PrintWithExitCode {
+        text: report.to_cli_text(),
+        exit_code: i32::from(!designated),
+    })
 }
 
 pub(in crate::cli::actions) fn designation_json_action(args: &[String]) -> Result<CliAction> {
@@ -29,7 +34,7 @@ pub(in crate::cli::actions) fn designation_json_action(args: &[String]) -> Resul
 
 fn designation_report(args: &[String]) -> Result<RoleDesignation> {
     let option = args.get(1).map_or("--designation", String::as_str);
-    if args.len() < 4 {
+    if args.len() < 4 || args.len() > 5 {
         anyhow::bail!(
             "usage: neo-nexus {option} <rpc-endpoint> \
              <state-validator|oracle|neofs-alphabet|p2p-notary> [public-key]"
@@ -80,8 +85,13 @@ fn governance_report(args: &[String]) -> Result<GovernanceSnapshot> {
         .map_err(|error| anyhow::anyhow!("{}", error.message()))
 }
 
-pub(in crate::cli::actions) fn peer_health_text(args: &[String]) -> Result<String> {
-    Ok(peer_telemetry_report(args)?.to_cli_text())
+pub(in crate::cli::actions) fn peer_health_action(args: &[String]) -> Result<CliAction> {
+    let report = peer_telemetry_report(args)?;
+    let exit_code = i32::from(report.connectivity != PeerConnectivity::Healthy);
+    Ok(CliAction::PrintWithExitCode {
+        exit_code,
+        text: report.to_cli_text(),
+    })
 }
 
 pub(in crate::cli::actions) fn peer_health_json_action(args: &[String]) -> Result<CliAction> {
@@ -106,8 +116,13 @@ fn peer_telemetry_report(args: &[String]) -> Result<PeerTelemetry> {
         .map_err(|error| anyhow::anyhow!("{}", error.message()))
 }
 
-pub(in crate::cli::actions) fn mempool_status_text(args: &[String]) -> Result<String> {
-    Ok(mempool_telemetry_report(args)?.to_cli_text())
+pub(in crate::cli::actions) fn mempool_status_action(args: &[String]) -> Result<CliAction> {
+    let report = mempool_telemetry_report(args)?;
+    let exit_code = i32::from(report.congestion != MempoolCongestion::Normal);
+    Ok(CliAction::PrintWithExitCode {
+        exit_code,
+        text: report.to_cli_text(),
+    })
 }
 
 pub(in crate::cli::actions) fn mempool_status_json_action(args: &[String]) -> Result<CliAction> {

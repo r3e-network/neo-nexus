@@ -50,15 +50,11 @@ pub async fn export_readiness_report(State(state): State<WebState>) -> Response 
     super::blocking(move || {
         let outcome = (|| -> anyhow::Result<String> {
             let nodes = state_for_task.workspace.list_nodes()?;
-            let plugin_states = nodes
-                .iter()
-                .map(|node| {
-                    state_for_task
-                        .workspace
-                        .list_plugin_states(&node.id)
-                        .map(|states| (node.id.clone(), states))
-                })
-                .collect::<anyhow::Result<std::collections::BTreeMap<_, _>>>()?;
+            let plugin_states: std::collections::BTreeMap<_, _> = state_for_task
+                .workspace
+                .list_all_plugin_states()?
+                .into_iter()
+                .collect();
             let diagnostics = crate::core::operations::evaluate_fleet(&nodes, &plugin_states);
             let output = state_for_task
                 .workspace_child_dir("export")
@@ -97,14 +93,18 @@ pub async fn check_workspace_integrity(State(state): State<WebState>) -> Respons
             let report = state_for_task
                 .commands
                 .check_workspace_integrity(env!("CARGO_PKG_VERSION"))?;
-            Ok(format!(
+            let summary = format!(
                 "workspace integrity: {} — {} table(s) and {} index(es) checked, {} foreign-key \
                  violation(s)",
                 report.status_label(),
                 report.required_tables.len(),
                 report.required_indexes.len(),
                 report.foreign_key_violations.len(),
-            ))
+            );
+            if !report.is_success() {
+                anyhow::bail!("{summary}");
+            }
+            Ok(summary)
         })();
         journal_and_return(
             &state_for_task,
@@ -115,6 +115,15 @@ pub async fn check_workspace_integrity(State(state): State<WebState>) -> Respons
     .await
 }
 
+fn sanitize_reconcile_redirect(node_id: &str, return_to: &str) -> String {
+    let expected_node_path = format!("/nodes/{}", html::urlencoding_lite(node_id));
+    if return_to.trim() == expected_node_path {
+        expected_node_path
+    } else {
+        "/config".to_string()
+    }
+}
+
 /// Rewrite one node's managed config from what this workspace would generate.
 ///
 /// The counterpart to the drift check the Configuration page now runs: seeing
@@ -122,9 +131,16 @@ pub async fn check_workspace_integrity(State(state): State<WebState>) -> Respons
 pub async fn reconcile_node_config(
     State(state): State<WebState>,
     Path(node_id): Path<String>,
+    axum::extract::RawForm(body): axum::extract::RawForm,
 ) -> Response {
+    let return_to = url::form_urlencoded::parse(&body)
+        .find(|(key, _)| key == "return_to")
+        .map(|(_, value)| value.into_owned())
+        .unwrap_or_default();
+    let redirect_target = sanitize_reconcile_redirect(&node_id, &return_to);
     let state_for_task = state.clone();
     super::blocking(move || {
+        let mut node_name_for_event: Option<String> = None;
         let outcome = (|| -> anyhow::Result<String> {
             let node = state_for_task
                 .workspace
@@ -132,14 +148,13 @@ pub async fn reconcile_node_config(
                 .into_iter()
                 .find(|node| node.id == node_id)
                 .ok_or_else(|| anyhow::anyhow!("node {node_id} was not found"))?;
-            let plugins = state_for_task.workspace.list_plugin_states(&node.id)?;
+            node_name_for_event = Some(node.name.clone());
             let work_dir = crate::types::node_workspace_path(
                 state_for_task.workspace_child_dir("nodes"),
                 &node.id,
             )?;
             let target =
                 crate::core::workspace::ConfigExporter::managed_target_path(&work_dir, &node);
-            let _ = plugins;
             let report = state_for_task
                 .commands
                 .reconcile_node_config(&node, &target)?;
@@ -162,7 +177,81 @@ pub async fn reconcile_node_config(
                 )
             })
         })();
-        journal_and_return(&state_for_task, EventKind::ConfigApplied, outcome)
+        journal_and_return_to(
+            &state_for_task,
+            EventKind::ConfigApplied,
+            outcome,
+            Some(node_id),
+            node_name_for_event,
+            &redirect_target,
+        )
+    })
+    .await
+}
+
+/// Reconcile every drifted node configuration in the workspace.
+pub async fn reconcile_all_configs(State(state): State<WebState>) -> Response {
+    let state_for_task = state.clone();
+    super::blocking(move || {
+        let outcome = (|| -> anyhow::Result<String> {
+            let nodes = state_for_task.workspace.list_nodes()?;
+            let roles = state_for_task
+                .workspace
+                .list_node_roles()
+                .unwrap_or_default();
+            let all_plugins = state_for_task.workspace.list_all_plugin_states()?;
+            let mut reconciled_count = 0usize;
+            let mut failed = Vec::new();
+            for node in &nodes {
+                let Ok(work_dir) = crate::types::node_workspace_path(
+                    state_for_task.workspace_child_dir("nodes"),
+                    &node.id,
+                ) else {
+                    continue;
+                };
+                let target =
+                    crate::core::workspace::ConfigExporter::managed_target_path(&work_dir, node);
+                let plugins = all_plugins.get(&node.id).cloned().unwrap_or_default();
+                let context = roles.get(&node.id).copied().map_or_else(
+                    crate::config::GenerationContext::default,
+                    crate::config::GenerationContext::for_role,
+                );
+                let context = state_for_task
+                    .engine_state()
+                    .repository
+                    .lab_context(node, context, &target)?;
+                let Ok(drift) = crate::config::ConfigDriftDetector::check_with_context(
+                    node, &plugins, &context, &target,
+                ) else {
+                    continue;
+                };
+                if drift.status != crate::config::ConfigDriftStatus::Drifted {
+                    continue;
+                }
+                match state_for_task.commands.reconcile_node_config(node, &target) {
+                    Ok(report) if report.reconciled => reconciled_count += 1,
+                    Ok(_) => {}
+                    Err(error) => failed.push(format!("{}: {error}", node.name)),
+                }
+            }
+            if !failed.is_empty() {
+                anyhow::bail!(
+                    "reconciled {reconciled_count} drifted config(s), failed on: {}",
+                    failed.join("; ")
+                );
+            }
+            Ok(format!(
+                "reconciled {reconciled_count} drifted node configuration(s)"
+            ))
+        })();
+        journal_and_return_to(
+            &state_for_task,
+            EventKind::ConfigApplied,
+            outcome,
+            None,
+            None,
+            "/config",
+        )
     })
     .await
 }
@@ -174,19 +263,37 @@ fn journal_and_return(
     kind: EventKind,
     outcome: anyhow::Result<String>,
 ) -> Response {
+    journal_and_return_to(state, kind, outcome, None, None, "/operations")
+}
+
+fn journal_and_return_to(
+    state: &WebState,
+    kind: EventKind,
+    outcome: anyhow::Result<String>,
+    node_id: Option<String>,
+    node_name: Option<String>,
+    redirect_to: &str,
+) -> Response {
     let (flash, severity) = match outcome {
         Ok(message) => (html::Flash::ok(message), EventSeverity::Info),
-        Err(error) => (
-            html::Flash::danger(format!("{kind} failed: {error:#}")),
-            EventSeverity::Warning,
-        ),
+        Err(error) => {
+            let sev = if matches!(kind, EventKind::WorkspaceIntegrityChecked) {
+                EventSeverity::Critical
+            } else {
+                EventSeverity::Warning
+            };
+            (
+                html::Flash::danger(format!("{kind} failed: {error:#}")),
+                sev,
+            )
+        }
     };
     let _ = state.commands.record_event(NewRuntimeEvent {
-        node_id: None,
-        node_name: None,
+        node_id,
+        node_name,
         kind,
         severity,
         message: flash.message.clone(),
     });
-    Redirect::to(&flash.redirect("/operations")).into_response()
+    Redirect::to(&flash.redirect(redirect_to)).into_response()
 }

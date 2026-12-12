@@ -9,7 +9,7 @@ use crate::{
     core::{
         lifecycle::{execute_node_launch, stop_node_runtime, LaunchAction, NodeLaunchRequest},
         node::NodeConfig,
-        node_signer::resolve_node_signer,
+        node_signer::{check_neo_cli_signing_runtime_root, resolve_node_signer},
         operations::{evaluate_launch_readiness, evaluate_restart_readiness},
     },
     events::{EventKind, EventSeverity},
@@ -30,6 +30,7 @@ pub fn launch_node(
     action: LaunchAction,
 ) -> anyhow::Result<String> {
     resolve_node_signer(&state.repository, &state.signer_registry, node)?;
+    let role = state.repository.load_node_role(&node.id)?;
     let plugins = state.repository.list_plugin_states(&node.id)?;
     let all_nodes = state.repository.list_nodes()?;
     let work_dir = node_workspace_path(state.workspace_child_dir("nodes"), &node.id)?;
@@ -45,6 +46,9 @@ pub fn launch_node(
         }
     };
     if let Some(blocker) = readiness.blocking_summary() {
+        anyhow::bail!("readiness blocked — {blocker}");
+    }
+    if let Some(blocker) = check_neo_cli_signing_runtime_root(node, role, &work_dir) {
         anyhow::bail!("readiness blocked — {blocker}");
     }
 
@@ -108,6 +112,26 @@ pub fn launch_node(
     }
 }
 
+/// Operator launches from chat, a batch and the node page share the same
+/// failure trail. Automated retries record their own retry context.
+pub(crate) fn operator_launch(
+    state: &EngineState,
+    node: &NodeConfig,
+    action: LaunchAction,
+) -> anyhow::Result<String> {
+    launch_node(state, node, action).inspect_err(|error| {
+        state.journal(
+            node,
+            EventKind::NodeStartFailed,
+            EventSeverity::Warning,
+            format!(
+                "failed: {}",
+                crate::redaction::redact_multiline(&error.to_string())
+            ),
+        );
+    })
+}
+
 /// Stop a node, reaching the process by pid when this server holds no handle for
 /// it. Marks the row stopped only after the process is confirmed gone or was
 /// already absent.
@@ -127,7 +151,7 @@ pub fn stop_node(state: &EngineState, node: &NodeConfig) -> anyhow::Result<Strin
             state.journal(
                 node,
                 EventKind::NodeStopped,
-                EventSeverity::Info,
+                stop.event_severity(),
                 message.clone(),
             );
             Ok(message)

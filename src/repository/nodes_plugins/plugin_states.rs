@@ -64,3 +64,32 @@ impl Repository {
             .context("failed to load plugin state")
     }
 }
+
+impl Repository {
+    /// Loads every node's plugin state in one query so fleet views avoid N+1 reads.
+    pub fn list_all_plugin_states(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, Vec<PluginState>>> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            "SELECT node_id, plugin_id, enabled
+             FROM plugin_states
+             ORDER BY node_id ASC, plugin_id ASC",
+        )?;
+
+        let mut rows = statement.query([])?;
+        let mut by_node: std::collections::BTreeMap<String, Vec<PluginState>> =
+            std::collections::BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let node_id: String = row.get(0)?;
+            let plugin_id_raw: String = row.get(1)?;
+            let plugin_id = PluginId::from_str(&plugin_id_raw)?;
+            let enabled: bool = row.get(2)?;
+            by_node
+                .entry(node_id)
+                .or_default()
+                .push(PluginState { plugin_id, enabled });
+        }
+        Ok(by_node)
+    }
+}

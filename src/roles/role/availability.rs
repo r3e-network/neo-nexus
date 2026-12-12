@@ -8,14 +8,8 @@
 //!   payload and no notary module, so no amount of configuration makes neo-cli
 //!   serve notary requests. (The Notary *contract* is on-chain and visible to
 //!   every client; running the *service* is not.)
-//! - **neo-rs serves state but does not sign it, and cannot be an oracle.**
-//!   Its daemon config (`neo-node/src/node/config.rs` in r3e-network/neo-rs)
-//!   has a `[state_service]` section for tracking and serving state roots, but
-//!   the only signing key it accepts anywhere is `[consensus] private_key_hex`
-//!   — there is no state-root witness path. And while the workspace contains a
-//!   `neo-oracle-service` crate, the daemon uses it only to recognise oracle
-//!   response transactions when validating a block proposal; no `[oracle]`
-//!   config section exists, so an operator cannot run one.
+//! - **neo-rs** has dBFT, OracleService and StateServiceVerification in
+//!   neo-node 0.20.0. Native wallet integration is evaluated by launch_support.
 //! - **Neo X has no designated duties at all.** Oracle, StateValidator and
 //!   P2PNotary are `RoleManagement` designations on a Neo N3 native contract.
 //!   Neo X is an EVM sidechain: that contract does not exist there, and neither
@@ -65,6 +59,7 @@ fn neo_cli(role: NodeRole) -> RoleAvailability {
     match role {
         NodeRole::RpcApi
         | NodeRole::State
+        | NodeRole::Auditor
         | NodeRole::Indexer
         | NodeRole::Consensus
         | NodeRole::Oracle
@@ -81,6 +76,7 @@ fn neo_go(role: NodeRole) -> RoleAvailability {
     match role {
         NodeRole::RpcApi
         | NodeRole::State
+        | NodeRole::Auditor
         | NodeRole::Indexer
         | NodeRole::Consensus
         | NodeRole::Oracle
@@ -93,21 +89,16 @@ fn neo_go(role: NodeRole) -> RoleAvailability {
 fn neo_rs(role: NodeRole) -> RoleAvailability {
     match role {
         // Each of these has a section in the daemon's TOML config: [rpc],
-        // [consensus], [state_service], and the [indexer] / [application_logs]
+        // [consensus], [state_service], [application_logs]
         // / [tokens_tracker] trio.
         NodeRole::RpcApi
         | NodeRole::Consensus
         | NodeRole::State
+        | NodeRole::Auditor
         | NodeRole::Indexer
+        | NodeRole::StateValidator
+        | NodeRole::Oracle
         | NodeRole::Observer => RoleAvailability::Supported,
-        NodeRole::StateValidator => RoleAvailability::Unsupported(
-            "neo-rs tracks and serves state roots but does not sign them: the only signing \
-             key its daemon accepts is the consensus key.",
-        ),
-        NodeRole::Oracle => RoleAvailability::Unsupported(
-            "neo-rs has no oracle configuration: its daemon recognises oracle response \
-             transactions when validating blocks, but cannot answer oracle requests.",
-        ),
         NodeRole::Notary => RoleAvailability::Unsupported("neo-rs has no P2P notary service."),
     }
 }
@@ -116,12 +107,14 @@ fn neo_rs(role: NodeRole) -> RoleAvailability {
 /// neox-rs are in how a duty is switched on, not in which duties exist.
 fn neox(role: NodeRole) -> RoleAvailability {
     match role {
-        // The EVM JSON-RPC surface covers all four: `eth_getProof` serves state
+        // The EVM JSON-RPC surface covers these duties: `eth_getProof` serves state
         // proofs and `eth_getLogs` serves the receipt index, so neither needs a
         // service of its own the way Neo N3 does.
-        NodeRole::RpcApi | NodeRole::State | NodeRole::Indexer | NodeRole::Observer => {
-            RoleAvailability::Supported
-        }
+        NodeRole::RpcApi
+        | NodeRole::State
+        | NodeRole::Auditor
+        | NodeRole::Indexer
+        | NodeRole::Observer => RoleAvailability::Supported,
         // Both clients ship dBFT block production, keyed by an ECDSA signing
         // key and a DKG share. Membership is decided on-chain, not by config.
         NodeRole::Consensus => RoleAvailability::Supported,

@@ -136,7 +136,23 @@ impl WorkspaceCommands {
         node: &NodeConfig,
         config_path: &std::path::Path,
     ) -> Result<crate::config::ConfigReconciliationReport> {
-        crate::config::ConfigReconciler::reconcile(node, config_path, true)
+        let plugins = self.repository.list_plugin_states(&node.id)?;
+        let role = self.repository.load_node_role(&node.id)?;
+        let mut context = role.map_or_else(
+            crate::config::GenerationContext::default,
+            crate::config::GenerationContext::for_role,
+        );
+        if let Some(parent) = config_path.parent() {
+            context = context.with_node_dir(parent);
+        }
+        let context = self.repository.lab_context(node, context, config_path)?;
+        crate::config::ConfigReconciler::reconcile_with_context(
+            node,
+            &plugins,
+            &context,
+            config_path,
+            true,
+        )
     }
 
     /// Apply a workspace archive from a path on this host.
@@ -161,6 +177,19 @@ impl WorkspaceCommands {
 
     pub fn update_node(&self, id: &str, input: NewNode) -> Result<NodeConfig> {
         self.repository.update_node(id, input)
+    }
+
+    pub fn update_node_network(&self, node: &NodeConfig, input: &NewNode) -> Result<()> {
+        self.repository.update_node_network(node, input)
+    }
+
+    pub fn rebind_node_runtime(
+        &self,
+        id: &str,
+        binary_path: std::path::PathBuf,
+        args: Vec<String>,
+    ) -> Result<NodeConfig> {
+        self.repository.rebind_node_runtime(id, binary_path, args)
     }
 
     pub fn delete_node(&self, id: &str) -> Result<()> {
@@ -220,6 +249,14 @@ impl WorkspaceCommands {
 
     pub fn set_node_role(&self, node_id: &str, role: Option<crate::roles::NodeRole>) -> Result<()> {
         self.repository.set_node_role(node_id, role)
+    }
+
+    pub fn set_node_wallet(&self, node_id: &str, profile_id: Option<&str>) -> Result<()> {
+        self.repository.set_node_wallet(node_id, profile_id)
+    }
+
+    pub fn delete_runtime_catalog_profile(&self, id: &str) -> Result<()> {
+        self.repository.delete_runtime_catalog_profile(id)
     }
 
     pub fn save_alert_routing_policy(

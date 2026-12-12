@@ -26,6 +26,8 @@ pub const METRICS_TOKEN_ENV: &str = "NEONEXUS_METRICS_TOKEN";
 
 const MAX_OPERATOR_TOKEN_BYTES: usize = 4 * 1024;
 const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
+const SESSION_MAX_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+const MAX_SESSIONS: usize = 1_024;
 const LOGIN_FAILURES_BEFORE_BACKOFF: u32 = 5;
 const LOGIN_BACKOFF_BASE: Duration = Duration::from_secs(5);
 const LOGIN_BACKOFF_MAX: Duration = Duration::from_secs(5 * 60);
@@ -141,11 +143,17 @@ pub enum LoginDecision {
     Throttled { retry_after_seconds: u64 },
 }
 
+#[derive(Clone, Copy)]
+struct SessionEntry {
+    idle_until: Instant,
+    absolute_until: Instant,
+}
+
 /// Cloneable handle around shared sessions and a bounded login-attempt table.
 #[derive(Clone)]
 pub struct AuthStore {
     token_digest_hex: Arc<String>,
-    sessions: Arc<Mutex<HashMap<String, Instant>>>,
+    sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
     login_attempts: Arc<Mutex<LoginAttempts>>,
 }
 
@@ -234,9 +242,26 @@ impl AuthStore {
 
     pub fn create_session(&self) -> String {
         let session_id = Uuid::new_v4().to_string();
+        let now = Instant::now();
         if let Ok(mut sessions) = self.sessions.lock() {
-            Self::sweep_expired(&mut sessions);
-            sessions.insert(session_id.clone(), Instant::now() + SESSION_TTL);
+            Self::sweep_expired(&mut sessions, now);
+            while sessions.len() >= MAX_SESSIONS {
+                let Some(oldest_key) = sessions
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.idle_until)
+                    .map(|(key, _)| key.clone())
+                else {
+                    break;
+                };
+                sessions.remove(&oldest_key);
+            }
+            sessions.insert(
+                session_id.clone(),
+                SessionEntry {
+                    idle_until: now + SESSION_TTL,
+                    absolute_until: now + SESSION_MAX_LIFETIME,
+                },
+            );
         }
         session_id
     }
@@ -262,9 +287,10 @@ impl AuthStore {
         let Ok(mut sessions) = self.sessions.lock() else {
             return false;
         };
+        let now = Instant::now();
         match sessions.get_mut(session_id) {
-            Some(expires_at) if *expires_at > Instant::now() => {
-                *expires_at = Instant::now() + SESSION_TTL;
+            Some(entry) if entry.idle_until > now && entry.absolute_until > now => {
+                entry.idle_until = (now + SESSION_TTL).min(entry.absolute_until);
                 true
             }
             _ => {
@@ -282,8 +308,8 @@ impl AuthStore {
         }
     }
 
-    fn sweep_expired(sessions: &mut HashMap<String, Instant>) {
-        sessions.retain(|_, expires_at| *expires_at > Instant::now());
+    fn sweep_expired(sessions: &mut HashMap<String, SessionEntry>, now: Instant) {
+        sessions.retain(|_, entry| entry.idle_until > now && entry.absolute_until > now);
     }
 }
 

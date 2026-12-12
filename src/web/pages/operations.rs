@@ -5,8 +5,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 
-use crate::core::operations::evaluate_fleet;
-use crate::core::workspace_queries::WorkspaceQueries;
+use crate::core::operations::evaluate_fleet_with_roles;
 
 use super::super::{html, WebState};
 
@@ -15,30 +14,44 @@ pub async fn operations(
     axum::extract::RawQuery(flash): axum::extract::RawQuery,
 ) -> Response {
     let flash = html::flash(flash.as_deref());
-    match render(&state.workspace) {
+    match render(&state) {
         Ok(body) => Html(html::layout("Operations", "operations", &flash, &body)).into_response(),
         Err(error) => Html(html::layout(
             "Operations",
             "operations",
-            format!("failed to load operations data: {error}"),
+            html::Flash::danger(format!("failed to load operations data: {error}")),
             "",
         ))
         .into_response(),
     }
 }
 
-fn render(workspace: &WorkspaceQueries) -> anyhow::Result<String> {
+fn render(state: &WebState) -> anyhow::Result<String> {
+    let workspace = &state.workspace;
     let nodes = workspace.list_nodes()?;
-    let plugin_states = nodes
+    let roles: std::collections::BTreeMap<_, _> =
+        workspace.list_node_roles()?.into_iter().collect();
+    let mut plugin_states = workspace.list_all_plugin_states()?;
+    for node in &nodes {
+        plugin_states.entry(node.id.clone()).or_default();
+    }
+    let diagnostics = evaluate_fleet_with_roles(
+        &nodes,
+        &plugin_states,
+        &roles,
+        &state.workspace_child_dir("nodes"),
+    );
+    let readiness = diagnostics_text(&diagnostics);
+    let smoke_node_inputs = nodes
         .iter()
         .map(|node| {
-            workspace
-                .list_plugin_states(&node.id)
-                .map(|states| (node.id.clone(), states))
+            format!(
+                r#"<input type="hidden" name="node_ids" value="{}">"#,
+                html::escape(&node.id)
+            )
         })
-        .collect::<anyhow::Result<std::collections::BTreeMap<_, _>>>()?;
-    let diagnostics = evaluate_fleet(&nodes, &plugin_states);
-    let readiness = diagnostics_text(&diagnostics);
+        .collect::<String>();
+    let smoke_disabled = if nodes.is_empty() { " disabled" } else { "" };
 
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Operations", "")]);
     let head = html::page_head(
@@ -69,7 +82,8 @@ fn render(workspace: &WorkspaceQueries) -> anyhow::Result<String> {
             <span style="font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); margin-left: 6px;">Fleet:</span>
             <form method="post" action="/nodes/batch-action" style="display: inline; margin: 0;">
                 <input type="hidden" name="action" value="smoke">
-                <button class="btn small" type="submit" title="Check every node's binary and RPC socket now">Check every node</button>
+                {smoke_node_inputs}
+                <button class="btn small" type="submit" title="Check every node's binary and RPC socket now"{smoke_disabled}>Check every node</button>
             </form>
             <a class="btn small" href="/api/fleet" download="fleet-inventory.json" title="Download the fleet inventory as JSON">Inventory (JSON)</a>
         </div>
@@ -93,8 +107,8 @@ fn render(workspace: &WorkspaceQueries) -> anyhow::Result<String> {
 {ssm_bar}
 <section class="surface">
     <div class="section-head">
-        <h2>Operational Findings (OpsItems)</h2>
-        <a href="/events">Open CloudTrail Journal</a>
+        <h2>Operational Findings</h2>
+        <a href="/events">Open Event Journal</a>
     </div>
     {opsitems_table}
 </section>
@@ -139,7 +153,7 @@ fn render_opsitems_table(diagnostics: &crate::diagnostics::FleetDiagnostics) -> 
                         r#"<span class="badge error">▲ CRITICAL</span>"#
                     }
                     crate::diagnostics::CheckSeverity::Warning => {
-                        r#"<span class="badge stopped">▲ WARNING</span>"#
+                        r#"<span class="badge event-warning">▲ WARNING</span>"#
                     }
                     _ => r#"<span class="badge">INFO</span>"#,
                 };
@@ -155,7 +169,7 @@ fn render_opsitems_table(diagnostics: &crate::diagnostics::FleetDiagnostics) -> 
                     html::raw_cell(sev_badge),
                     html::cell(check.title),
                     html::cell(&check.detail),
-                    html::raw_cell(r#"<span class="badge running">● OPEN</span>"#),
+                    html::raw_cell(r#"<span class="badge starting">● OPEN</span>"#),
                     html::raw_cell(&action_cell),
                 ]));
             }
@@ -163,7 +177,7 @@ fn render_opsitems_table(diagnostics: &crate::diagnostics::FleetDiagnostics) -> 
     }
 
     if rows.is_empty() {
-        r#"<div class="notice ok" role="status" style="margin: 12px 0;"><strong>All Systems Operational</strong> — All status checks and operational configurations pass. No open OpsItems requiring remediation.</div>"#.to_string()
+        r#"<div class="notice ok" role="status" style="margin: 12px 0;"><strong>All Systems Operational</strong> — All status checks and operational configurations pass. No open operational findings requiring remediation.</div>"#.to_string()
     } else {
         html::table(
             &[

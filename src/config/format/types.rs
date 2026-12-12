@@ -4,7 +4,7 @@ use crate::types::NodeType;
 
 use super::config_format;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct RuntimeConfigProfile {
     pub network_magic: u32,
     pub seed_nodes: Vec<String>,

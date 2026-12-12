@@ -20,8 +20,13 @@ pub(super) fn stop_child(
     child: &mut Child,
     log_path: PathBuf,
     grace_period: Duration,
+    allow_force: bool,
 ) -> Result<ProcessStop> {
     let pid = child.id();
+    #[cfg(windows)]
+    let graceful_requested =
+        !grace_period.is_zero() && super::windows_console::interrupt_child(child).is_ok();
+    #[cfg(not(windows))]
     let graceful_requested = request_graceful_termination(pid).is_ok();
     // Waiting for an exit nobody requested just makes the operator watch a
     // timeout, and guarantees the "forced" label. Graceful shutdown is only
@@ -33,6 +38,9 @@ pub(super) fn stop_child(
         .flatten();
     let (forced, status) = match exited {
         Some(status) => (false, status),
+        None if !allow_force => anyhow::bail!(
+            "No graceful exit confirmed. Upgrade cancelled without forcing termination."
+        ),
         None => {
             child
                 .kill()
@@ -218,14 +226,26 @@ fn executable_paths_match(actual: &Path, expected: &Path) -> Option<bool> {
     if actual.as_os_str().is_empty() || expected.as_os_str().is_empty() {
         return None;
     }
+    let actual_clean = strip_deleted_suffix(actual);
     match (
-        std::fs::canonicalize(actual),
+        std::fs::canonicalize(actual_clean.as_ref()),
         std::fs::canonicalize(expected),
     ) {
         (Ok(actual), Ok(expected)) => Some(paths_equal(&actual, &expected)),
-        _ if actual.is_absolute() && expected.is_absolute() => Some(paths_equal(actual, expected)),
+        _ if actual_clean.is_absolute() && expected.is_absolute() => {
+            Some(paths_equal(actual_clean.as_ref(), expected))
+        }
         _ => None,
     }
+}
+
+fn strip_deleted_suffix(path: &Path) -> std::borrow::Cow<'_, Path> {
+    if let Some(raw) = path.to_str() {
+        if let Some(stripped) = raw.strip_suffix(" (deleted)") {
+            return std::borrow::Cow::Owned(PathBuf::from(stripped));
+        }
+    }
+    std::borrow::Cow::Borrowed(path)
 }
 
 #[cfg(windows)]
@@ -286,6 +306,65 @@ pub fn recorded_process(node: &NodeConfig) -> RecordedProcess {
     }
 }
 
+// sysinfo consumes the refreshed flag per requested PID when removing stale
+// entries. A repeated PID can otherwise remove a live process on Windows.
+#[cfg(windows)]
+fn refresh_distinct_pids(system: &mut sysinfo::System, pids: impl Iterator<Item = u32>) {
+    let mut targets = pids
+        .filter(|&p| p != 0)
+        .map(sysinfo::Pid::from_u32)
+        .collect::<Vec<_>>();
+    targets.sort_unstable();
+    targets.dedup();
+    if !targets.is_empty() {
+        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&targets), true);
+    }
+}
+
+/// Classify all nodes with a recorded pid using a single process-table refresh.
+pub fn recorded_processes(
+    nodes: &[NodeConfig],
+) -> std::collections::BTreeMap<String, RecordedProcess> {
+    let mut verdicts = std::collections::BTreeMap::new();
+    if !nodes.iter().any(|node| node.pid.is_some()) {
+        return verdicts;
+    }
+    let mut system = sysinfo::System::new();
+    #[cfg(windows)]
+    refresh_distinct_pids(&mut system, nodes.iter().filter_map(|n| n.pid));
+    #[cfg(not(windows))]
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    for node in nodes {
+        let Some(pid) = node.pid.filter(|&pid| pid != 0) else {
+            if node.pid == Some(0) {
+                verdicts.insert(node.id.clone(), RecordedProcess::Gone);
+            }
+            continue;
+        };
+        let target = sysinfo::Pid::from_u32(pid);
+        let verdict = match system
+            .process(target)
+            .filter(|process| process.status() != sysinfo::ProcessStatus::Zombie)
+        {
+            None => RecordedProcess::Gone,
+            Some(process) if process_matches_binary(process, &node.binary_path) => {
+                RecordedProcess::Alive
+            }
+            Some(_) => RecordedProcess::Reused,
+        };
+        verdicts.insert(node.id.clone(), verdict);
+    }
+    verdicts
+}
+
+#[cfg(unix)]
+fn valid_unix_pid(pid: u32) -> Option<libc::pid_t> {
+    if pid == 0 || pid > i32::MAX as u32 {
+        return None;
+    }
+    Some(pid as libc::pid_t)
+}
+
 /// Whether any process currently answers to this pid.
 ///
 /// `kill(pid, 0)` is the portable-by-convention probe on Unix: it performs the
@@ -293,7 +372,10 @@ pub fn recorded_process(node: &NodeConfig) -> RecordedProcess {
 /// means the process exists, just not for us to signal.
 #[cfg(unix)]
 pub fn process_is_live(pid: u32) -> bool {
-    let probe = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    let Some(raw_pid) = valid_unix_pid(pid) else {
+        return false;
+    };
+    let probe = unsafe { libc::kill(raw_pid, 0) };
     if probe == 0 {
         // `kill(pid, 0)` also succeeds for a zombie. A terminated, unreaped
         // child cannot serve the node and must count as gone to lifecycle
@@ -313,8 +395,8 @@ pub fn process_is_live(pid: u32) -> bool {
 
 /// Which of `pids` are alive right now.
 ///
-/// On Windows each probe rebuilds the process table, so a caller that asks
-/// about several pids must be served by one scan rather than many.
+/// Batch process lookups in a single refresh. Windows supports PID filtering
+/// even when the initial process cache is empty.
 #[cfg(not(unix))]
 pub fn live_pids(pids: &[u32]) -> std::collections::BTreeSet<u32> {
     let mut alive = std::collections::BTreeSet::new();
@@ -322,29 +404,61 @@ pub fn live_pids(pids: &[u32]) -> std::collections::BTreeSet<u32> {
         return alive;
     }
     let mut system = sysinfo::System::new();
+    #[cfg(windows)]
+    refresh_distinct_pids(&mut system, pids.iter().copied());
+    #[cfg(not(windows))]
     system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
     for pid in pids {
-        if system.process(sysinfo::Pid::from_u32(*pid)).is_some() {
+        if *pid != 0 && system.process(sysinfo::Pid::from_u32(*pid)).is_some() {
             alive.insert(*pid);
         }
     }
     alive
 }
 
-/// `kill(pid, 0)` is cheap enough to ask one at a time.
+/// Check live pids on Unix with at most one process-table refresh for zombie
+/// filtering instead of scanning per pid.
 #[cfg(unix)]
 pub fn live_pids(pids: &[u32]) -> std::collections::BTreeSet<u32> {
-    pids.iter()
-        .copied()
-        .filter(|&pid| process_is_live(pid))
-        .collect()
+    let mut alive = std::collections::BTreeSet::new();
+    let mut needs_zombie_check = Vec::new();
+    for &pid in pids {
+        let Some(raw_pid) = valid_unix_pid(pid) else {
+            continue;
+        };
+        let probe = unsafe { libc::kill(raw_pid, 0) };
+        if probe == 0 {
+            needs_zombie_check.push(pid);
+        } else if std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) {
+            alive.insert(pid);
+        }
+    }
+    if !needs_zombie_check.is_empty() {
+        let mut system = sysinfo::System::new();
+        system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        for pid in needs_zombie_check {
+            if system
+                .process(sysinfo::Pid::from_u32(pid))
+                .is_some_and(|p| p.status() != sysinfo::ProcessStatus::Zombie)
+            {
+                alive.insert(pid);
+            }
+        }
+    }
+    alive
 }
 
 fn live_process(system: &mut sysinfo::System, pid: u32) -> Option<&sysinfo::Process> {
+    if pid == 0 {
+        return None;
+    }
     let target = sysinfo::Pid::from_u32(pid);
     system.refresh_processes(
+        #[cfg(windows)]
+        sysinfo::ProcessesToUpdate::Some(&[target]),
         // A scoped refresh looks only at processes this (fresh, empty) `System`
         // already knows, which finds nothing on macOS; scan the table.
+        #[cfg(not(windows))]
         sysinfo::ProcessesToUpdate::All,
         // Without this, an exited pid would linger as a stale entry and the
         // loop above would wait out its grace period for nothing.
@@ -383,7 +497,13 @@ fn append_stop_log(stop: &ProcessStop, grace_period: Duration) {
 
 #[cfg(unix)]
 fn request_graceful_termination(pid: u32) -> std::io::Result<()> {
-    let result = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    let Some(raw_pid) = valid_unix_pid(pid) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("refusing to signal invalid pid {pid}"),
+        ));
+    };
+    let result = unsafe { libc::kill(raw_pid, libc::SIGTERM) };
     if result == 0 {
         Ok(())
     } else {

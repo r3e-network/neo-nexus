@@ -269,6 +269,13 @@ details.panel summary { cursor: pointer; font-weight: 650; }
 .plugin-desc { font-size: 11px; color: var(--muted); line-height: 1.35; }
 
 /* Hermes Agent & Endpoints Cards */
+.assistant-thread, .assistant-compose { margin: 18px auto; width: min(100%, 940px); display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
+.assistant-thread { max-height: 49vh; overflow-y: auto; padding: 12px; scroll-padding: 12px; }
+.assistant-question { justify-self: end; max-width: 88%; background: var(--jade-surface); border: 1px solid var(--jade-border); border-radius: 14px 14px 3px 14px; padding: 10px 16px; color: var(--text); overflow-wrap: anywhere; }
+.assistant-thread .assistant-answer { justify-self: start; margin: 0 0 10px; max-height: none; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px 18px; font: inherit; line-height: 1.7; background: var(--panel-2); border-radius: 3px 14px 14px; }
+.assistant-compose { border: 1px solid var(--line-strong); border-radius: 14px; background: var(--panel); padding: 16px; }
+.assistant-compose .field, .assistant-compose .field :is(select,input) { width: 100%; min-width: 0; }
+.assistant-compose .muted { margin: 0; }
 .hermes-agent-card { border-left: 3px solid #6366f1; background: rgba(99, 102, 241, 0.03); }
 .endpoints-card { border-left: 3px solid #0ea5e9; background: rgba(14, 165, 233, 0.03); }
 .hermes-provision-box { background: rgba(99, 102, 241, 0.04); border: 1px solid rgba(99, 102, 241, 0.2); border-radius: var(--r1); padding: 14px; }

@@ -16,6 +16,9 @@ mod profile;
 mod registry;
 
 pub use isolation::{check_signer_binding_allowed, SignerIsolationViolation};
+pub(crate) use local_wallet::crypto::{
+    decode_request_hex, hex_encode, new_lab_wallet, transaction_hash_display,
+};
 
 pub use capability::SignerCapabilities;
 pub use local_signer::{

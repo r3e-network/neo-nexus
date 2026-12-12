@@ -1,89 +1,85 @@
-//! Log cleanup utilities for clearing log files from directories.
-//!
-//! Provides functionality to safely remove all `.log` files from a given
-//! directory, with proper error handling for missing directories, permission
-//! issues, and file locking problems.
-
-use std::fs;
-use std::path::Path;
-
+//! Clear regular log files directly inside the workspace log directory.
 use anyhow::{Context, Result};
-use log::warn;
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
-/// Clear all `.log` files from a given directory.
+/// Remove direct children with a case-insensitive .log extension. Return the
+/// number removed. Nested files and symbolic links are left untouched.
 ///
-/// This function recursively removes all files ending in `.log` within the
-/// specified directory. It handles errors gracefully:
-/// - If the directory doesn't exist, returns success (nothing to clear)
-/// - If no log files are found, returns success
-/// - Permission errors on specific files are logged but don't halt the operation
-///
-/// # Arguments
-///
-/// * `log_dir` - The path to the directory containing log files to clear
-///
-/// # Returns
-///
-/// * `Ok(())` - Successfully completed (all deletable files removed)
-/// * `Err(_)` - Encountered an unrecoverable error
-///
-/// # Examples
-///
-/// ```ignore
-/// use std::path::Path;
-///
-/// // Clear logs from workspace logs directory
-/// let log_dir = Path::new("workspaces/logs");
-/// clear_all_logs(log_dir)?;
+/// ```
+/// # fn main() -> anyhow::Result<()> {
+/// let dir = tempfile::tempdir()?;
+/// std::fs::write(dir.path().join("archived.log"), "old output")?;
+/// assert_eq!(neo_nexus::logs::clear_all_logs(dir.path())?, 1);
+/// # Ok(())
+/// # }
 /// ```
 pub fn clear_all_logs(log_dir: &Path) -> Result<usize> {
-    // If directory doesn't exist, nothing to clear
-    if !log_dir.exists() {
-        return Ok(0);
-    }
+    let report = clear_workspace_logs(log_dir, &HashSet::new())?;
+    anyhow::ensure!(
+        report.failed == 0,
+        "Cleared {} logs, {} failed",
+        report.cleared,
+        report.failed
+    );
+    Ok(report.cleared)
+}
 
-    if !log_dir.is_dir() {
-        anyhow::bail!("log path is not a directory: {}", log_dir.display());
-    }
+#[derive(Default)]
+pub(crate) struct Cleanup {
+    pub cleared: usize,
+    pub failed: usize,
+}
 
-    let mut cleared_count = 0;
-
-    // Walk through the directory and collect .log files
+/// Keep registered streams linked to the append handles inherited by the
+/// children. Removing those paths would make later output invisible.
+pub(crate) fn clear_workspace_logs(log_dir: &Path, streams: &HashSet<PathBuf>) -> Result<Cleanup> {
+    let mut report = Cleanup::default();
+    let meta = match fs::symlink_metadata(log_dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(report),
+        Err(e) => return Err(e.into()),
+    };
+    anyhow::ensure!(
+        meta.is_dir() && !meta.is_symlink(),
+        "Expected a regular log directory"
+    );
     let entries = fs::read_dir(log_dir)
         .with_context(|| format!("failed to read log directory {}", log_dir.display()))?;
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-
-        // Only process files (not directories)
-        if !path.is_file() {
-            continue;
-        }
-
-        // Check if it's a .log file
-        if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("log"))
-        {
-            // Attempt to delete the file
-            match fs::remove_file(&path) {
-                Ok(()) => {
-                    cleared_count += 1;
-                    warn!("Cleared log file: {}", path.display());
-                }
-                Err(error) => {
-                    // Log error but continue with other files
-                    warn!(
-                        "Failed to clear {}: {} (permission denied or file locked)",
-                        path.display(),
-                        error.kind()
-                    );
-                }
+    for entry in entries {
+        let result = (|| -> Result<bool> {
+            let entry = entry?;
+            let path = entry.path();
+            if !path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("log"))
+                || !entry.file_type()?.is_file()
+            {
+                return Ok(false);
+            }
+            if streams.contains(&path) {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .truncate(true)
+                    .open(&path)?;
+            } else {
+                fs::remove_file(&path)?;
+            }
+            Ok(true)
+        })();
+        match result {
+            Ok(true) => report.cleared += 1,
+            Ok(false) => {}
+            Err(error) => {
+                log::warn!("Failed to clear a workspace log: {error}");
+                report.failed += 1;
             }
         }
     }
-
-    Ok(cleared_count)
+    Ok(report)
 }
 
 #[cfg(test)]

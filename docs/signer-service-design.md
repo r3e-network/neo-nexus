@@ -88,12 +88,21 @@ origin 推导，并必须与服务端 `SIGNER_SERVICE_WORKLOAD_AUDIENCE` 完全�
 
 | 节点 signer | 原生消费方式 | 当前支持范围 |
 |---|---|---|
-| `local-wallet` | 节点自身解锁已绑定的 NEP-6 wallet | `neo-cli` 的 Consensus/Oracle/StateValidator；`neo-go` 的原生 signing duties |
+| `local-wallet` | 节点自身解锁已绑定的 NEP-6 wallet | `neo-cli` 的 Consensus/Oracle/StateValidator；`neo-go` 的原生 signing duties，`neo-rs` 0.24.0 的 Consensus 和 StateValidator |
 | `local-signer` | neo-cli `SignClient` → 本机 SecureSign gRPC | 仅 `neo-cli + Consensus` |
 | `neo-os-service` | neo-cli `SignClient` → 本机纯 Rust bridge → NeoOS HTTPS signer | 仅 `neo-cli + Consensus`，且 profile 必须声明 bridge |
 
-`neo-rs` 当前只接受明文 `private_key_hex`，NeoNexus 不写该字段；NeoX 客户端使用不同的链与密钥
-语义，因此这些组合一律在启动前失败。远程 SignClient 模式还要求完整的每节点 Neo CLI runtime：
+**neo-rs 的隔离启动** 仅支持本机已登记、带 RocksDB 的 0.24.0 运行包。先核实来源和安装摘要，使用专用系统账户与单账户 NEP-6 钱包。启动前关闭 RPC 和 WebSocket，移除额外参数。可以保留一个指向本机的 `--seed` 地址，私网必须提供该地址。管理器会复核安装包摘要、网络、钱包指纹、账户和签名器占用状态。版本号和摘要一致仍需信任运行包的来源。
+
+管理器把已验证的签名合约脚本转换成十六进制，只将单个账户的 NEP-2 密文和公开字段写入受限临时钱包。启动结束或失败后释放该文件，原钱包保持不变。子进程不会继承父进程的 `NEO_WALLET` 和 `NEO_WALLET_PASSWORD`。仅目标进程通过环境变量获得临时路径与口令。口令不进入 TOML、命令行、聊天或数据库。同一系统账户和管理员可能读取进程环境。请勿在共享系统账户下使用生产钱包。
+
+状态根服务使用限定为 `state_root` 的本地签名策略。dBFT 由节点原生共识控制器处理。服务就绪与链上身份需要分别核验。管理器不代替网络选举，也不通过通用本地钱包接口签署共识消息。不要将同一签名身份分配到另一工作区或另一台机器。
+
+要在签名节点关闭 RPC 后核对链上身份和验证人签名，先从该节点输入 `设置巡检来源 reader-a`，选择另一台同链 N3 节点。自定义私网首次绑定需要在普通节点阶段同时读取两端的网络编号和创世块。验证人钱包和签名职责保留在原节点。详见[独立巡检与来源切换](operations.zh-CN.md#关闭本机-rpc-后继续巡检-n3)。
+
+neo-rs Oracle 还需独立的认证 RPC 和对等节点配置，当前请用 neo-go 或 neo-cli。Neo X 验证人需要独立的 secp256k1 和 DKG 配置，管理器可只读核验公网区块签名。
+
+远程 SignClient 模式还要求完整的每节点 Neo CLI runtime：
 `neo-cli` 二进制、`DBFTPlugin.dll`、`SignClient.dll` 与
 `NeoNexus.SignerBootstrap.dll` 必须位于同一节点工作目录树。Neo 的插件根
 来自 `AppContext.BaseDirectory`，不是 process working directory；共享一个外部 binary 却把

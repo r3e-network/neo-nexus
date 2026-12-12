@@ -2,8 +2,7 @@
 //! bind, print the operator banner, and serve until the process is stopped.
 
 use std::{
-    fs::File,
-    io::{IsTerminal, Read},
+    io::IsTerminal,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
 };
@@ -82,7 +81,7 @@ async fn serve(launch: WebLaunch, mut startup: ResolvedStartup) -> Result<()> {
     // The engine shares the server's supervisor rather than making its own, so
     // a node the watchdog restarts is a node the browser can stop. Held until
     // this returns, which stops the loop on shutdown.
-    let _supervision = crate::supervision::Engine::start(state.engine_state())?;
+    let supervision = crate::supervision::Engine::start(state.engine_state())?;
     let bootstrap_token = startup.bootstrap_token.take();
     print_banner(
         &addr,
@@ -91,12 +90,48 @@ async fn serve(launch: WebLaunch, mut startup: ResolvedStartup) -> Result<()> {
     );
     drop(bootstrap_token);
 
-    axum::serve(
+    let result = axum::serve(
         listener,
         router.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(shutdown_signal())
     .await
-    .context("web server stopped unexpectedly")
+    .context("web server stopped unexpectedly");
+    // Drain the reaper and watchdog before stopping our own children. Keep
+    // the workspace lock until the last stop has been persisted.
+    tokio::task::spawn_blocking(move || {
+        drop(supervision);
+        state.engine_state().shutdown_owned()
+    })
+    .await
+    .context("shutdown worker failed")??;
+    result
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let ctrl_c = async {
+            let _ = tokio::signal::ctrl_c().await;
+        };
+        let terminate = async {
+            if let Ok(mut sig) =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            {
+                let _ = sig.recv().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            _ = ctrl_c => {},
+            _ = terminate => {},
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 fn resolve_startup(launch: &WebLaunch, interactive_stdout: bool) -> Result<ResolvedStartup> {
@@ -157,35 +192,11 @@ fn resolve_operator_token(
 }
 
 fn read_token_file(path: &Path) -> Result<Zeroizing<String>> {
-    let file = File::open(path)
-        .with_context(|| format!("failed to open web token file {}", path.display()))?;
-    let metadata = file
-        .metadata()
-        .with_context(|| format!("failed to inspect web token file {}", path.display()))?;
-    if !metadata.is_file() {
-        bail!("web token path {} is not a regular file", path.display());
-    }
-    if metadata.len() > MAX_TOKEN_FILE_BYTES {
-        bail!(
-            "web token file {} exceeds the {MAX_TOKEN_FILE_BYTES}-byte limit",
-            path.display()
-        );
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o077 != 0 {
-            bail!(
-                "web token file {} must not be readable or writable by group or other users",
-                path.display()
-            );
-        }
-    }
-
-    let mut token = Zeroizing::new(String::new());
-    file.take(MAX_TOKEN_FILE_BYTES + 1)
-        .read_to_string(&mut token)
-        .with_context(|| format!("web token file {} is not valid UTF-8", path.display()))?;
+    let bytes = crate::secret_file::read_secret(path, MAX_TOKEN_FILE_BYTES, "web token")?;
+    let token = Zeroizing::new(
+        String::from_utf8(bytes.to_vec())
+            .with_context(|| format!("web token file {} is not valid UTF-8", path.display()))?,
+    );
     Ok(Zeroizing::new(
         super::auth::validated_operator_token(&token)?.to_string(),
     ))

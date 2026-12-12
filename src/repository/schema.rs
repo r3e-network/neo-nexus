@@ -13,7 +13,7 @@ mod tables;
 /// `create_indexes`, or `apply_migrations` changes.** It is the only thing that
 /// makes `initialize` skip the bootstrap on an existing workspace, so forgetting
 /// to bump it ships a schema change that never reaches an existing database.
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 21;
 
 /// Journal mode for every workspace.
 ///
@@ -40,7 +40,9 @@ impl Repository {
     /// answers one read-only `PRAGMA user_version` and returns.
     pub(in crate::repository) fn initialize(&self) -> Result<()> {
         let connection = self.connection()?;
-        if schema_version(&connection)? == SCHEMA_VERSION {
+        let version = schema_version(&connection)?;
+        anyhow::ensure!(version<=SCHEMA_VERSION,"Workspace schema {version} is newer than supported version {SCHEMA_VERSION}. Upgrade NeoNexus before opening this workspace");
+        if version == SCHEMA_VERSION {
             return Ok(());
         }
         connection

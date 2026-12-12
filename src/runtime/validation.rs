@@ -1,12 +1,11 @@
 use anyhow::{Context, Result};
-use ed25519_dalek::VerifyingKey;
 use url::Url;
 
 use crate::snapshots::normalize_sha256;
 
 use super::{
-    decode_fixed_base64, io::safe_file_name, RuntimeDownloadRequest, RuntimePackageManifest,
-    RuntimeSignerProfile,
+    io::safe_file_name, validate_ed25519_public_key, RuntimeDownloadRequest,
+    RuntimePackageManifest, RuntimeSignerProfile,
 };
 
 pub fn validate_runtime_manifest(manifest: &RuntimePackageManifest) -> Result<()> {
@@ -37,7 +36,7 @@ pub fn validate_runtime_manifest(manifest: &RuntimePackageManifest) -> Result<()
         }
     }
     if let Some(public_key) = &manifest.ed25519_public_key {
-        decode_fixed_base64::<32>("Ed25519 public key", public_key)?;
+        validate_ed25519_public_key(public_key)?;
     }
     safe_file_name(&manifest.executable_name)?;
     normalize_sha256(&manifest.expected_sha256)?;
@@ -70,8 +69,7 @@ pub fn validate_runtime_signer_profile(profile: &RuntimeSignerProfile) -> Result
     if profile.created_at_unix == 0 {
         anyhow::bail!("runtime signer profile creation time is required");
     }
-    let key_bytes = decode_fixed_base64::<32>("Ed25519 public key", &profile.ed25519_public_key)?;
-    VerifyingKey::from_bytes(&key_bytes).context("invalid Ed25519 public key")?;
+    validate_ed25519_public_key(&profile.ed25519_public_key)?;
     Ok(())
 }
 

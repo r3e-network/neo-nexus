@@ -6,9 +6,19 @@ impl Repository {
         node: &NodeConfig,
         plugins: &[PluginState],
     ) -> Result<RestoreNodeOutcome> {
-        validate_node_config(node)?;
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
+        let outcome = Self::restore_node_with_plugins_tx(&transaction, node, plugins)?;
+        transaction.commit()?;
+        Ok(outcome)
+    }
+
+    pub(in crate::repository) fn restore_node_with_plugins_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        node: &NodeConfig,
+        plugins: &[PluginState],
+    ) -> Result<RestoreNodeOutcome> {
+        validate_node_config(node)?;
         let existing_runtime = transaction
             .query_row(
                 "SELECT status, pid FROM nodes WHERE id = ?1",
@@ -86,7 +96,6 @@ impl Repository {
                 params![node.id, plugin.plugin_id.to_string(), plugin.enabled],
             )?;
         }
-        transaction.commit()?;
 
         Ok(if existed {
             RestoreNodeOutcome::Updated

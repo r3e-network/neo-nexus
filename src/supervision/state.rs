@@ -7,10 +7,8 @@
 //! takes effect without a restart.
 
 use std::{
-    collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Instant,
 };
 
 use crate::{
@@ -37,6 +35,63 @@ pub struct EngineState {
 }
 
 impl EngineState {
+    /// Called once the web listener and background workers have stopped.
+    /// Never fall back to signalling a PID read from the workspace database.
+    pub fn shutdown_owned(&self) -> anyhow::Result<()> {
+        let mut supervisor = self.supervisor();
+        let mut ids = supervisor.managed_node_ids();
+        // Shut down dependent services before their chain clients.
+        ids.sort_by_key(|id| !id.starts_with("neofs:"));
+        let mut failures = Vec::new();
+        for id in ids {
+            let stop = match supervisor.stop_process(&id) {
+                Ok(Some(stop)) => stop,
+                Ok(None) => continue,
+                Err(e) => {
+                    failures.push(format!("{id} · {e}"));
+                    continue;
+                }
+            };
+            let severity = stop.event_severity();
+            if let Some(name) = id.strip_prefix("neofs:") {
+                supervisor.neofs.remove(&id);
+                let _ = self.repository.record_event(NewRuntimeEvent {
+                    node_id: None,
+                    node_name: None,
+                    kind: EventKind::NeoFsHealthChanged,
+                    severity,
+                    message: format!(
+                        "NeoFS {name} · workbench shutdown · {}",
+                        stop.operator_summary()
+                    ),
+                });
+            } else if let Ok(node) = self.repository.node_by_name_or_id(&id) {
+                if node.id == id && node.pid == Some(stop.pid) {
+                    let saved = self.repository.transition_node_status(
+                        &id,
+                        node.status,
+                        node.pid,
+                        crate::types::NodeStatus::Stopped,
+                        None,
+                    );
+                    if !matches!(saved, Ok(true)) {
+                        failures.push(format!("{id} · could not settle stopped process"));
+                        continue;
+                    }
+                    self.journal(
+                        &node,
+                        EventKind::NodeStopped,
+                        severity,
+                        format!("Workbench shutdown · {}", stop.operator_summary()),
+                    );
+                }
+            }
+        }
+        supervisor.neofs.retain(|_, slot| slot.is_running());
+        anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
+        Ok(())
+    }
+
     pub(super) fn supervisor(&self) -> std::sync::MutexGuard<'_, ProcessSupervisor> {
         self.supervisor
             .lock()
@@ -76,11 +131,6 @@ pub(super) struct LoopState {
     /// The policy the watchdog is running under, so a tick that reads an
     /// unchanged policy leaves scheduled restarts alone.
     pub(super) applied_policy: RestartPolicy,
-    pub(super) federation_last_probe: BTreeMap<String, Instant>,
-    /// Highest journal id already offered to the alert route. Seeded at startup
-    /// so starting the workbench cannot deliver a webhook for events from weeks
-    /// ago.
-    pub(super) last_routed_event: i64,
 }
 
 impl LoopState {
@@ -89,15 +139,9 @@ impl LoopState {
             .repository
             .load_watchdog_policy()
             .unwrap_or_else(|_| default_restart_policy());
-        // Start the alert checkpoint at the current journal head so the loop only
-        // routes events that occur after the engine starts. `latest_event_id`
-        // reads MAX(id) directly, independent of imported or nonmonotonic timestamps.
-        let newest = state.repository.latest_event_id().unwrap_or_default();
         Self {
             watchdog: Watchdog::new(policy),
             applied_policy: policy,
-            federation_last_probe: BTreeMap::new(),
-            last_routed_event: newest,
         }
     }
 
@@ -109,8 +153,5 @@ impl LoopState {
         // Cheap: the store decides whether a sample is due, and a reading that
         // is not due costs one comparison.
         state.metrics.refresh_if_due(&state.nodes());
-        self.probe_federation(state);
-        self.route_alerts(state);
-        self.probe_runtime_upgrade(state);
     }
 }

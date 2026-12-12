@@ -65,7 +65,29 @@ fn both_clients_are_pinned_to_the_workspace_data_directory() {
     );
 }
 
-/// Without `--chain`, neox-rs starts on Ethereum mainnet: the config file has
+#[test]
+fn reth_secondary_listeners_are_isolated_unless_overridden() {
+    let node = node(NodeType::NeoXReth, Network::Testnet);
+    let launch = |args: &mut Vec<String>| {
+        reth_args(&node, args, &work_dir(), PathBuf::from("config.toml"));
+    };
+    let mut defaults = Vec::new();
+    launch(&mut defaults);
+    assert_eq!(value_of(&defaults, "--authrpc.port"), Some("0"));
+    assert_eq!(value_of(&defaults, "--discovery.port"), Some("18333"));
+    assert!(has_flag(&defaults, "--ipcdisable"));
+    let mut explicit = vec![
+        "--ipcpath=custom.ipc".into(),
+        "--authrpc.port=8552".into(),
+        "--discovery.port=30305".into(),
+    ];
+    launch(&mut explicit);
+    assert!(!has_flag(&explicit, "--ipcdisable"));
+    assert!(value_of(&explicit, "--authrpc.port").is_none());
+    assert!(value_of(&explicit, "--discovery.port").is_none());
+}
+
+/// Without `--chain`, neox-rs starts on Neo X mainnet: the config file has
 /// no chain key at all, so the node would look managed and be on the wrong
 /// network entirely.
 #[test]

@@ -31,7 +31,7 @@ pub(super) struct WalletScrypt {
 #[serde(deny_unknown_fields)]
 pub(super) struct WalletAccountDocument {
     pub address: String,
-    pub key: String,
+    pub key: Option<String>,
     #[serde(default)]
     #[serde(rename = "label")]
     pub _label: Option<String>,
@@ -91,7 +91,7 @@ pub(super) fn selected_account(
     if account.lock {
         bail!("the selected local wallet account is locked");
     }
-    let encrypted_key = account.key.trim();
+    let encrypted_key = account.key.as_deref().unwrap_or_default().trim();
     if encrypted_key.is_empty() {
         bail!("the selected local wallet account is watch-only");
     }
@@ -99,13 +99,15 @@ pub(super) fn selected_account(
         .contract
         .as_ref()
         .context("the selected local wallet account has no contract")?;
-    let public_key = extract_single_sig_contract_public_key(&contract.script)
+    let verification_script = crate::wallet::crypto::contract_script_hex(&contract.script)
+        .context("the selected wallet contract must be hexadecimal or Base64")?;
+    let public_key = extract_single_sig_contract_public_key(&verification_script)
         .context("the selected local wallet account is not an N3 single-signature contract")?;
     Ok(WalletAccount {
         address: account.address.trim().to_string(),
         encrypted_key: encrypted_key.to_string(),
         public_key,
-        verification_script: contract.script.trim().to_ascii_lowercase(),
+        verification_script,
         scrypt: document.scrypt,
     })
 }

@@ -121,3 +121,34 @@ fn geth_is_handed_its_managed_config() {
         "geth has no node verb"
     );
 }
+
+#[test]
+fn neox_rs_passes_http_api_and_ws_flags_when_ports_are_configured() {
+    let mut cfg = node(NodeType::NeoXReth, Network::Mainnet);
+    cfg.ws_port = Some(18546);
+    let mut args = Vec::new();
+    reth_args(
+        &cfg,
+        &mut args,
+        &work_dir(),
+        PathBuf::from("/cfg/neox.toml"),
+    );
+    assert_eq!(value_of(&args, "--http.api"), Some("eth,net,web3,txpool"));
+    assert!(args.iter().any(|arg| arg == "--ws"));
+    assert_eq!(value_of(&args, "--ws.addr"), Some("127.0.0.1"));
+    assert_eq!(value_of(&args, "--ws.port"), Some("18546"));
+
+    let mut disabled = node(NodeType::NeoXReth, Network::Mainnet);
+    disabled.rpc_port = 0;
+    disabled.ws_port = None;
+    let mut disabled_args = Vec::new();
+    reth_args(
+        &disabled,
+        &mut disabled_args,
+        &work_dir(),
+        PathBuf::from("/cfg/neox.toml"),
+    );
+    assert!(!disabled_args.iter().any(|arg| arg == "--http"));
+    assert!(!disabled_args.iter().any(|arg| arg == "--http.port"));
+    assert!(!disabled_args.iter().any(|arg| arg == "--ws"));
+}

@@ -81,12 +81,42 @@ pub(super) fn reth_args(
         }
         push_missing(args, "--http.addr", "127.0.0.1");
         push_missing(args, "--http.port", &node.rpc_port.to_string());
+        push_missing(args, "--http.api", "eth,net,web3,txpool");
+    }
+    if let Some(ws_port) = node.ws_port.filter(|&port| port > 0) {
+        if !has_flag(args, "--ws") {
+            args.push("--ws".to_string());
+        }
+        push_missing(args, "--ws.addr", "127.0.0.1");
+        push_missing(args, "--ws.port", &ws_port.to_string());
+        push_missing(args, "--ws.api", "eth,net,web3,txpool");
     }
     push_missing(args, "--port", &node.p2p_port.to_string());
 
+    // Reth's HTTP and TCP ports do not relocate its other listeners. Keep
+    // discovery on the node's UDP port, allow an ephemeral Engine port and
+    // avoid a process-global IPC endpoint unless the operator supplied one.
+    if !has_flag(args, "--instance") {
+        if !has_flag(args, "--disable-discovery")
+            && !has_flag(args, "-d")
+            && node.network != Network::Private
+        {
+            push_missing(args, "--discovery.port", &node.p2p_port.to_string());
+        }
+        if !has_flag(args, "--disable-auth-server") && !has_flag(args, "--disable-engine-api") {
+            push_missing(args, "--authrpc.port", "0");
+        }
+        if !has_flag(args, "--ipcpath") && !has_flag(args, "--ipcdisable") {
+            args.push("--ipcdisable".to_string());
+        }
+    }
+
     // A private network has no bootnodes to find, so discovery would only
     // spray UDP at hosts the operator does not own.
-    if node.network == Network::Private && !has_flag(args, "--disable-discovery") {
+    if node.network == Network::Private
+        && !has_flag(args, "--disable-discovery")
+        && !has_flag(args, "-d")
+    {
         args.push("--disable-discovery".to_string());
     }
 

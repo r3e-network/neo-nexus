@@ -61,17 +61,47 @@ pub fn launch_support(node_type: NodeType, role: NodeRole) -> LaunchSupport {
         NodeType::NeoGo => LaunchSupport::Launchable,
         // neo-cli opens one wallet for all of its signing services.
         NodeType::NeoCli => LaunchSupport::Launchable,
+        NodeType::NeoRs if matches!(role, NodeRole::Consensus | NodeRole::StateValidator) => {
+            LaunchSupport::Launchable
+        }
         NodeType::NeoRs => LaunchSupport::NotImplemented(
-            "neo-rs takes its consensus key as a plaintext hex string in its config, which this \
-             workspace will not write. There is no NEP-6 path into its daemon.",
+            "neo-rs Oracle needs an authenticated RPC server and Oracle peers. Use neo-go or neo-cli for managed Oracle duties.",
         ),
         NodeType::NeoXGeth | NodeType::NeoXReth => LaunchSupport::NotImplemented(
-            "Neo X validators sign with secp256k1 key material and a DKG share. NeoNexus holds \
-             Neo N3 NEP-6 wallets and speaks the Neo SecureSign protocol, neither of which a \
-             Neo X client can consume — and no --validator or --miner flag is emitted. \
-             Configure this node's validator key with the client's own tooling.",
+            "Neo X validator mode needs a secp256k1 key and DKG configuration. NeoNexus can verify public dBFT seals but cannot provision this validator. Use the client’s validator tooling.",
         ),
     }
+}
+
+/// Validate the installed client and the RPC policy before offering a signing role.
+pub fn node_launch_support(node: &crate::types::NodeConfig, role: NodeRole) -> LaunchSupport {
+    let support = launch_support(node.node_type, role);
+    if node.node_type != NodeType::NeoRs || !role.requires_signer() || !support.is_launchable() {
+        return support;
+    }
+    if !matches!(node.runtime_version.as_str(), "0.24.0" | "v0.24.0") {
+        return LaunchSupport::NotImplemented(
+            "请先绑定带 RocksDB 的 neo-rs 0.24.0 安装包。旧版本的原生钱包隔离行为不同。",
+        );
+    }
+    if node.rpc_port != 0 || node.ws_port.is_some() {
+        return LaunchSupport::NotImplemented(
+            "请先停止节点并执行「关闭节点 RPC」关闭 RPC 与 WebSocket，再为 neo-rs 配置签名职责。",
+        );
+    }
+    // A loopback seed permits local testing and a local, separately managed relay.
+    let local_seed = matches!(node.args.as_slice(),[flag,value] if flag=="--seed" && value.parse::<std::net::SocketAddr>().is_ok_and(|a|a.ip().is_loopback() && a.port()>0));
+    if !node.args.is_empty() && !local_seed {
+        return LaunchSupport::NotImplemented(
+            "neo-rs 签名节点使用托管配置。请移除自定义参数，仅允许单个本机 --seed 地址。",
+        );
+    }
+    if node.network == crate::types::Network::Private && !local_seed {
+        return LaunchSupport::NotImplemented(
+            "请为 neo-rs 私网签名节点指定本机 --seed 地址，避免使用客户端默认的种子节点。",
+        );
+    }
+    support
 }
 
 #[cfg(test)]

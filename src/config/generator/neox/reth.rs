@@ -71,15 +71,19 @@ fn preamble(node: &NodeConfig) -> String {
         Network::Private => "\n#   --disable-discovery",
         _ => "",
     };
+    let http = if node.rpc_port == 0 {
+        "HTTP RPC disabled in the managed launch plan".to_owned()
+    } else {
+        format!("--http --http.addr 127.0.0.1 --http.port {}", node.rpc_port)
+    };
     format!(
         "neox-rs takes its chain, data directory and ports as flags, not as\n\
          # config keys. The launch plan passes:\n\
          #   node --chain {chain}\n\
-         #   --http --http.addr 127.0.0.1 --http.port {rpc}\n\
+         #   {http}\n\
          #   --port {p2p}{discovery}\n\
          # The chain spec is compiled into the client, so unlike Neo X Geth\n\
          # this node needs no genesis file.",
-        rpc = node.rpc_port,
         p2p = node.p2p_port,
     )
 }

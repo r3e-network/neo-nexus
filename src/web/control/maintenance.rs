@@ -19,64 +19,72 @@ pub async fn apply_snapshot(
     State(state): State<WebState>,
     Path((snapshot_id, node_id)): Path<(String, String)>,
 ) -> Response {
-    use crate::types::node_workspace_path;
+    use crate::{snapshots::resolve_node_data_dir, types::node_workspace_path};
 
-    let outcome = (|| -> anyhow::Result<String> {
-        // Load the snapshot
-        let snapshot = state
-            .workspace
-            .list_fast_sync_snapshots()?
-            .into_iter()
-            .find(|s| s.id == snapshot_id)
-            .ok_or_else(|| anyhow::anyhow!("snapshot {snapshot_id} was not found"))?;
+    let state_for_task = state.clone();
+    let node_id_for_task = node_id.clone();
+    super::blocking(move || {
+        let outcome = (|| -> anyhow::Result<String> {
+            // Load the snapshot
+            let snapshot = state_for_task
+                .workspace
+                .list_fast_sync_snapshots()?
+                .into_iter()
+                .find(|s| s.id == snapshot_id)
+                .ok_or_else(|| anyhow::anyhow!("snapshot {snapshot_id} was not found"))?;
 
-        // Verify snapshot is ready to apply (has verified hash and cached file)
-        if snapshot.verified_sha256.is_none() {
-            anyhow::bail!("snapshot {snapshot_id} has not been hash-verified");
+            // Verify snapshot is ready to apply (has verified hash and cached file)
+            if snapshot.verified_sha256.is_none() {
+                anyhow::bail!("snapshot {snapshot_id} has not been hash-verified");
+            }
+            if snapshot.cached_path.is_none() {
+                anyhow::bail!("snapshot {snapshot_id} has not been downloaded");
+            }
+
+            // Load the target node
+            let node = load_node(&state_for_task.workspace, &node_id_for_task)?;
+
+            // Construct node data directory path for this runtime engine
+            const NODES_DIR: &str = "nodes";
+            let node_workspace =
+                node_workspace_path(state_for_task.workspace_child_dir(NODES_DIR), &node.id)?;
+            let node_data_dir = resolve_node_data_dir(&node, &node_workspace);
+
+            // Apply the snapshot
+            let application =
+                FastSyncSnapshotManager::apply_to_node(&snapshot, &node, &node_data_dir)?;
+
+            let message = format!(
+                "snapshot '{}' applied to node '{}' ({}) — {} files, {} decompressed",
+                snapshot.label,
+                node.id,
+                node.name,
+                application.imported_files,
+                crate::core::operations::format_bytes(application.expanded_bytes),
+            );
+
+            // The apply already happened; a journal failure must not be reported as
+            // if the apply itself had failed.
+            let _ = state_for_task.commands.record_event(NewRuntimeEvent {
+                node_id: Some(node.id.clone()),
+                node_name: Some(node.name.clone()),
+                kind: EventKind::SnapshotApplied,
+                severity: EventSeverity::Info,
+                message: message.clone(),
+            });
+
+            Ok(message)
+        })();
+
+        match outcome {
+            Ok(message) => back_to_node(&node_id_for_task, &html::Flash::ok(message)),
+            Err(error) => back_to_node(
+                &node_id_for_task,
+                &html::Flash::danger(format!("failed: {error}")),
+            ),
         }
-        if snapshot.cached_path.is_none() {
-            anyhow::bail!("snapshot {snapshot_id} has not been downloaded");
-        }
-
-        // Load the target node
-        let node = load_node(&state.workspace, &node_id)?;
-
-        // Construct node data directory path
-        const NODES_DIR: &str = "nodes";
-        let node_workspace = node_workspace_path(state.workspace_child_dir(NODES_DIR), &node.id)?;
-        let node_data_dir = node_workspace
-            .join("data")
-            .join(snapshot.network.to_string());
-
-        // Apply the snapshot
-        let application = FastSyncSnapshotManager::apply_to_node(&snapshot, &node, &node_data_dir)?;
-
-        let message = format!(
-            "snapshot '{}' applied to node '{}' ({}) — {} files, {} decompressed",
-            snapshot.label,
-            node.id,
-            node.name,
-            application.imported_files,
-            crate::core::operations::format_bytes(application.expanded_bytes),
-        );
-
-        // The apply already happened; a journal failure must not be reported as
-        // if the apply itself had failed.
-        let _ = state.commands.record_event(NewRuntimeEvent {
-            node_id: Some(node.id.clone()),
-            node_name: Some(node.name.clone()),
-            kind: EventKind::SnapshotApplied,
-            severity: EventSeverity::Info,
-            message: message.clone(),
-        });
-
-        Ok(message)
-    })();
-
-    match outcome {
-        Ok(message) => back_to_node(&node_id, &html::Flash::ok(message)),
-        Err(error) => back_to_node(&node_id, &html::Flash::danger(format!("failed: {error}"))),
-    }
+    })
+    .await
 }
 
 pub async fn handle_backup_export(State(state): State<WebState>) -> Response {
@@ -137,19 +145,42 @@ pub async fn clear_logs(
             // Get the logs directory
             let logs_dir = state_for_task.workspace_child_dir("logs");
 
-            // Clear all log files
-            let cleared_count = crate::logs::clear_all_logs(&logs_dir)?;
+            let engine = state_for_task.engine_state();
+            let mut streams = engine
+                .repository
+                .list_nodes()?
+                .iter()
+                .map(|n| crate::supervisor::log_path_for(&logs_dir, n))
+                .collect::<std::collections::HashSet<_>>();
+            streams.extend(
+                engine
+                    .repository
+                    .neofs_monitors()?
+                    .iter()
+                    .map(|ep| crate::neofs::logfile(&engine, ep)),
+            );
+            let report = crate::logs::clear_workspace_logs(&logs_dir, &streams)?;
 
             // Record audit event
-            let message = format!("cleared {} log file(s)", cleared_count);
+            let mut message = format!("cleared {} log file(s)", report.cleared);
+            if report.failed > 0 {
+                message.push_str(&format!(
+                    ", {} failed. Check permissions and file locks.",
+                    report.failed
+                ));
+            }
             let _ = state_for_task.commands.record_event(NewRuntimeEvent {
                 node_id: None,
                 node_name: None,
                 kind: EventKind::LogCleared,
-                severity: EventSeverity::Info,
+                severity: if report.failed > 0 {
+                    EventSeverity::Warning
+                } else {
+                    EventSeverity::Info
+                },
                 message: message.clone(),
             });
-
+            anyhow::ensure!(report.failed == 0, "{message}");
             Ok(message)
         })();
 
@@ -163,6 +194,62 @@ pub async fn clear_logs(
             target.push_str(&format!("&node={}", html::urlencoding_lite(&node)));
         }
         Redirect::to(&target).into_response()
+    })
+    .await
+}
+
+/// Clear only a single node's log file.
+pub async fn clear_node_logs(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    let return_to = std::str::from_utf8(&body)
+        .ok()
+        .and_then(|s| html::query_value(Some(s), "return_to"))
+        .unwrap_or_default();
+    let state_for_task = state.clone();
+    super::blocking(move || {
+        let outcome = (|| -> anyhow::Result<(String, String)> {
+            let node = load_node(&state_for_task.workspace, &id)?;
+            let log_path =
+                crate::supervisor::log_path_for(state_for_task.workspace_child_dir("logs"), &node);
+            crate::logs::LogReader::clear(&log_path)?;
+            let message = format!("cleared log file for {}", node.name);
+            let _ = state_for_task.commands.record_event(NewRuntimeEvent {
+                node_id: Some(node.id.clone()),
+                node_name: Some(node.name.clone()),
+                kind: EventKind::LogCleared,
+                severity: EventSeverity::Info,
+                message: message.clone(),
+            });
+            Ok((node.id, message))
+        })();
+
+        match outcome {
+            Ok((node_id, message)) => {
+                let enc_id = html::urlencoding_lite(&node_id);
+                let target = if return_to == format!("/nodes/{enc_id}?tab=tab-monitoring") {
+                    html::Flash::ok(message).redirect(&return_to)
+                } else {
+                    let mut target = html::Flash::ok(message).redirect("/logs");
+                    target.push_str(&format!("&node={enc_id}"));
+                    target
+                };
+                Redirect::to(&target).into_response()
+            }
+            Err(error) => {
+                let enc_id = html::urlencoding_lite(&id);
+                let fallback = if return_to == format!("/nodes/{enc_id}?tab=tab-monitoring") {
+                    return_to.as_str()
+                } else {
+                    "/logs"
+                };
+                let target = html::Flash::danger(format!("failed to clear node log: {error}"))
+                    .redirect(fallback);
+                Redirect::to(&target).into_response()
+            }
+        }
     })
     .await
 }

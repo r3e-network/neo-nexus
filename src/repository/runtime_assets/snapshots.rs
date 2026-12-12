@@ -5,11 +5,19 @@ impl Repository {
         &self,
         input: NewFastSyncSnapshot,
     ) -> Result<FastSyncSnapshot> {
-        validate_snapshot_input(&input)?;
+        let connection = self.connection()?;
+        Self::upsert_fast_sync_snapshot_on(&connection, &input)?;
+        self.get_fast_sync_snapshot(&connection, input.id.trim())
+    }
+
+    pub(in crate::repository) fn upsert_fast_sync_snapshot_on(
+        connection: &Connection,
+        input: &NewFastSyncSnapshot,
+    ) -> Result<()> {
+        validate_snapshot_input(input)?;
         let id = input.id.trim().to_string();
         let label = input.label.trim().to_string();
         let expected_sha256 = normalize_sha256(&input.expected_sha256)?;
-        let connection = self.connection()?;
         connection.execute(
             "INSERT INTO fast_sync_snapshots (
                 id, label, network, node_type, source_path, source_url,
@@ -42,8 +50,7 @@ impl Repository {
                 expected_sha256,
             ],
         )?;
-
-        self.get_fast_sync_snapshot(&connection, input.id.trim())
+        Ok(())
     }
 
     pub fn list_fast_sync_snapshots(&self) -> Result<Vec<FastSyncSnapshot>> {

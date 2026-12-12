@@ -6,6 +6,6 @@ pub use self::private_network::{
     PrivateNetworkTemplate,
 };
 pub use self::role::{
-    launch_support, role_availability, ChainRole, LaunchSupport, NodeRole, RoleAvailability,
-    RolePlan, RolePlanner, RolePluginChange,
+    launch_support, node_launch_support, role_availability, ChainRole, LaunchSupport, NodeRole,
+    RoleAvailability, RolePlan, RolePlanner, RolePluginChange,
 };

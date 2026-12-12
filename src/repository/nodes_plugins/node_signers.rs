@@ -11,9 +11,36 @@ use crate::signing::SignerKeyRef;
 /// drift onto a default backend when routes or profile order change.
 impl Repository {
     pub fn set_node_signer_key(&self, node_id: &str, key: Option<&SignerKeyRef>) -> Result<()> {
-        crate::types::validate_node_id(node_id)?;
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
+        Self::set_node_signer_key_tx(&transaction, node_id, key)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn active_signer_peer(
+        &self,
+        node_id: &str,
+        key: &SignerKeyRef,
+    ) -> Result<Option<String>> {
+        self.connection()?
+            .query_row(
+                "SELECT n.name FROM node_signer_bindings b JOIN nodes n ON n.id=b.node_id
+             WHERE b.backend_id=?1 AND b.key_id=?2 AND n.id<>?3
+               AND (n.status IN ('starting','running') OR n.pid IS NOT NULL) LIMIT 1",
+                params![key.backend_id, key.key_id, node_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .context("failed to check the active signing lease")
+    }
+
+    pub(in crate::repository) fn set_node_signer_key_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        node_id: &str,
+        key: Option<&SignerKeyRef>,
+    ) -> Result<()> {
+        crate::types::validate_node_id(node_id)?;
         let (status_raw, pid) = transaction
             .query_row(
                 "SELECT status, pid FROM nodes WHERE id = ?1",
@@ -75,7 +102,6 @@ impl Repository {
                 params![node_id],
             )?,
         };
-        transaction.commit()?;
         Ok(())
     }
 

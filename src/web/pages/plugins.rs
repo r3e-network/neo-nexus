@@ -62,12 +62,29 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], wanted: &str) -> String {
         Ok(states) => states,
         Err(error) => return html::note(&format!("failed to load plugin state: {error}")),
     };
+    let installed_pkgs = state
+        .workspace
+        .list_plugin_installations(&node.id)
+        .unwrap_or_default();
     let rows = applicable
         .iter()
         .map(|definition| {
             let is_enabled = enabled
                 .iter()
                 .any(|state| state.plugin_id == definition.id && state.enabled);
+            let pkg_cell = installed_pkgs
+                .iter()
+                .find(|pkg| pkg.plugin_id == definition.id)
+                .map_or_else(
+                    || r#"<span class="muted">none</span>"#.to_string(),
+                    |pkg| {
+                        let short: String = pkg.sha256.chars().take(10).collect();
+                        format!(
+                            r#"<span class="badge running">installed</span> <span class="mono muted" style="font-size:11px;">{} ({short})</span>"#,
+                            crate::core::operations::format_bytes(pkg.package_bytes),
+                        )
+                    },
+                );
             html::row(&[
                 html::cell(definition.name),
                 html::cell(&definition.category.to_string()),
@@ -77,6 +94,7 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], wanted: &str) -> String {
                 } else {
                     "see runtime documentation"
                 }),
+                html::raw_cell(&pkg_cell),
                 html::raw_cell(&state_badge(is_enabled)),
                 html::raw_cell(&toggle_form(node, definition.id, is_enabled)),
             ])
@@ -146,6 +164,7 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], wanted: &str) -> String {
                     "Category",
                     "Purpose",
                     "Applies",
+                    "Package",
                     "Configuration",
                     "Control",
                 ],
@@ -270,7 +289,7 @@ fn toggle_form(node: &NodeConfig, plugin_id: PluginId, enabled: bool) -> String 
     }
     // Turning a plugin off removes a capability from the instance; turning it
     // on restores one. Only the first is a thing that can go wrong.
-    let action = format!("/plugins/{}/toggle", node.id);
+    let action = format!("/plugins/{}/toggle", html::urlencoding_lite(&node.id));
     let plugin = plugin_id.to_string();
     let fields = [("plugin", plugin.as_str())];
     if enabled {
@@ -312,6 +331,19 @@ fn pick_node<'a>(nodes: &'a [NodeConfig], wanted: &str) -> Option<&'a NodeConfig
 pub struct ToggleForm {
     #[serde(default)]
     plugin: String,
+    #[serde(default)]
+    return_to: String,
+}
+
+fn sanitize_toggle_redirect(id: &str, return_to: &str, flash: &html::Flash) -> String {
+    let enc_id = html::urlencoding_lite(id);
+    let node_tab = format!("/nodes/{enc_id}?tab=tab-storage");
+    let node_plain = format!("/nodes/{enc_id}");
+    match return_to.trim() {
+        value if value == node_tab => format!("{node_tab}&{}", flash.query()),
+        value if value == node_plain => flash.redirect(&node_plain),
+        _ => format!("/plugins?node={enc_id}&{}", flash.query()),
+    }
 }
 
 /// Toggling is a plain post so it works without JavaScript. The new state is
@@ -329,6 +361,12 @@ pub async fn toggle(
             .into_iter()
             .find(|node| node.id == id)
             .ok_or_else(|| anyhow::anyhow!("node {id} was not found"))?;
+        if node.status.is_active() || node.pid.is_some() {
+            anyhow::bail!(
+                "stop {} and confirm its process exited before changing plugins",
+                node.name
+            );
+        }
         let plugin: PluginId = input
             .plugin
             .trim()
@@ -365,6 +403,5 @@ pub async fn toggle(
         Ok(message) => html::Flash::ok(message),
         Err(error) => html::Flash::danger(format!("not changed: {error}")),
     };
-    Redirect::to(&flash.redirect(&format!("/plugins?node={}", html::urlencoding_lite(&id))))
-        .into_response()
+    Redirect::to(&sanitize_toggle_redirect(&id, &input.return_to, &flash)).into_response()
 }

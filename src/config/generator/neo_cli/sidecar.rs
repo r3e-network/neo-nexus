@@ -19,7 +19,11 @@ use serde_json::{json, Value};
 
 use crate::{
     catalog::PluginId,
-    config::{ConsensusSigner, GenerationContext},
+    config::{
+        format::effective_network_magic, ConsensusSigner, GenerationContext, RuntimeConfigProfile,
+        ServiceWallet,
+    },
+    roles::NodeRole,
     types::NodeConfig,
 };
 
@@ -37,15 +41,25 @@ pub(super) fn sidecars_for(node: &NodeConfig, enabled: &[PluginId]) -> Vec<Plugi
     sidecars_for_with_context(node, enabled, &GenerationContext::default())
 }
 
+#[cfg(test)]
 pub(super) fn sidecars_for_with_context(
     node: &NodeConfig,
     enabled: &[PluginId],
     context: &GenerationContext,
 ) -> Vec<PluginSidecar> {
+    sidecars_for_with_profile_and_context(node, enabled, None, context)
+}
+
+pub(super) fn sidecars_for_with_profile_and_context(
+    node: &NodeConfig,
+    enabled: &[PluginId],
+    profile: Option<&RuntimeConfigProfile>,
+    context: &GenerationContext,
+) -> Vec<PluginSidecar> {
     let mut sidecars = enabled
         .iter()
         .filter_map(|plugin| {
-            configuration(node, *plugin, context).map(|value| sidecar(*plugin, &value))
+            configuration(node, *plugin, profile, context).map(|value| sidecar(*plugin, &value))
         })
         .collect::<Vec<_>>();
     if let Some(ConsensusSigner::SignClient {
@@ -93,14 +107,15 @@ fn json_text(value: &Value) -> String {
 fn configuration(
     node: &NodeConfig,
     plugin: PluginId,
+    profile: Option<&RuntimeConfigProfile>,
     context: &GenerationContext,
 ) -> Option<Value> {
     match plugin {
         PluginId::RpcServer => Some(rpc_server(node)),
         PluginId::RestServer => Some(rest_server(node)),
-        PluginId::OracleService => Some(oracle_service()),
-        PluginId::StateService => Some(state_service()),
-        PluginId::DBFTPlugin => Some(dbft(node, context)),
+        PluginId::OracleService => Some(oracle_service(context)),
+        PluginId::StateService => Some(state_service(context)),
+        PluginId::DBFTPlugin => Some(dbft(node, profile, context)),
         PluginId::ApplicationLogs => Some(application_logs()),
         PluginId::TokensTracker => Some(tokens_tracker()),
         PluginId::LevelDbStore | PluginId::RocksDbStore => None,
@@ -160,11 +175,19 @@ fn rest_server(node: &NodeConfig) -> Value {
     })
 }
 
-/// The oracle service. `AutoStart` stays false: an oracle node only responds
-/// once the committee has designated its key, and starting before that logs
-/// failures on every request. `Nodes` is the set of oracle peers responses are
-/// broadcast to and is filled in by the operator.
-fn oracle_service() -> Value {
+fn has_active_signing_material(context: &GenerationContext) -> bool {
+    context
+        .wallet
+        .as_ref()
+        .is_some_and(ServiceWallet::can_unlock)
+        || context.consensus_signer.is_some()
+}
+
+/// The oracle service. `AutoStart` is enabled only when the node is assigned the
+/// `Oracle` duty with active signing credentials; otherwise it stays false so an
+/// undesignated node does not fail on every request.
+fn oracle_service(context: &GenerationContext) -> Value {
+    let auto_start = context.role == Some(NodeRole::Oracle) && has_active_signing_material(context);
     json!({
         "PluginConfiguration": {
             "Nodes": [],
@@ -175,7 +198,7 @@ fn oracle_service() -> Value {
             "UnhandledExceptionPolicy": "Ignore",
             "Https": { "Timeout": 5_000 },
             "NeoFS": { "EndPoint": "http://127.0.0.1:8080", "Timeout": 15_000 },
-            "AutoStart": false
+            "AutoStart": auto_start
         },
         "Dependency": ["RpcServer"]
     })
@@ -183,13 +206,15 @@ fn oracle_service() -> Value {
 
 /// State roots and MPT proofs. `FullState` keeps the whole trie rather than the
 /// latest state, which is what makes historical proofs answerable; `AutoVerify`
-/// stays off because signing state roots needs a designated StateValidator key.
-fn state_service() -> Value {
+/// activates when assigned `StateValidator` with active signing credentials.
+fn state_service(context: &GenerationContext) -> Value {
+    let auto_verify =
+        context.role == Some(NodeRole::StateValidator) && has_active_signing_material(context);
     json!({
         "PluginConfiguration": {
             "Path": "Data_MPT_{0}",
             "FullState": true,
-            "AutoVerify": false,
+            "AutoVerify": auto_verify,
             "MaxFindResultItems": 100,
             "UnhandledExceptionPolicy": "StopPlugin"
         },
@@ -198,7 +223,11 @@ fn state_service() -> Value {
 }
 
 /// dBFT consensus duties.
-fn dbft(node: &NodeConfig, context: &GenerationContext) -> Value {
+fn dbft(
+    node: &NodeConfig,
+    profile: Option<&RuntimeConfigProfile>,
+    context: &GenerationContext,
+) -> Value {
     let auto_start = matches!(context.consensus_signer, Some(ConsensusSigner::LocalWallet));
     let mut value = json!({
         "PluginConfiguration": {
@@ -211,7 +240,8 @@ fn dbft(node: &NodeConfig, context: &GenerationContext) -> Value {
         }
     });
     if dbft_requires_network(&node.runtime_version) {
-        value["PluginConfiguration"]["Network"] = json!(crate::config::network_magic(node.network));
+        value["PluginConfiguration"]["Network"] =
+            json!(effective_network_magic(node.network, profile));
     }
     value
 }

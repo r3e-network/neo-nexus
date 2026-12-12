@@ -1,12 +1,20 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    io::Read,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use anyhow::{Context, Result};
 use serde_json::Value;
 
 use super::{
-    parsing::{format_remote_probe_message, parse_public_status, remote_probe_status},
+    parsing::{
+        format_remote_probe_message, parse_recognized_status, remote_probe_status,
+        ParsedRemoteStatus,
+    },
     RemoteProbeStatus, RemoteServerProbeReport, RemoteServerProfile,
 };
+
+const MAX_REMOTE_STATUS_BYTES: usize = 64 * 1024;
 
 pub struct RemoteFederationClient;
 
@@ -34,42 +42,90 @@ impl RemoteFederationClient {
             });
         }
 
-        let agent = ureq::AgentBuilder::new().timeout(timeout).build();
-        let status_body = agent
-            .get(&profile.public_status_url())
-            .call()
-            .with_context(|| format!("failed to reach {}", profile.public_status_url()))?
-            .into_string()
-            .context("failed to read remote status response body")
-            .and_then(|text| {
-                serde_json::from_str::<Value>(&text)
-                    .context("remote status endpoint did not return JSON")
-            })?;
-        let status = parse_public_status(&status_body);
-        // The aggregate status document is the intentionally small public
-        // federation surface. Do not fetch node inventory merely to count it:
-        // names, versions and host/process metrics belong behind operator auth.
-        let public_node_count = status.total_nodes;
-        let probe_status = remote_probe_status(status.error_nodes, status.running_nodes);
-        let message =
-            format_remote_probe_message(&profile.name, probe_status, &status, public_node_count);
+        match fetch_public_status(&profile.public_status_url(), timeout) {
+            Ok(status) => {
+                // The aggregate status document is the intentionally small public
+                // federation surface. Do not fetch node inventory merely to count it:
+                // names, versions and host/process metrics belong behind operator auth.
+                let public_node_count = status.total_nodes;
+                let probe_status = remote_probe_status(&status);
+                let message = format_remote_probe_message(
+                    &profile.name,
+                    probe_status,
+                    &status,
+                    public_node_count,
+                );
 
-        Ok(RemoteServerProbeReport {
-            profile_id: profile.id.clone(),
-            profile_name: profile.name.clone(),
-            base_url: profile.base_url.clone(),
-            checked_at_unix,
-            status: probe_status,
-            total_nodes: status.total_nodes,
-            running_nodes: status.running_nodes,
-            syncing_nodes: status.syncing_nodes,
-            error_nodes: status.error_nodes,
-            total_blocks: status.total_blocks,
-            total_peers: status.total_peers,
-            public_node_count,
-            message,
-        })
+                Ok(RemoteServerProbeReport {
+                    profile_id: profile.id.clone(),
+                    profile_name: profile.name.clone(),
+                    base_url: profile.base_url.clone(),
+                    checked_at_unix,
+                    status: probe_status,
+                    total_nodes: status.total_nodes,
+                    running_nodes: status.running_nodes,
+                    syncing_nodes: status.syncing_nodes,
+                    error_nodes: status.error_nodes,
+                    total_blocks: status.total_blocks,
+                    total_peers: status.total_peers,
+                    public_node_count,
+                    message,
+                })
+            }
+            Err(error) => Ok(RemoteServerProbeReport {
+                profile_id: profile.id.clone(),
+                profile_name: profile.name.clone(),
+                base_url: profile.base_url.clone(),
+                checked_at_unix,
+                status: RemoteProbeStatus::Unreachable,
+                total_nodes: None,
+                running_nodes: None,
+                syncing_nodes: None,
+                error_nodes: None,
+                total_blocks: None,
+                total_peers: None,
+                public_node_count: None,
+                message: format!(
+                    "{} federation probe {}: {error:#}",
+                    profile.name,
+                    RemoteProbeStatus::Unreachable.label()
+                ),
+            }),
+        }
     }
+}
+
+fn fetch_public_status(url: &str, timeout: Duration) -> Result<ParsedRemoteStatus> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(timeout)
+        .redirects(0)
+        .build();
+    let response = match agent.get(url).call() {
+        Ok(response) if (200..300).contains(&response.status()) => response,
+        Ok(response) => {
+            anyhow::bail!("remote status endpoint returned HTTP {}", response.status())
+        }
+        Err(ureq::Error::Status(status, _)) => {
+            anyhow::bail!("remote status endpoint returned HTTP {status}")
+        }
+        Err(error) => return Err(error).with_context(|| format!("failed to reach {url}")),
+    };
+
+    let mut buffer = Vec::new();
+    response
+        .into_reader()
+        .take((MAX_REMOTE_STATUS_BYTES + 1) as u64)
+        .read_to_end(&mut buffer)
+        .context("failed to read remote status response body")?;
+    if buffer.len() > MAX_REMOTE_STATUS_BYTES {
+        anyhow::bail!(
+            "remote status response exceeded {} byte limit",
+            MAX_REMOTE_STATUS_BYTES
+        );
+    }
+    let body: Value =
+        serde_json::from_slice(&buffer).context("remote status endpoint did not return JSON")?;
+    parse_recognized_status(&body)
 }
 
 fn current_unix_time() -> Result<u64> {

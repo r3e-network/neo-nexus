@@ -1,11 +1,10 @@
 use std::{
-    fs::{self, File, OpenOptions},
-    io::Read,
-    path::{Path, PathBuf},
+    fs::File,
+    io::{Read, Seek},
+    path::Path,
     process::{Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
@@ -19,36 +18,50 @@ use crate::{
 use super::RuntimeSmokeAttempt;
 
 const OUTPUT_LIMIT_BYTES: u64 = 16 * 1024;
-static OUTPUT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn run_attempt(
     command_path: &Path,
     args: &[String],
     timeout: Duration,
 ) -> Result<RuntimeSmokeAttempt> {
-    let stdout_path = temp_output_path("stdout");
-    let stderr_path = temp_output_path("stderr");
-    // Use create_new (O_EXCL) to refuse opening a pre-existing symlink or file
-    // at the predictable temp path, preventing local symlink attacks.
-    let stdout_file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&stdout_path)
-        .with_context(|| format!("failed to create {}", stdout_path.display()))?;
-    let stderr_file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&stderr_path)
-        .with_context(|| format!("failed to create {}", stderr_path.display()))?;
+    run_in(command_path, args, timeout, None)
+}
 
+pub(super) fn run_in(
+    command_path: &Path,
+    args: &[String],
+    timeout: Duration,
+    working_dir: Option<&Path>,
+) -> Result<RuntimeSmokeAttempt> {
+    // Anonymous files disappear even on spawn or inspection errors. Keep
+    // the capture bounded when reading, without blocking a verbose child.
+    let stdout_file = tempfile::tempfile()?;
+    let stderr_file = tempfile::tempfile()?;
     let started = Instant::now();
     let mut command = Command::new(command_path);
     command
         .args(args)
         .stdin(Stdio::null())
-        .stdout(Stdio::from(stdout_file))
-        .stderr(Stdio::from(stderr_file));
+        .stdout(Stdio::from(stdout_file.try_clone()?))
+        .stderr(Stdio::from(stderr_file.try_clone()?));
     scrub_control_plane_environment(&mut command);
+    if let Some(dir) = working_dir {
+        command.current_dir(dir);
+        for (name, _) in std::env::vars_os() {
+            if name
+                .to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with("NEO_")
+            {
+                command.env_remove(name);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
     let mut child = command
         .spawn()
         .with_context(|| format!("failed to run {}", command_path.display()))?;
@@ -75,10 +88,8 @@ pub(super) fn run_attempt(
     };
 
     let elapsed_ms = started.elapsed().as_millis();
-    let stdout = redact_sensitive_text(&read_limited_text(&stdout_path));
-    let stderr = redact_sensitive_text(&read_limited_text(&stderr_path));
-    let _ = fs::remove_file(&stdout_path);
-    let _ = fs::remove_file(&stderr_path);
+    let stdout = redact_sensitive_text(&read_limited_text(stdout_file)?);
+    let stderr = redact_sensitive_text(&read_limited_text(stderr_file)?);
 
     Ok(RuntimeSmokeAttempt {
         command_line: format_command(command_path, &redact_sensitive_args(args)),
@@ -90,25 +101,9 @@ pub(super) fn run_attempt(
     })
 }
 
-fn read_limited_text(path: &Path) -> String {
-    let Ok(file) = File::open(path) else {
-        return String::new();
-    };
+fn read_limited_text(mut file: File) -> Result<String> {
+    file.rewind()?;
     let mut buffer = Vec::new();
-    let _ = file
-        .take(OUTPUT_LIMIT_BYTES)
-        .read_to_end(&mut buffer)
-        .map(|_| ());
-    String::from_utf8_lossy(&buffer).trim().to_string()
-}
-
-fn temp_output_path(kind: &str) -> PathBuf {
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    let sequence = OUTPUT_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "neonexus-runtime-smoke-{}-{timestamp}-{sequence}-{kind}.log",
-        std::process::id(),
-    ))
+    file.take(OUTPUT_LIMIT_BYTES).read_to_end(&mut buffer)?;
+    Ok(String::from_utf8_lossy(&buffer).trim().to_string())
 }

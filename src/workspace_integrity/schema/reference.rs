@@ -30,6 +30,8 @@ pub(in crate::workspace_integrity) struct ReferenceSchema {
     /// keys and unique constraints, and those are a property of the column
     /// definitions rather than something a migration can forget.
     pub(in crate::workspace_integrity) indexes: BTreeMap<String, BTreeSet<String>>,
+    /// `(table, index)` → `(unique, ordered columns)`.
+    pub(in crate::workspace_integrity) index_specs: BTreeMap<(String, String), (bool, Vec<String>)>,
 }
 
 impl ReferenceSchema {
@@ -59,6 +61,7 @@ impl ReferenceSchema {
         }
 
         let mut indexes: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut index_specs: BTreeMap<(String, String), (bool, Vec<String>)> = BTreeMap::new();
         let mut statement = connection.prepare(
             "SELECT name, tbl_name FROM sqlite_master
              WHERE type = 'index' AND name NOT LIKE 'sqlite_autoindex_%'",
@@ -70,13 +73,26 @@ impl ReferenceSchema {
             let (index, table) = row?;
             indexes.entry(table).or_default().insert(index);
         }
+        for (table, expected_indexes) in &indexes {
+            let actual_specs =
+                crate::workspace_integrity::checker::table_index_specs(connection, table)?;
+            for index in expected_indexes {
+                if let Some(spec) = actual_specs.get(index) {
+                    index_specs.insert((table.clone(), index.clone()), spec.clone());
+                }
+            }
+        }
 
         anyhow::ensure!(
             tables.len() > 10,
             "the reference workspace has only {} tables; it did not initialise",
             tables.len()
         );
-        Ok(Self { tables, indexes })
+        Ok(Self {
+            tables,
+            indexes,
+            index_specs,
+        })
     }
 }
 

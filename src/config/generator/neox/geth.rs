@@ -32,10 +32,18 @@ pub(super) fn geth_toml(
             state_scheme: "path".to_string(),
         },
         node: GethNode {
-            http_host: "127.0.0.1".to_string(),
-            http_port: node.rpc_port,
-            http_modules: modules(),
-            http_virtual_hosts: vec!["localhost".to_string()],
+            http_host: (node.rpc_port > 0).then(|| "127.0.0.1".to_string()),
+            http_port: (node.rpc_port > 0).then_some(node.rpc_port),
+            http_modules: if node.rpc_port > 0 {
+                modules()
+            } else {
+                Vec::new()
+            },
+            http_virtual_hosts: if node.rpc_port > 0 {
+                vec!["localhost".to_string()]
+            } else {
+                Vec::new()
+            },
             ws_host: node.ws_port.map(|_| "127.0.0.1".to_string()),
             ws_port: node.ws_port,
             ws_modules: if node.ws_port.is_some() {

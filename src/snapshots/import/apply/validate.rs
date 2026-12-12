@@ -19,6 +19,13 @@ pub(super) fn verify_snapshot_matches_node(
     snapshot: &FastSyncSnapshot,
     node: &NodeConfig,
 ) -> Result<()> {
+    if node.status.is_active() || node.pid.is_some() {
+        anyhow::bail!(
+            "node '{}' is currently active ({}); stop the node before applying a fast-sync snapshot",
+            node.name,
+            node.status.label()
+        );
+    }
     if snapshot.network != node.network {
         anyhow::bail!(
             "snapshot network {} does not match node network {}",

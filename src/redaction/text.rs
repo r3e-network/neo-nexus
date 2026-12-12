@@ -7,40 +7,104 @@ use super::{
 };
 
 pub fn redact_sensitive_text(value: &str) -> String {
-    let value = redact_json_like_sensitive_values(value).unwrap_or_else(|| value.to_string());
-    let mut redacted = Vec::new();
+    redact(value, false)
+}
+
+/// Preserve line boundaries for log filters and formatted evidence. Continue
+/// masking quoted credentials and pending values across physical lines.
+pub(crate) fn redact_multiline(value: &str) -> String {
+    redact(value, true)
+}
+
+fn redact(value: &str, multiline: bool) -> String {
+    let cleaned;
+    let value = if value
+        .chars()
+        .any(|ch| ch.is_control() && !ch.is_whitespace())
+    {
+        cleaned = value
+            .chars()
+            .filter(|ch| !ch.is_control() || ch.is_whitespace())
+            .collect::<String>();
+        &cleaned
+    } else {
+        value
+    };
+    let json = redact_json_like_sensitive_values(value);
+    let value = json.as_deref().unwrap_or(value);
+    let mut redacted = String::with_capacity(value.len());
     let mut redact_next = false;
-
+    let mut quote = None;
+    let mut previous_end = 0;
     for token in value.split_whitespace() {
+        if let Some(delimiter) = quote {
+            if closes_quote(token, delimiter) {
+                quote = None;
+            }
+            continue;
+        }
+        if multiline {
+            let start = token.as_ptr() as usize - value.as_ptr() as usize;
+            let gap = &value[previous_end..start];
+            if gap.chars().all(char::is_whitespace) {
+                redacted.push_str(gap);
+            } else if gap.contains('\n') {
+                redacted.push('\n');
+            } else {
+                redacted.push(' ');
+            }
+            previous_end = start + token.len();
+        } else if !redacted.is_empty() {
+            redacted.push(' ');
+        }
         if redact_next {
-            redacted.push(REDACTED_VALUE.to_string());
-            redact_next = sensitive_value_extends_to_next(token);
+            redacted.push_str(REDACTED_VALUE);
+            quote = open_quote(token);
+            redact_next = matches!(token, "=" | ":") || sensitive_value_extends_to_next(token);
             continue;
         }
-
-        if token.contains(REDACTED_VALUE) {
-            redacted.push(token.to_string());
-            continue;
-        }
-
-        if let Some(redacted_token) = redact_embedded_sensitive_values(token) {
-            redacted.push(redacted_token);
-            continue;
-        }
-
-        if let Some((redacted_token, redacts_next)) = redact_sensitive_assignment(token) {
-            redacted.push(redacted_token);
-            redact_next = redacts_next;
-            continue;
-        }
-
-        if is_sensitive_arg(token) {
-            redacted.push(token.to_string());
-            redact_next = true;
+        if let Some((masked, next)) = redact_sensitive_assignment(token) {
+            let (key, assigned) = token.split_once(['=', ':']).unwrap_or((token, ""));
+            redacted.push_str(&masked);
+            quote = open_quote(assigned);
+            if is_recovery_phrase(key) && quote.is_none() && !assigned.starts_with(['"', '\'']) {
+                break;
+            }
+            redact_next = next || sensitive_value_extends_to_next(assigned);
+        } else if let Some(masked) = redact_embedded_sensitive_values(token) {
+            redacted.push_str(&masked);
         } else {
-            redacted.push(token.to_string());
+            redacted.push_str(token);
+            if is_recovery_phrase(token) {
+                redacted.push(' ');
+                redacted.push_str(REDACTED_VALUE);
+                break;
+            }
+            redact_next = !token.contains(REDACTED_VALUE) && is_sensitive_arg(token);
         }
     }
+    redacted
+}
 
-    redacted.join(" ")
+fn is_recovery_phrase(key: &str) -> bool {
+    let key = key.trim_start_matches('-');
+    key.eq_ignore_ascii_case("mnemonic")
+        || key.eq_ignore_ascii_case("seed-phrase")
+        || key.eq_ignore_ascii_case("seed_phrase")
+}
+
+fn open_quote(token: &str) -> Option<char> {
+    let quote = token.chars().next()?;
+    (matches!(quote, '"' | '\'') && !closes_quote(&token[1..], quote)).then_some(quote)
+}
+
+fn closes_quote(token: &str, quote: char) -> bool {
+    let mut escaped = false;
+    for ch in token.chars() {
+        if !escaped && ch == quote {
+            return true;
+        }
+        escaped = !escaped && ch == '\\';
+    }
+    false
 }

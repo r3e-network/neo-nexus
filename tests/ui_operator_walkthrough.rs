@@ -100,9 +100,11 @@ fn into_response(result: Result<ureq::Response, ureq::Error>) -> ureq::Response 
 }
 
 fn post_form(agent: &ureq::Agent, url: &str, body: &str) -> ureq::Response {
+    let origin = request_origin(url);
     into_response(
         agent
             .post(url)
+            .set("origin", &origin)
             .set("content-type", "application/x-www-form-urlencoded")
             .send_string(body),
     )

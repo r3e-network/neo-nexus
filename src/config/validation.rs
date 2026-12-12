@@ -63,6 +63,7 @@ impl ConfigValidator {
         profile: Option<&RuntimeConfigProfile>,
         context: &GenerationContext,
     ) -> ConfigValidationReport {
+        let profile = profile.or(context.lab_profile.as_ref());
         let mut report = ConfigValidationReport {
             node_type: node.node_type,
             format,

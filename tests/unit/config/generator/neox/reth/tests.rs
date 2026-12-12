@@ -66,6 +66,15 @@ fn the_header_records_the_flags_the_file_cannot_hold() {
 }
 
 #[test]
+fn disabled_rpc_does_not_suggest_an_ephemeral_listener() {
+    let mut n = node(Network::Testnet);
+    n.rpc_port = 0;
+    let text = reth_toml(&n, None).unwrap();
+    assert!(text.contains("HTTP RPC disabled"));
+    assert!(!text.contains("--http"));
+}
+
+#[test]
 fn a_private_network_is_told_it_needs_its_own_chain_spec() {
     let text = reth_toml(&node(Network::Private), None).expect("renders");
     assert!(text.contains("chainspec"), "{text}");

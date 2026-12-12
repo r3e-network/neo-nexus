@@ -36,7 +36,9 @@ impl NeoCliMetricsExporter {
 
     /// Start the prometheus-net-adapter sidecar process
     pub fn start_sidecar(&mut self, binary_path: &Path) -> Result<()> {
-        let cmd = Command::new(binary_path)
+        let mut command = Command::new(binary_path);
+        crate::child_environment::scrub_control_plane_environment(&mut command);
+        let cmd = command
             .arg("--config")
             .arg(&self.config_path)
             .arg("--port")

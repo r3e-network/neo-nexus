@@ -39,13 +39,13 @@ pub(super) struct GethEth {
 /// empty `DataDir` would silently start an **ephemeral in-memory node**.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct GethNode {
-    #[serde(rename = "HTTPHost")]
-    pub(super) http_host: String,
-    #[serde(rename = "HTTPPort")]
-    pub(super) http_port: u16,
-    #[serde(rename = "HTTPModules")]
+    #[serde(rename = "HTTPHost", skip_serializing_if = "Option::is_none")]
+    pub(super) http_host: Option<String>,
+    #[serde(rename = "HTTPPort", skip_serializing_if = "Option::is_none")]
+    pub(super) http_port: Option<u16>,
+    #[serde(rename = "HTTPModules", skip_serializing_if = "Vec::is_empty")]
     pub(super) http_modules: Vec<String>,
-    #[serde(rename = "HTTPVirtualHosts")]
+    #[serde(rename = "HTTPVirtualHosts", skip_serializing_if = "Vec::is_empty")]
     pub(super) http_virtual_hosts: Vec<String>,
     /// A non-empty `WSHost` is what *starts* geth's WebSocket server, so the
     /// host and the port travel together. Writing the host alone would open a

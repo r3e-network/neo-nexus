@@ -12,7 +12,7 @@ pub use self::export::{
     ConfigExport, ConfigExporter, NodeConfigExportReport, WorkspaceConfigExport,
     WorkspaceConfigExporter, WorkspaceConfigReport,
 };
-pub(crate) use self::format::network_magic;
+pub(crate) use self::format::{check_public_runtime, network_magic};
 pub use self::format::{
     neox_block_period_secs, neox_bootnodes, neox_chain_id, neox_genesis_hash, neox_reth_chain,
     neox_validator_count,

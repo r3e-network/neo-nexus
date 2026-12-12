@@ -47,7 +47,35 @@ pub struct SwitchForm {
     pub disabled: String,
 }
 
-#[derive(Deserialize)]
+/// Read caller creation form explicitly so repeated `keys=` fields survive and
+/// ambiguous duplicate scalar fields are rejected rather than picking one silently.
+pub fn caller_form(body: &[u8]) -> Result<CallerForm> {
+    let mut form = CallerForm::default();
+    let mut seen = std::collections::BTreeSet::new();
+    for (name, value) in url::form_urlencoded::parse(body) {
+        if name == "keys" {
+            form.keys.push(value.into_owned());
+            continue;
+        }
+        let target = match name.as_ref() {
+            "label" => Some(&mut form.label),
+            "grant" => Some(&mut form.grant),
+            "capability" => Some(&mut form.capability),
+            "origins" => Some(&mut form.origins),
+            _ => None,
+        };
+        let Some(target) = target else {
+            continue;
+        };
+        if !seen.insert(name.into_owned()) {
+            bail!("caller form contains a duplicate scalar field");
+        }
+        *target = value.into_owned();
+    }
+    Ok(form)
+}
+
+#[derive(Default, Deserialize)]
 pub struct CallerForm {
     #[serde(default)]
     pub label: String,
@@ -386,4 +414,21 @@ pub fn build_policy(form: &PolicyForm) -> std::result::Result<Policy, PolicyRefu
             additional_policy_fields(&form.additional_fields),
         )?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::caller_form;
+
+    #[test]
+    fn caller_form_parses_repeated_keys_and_rejects_duplicate_scalar_fields() {
+        let form = caller_form(b"label=ops&grant=only&keys=k1&keys=k2&capability=sign&origins=")
+            .expect("valid multi-key form");
+        assert_eq!(form.label, "ops");
+        assert_eq!(form.grant, "only");
+        assert_eq!(form.keys, vec!["k1", "k2"]);
+        assert_eq!(form.capability, "sign");
+
+        assert!(caller_form(b"label=a&label=b&grant=any&capability=sign").is_err());
+    }
 }

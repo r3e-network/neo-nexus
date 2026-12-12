@@ -78,3 +78,69 @@ fn both_neox_clients_report_the_same_chain() {
     assert_eq!(geth[0].detail, reth[0].detail);
     assert_eq!(geth[1].detail, reth[1].detail);
 }
+
+#[test]
+fn private_neox_chain_gate_rejects_prefix_empty_and_public_flags() {
+    use crate::diagnostics::CheckSeverity;
+    use crate::types::{Network, NodeConfig, NodeStatus, NodeType, StorageEngine};
+
+    let make_node = |node_type: NodeType, args: Vec<&str>| NodeConfig {
+        id: "priv-neox".to_string(),
+        name: "priv-neox".to_string(),
+        node_type,
+        network: Network::Private,
+        binary_path: std::path::PathBuf::from("/opt/neox/bin"),
+        args: args.into_iter().map(String::from).collect(),
+        runtime_version: "1.0.0".to_string(),
+        storage_engine: StorageEngine::RocksDb,
+        rpc_port: 8545,
+        p2p_port: 30303,
+        ws_port: None,
+        status: NodeStatus::Stopped,
+        pid: None,
+    };
+
+    for bad_geth in [
+        vec!["--datadir.chain", "/tmp/chain"],
+        vec!["--networkid="],
+        vec!["--networkid", "47763"],
+        vec!["--networkid", "mainnet"],
+    ] {
+        let checks = chain_identity_checks(&make_node(NodeType::NeoXGeth, bad_geth));
+        assert!(
+            checks
+                .iter()
+                .any(|c| c.title == "Private chain spec" && c.severity == CheckSeverity::Critical),
+            "expected private-chain-spec blocker"
+        );
+    }
+
+    let ok_geth =
+        chain_identity_checks(&make_node(NodeType::NeoXGeth, vec!["--networkid", "99999"]));
+    let private_check = ok_geth.iter().find(|c| c.title == "Private chain spec");
+    assert!(matches!(private_check, Some(c) if c.severity == CheckSeverity::Pass));
+    let identity_check = ok_geth.iter().find(|c| c.title == "Chain identity");
+    assert!(matches!(identity_check, Some(c) if c.detail.contains("99999")));
+
+    for bad_reth in [
+        vec!["--chain", "mainnet"],
+        vec!["--chain", "neox-testnet"],
+        vec!["--chain="],
+    ] {
+        let checks = chain_identity_checks(&make_node(NodeType::NeoXReth, bad_reth));
+        assert!(
+            checks
+                .iter()
+                .any(|c| c.title == "Private chain spec" && c.severity == CheckSeverity::Critical),
+            "expected private-chain-spec blocker for neox-rs"
+        );
+    }
+
+    let ok_reth = chain_identity_checks(&make_node(
+        NodeType::NeoXReth,
+        vec!["--chain", "/etc/neox/genesis.json"],
+    ));
+    assert!(ok_reth
+        .iter()
+        .any(|c| c.title == "Private chain spec" && c.severity == CheckSeverity::Pass));
+}

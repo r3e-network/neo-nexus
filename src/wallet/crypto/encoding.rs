@@ -1,3 +1,25 @@
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use std::fmt::Write;
+
+/// neo-go serializes byte arrays as Base64. Accept the existing hexadecimal
+/// wallet format as well, then validate the same decoded script everywhere.
+pub(crate) fn contract_script_hex(script: &str) -> Option<String> {
+    let input = script.trim();
+    let hex = input.strip_prefix("0x").unwrap_or(input);
+    if is_even_hex(hex) {
+        return Some(hex.to_ascii_lowercase());
+    }
+    if input.is_empty() || input.starts_with("0x") {
+        return None;
+    }
+    let bytes = STANDARD.decode(input).ok()?;
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(&mut encoded, "{byte:02x}").ok()?;
+    }
+    Some(encoded)
+}
+
 pub(crate) fn is_even_hex(value: &str) -> bool {
     !value.is_empty()
         && value.len().is_multiple_of(2)

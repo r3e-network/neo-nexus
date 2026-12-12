@@ -31,7 +31,31 @@ fn the_first_reader_gets_a_snapshot_rather_than_nothing() {
     let snapshot = store.snapshot(&nodes());
     assert!(snapshot.captured_at_unix > 0);
     assert!(snapshot.system.total_memory_bytes > 0);
+    assert!(snapshot.system.process_count > 0);
     assert_eq!(store.history().len(), 1, "and the reading is kept");
+}
+
+#[test]
+fn node_lookup_never_scans_or_reuses_another_process_sample() {
+    let store = MetricsStore::default();
+    let mut node = nodes().remove(0);
+    node.pid = Some(std::process::id());
+    node.status = NodeStatus::Running;
+    assert!(store.latest_node_process(&node).is_none());
+    assert!(store.inner.get().is_none());
+    store.refresh_if_due(std::slice::from_ref(&node));
+    let process = store.latest_node_process(&node).unwrap();
+    assert_eq!(process.pid, std::process::id());
+    assert!(process.memory_bytes > 0);
+    {
+        let _busy = store.lock();
+        assert!(store.latest_node_process(&node).is_none());
+    }
+    node.status = NodeStatus::Stopped;
+    assert!(store.latest_node_process(&node).is_none());
+    node.status = NodeStatus::Running;
+    node.pid = Some(std::process::id().wrapping_add(1));
+    assert!(store.latest_node_process(&node).is_none());
 }
 
 /// Readers share the tick's reading rather than each taking their own.
@@ -60,10 +84,14 @@ fn every_reader_sees_the_same_reading() {
 #[test]
 fn the_history_is_bounded_and_keeps_the_newest() {
     let store = MetricsStore::default();
+    let base_snapshot = {
+        let mut inner = store.lock();
+        inner.collector.refresh(&[], std::time::Instant::now())
+    };
     {
         let mut inner = store.lock();
         for round in 0..(HISTORY_SAMPLES + 25) {
-            let mut snapshot = inner.collector.refresh(&[], std::time::Instant::now());
+            let mut snapshot = base_snapshot.clone();
             snapshot.captured_at_unix = 1_770_000_000 + round as u64;
             inner.remember(snapshot);
         }
@@ -88,10 +116,14 @@ fn the_history_is_bounded_and_keeps_the_newest() {
 #[test]
 fn history_reads_oldest_first() {
     let store = MetricsStore::default();
+    let base_snapshot = {
+        let mut inner = store.lock();
+        inner.collector.refresh(&[], std::time::Instant::now())
+    };
     {
         let mut inner = store.lock();
         for round in 0..4u64 {
-            let mut snapshot = inner.collector.refresh(&[], std::time::Instant::now());
+            let mut snapshot = base_snapshot.clone();
             snapshot.captured_at_unix = 1_770_000_000 + round;
             inner.remember(snapshot);
         }

@@ -15,7 +15,7 @@ use crate::{
 /// plausible constant stands in — that is what ends an investigation early.
 const NOT_MEASURED: &str = "not measured";
 
-/// Tab 3: Monitoring & CloudWatch Telemetry
+/// Tab 3: Monitoring & Node Telemetry
 pub fn render_tab_monitoring(
     state: &WebState,
     node: &NodeConfig,
@@ -39,10 +39,8 @@ pub fn render_tab_monitoring(
     // the same three values, and an operator looking at a node that was
     // thrashing saw a healthy one. The real per-process figures were already
     // being collected and rendered honestly on the Health page.
-    let sample = crate::web::pages::metrics_page::collect_snapshot(state).ok();
-    let process = sample
-        .as_ref()
-        .and_then(|snapshot| snapshot.node_process(&node.id));
+    let sample = state.metrics().latest_node_process(node);
+    let process = sample.as_ref();
     let cpu_load = process.map_or_else(
         || NOT_MEASURED.to_string(),
         |metrics| format!("{:.1}%", metrics.cpu_usage_percent),
@@ -61,34 +59,73 @@ pub fn render_tab_monitoring(
         .map_or_else(|| NOT_MEASURED.to_string(), |ms| format!("{ms} ms"));
 
     let log_path = log_path_for(state.workspace_child_dir("logs"), node);
-    let log_terminal = match LogReader::snapshot(&log_path, 32 * 1024) {
-        Ok(snapshot) if !snapshot.lines.is_empty() => {
-            let total_lines = snapshot.lines.len();
-            let start_index = total_lines.saturating_sub(12);
-            let last_lines = snapshot.lines.iter().enumerate().skip(start_index);
-            let mut rendered = String::new();
-            for (idx, line) in last_lines {
-                rendered.push_str(&format!(
-                    r#"<div style="font-family: monospace; font-size: 12px; line-height: 1.5; color: #d1d5db;"><span class="muted" style="display: inline-block; width: 40px; user-select: none;">{:>4}</span> {}</div>"#,
-                    idx + 1,
-                    html::escape(line),
-                ));
-            }
-            rendered
+    let (log_terminal, log_diagnosis_html) = match LogReader::snapshot(&log_path, 32 * 1024) {
+        Ok(snapshot) => {
+            let diag = LogReader::diagnose(&snapshot);
+            let diag_badge = match diag.status {
+                crate::logs::LogDiagnosisStatus::Critical => "error",
+                crate::logs::LogDiagnosisStatus::Warning => "stopped",
+                _ => "running",
+            };
+            let findings = diag
+                .findings
+                .iter()
+                .take(3)
+                .map(|finding| {
+                    format!(
+                        "<li><strong>{}</strong> (line {}): {}</li>",
+                        html::escape(&finding.label),
+                        finding.line_number,
+                        html::escape(&crate::redaction::redact_sensitive_text(&finding.excerpt)),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("");
+            let diag_html = format!(
+                r#"<div style="margin-bottom: 10px; font-size: 12px;">
+                    <span class="badge {diag_badge}">{}</span>
+                    <span class="muted" style="margin-left: 6px;">{}</span>
+                    {}
+                </div>"#,
+                html::escape(diag.status.label()),
+                html::escape(&diag.summary),
+                if findings.is_empty() {
+                    String::new()
+                } else {
+                    format!(r#"<ul style="margin: 6px 0 0 18px; color: #d1d5db;">{findings}</ul>"#)
+                },
+            );
+            let terminal = if snapshot.lines.is_empty() {
+                r#"<div class="muted" style="padding: 12px; font-size: 12px;">No active console logs captured yet. Instance log buffer is clean.</div>"#.to_string()
+            } else {
+                let total_lines = snapshot.lines.len();
+                let start_index = total_lines.saturating_sub(12);
+                let mut rendered = String::new();
+                for (idx, line) in snapshot.lines.iter().enumerate().skip(start_index) {
+                    rendered.push_str(&format!(
+                        r#"<div style="font-family: monospace; font-size: 12px; line-height: 1.5; color: #d1d5db;"><span class="muted" style="display: inline-block; width: 40px; user-select: none;">{:>4}</span> {}</div>"#,
+                        idx + 1,
+                        html::escape(&crate::redaction::redact_sensitive_text(line)),
+                    ));
+                }
+                rendered
+            };
+            (terminal, diag_html)
         }
-        _ => r#"<div class="muted" style="padding: 12px; font-size: 12px;">No active console logs captured yet. Instance log buffer is clean.</div>"#.to_string(),
+        Err(error) => (
+            html::notice("warn", &format!("Cannot read the runtime log. {error}")),
+            String::new(),
+        ),
     };
 
-    // The chart that stood here drew a fixed SVG path — the same curve for
-    // every node, at every moment — under the caption "1m Interval". Sampled
-    // rounds are now retained per node, so there is a real series behind the
-    // rate below; what there is still no code to do is draw one.
-    let instance_chart = html::note(&match view.and_then(|view| view.derived.blocks_per_minute) {
-        Some(rate) => format!(
-            "Producing {rate:.1} blocks per minute across the sampled window. No plotting code exists yet; the Health tab lists the readings behind this."
-        ),
-        None => "Not enough sampled history yet to state a block rate. The Health tab lists what has been read so far.".to_string(),
-    });
+    let mut samples = state
+        .workspace
+        .node_sample_history(&node.id, 30)
+        .unwrap_or_default();
+    samples.sort_by_key(|s| s.sampled_at_unix);
+    let instance_chart =
+        render_sample_charts(&samples, view.and_then(|v| v.derived.blocks_per_minute));
+    let rpc_history_panel = render_rpc_history_table(history);
 
     // Read the operator's actual restart policy. The badge here used to read a
     // constant "Watchdog Armed (5 retries/60m)", which disagreed with the
@@ -133,7 +170,7 @@ pub fn render_tab_monitoring(
                 </div>
                 <div style="display: flex; gap: 8px;">
                     <a href="/api/nodes/{enc_id}/metrics" class="btn small" target="_blank" style="text-decoration: none;">Node metrics (JSON)</a>
-                    <a href="/monitor" class="btn small" style="text-decoration: none;">Fleet health</a>
+                    <a href="/monitor?node={enc_id}" class="btn small" style="text-decoration: none;">Node health</a>
                 </div>
             </div>
             <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 18px;">
@@ -160,18 +197,25 @@ pub fn render_tab_monitoring(
             </div>
             {instance_chart}
             {watchdog_panel}
+            {rpc_history_panel}
             <div class="panel" style="padding: 16px; background: #0f141c; border: 1px solid var(--line); border-radius: 6px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
                     <div>
                         <div style="display: flex; align-items: center; gap: 8px;">
                             <span class="aws-log-live-dot"></span>
-                            <strong style="font-size: 14px; color: #fff;">CloudWatch Logs · Console Output Stream</strong>
-                            <span class="badge running" style="font-size: 10px;">● LIVE STREAM</span>
+                            <strong style="font-size: 14px; color: #fff;">Node Logs · Tail &amp; Diagnosis</strong>
+                            <span class="badge running" style="font-size: 10px;">Log Tail</span>
                         </div>
-                        <div class="muted" style="font-size: 12px; margin-top: 2px;">Live tail of supervised stdout/stderr output for instance i-{enc_id}.</div>
+                        <div class="muted" style="font-size: 12px; margin-top: 2px;">Latest 12 redacted stdout/stderr lines for node {enc_id}.</div>
                     </div>
-                    <a href="/logs?node={enc_id}" class="btn small" style="text-decoration: none;">View Full CloudWatch Logs →</a>
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                        <a href="/nodes/{enc_id}?tab=tab-monitoring" class="btn small" style="text-decoration: none;">Refresh</a>
+                        <a href="/nodes/{enc_id}/logs/download" class="btn small" style="text-decoration: none;" download>Download log</a>
+                        <form method="post" action="/nodes/{enc_id}/logs/clear" data-confirm="Clear the log file for this node? This cannot be undone." style="display:inline;"><input type="hidden" name="return_to" value="/nodes/{enc_id}?tab=tab-monitoring"><button type="submit" class="btn small danger">Clear log</button></form>
+                        <a href="/logs?node={enc_id}" class="btn small" style="text-decoration: none;">View Full Logs →</a>
+                    </div>
                 </div>
+                {log_diagnosis_html}
                 <div style="padding: 12px; background: #07090e; border-radius: 4px; border: 1px solid rgba(255,255,255,0.06); max-height: 260px; overflow-y: auto;">
                     {log_terminal}
                 </div>
@@ -205,4 +249,169 @@ fn height_detail(view: Option<&NodeChainView>) -> String {
         }
         _ => "No other node in this workspace is on this chain, so there is nothing to compare against.".to_string(),
     }
+}
+
+fn render_sample_charts(
+    samples: &[crate::observe::NodeSample],
+    blocks_per_minute: Option<f64>,
+) -> String {
+    let height_points: Vec<(u64, f64)> = samples
+        .iter()
+        .filter_map(|s| {
+            s.block_height
+                .value()
+                .map(|h| (s.sampled_at_unix, *h as f64))
+        })
+        .collect();
+    let latency_points: Vec<(u64, f64)> = samples
+        .iter()
+        .filter_map(|s| {
+            s.head_latency_ms
+                .map(|ms| (s.sampled_at_unix, f64::from(ms)))
+        })
+        .collect();
+
+    if height_points.len() < 2 && latency_points.len() < 2 {
+        return html::note(&match blocks_per_minute {
+            Some(rate) => format!(
+                "Producing {rate:.1} blocks per minute across the sampled window. At least two sampled rounds are needed to draw a trend line."
+            ),
+            None => "Not enough sampled history yet to plot block height or latency trends (at least two sampled rounds required).".to_string(),
+        });
+    }
+
+    let mut sections = Vec::new();
+    if height_points.len() >= 2 {
+        sections.push(build_sparkline_box(
+            "Recorded block height",
+            &height_points,
+            "#3bd184",
+            blocks_per_minute.map(|r| format!("{r:.1} blk/min")),
+        ));
+    }
+    if latency_points.len() >= 2 {
+        sections.push(build_sparkline_box(
+            "Recorded RPC head latency (ms)",
+            &latency_points,
+            "#38bdf8",
+            latency_points
+                .last()
+                .map(|(_, v)| format!("{v:.0} ms latest")),
+        ));
+    }
+    format!(
+        r#"<div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-bottom: 18px;">{}</div>"#,
+        sections.join("")
+    )
+}
+
+fn build_sparkline_box(
+    title: &str,
+    points: &[(u64, f64)],
+    stroke: &str,
+    summary: Option<String>,
+) -> String {
+    let oldest = points.first().map_or(0, |(ts, _)| *ts);
+    let newest = points.last().map_or(oldest, |(ts, _)| *ts);
+    let span = newest.saturating_sub(oldest).max(1);
+    let min_val = points.iter().map(|(_, v)| *v).fold(f64::INFINITY, f64::min);
+    let max_val = points
+        .iter()
+        .map(|(_, v)| *v)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let val_span = (max_val - min_val).max(1.0);
+
+    let coords = points
+        .iter()
+        .map(|(ts, val)| {
+            let x = (ts.saturating_sub(oldest) as f64 / span as f64) * 400.0;
+            let norm_y = if (max_val - min_val).abs() < f64::EPSILON {
+                0.5
+            } else {
+                (*val - min_val) / val_span
+            };
+            let y = 70.0 - norm_y * 56.0;
+            format!("{x:.1},{y:.1}")
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let covered = crate::core::node_health::duration_label(span);
+    let badge = summary
+        .map(|s| {
+            format!(
+                r#"<span class="badge" style="font-size: 11px;">{}</span>"#,
+                html::escape(&s)
+            )
+        })
+        .unwrap_or_default();
+
+    format!(
+        r##"<div class="aws-chart-box" style="margin: 0;">
+            <div class="aws-chart-header">
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <strong style="color: #fff; font-size: 13px;">{title}</strong>
+                    {badge}
+                </div>
+                <div class="mono muted" style="font-size: 11px;">{count} pts · {covered}</div>
+            </div>
+            <svg class="aws-telemetry-chart aws-sparkline" viewBox="0 0 400 80" preserveAspectRatio="none" style="height: 80px;" role="img" aria-label="{title}">
+                <line x1="0" y1="14" x2="400" y2="14" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+                <line x1="0" y1="42" x2="400" y2="42" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+                <line x1="0" y1="70" x2="400" y2="70" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+                <polyline points="{coords}" fill="none" stroke="{stroke}" stroke-width="2"/>
+            </svg>
+            <div style="display: flex; justify-content: space-between; font-size: 10px; color: var(--faint); font-family: var(--mono); margin-top: 4px;">
+                <span>min {min_val:.0}</span><span>max {max_val:.0}</span>
+            </div>
+        </div>"##,
+        title = html::escape(title),
+        count = points.len(),
+        covered = html::escape(&covered),
+    )
+}
+
+fn render_rpc_history_table(history: &[RpcHealthRecord]) -> String {
+    if history.is_empty() {
+        return String::new();
+    }
+    let rows = history
+        .iter()
+        .map(|rec| {
+            let status_cls = match rec.status {
+                crate::rpc_health::RpcHealthStatus::Healthy => "running",
+                crate::rpc_health::RpcHealthStatus::Degraded => "stopped",
+                crate::rpc_health::RpcHealthStatus::Unreachable => "error",
+            };
+            html::row(&[
+                html::cell(&crate::web::time::utc_label(rec.checked_at_unix)),
+                html::raw_cell(&format!(
+                    r#"<span class="badge {status_cls}">{}</span>"#,
+                    html::escape(rec.status.label())
+                )),
+                html::cell(
+                    &rec.block_count
+                        .map_or_else(|| "—".to_string(), |b| b.to_string()),
+                ),
+                html::cell(rec.version.as_deref().unwrap_or("—")),
+                html::cell(&rec.message),
+            ])
+        })
+        .collect::<Vec<_>>();
+    let table = html::table(
+        &[
+            "Checked (UTC)",
+            "RPC Status",
+            "Block Height",
+            "Client Version",
+            "Detail",
+        ],
+        &rows,
+    );
+    format!(
+        r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 18px;">
+            <strong style="font-size: 14px;">Recent RPC Health Checks</strong>
+            <div style="margin-top: 10px;">{table}</div>
+        </div>"#
+    )
 }

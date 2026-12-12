@@ -15,7 +15,7 @@ use crate::{
     roles::{NodeRole, PrivateNetworkPlan, PrivateNetworkTemplate},
     snapshots::{normalize_sha256, sha256_bytes, sha256_file},
     supervisor::{ManagedProcessKind, ManagedProcessSpec},
-    types::{Network, NodeStatus, NodeType},
+    types::{Network, NodeType},
     wallet::NeoWalletValidator,
 };
 

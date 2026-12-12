@@ -55,21 +55,50 @@ pub struct NeoCliLogParser;
 
 impl LogParserAdapter for NeoCliLogParser {
     fn parse_line(&self, line: &str) -> Option<LogEntry> {
-        let parts: Vec<&str> = line.splitn(4, ']').collect();
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+
+        // Real Neo-CLI ISO-prefixed format: `2024-01-15T11:00:00Z [INFO] message`
+        if let Some(ts) = extract_iso_timestamp(trimmed) {
+            let level = find_log_level(trimmed);
+            let message = trimmed
+                .split_once(']')
+                .map(|(_, rest)| rest.trim())
+                .unwrap_or(trimmed)
+                .to_string();
+            return Some(LogEntry {
+                timestamp: ts,
+                level,
+                message,
+                source: None,
+                metadata: serde_json::json!({"parser": "neo-cli", "format": "iso"}),
+            });
+        }
+
+        // Legacy or time-only bracketed format: `[1700000000][INFO][comp] msg`
+        // or `[11:00:00.123] [INFO] msg`
+        let parts: Vec<&str> = trimmed.splitn(4, ']').collect();
         if parts.len() < 2 {
             return None;
         }
 
-        let timestamp_str = parts[0].trim_start_matches('[');
-        let level_part = parts[1].trim_start_matches('[');
-        let component = parts.get(2).map(|s| s.trim().to_string());
+        let timestamp_str = parts[0].trim_start_matches('[').trim();
+        let level_part = parts[1].trim().trim_start_matches('[').trim();
+        let component = parts
+            .get(2)
+            .map(|s| s.trim().trim_start_matches('[').trim().to_string())
+            .filter(|s| !s.is_empty());
         let message = parts
             .get(3)
             .map(|s| s.trim().to_string())
             .unwrap_or_default();
 
-        let timestamp = timestamp_str.parse::<u64>().ok()?;
-        let level = level_part.to_string().to_uppercase();
+        let timestamp = ts_parse_timestamp(timestamp_str)
+            .or_else(|| timestamp_str.parse::<u64>().ok())
+            .or_else(|| parse_hms_seconds(timestamp_str))?;
+        let level = level_part.to_uppercase();
 
         Some(LogEntry {
             timestamp,
@@ -116,7 +145,58 @@ pub struct NeoGoLogParser;
 
 impl LogParserAdapter for NeoGoLogParser {
     fn parse_line(&self, line: &str) -> Option<LogEntry> {
-        let parts: Vec<&str> = line.splitn(3, ' ').collect();
+        let trimmed = line.trim();
+        if trimmed.starts_with('{') {
+            if let Ok(entry) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                let ts = entry
+                    .get("ts")
+                    .and_then(|t| {
+                        t.as_f64()
+                            .map(|v| v as u64)
+                            .or_else(|| t.as_str().and_then(ts_parse_timestamp))
+                    })
+                    .unwrap_or(1);
+                let level = entry
+                    .get("level")
+                    .and_then(|l| l.as_str())
+                    .unwrap_or("info")
+                    .to_uppercase();
+                let message = entry
+                    .get("msg")
+                    .and_then(|m| m.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let source = entry
+                    .get("logger")
+                    .and_then(|l| l.as_str())
+                    .map(str::to_string);
+                return Some(LogEntry {
+                    timestamp: ts.max(1),
+                    level,
+                    message,
+                    source,
+                    metadata: entry,
+                });
+            }
+        }
+
+        // Zap tab-separated console format: `2024-01-15T10:30:00.000Z\tINFO\tmsg\t{json}`
+        if trimmed.contains('\t') {
+            let mut cols = trimmed.split('\t');
+            let ts_str = cols.next()?;
+            let level = cols.next()?.trim().to_uppercase();
+            let message = cols.next().unwrap_or("").trim().to_string();
+            let timestamp = ts_parse_timestamp(ts_str)?;
+            return Some(LogEntry {
+                timestamp,
+                level,
+                message,
+                source: None,
+                metadata: serde_json::json!({"parser": "neo-go", "format": "zap-tsv"}),
+            });
+        }
+
+        let parts: Vec<&str> = trimmed.splitn(3, ' ').collect();
         if parts.len() < 3 {
             return None;
         }
@@ -181,34 +261,44 @@ pub struct NeoRsLogParser;
 impl LogParserAdapter for NeoRsLogParser {
     fn parse_line(&self, line: &str) -> Option<LogEntry> {
         let trimmed = line.trim();
-        if !trimmed.starts_with('[') {
-            return None;
+        if trimmed.starts_with('[') {
+            let parts: Vec<&str> = trimmed.splitn(3, ']').collect();
+            if parts.len() < 2 {
+                return None;
+            }
+
+            let timestamp = parts[0].trim_start_matches('[');
+            let level_and_msg = parts[1].trim();
+
+            let (level, message) = if let Some(idx) = level_and_msg.find(':') {
+                let level = level_and_msg[..idx].trim().to_uppercase();
+                let msg = level_and_msg[idx + 1..].trim();
+                (level, msg)
+            } else {
+                ("INFO".to_string(), level_and_msg)
+            };
+
+            let timestamp_u64 = timestamp.parse::<u64>().ok()?;
+
+            return Some(LogEntry {
+                timestamp: timestamp_u64,
+                level,
+                message: message.to_string(),
+                source: None,
+                metadata: serde_json::json!({"parser": "neo-rs", "format": "tokio"}),
+            });
         }
 
-        let parts: Vec<&str> = trimmed.splitn(3, "]").collect();
-        if parts.len() < 2 {
-            return None;
-        }
-
-        let timestamp = parts[0].trim_start_matches('[');
-        let level_and_msg = parts[1].trim();
-
-        let (level, message) = if let Some(idx) = level_and_msg.find(':') {
-            let level = level_and_msg[..idx].trim().to_uppercase();
-            let msg = level_and_msg[idx + 1..].trim();
-            (level, msg)
-        } else {
-            ("INFO".to_string(), level_and_msg)
-        };
-
-        let timestamp_u64 = timestamp.parse::<u64>().ok()?;
-
+        // Rust tracing ISO format: `2026-09-12T00:00:00.000Z INFO neo_rs::node: message`
+        let timestamp = extract_iso_timestamp(trimmed)?;
+        let level = find_log_level(trimmed);
+        let (source, message) = split_tracing_source_and_message(trimmed);
         Some(LogEntry {
-            timestamp: timestamp_u64,
+            timestamp,
             level,
-            message: message.to_string(),
-            source: None,
-            metadata: serde_json::json!({"parser": "neo-rs", "format": "tokio"}),
+            message,
+            source,
+            metadata: serde_json::json!({"parser": "neo-rs", "format": "tracing"}),
         })
     }
 
@@ -238,12 +328,23 @@ impl LogParserAdapter for NeoXGethLogParser {
     fn parse_line(&self, line: &str) -> Option<LogEntry> {
         let trimmed = line.trim();
 
-        // Try JSON first
+        // Try JSON first (Geth uses `t`/`lvl`/`msg`, also support `time`/`level`/`msg`)
         if trimmed.starts_with('{') {
             if let Ok(entry) = serde_json::from_str::<serde_json::Value>(trimmed) {
-                let ts = entry.get("time").and_then(|t| t.as_i64()).unwrap_or(0) as u64;
+                let ts = entry
+                    .get("t")
+                    .and_then(|t| t.as_str().and_then(parse_iso_timestamp_str))
+                    .or_else(|| {
+                        entry.get("time").and_then(|t| {
+                            t.as_i64()
+                                .and_then(|v| u64::try_from(v).ok())
+                                .or_else(|| t.as_str().and_then(parse_iso_timestamp_str))
+                        })
+                    })
+                    .unwrap_or(0);
                 let level = entry
-                    .get("level")
+                    .get("lvl")
+                    .or_else(|| entry.get("level"))
                     .and_then(|l| l.as_str())
                     .unwrap_or("info");
                 let msg = entry.get("msg").and_then(|m| m.as_str()).unwrap_or("");
@@ -254,7 +355,7 @@ impl LogParserAdapter for NeoXGethLogParser {
 
                 return Some(LogEntry {
                     timestamp: ts.max(1),
-                    level: level.to_uppercase(),
+                    level: normalize_geth_level(level),
                     message: msg.to_string(),
                     source: module,
                     metadata: entry,
@@ -262,14 +363,41 @@ impl LogParserAdapter for NeoXGethLogParser {
             }
         }
 
-        // Fallback to text format
-        let level = extract_kv_value(trimmed, "level")
-            .unwrap_or("INFO")
-            .to_uppercase();
-        let msg = extract_kv_value(trimmed, "msg").unwrap_or("").to_string();
-        let ts_raw = extract_kv_value(trimmed, "ts").or_else(|| extract_kv_value(trimmed, "time"));
+        // Geth console format: `INFO [09-12|00:00:00.000] Imported new chain segment ...`
+        if let Some(open_bracket) = trimmed.find('[') {
+            let prefix = trimmed[..open_bracket].trim();
+            if !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_alphabetic()) {
+                if let Some(close_rel) = trimmed[open_bracket + 1..].find(']') {
+                    let ts_part = &trimmed[open_bracket + 1..open_bracket + 1 + close_rel];
+                    let msg_part = trimmed[open_bracket + 1 + close_rel + 1..].trim();
+                    let timestamp = parse_geth_bracket_time(ts_part).unwrap_or(1);
+                    return Some(LogEntry {
+                        timestamp,
+                        level: normalize_geth_level(prefix),
+                        message: msg_part.to_string(),
+                        source: None,
+                        metadata: serde_json::json!({"parser": "neox-geth", "format": "console"}),
+                    });
+                }
+            }
+        }
 
-        let timestamp = ts_raw.and_then(|t| t.parse::<i64>().ok()).unwrap_or(0) as u64;
+        // logfmt key=value fallback (`t=... lvl=crit msg="..."` or `level=... msg=...`)
+        let raw_level =
+            extract_kv_value(trimmed, "lvl").or_else(|| extract_kv_value(trimmed, "level"));
+        let raw_msg = extract_kv_value(trimmed, "msg");
+        let ts_raw = extract_kv_value(trimmed, "t")
+            .or_else(|| extract_kv_value(trimmed, "ts"))
+            .or_else(|| extract_kv_value(trimmed, "time"));
+        if raw_level.is_none() && raw_msg.is_none() && ts_raw.is_none() {
+            return None;
+        }
+
+        let level = normalize_geth_level(raw_level.unwrap_or("INFO"));
+        let msg = raw_msg.unwrap_or("").to_string();
+        let timestamp = ts_raw
+            .and_then(|t| ts_parse_timestamp(t).or_else(|| t.parse::<u64>().ok()))
+            .unwrap_or(0);
 
         Some(LogEntry {
             timestamp: timestamp.max(1),
@@ -312,7 +440,10 @@ impl LogParserAdapter for NeoXGethLogParser {
 
     fn extract_sync_progress(&self, lines: &[&str]) -> Option<SyncProgress> {
         for line in lines.iter().rev().take(10) {
-            if line.to_lowercase().contains("chain") && line.to_lowercase().contains("block") {
+            let lower = line.to_ascii_lowercase();
+            if (lower.contains("chain") && lower.contains("block"))
+                || lower.contains("imported new chain segment")
+            {
                 if let Some(progress) = extract_geth_block_height(line) {
                     return Some(progress);
                 }
@@ -327,21 +458,22 @@ pub struct NeoXRethLogParser;
 
 impl LogParserAdapter for NeoXRethLogParser {
     fn parse_line(&self, line: &str) -> Option<LogEntry> {
-        if line.starts_with('{') {
-            if let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) {
+        let trimmed = line.trim();
+        if trimmed.starts_with('{') {
+            if let Ok(entry) = serde_json::from_str::<serde_json::Value>(trimmed) {
                 return parse_reth_json_entry(&entry);
             }
         }
 
-        let timestamp = extract_iso_timestamp(line)?;
-        let level_upper = find_log_level(line);
-        let message = line.split(':').nth(2).unwrap_or(line).trim().to_string();
+        let timestamp = extract_iso_timestamp(trimmed)?;
+        let level_upper = find_log_level(trimmed);
+        let (source, message) = split_tracing_source_and_message(trimmed);
 
         Some(LogEntry {
             timestamp,
             level: level_upper,
             message,
-            source: None,
+            source,
             metadata: serde_json::json!({"parser": "neox-reth", "format": "text"}),
         })
     }
@@ -401,6 +533,51 @@ impl LogParserAdapter for NoOpLogParserAdapter {
     fn extract_sync_progress(&self, _lines: &[&str]) -> Option<SyncProgress> {
         None
     }
+}
+
+fn normalize_geth_level(raw: &str) -> String {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "CRIT" | "CRITICAL" | "FATAL" => "FATAL".to_string(),
+        "EROR" | "ERR" | "ERROR" => "ERROR".to_string(),
+        "WRN" | "WARN" | "WARNING" => "WARN".to_string(),
+        "DBG" | "DEBUG" => "DEBUG".to_string(),
+        "TRC" | "TRACE" => "TRACE".to_string(),
+        "INF" | "INFO" => "INFO".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn parse_hms_seconds(raw: &str) -> Option<u64> {
+    let core = raw.split('.').next()?.trim();
+    let mut parts = core.split(':');
+    let h: u64 = parts.next()?.parse().ok()?;
+    let m: u64 = parts.next()?.parse().ok()?;
+    let s: u64 = parts.next()?.parse().ok()?;
+    if h < 24 && m < 60 && s < 60 && parts.next().is_none() {
+        Some((h * 3600 + m * 60 + s).max(1))
+    } else {
+        None
+    }
+}
+
+fn parse_geth_bracket_time(raw: &str) -> Option<u64> {
+    let time_part = raw.split('|').nth(1)?;
+    parse_hms_seconds(time_part)
+}
+
+fn split_tracing_source_and_message(line: &str) -> (Option<String>, String) {
+    let mut tokens = line.split_whitespace();
+    let _ts = tokens.next();
+    let _level = tokens.next();
+    let remainder = tokens.collect::<Vec<_>>().join(" ");
+    if let Some((src, msg)) = remainder.split_once(": ") {
+        let src_trimmed = src.trim();
+        let msg_trimmed = msg.trim();
+        if !src_trimmed.is_empty() && !src_trimmed.contains(' ') {
+            return (Some(src_trimmed.to_string()), msg_trimmed.to_string());
+        }
+    }
+    (None, remainder)
 }
 
 #[cfg(test)]

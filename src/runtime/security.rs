@@ -35,15 +35,18 @@ fn verify_detached_signature(
     verify_detached_signature_bytes(&payload, &signature, public_key)
 }
 
+pub(super) fn validate_ed25519_public_key(public_key: &str) -> Result<VerifyingKey> {
+    let key_bytes = decode_fixed_base64::<32>("Ed25519 public key", public_key)?;
+    VerifyingKey::from_bytes(&key_bytes).context("invalid Ed25519 public key")
+}
+
 pub(super) fn verify_detached_signature_bytes(
     payload: &[u8],
     signature: &[u8],
     public_key: &str,
 ) -> Result<bool> {
-    let key_bytes = decode_fixed_base64::<32>("Ed25519 public key", public_key)?;
+    let verifying_key = validate_ed25519_public_key(public_key)?;
     let signature_bytes = decode_signature_bytes(signature)?;
-    let verifying_key =
-        VerifyingKey::from_bytes(&key_bytes).context("invalid Ed25519 public key")?;
     let signature = Signature::from_bytes(&signature_bytes);
     Ok(verifying_key.verify(payload, &signature).is_ok())
 }

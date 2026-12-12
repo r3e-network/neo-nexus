@@ -40,3 +40,17 @@ fn known_options_are_all_recognized_by_the_dispatcher() {
         }
     }
 }
+
+#[test]
+fn every_known_option_is_documented_in_help_text() {
+    let help = crate::cli::actions::help_text();
+    for option in KNOWN_OPTIONS {
+        if *option == "-V" || *option == "-h" {
+            continue;
+        }
+        assert!(
+            help.contains(option),
+            "{option} is in KNOWN_OPTIONS but omitted from help_text()"
+        );
+    }
+}

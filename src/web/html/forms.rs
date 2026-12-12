@@ -326,6 +326,8 @@ pub struct TextField<'a> {
     pub pattern: Option<&'a str>,
     /// The longest value the domain will accept.
     pub maxlength: Option<&'a str>,
+    /// Optional `<datalist>` id for browser autocomplete suggestions.
+    pub list: Option<&'a str>,
     /// The input type. A numeric field gets `type="number"`, which gives the
     /// browser a spinner and rejects stray letters before submission.
     pub input_type: TextInputType,
@@ -384,8 +386,12 @@ impl TextField<'_> {
             .placeholder
             .map(|text| format!(r#" placeholder="{}""#, escape(text)))
             .unwrap_or_default();
+        let list = self
+            .list
+            .map(|text| format!(r#" list="{}""#, escape(text)))
+            .unwrap_or_default();
         format!(
-            r#"<label class="field{classes}" for="{id}"><span>{label}</span><input id="{id}" type="{input_type}" name="{name}" value="{value}"{control_class}{placeholder}{required}{bounds}{invalid}{described}>{messages}</label>"#,
+            r#"<label class="field{classes}" for="{id}"><span>{label}</span><input id="{id}" type="{input_type}" name="{name}" value="{value}"{control_class}{placeholder}{list}{required}{bounds}{invalid}{described}>{messages}</label>"#,
             classes = field_classes(self.error, self.full_width),
             id = id,
             label = escape(self.label),
@@ -394,6 +400,7 @@ impl TextField<'_> {
             input_type = self.input_type.attribute(),
             control_class = control_class,
             placeholder = placeholder,
+            list = list,
             required = if self.required { " required" } else { "" },
             bounds = self.bounds(),
             invalid = if self.error.is_some() {

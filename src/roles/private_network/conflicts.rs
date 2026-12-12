@@ -17,7 +17,7 @@ pub(super) fn detect_conflicts(
 
     for planned in &plan.nodes {
         for existing in existing_nodes {
-            if existing.name == planned.name {
+            if existing.name.eq_ignore_ascii_case(&planned.name) {
                 conflicts.push(PrivateNetworkConflict {
                     planned_node: planned.name.clone(),
                     field: "name",

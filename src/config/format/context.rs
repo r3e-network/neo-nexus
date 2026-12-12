@@ -82,9 +82,12 @@ impl ServiceWallet {
 /// exactly what NeoNexus rendered before duties existed.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GenerationContext {
+    pub lab_profile: Option<super::RuntimeConfigProfile>,
     pub role: Option<NodeRole>,
     pub wallet: Option<ServiceWallet>,
     pub consensus_signer: Option<ConsensusSigner>,
+    /// Public P-256 key and account script hash for the native neo-rs signer.
+    pub neo_rs_identity: Option<(String, String)>,
     /// Absolute path to the node's workspace directory, when the caller has it.
     ///
     /// Adapters that write files beside the node — a metrics exporter's config,
@@ -97,9 +100,11 @@ pub struct GenerationContext {
 impl GenerationContext {
     pub fn for_role(role: NodeRole) -> Self {
         Self {
+            lab_profile: None,
             role: Some(role),
             wallet: None,
             consensus_signer: None,
+            neo_rs_identity: None,
             node_dir: None,
         }
     }
@@ -130,5 +135,33 @@ impl GenerationContext {
             network_magic,
         });
         self
+    }
+}
+
+impl GenerationContext {
+    /// One local provider, one key and only the state-root purpose. dBFT
+    /// uses its own durable consensus controller in neo-node 0.24.
+    pub(in crate::config) fn state_signer(&self) -> Option<serde_json::Value> {
+        if self.role != Some(NodeRole::StateValidator) {
+            return None;
+        }
+        let (public_key, account) = self.neo_rs_identity.as_ref()?;
+        let purposes = ["state_root"];
+        let encodings = ["neo-n3-sign-data-v1"];
+        let algorithms = ["ecdsa-p256-sha256"];
+        Some(serde_json::json!({
+            "enabled":true,"state_path":"./signing-state","policy_version":"node-signing-v1",
+            "request_timeout_ms":5000,"max_fee_units":1000,
+            "quota_limit_units":1000,"quota_window_ms":60000,
+            "required_purposes":purposes,"required_canonical_encodings":encodings,
+            "required_algorithms":algorithms,"required_security_level":"software",
+            "providers":[{
+                "id":"local-nep6","type":"nep6","enabled":true,"default":true,
+                "security_level":"software","purposes":purposes,
+                "canonical_encodings":encodings,"algorithms":algorithms,
+                "keys":[{"key_id":"wallet-default","version":1,"public_key_hex":public_key,
+                    "account":account,"purposes":purposes}]
+            }]
+        }))
     }
 }

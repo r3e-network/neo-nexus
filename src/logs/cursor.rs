@@ -12,7 +12,6 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::time::Duration;
 
 use crate::types::NodeConfig;
 
@@ -35,8 +34,9 @@ pub(crate) const MAX_LINE_LENGTH: usize = 64 * 1024; // 64 KiB
 /// Baseline read window size for first-time tails
 pub(crate) const BASELINE_READ_WINDOW: usize = 64 * 1024; // 64 KiB
 
-/// Interval between cursor checkpoint commits
-pub(crate) const CURSOR_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
+/// Inactive cursor retention window, kept well above `LOG_COLLECTION_INTERVAL`
+/// so cursors for nodes 2..N are not pruned while processing earlier nodes.
+const CURSOR_STALE_TTL_SECS: u64 = 600;
 
 // ============================================================================
 // Core Data Types
@@ -152,10 +152,20 @@ impl CursorStore {
 
     /// Get or create cursor for a node
     pub fn get_or_create(&mut self, node: &NodeConfig) -> &mut LogCursor {
-        self.round_robin_queue.push_back(node.id.clone());
+        if !self.cursors.contains_key(&node.id) {
+            self.round_robin_queue.push_back(node.id.clone());
+        }
         self.cursors
             .entry(node.id.clone())
             .or_insert_with(|| LogCursor::new(&node.id, FileIdentity::default()))
+    }
+
+    /// Remaining global byte and line budget currently available.
+    pub fn remaining_budget(&self) -> (usize, usize) {
+        (
+            GLOBAL_BUFFER_LIMIT.saturating_sub(self.pending_bytes),
+            GLOBAL_LINE_LIMIT.saturating_sub(self.pending_lines),
+        )
     }
 
     /// Check if adding `extra_bytes` would exceed budget
@@ -192,9 +202,10 @@ impl CursorStore {
         self.pending_bytes = self.pending_bytes.saturating_sub(bytes);
         self.pending_lines = self.pending_lines.saturating_sub(lines);
 
-        // Prune stale cursors when under pressure
+        // Prune cursors only after extended inactivity so multi-node fleets do
+        // not drop earlier nodes' cursors between 30-second collection passes.
         if self.pending_bytes == 0 && self.pending_lines == 0 {
-            self.prune_stale(CURSOR_CHECKPOINT_INTERVAL.as_secs());
+            self.prune_stale(CURSOR_STALE_TTL_SECS);
         }
     }
 
@@ -298,17 +309,18 @@ pub(crate) fn file_identity_from_path(path: &Path) -> Option<FileIdentity> {
     let metadata = fs::metadata(path).ok()?;
     let file_size = metadata.len();
 
-    // Windows fallback: use modification time as generation proxy
-    // On Unix, we could use inode numbers here, but we avoid platform-specific imports
-    let modified = metadata.modified().ok()?;
-    let epoch = modified
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    // Simple hash-based device ID for cross-platform uniqueness.
+    // On Unix, incorporate the inode number so log rotation at the same path
+    // with a larger initial size is also detected.
+    #[cfg(unix)]
+    let path_hash = {
+        use std::os::unix::fs::MetadataExt;
+        (crc32fast::hash(path.to_string_lossy().as_ref()) as u64) ^ metadata.ino().rotate_left(17)
+    };
+    #[cfg(not(unix))]
+    let path_hash = crc32fast::hash(path.to_string_lossy().as_ref()) as u64;
 
-    // Simple hash-based device ID for cross-platform uniqueness
-    let path_hash = crc32fast::hash(path.to_string_lossy().as_ref());
-
-    Some(FileIdentity::new(epoch / 3600, path_hash as u64, file_size))
+    Some(FileIdentity::new(0, path_hash, file_size))
 }
 
 /// CRC32 checksum for simple hashing (Windows compatible)

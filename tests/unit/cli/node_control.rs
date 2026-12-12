@@ -7,8 +7,7 @@ use crate::{
     types::{Network, NewNode, NodeStatus, NodeType, StorageEngine},
 };
 
-#[path = "../../support/stub_runtime.rs"]
-mod stub_runtime;
+use crate::stub_runtime;
 
 fn controllable_long_running_command() -> (PathBuf, Vec<String>) {
     (stub_runtime::stub_runtime_binary(), Vec::new())
@@ -224,3 +223,124 @@ mod chain_health;
 
 #[path = "node_control/report.rs"]
 mod report;
+
+#[test]
+fn managed_config_drift_and_reconcile_default_path_work_with_4_args() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let repository = Repository::open(&db_path)?;
+    let node = repository.create_node(NewNode {
+        name: "drift-node".to_string(),
+        node_type: NodeType::NeoRs,
+        network: Network::Testnet,
+        binary_path: "neo-node".into(),
+        args: Vec::new(),
+        runtime_version: "0.1.0".to_string(),
+        storage_engine: StorageEngine::RocksDb,
+        rpc_port: 30432,
+        p2p_port: 30433,
+        ws_port: None,
+    })?;
+    drop(repository);
+
+    let work_dir = crate::core::node::node_workspace_path(temp_dir.path().join("nodes"), &node.id)?;
+    let managed = crate::core::workspace::ConfigExporter::managed_target_path(&work_dir, &node);
+    std::fs::create_dir_all(managed.parent().unwrap())?;
+    std::fs::write(
+        &managed,
+        "# tampered config\n[Storage]\nEngine = 'Memory'\n",
+    )?;
+
+    let db_arg = db_path.display().to_string();
+    let drift = action_from_args(["neo-nexus", "--check-config-drift", &db_arg, "drift-node"])?;
+    assert!(matches!(
+        drift,
+        CliAction::PrintWithExitCode { exit_code: 1, ref text } if text.contains("config-drift: drifted")
+    ));
+
+    let reconciled = action_from_args([
+        "neo-nexus",
+        "--reconcile-node-config",
+        &db_arg,
+        "drift-node",
+    ])?;
+    assert!(matches!(
+        reconciled,
+        CliAction::PrintWithExitCode { exit_code: 0, ref text } if text.contains("config-reconciliation: applied")
+    ));
+
+    let after = action_from_args(["neo-nexus", "--check-config-drift", &db_arg, "drift-node"])?;
+    assert!(matches!(
+        after,
+        CliAction::PrintWithExitCode { exit_code: 0, ref text } if text.contains("config-drift: in-sync")
+    ));
+    Ok(())
+}
+
+#[test]
+fn node_logs_hold_restarts_and_plan_ports_cli_work() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let repository = Repository::open(&db_path)?;
+    let node = repository.create_node(NewNode {
+        name: "ops-node".to_string(),
+        node_type: NodeType::NeoRs,
+        network: Network::Testnet,
+        binary_path: "neo-node".into(),
+        args: Vec::new(),
+        runtime_version: "0.1.0".to_string(),
+        storage_engine: StorageEngine::RocksDb,
+        rpc_port: 30532,
+        p2p_port: 30533,
+        ws_port: None,
+    })?;
+    let log_path = crate::supervisor::log_path_for(temp_dir.path().join("logs"), &node);
+    std::fs::create_dir_all(log_path.parent().unwrap())?;
+    std::fs::write(
+        &log_path,
+        "2026-01-01 INFO boot --password super-secret-pass\n2026-01-01 ERROR socket timeout\n",
+    )?;
+    drop(repository);
+
+    let db_arg = db_path.display().to_string();
+    let logs_out = action_from_args(["neo-nexus", "--node-logs", &db_arg, "ops-node", "10"])?;
+    assert!(matches!(
+        logs_out,
+        CliAction::PrintWithExitCode { exit_code: 0, ref text }
+            if text.contains("socket timeout") && !text.contains("super-secret-pass")
+    ));
+
+    let hold = action_from_args([
+        "neo-nexus",
+        "--node-hold-restarts",
+        &db_arg,
+        "ops-node",
+        "maintenance",
+    ])?;
+    assert!(matches!(
+        hold,
+        CliAction::PrintWithExitCode { exit_code: 0, ref text } if text.contains("automatic restart held")
+    ));
+    assert!(Repository::open(&db_path)?
+        .node_restart_hold(&node.id)?
+        .is_some());
+
+    let release = action_from_args(["neo-nexus", "--node-release-restarts", &db_arg, "ops-node"])?;
+    assert!(matches!(
+        release,
+        CliAction::PrintWithExitCode { exit_code: 0, ref text } if text.contains("automatic restart resumed")
+    ));
+    assert!(Repository::open(&db_path)?
+        .node_restart_hold(&node.id)?
+        .is_none());
+
+    let ports = action_from_args(["neo-nexus", "--plan-ports-json", &db_arg, "30532"])?;
+    let CliAction::PrintWithExitCode { exit_code, text } = ports else {
+        anyhow::bail!("unexpected CLI action variant");
+    };
+    assert_eq!(exit_code, 0);
+    let parsed: serde_json::Value = serde_json::from_str(&text)?;
+    assert_ne!(parsed["rpc_port"].as_u64(), Some(30532));
+    assert_ne!(parsed["p2p_port"].as_u64(), Some(30533));
+    Ok(())
+}

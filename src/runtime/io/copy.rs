@@ -41,43 +41,45 @@ pub(in crate::runtime) fn copy_reader_hashed(
     target: &Path,
     max_bytes: u64,
 ) -> Result<(String, u64)> {
-    let mut output = File::create(target)
-        .with_context(|| format!("failed to create file {}", target.display()))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    let mut bytes = 0u64;
+    let write_result = (|| -> Result<(String, u64)> {
+        let mut output = File::create(target)
+            .with_context(|| format!("failed to create file {}", target.display()))?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0u8; 64 * 1024];
+        let mut bytes = 0u64;
 
-    loop {
-        let read = reader
-            .read(&mut buffer)
-            .context("failed to read runtime download stream")?;
-        if read == 0 {
-            break;
+        loop {
+            let read = reader
+                .read(&mut buffer)
+                .context("failed to read runtime download stream")?;
+            if read == 0 {
+                break;
+            }
+            bytes += read as u64;
+            if bytes > max_bytes {
+                anyhow::bail!(
+                    "runtime download exceeded size limit: {bytes} bytes exceeds limit {max_bytes}"
+                );
+            }
+            output
+                .write_all(&buffer[..read])
+                .with_context(|| format!("failed to write file {}", target.display()))?;
+            hasher.update(&buffer[..read]);
         }
-        bytes += read as u64;
-        if bytes > max_bytes {
-            let _ = fs::remove_file(target);
-            anyhow::bail!(
-                "runtime download exceeded size limit: {bytes} bytes exceeds limit {max_bytes}"
-            );
-        }
+
         output
-            .write_all(&buffer[..read])
-            .with_context(|| format!("failed to write file {}", target.display()))?;
-        hasher.update(&buffer[..read]);
-    }
+            .sync_all()
+            .with_context(|| format!("failed to sync file {}", target.display()))?;
+        Ok((hex_lower(&hasher.finalize()), bytes))
+    })();
 
-    output
-        .sync_all()
-        .with_context(|| format!("failed to sync file {}", target.display()))?;
-    Ok((hex_lower(&hasher.finalize()), bytes))
+    if write_result.is_err() {
+        let _ = fs::remove_file(target);
+    }
+    write_result
 }
 
 pub(in crate::runtime) fn replace_file(source: &Path, target: &Path) -> Result<()> {
-    if target.exists() {
-        fs::remove_file(target)
-            .with_context(|| format!("failed to replace file {}", target.display()))?;
-    }
     fs::rename(source, target).with_context(|| {
         format!(
             "failed to move file {} to {}",

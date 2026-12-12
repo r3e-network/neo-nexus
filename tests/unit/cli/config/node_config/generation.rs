@@ -1,6 +1,55 @@
 use super::super::super::*;
 
 #[test]
+fn explicit_rpc_off_round_trips_only_for_clients_with_file_settings() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for (client, engine) in [
+        ("neo-rs", "rocksdb"),
+        ("neo-go", "leveldb"),
+        ("neox-geth", "rocksdb"),
+    ] {
+        let path = dir.path().join(client);
+        let file = path.to_str().unwrap();
+        let run = |flag, port| {
+            action_from_args([
+                "neo-nexus",
+                flag,
+                client,
+                "testnet",
+                engine,
+                port,
+                "31333",
+                file,
+            ])
+        };
+        for flag in ["--generate-node-config", "--validate-node-config"] {
+            let action = run(flag, "off")?;
+            let CliAction::PrintWithExitCode { text, exit_code } = action else {
+                anyhow::bail!("missing report")
+            };
+            assert_eq!(exit_code, 0, "{client} {text}");
+        }
+        let action = run("--validate-node-config", "31332")?;
+        assert!(matches!(action,CliAction::PrintWithExitCode{exit_code,..} if exit_code!=0));
+    }
+    for client in ["neo-cli", "neox-rs"] {
+        let failed = action_from_args([
+            "neo-nexus",
+            "--validate-node-config",
+            client,
+            "testnet",
+            "rocksdb",
+            "off",
+            "31333",
+            "missing.config",
+        ])
+        .unwrap_err();
+        assert!(failed.to_string().contains("primary"));
+    }
+    Ok(())
+}
+
+#[test]
 fn node_config_generation_cli_writes_ready_neo_rs_toml() -> Result<()> {
     let temp_dir = tempfile::tempdir()?;
     let config_path = temp_dir.path().join("generated-neo-rs.toml");

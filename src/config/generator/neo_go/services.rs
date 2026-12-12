@@ -35,7 +35,11 @@ pub(super) fn services_for(context: &GenerationContext) -> NeoGoServices {
         NodeRole::StateValidator => services.state_root = Some(signing_service(wallet)),
         NodeRole::Notary => services.p2p_notary = Some(signing_service(wallet)),
         NodeRole::Oracle => services.oracle = Some(oracle(wallet)),
-        NodeRole::RpcApi | NodeRole::State | NodeRole::Indexer | NodeRole::Observer => {}
+        NodeRole::RpcApi
+        | NodeRole::State
+        | NodeRole::Auditor
+        | NodeRole::Indexer
+        | NodeRole::Observer => {}
     }
     services
 }

@@ -30,6 +30,17 @@ pub enum AuthMode {
 }
 
 pub fn build_router(state: WebState) -> Router {
+    let signer_timeout = state
+        .signer()
+        .map(|client| {
+            client
+                .config()
+                .timeout()
+                .saturating_add(Duration::from_secs(2))
+        })
+        .unwrap_or_else(|_| Duration::from_secs(15))
+        .max(Duration::from_secs(15));
+
     // The public relay accepts raw bytes so workload signatures remain valid.
     // Bound those bytes before allocation and keep this layer off unrelated
     // browser and API routes.
@@ -58,7 +69,7 @@ pub fn build_router(state: WebState) -> Router {
         ))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
-            Duration::from_secs(15),
+            signer_timeout,
         ));
 
     let public = Router::new()
@@ -120,7 +131,27 @@ pub fn build_router(state: WebState) -> Router {
             post(pages::nodes::test_hermes_ping),
         )
         .route("/monitor", get(pages::monitor::monitor))
+        .route(
+            "/assistant",
+            get(pages::assistant::page)
+                .post(pages::assistant::submit)
+                .layer(DefaultBodyLimit::max(8192)),
+        )
+        .route(
+            "/assistant/preview",
+            post(pages::assistant::transactions::preview).layer(DefaultBodyLimit::max(2048)),
+        )
+        .route(
+            "/assistant/sign",
+            post(pages::assistant::transactions::sign).layer(DefaultBodyLimit::max(16384)),
+        )
+        .route(
+            "/compare",
+            get(pages::compare::page).post(pages::compare::switch),
+        )
         .route("/logs", get(pages::logs::logs).post(control::clear_logs))
+        .route("/nodes/{id}/logs/download", get(pages::logs::download_logs))
+        .route("/nodes/{id}/logs/clear", post(control::clear_node_logs))
         // The destructive log reset gets its own confirmation page. A GET, so
         // the operator has to go through it deliberately, and the deletion
         // itself is the POST that follows.
@@ -146,6 +177,16 @@ pub fn build_router(state: WebState) -> Router {
             "/nodes/{id}/restart-hold",
             post(control::toggle_restart_hold),
         )
+        .route(
+            "/nodes/{id}/rebind-runtime",
+            post(control::rebind_node_runtime),
+        )
+        .route("/nodes/{id}/network", post(control::update_node_network))
+        .route("/nodes/{id}/rpc", post(pages::nodes::execute_node_rpc))
+        .route(
+            "/nodes/{id}/wallet",
+            post(pages::nodes::save_wallet_binding),
+        )
         .route("/events", get(pages::events::events))
         .route("/events/export", post(pages::events::export_events))
         .route("/alerts", get(pages::alerts::alerts))
@@ -167,11 +208,25 @@ pub fn build_router(state: WebState) -> Router {
         .route("/federation/{id}/toggle", post(pages::federation::toggle))
         .route("/federation/{id}/probes", get(pages::federation::probes))
         .route("/roles", get(pages::roles::roles))
+        .route(
+            "/private-network",
+            get(pages::labs::page).post(pages::labs::apply),
+        )
         .route("/nodes/{id}/role", post(pages::roles::apply_role))
         .route("/config", get(pages::config::config))
         .route("/config/export", post(pages::config::export_all))
+        .route(
+            "/config/reconcile-all",
+            post(control::reconcile_all_configs),
+        )
         .route("/plugins", get(pages::plugins::plugins))
         .route("/plugins/{id}/toggle", post(pages::plugins::toggle))
+        .route(
+            "/assistant/install",
+            post(plugin_ops::install_from_chat).layer(DefaultBodyLimit::max(
+                crate::plugins::PLUGIN_PACKAGE_MAX_BYTES as usize,
+            )),
+        )
         .route(
             "/plugins/install",
             // A plugin package may be up to 2 GiB, far past the default request
@@ -184,6 +239,10 @@ pub fn build_router(state: WebState) -> Router {
         .route("/runtimes", get(pages::runtimes::runtimes))
         .route("/runtimes/install", post(pages::runtimes::install))
         .route("/runtimes/catalog", post(pages::runtimes::save_catalog))
+        .route(
+            "/runtimes/catalog/{id}/delete",
+            post(pages::runtimes::delete_catalog),
+        )
         .route("/snapshots", get(pages::snapshots::snapshots))
         .route("/snapshots/save", post(snapshot_ops::save_snapshot))
         .route(
@@ -204,6 +263,11 @@ pub fn build_router(state: WebState) -> Router {
         )
         .route("/wallets", get(pages::wallets::wallets))
         .route("/wallets/import", post(wallet_ops::import_wallet_profile))
+        .route("/wallets/validate", post(wallet_ops::validate_wallet_file))
+        .route(
+            "/wallets/{id}/verify",
+            post(wallet_ops::verify_wallet_profile),
+        )
         .route(
             "/wallets/{id}/delete",
             get(wallet_ops::show_delete_form).post(wallet_ops::delete_wallet_profile),
@@ -313,6 +377,14 @@ pub fn build_router(state: WebState) -> Router {
             get(api::node_metrics).route_layer(middleware::from_fn(|req: Request, next: Next| {
                 require_permission(req, next, RequiredPermission::ReadFleet)
             })),
+        )
+        .route(
+            "/api/nodes/{node_id}/logs/tail",
+            get(api::node_logs_tail).route_layer(middleware::from_fn(
+                |req: Request, next: Next| {
+                    require_permission(req, next, RequiredPermission::ReadFleet)
+                },
+            )),
         )
         .route(
             "/api/plugins",
@@ -456,7 +528,7 @@ fn is_unsafe_method(method: &Method) -> bool {
     method != Method::GET && method != Method::HEAD && method != Method::OPTIONS
 }
 
-fn session_from_cookie(cookie_header: Option<&header::HeaderValue>) -> Option<&str> {
+pub(super) fn session_from_cookie(cookie_header: Option<&header::HeaderValue>) -> Option<&str> {
     let cookies = cookie_header?.to_str().ok()?;
     cookies.split(';').find_map(|pair| {
         let (name, value) = pair.trim().split_once('=')?;
@@ -485,6 +557,9 @@ fn bearer_token_from_request(request: &Request) -> Option<String> {
 async fn logout(State(state): State<WebState>, request: Request) -> Response {
     let session_id = session_from_cookie(request.headers().get(header::COOKIE));
     state.auth.drop_session(session_id);
+    if let Some(session) = session_id {
+        state.conversations.forget(session);
+    }
     (
         [
             (header::SET_COOKIE, state.clear_session_cookie()),

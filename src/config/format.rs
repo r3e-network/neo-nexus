@@ -17,9 +17,10 @@ pub use neox::{
     neox_block_period_secs, neox_bootnodes, neox_chain_id, neox_genesis_hash, neox_reth_chain,
     neox_validator_count,
 };
-pub(crate) use network::network_magic;
+pub(in crate::config) use network::effective_network_magic;
 pub(super) use network::{
-    broadcast_history_limit, effective_committee_public_keys, effective_network_magic,
-    effective_seed_nodes, effective_validators_count, max_transactions_per_block,
+    broadcast_history_limit, effective_committee_public_keys, effective_seed_nodes,
+    effective_validators_count, max_transactions_per_block, public_hardforks,
 };
+pub(crate) use network::{check_public_runtime, network_magic};
 pub(super) use plugin::neo_cli_storage_engine;

@@ -53,6 +53,17 @@ pub const PRESETS: &[PresetCard] = &[
         sizing: "4 vCPU · 16 GB RAM · NVMe · Leased Signer",
     },
     PresetCard {
+        key: "auditor",
+        icon: "🔍",
+        title: "Execution Auditor",
+        desc: "Compare state roots and transaction outputs with a peer. Earlier blocks may require a replay.",
+        rpc_on: true,
+        plugins: "RpcServer,ApplicationLogs,StateService",
+        storage: None,
+        badge: "RPC Active · No signing",
+        sizing: "Allow disk space for state and execution history",
+    },
+    PresetCard {
         key: "indexer",
         icon: "📊",
         title: "Data Indexer & Archive",

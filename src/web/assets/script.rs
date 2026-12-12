@@ -2,6 +2,12 @@
 
 pub const SCRIPT: &str = r#"
 (function () {
+  function showLastReply() {
+    var thread = document.querySelector(".assistant-thread");
+    if (thread) thread.scrollTop = thread.scrollHeight;
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", showLastReply);
+  else showLastReply();
   document.addEventListener("change", function (event) {
     var el = event.target;
     if (el.matches && el.matches("select[data-autosubmit]")) {
@@ -58,6 +64,63 @@ pub const SCRIPT: &str = r#"
 
   if (document.querySelector("[data-node-id]")) {
     window.setInterval(refreshFleet, 5000);
+  }
+
+  var logToggle = document.querySelector("[data-log-toggle]");
+  if (logToggle) {
+    var logPanel = document.querySelector("[data-log-node]");
+    var logStatus = document.querySelector("[data-log-status]");
+    var refreshLink = document.querySelector("[data-log-refresh]");
+    var polling = false;
+    var inFlight = null;
+    var logTimer;
+    logToggle.hidden = false;
+
+    async function refreshLogs() {
+      if (document.hidden || !polling || inFlight) return;
+      var controller = new AbortController();
+      inFlight = controller;
+      var timeout = window.setTimeout(function () { controller.abort(); }, 12000);
+      try {
+        var response = await fetch(refreshLink.href, {cache: "no-store", signal: controller.signal});
+        if (response.redirected || response.status === 401) {
+          window.location.assign("/login");
+          return;
+        }
+        if (!response.ok) throw new Error();
+        var page = new DOMParser().parseFromString(await response.text(), "text/html");
+        var next = page.querySelector("[data-log-node]");
+        if (!next || next.dataset.logNode !== logPanel.dataset.logNode) throw new Error();
+        if (!polling || controller !== inFlight) return;
+        var previous = logPanel.querySelector("pre");
+        var updated = next.querySelector("pre");
+        var top = previous ? previous.scrollTop : 0;
+        var atEnd = !previous || top + previous.clientHeight >= previous.scrollHeight - 4;
+        logPanel.replaceChildren(...next.childNodes);
+        if (updated) updated.scrollTop = atEnd ? updated.scrollHeight : top;
+        logStatus.textContent = "Updated " + new Date().toLocaleTimeString();
+      } catch (_) {
+        if (polling && controller === inFlight) logStatus.textContent = "Refresh failed. Showing last snapshot. Retrying…";
+      } finally {
+        window.clearTimeout(timeout);
+        if (controller === inFlight) inFlight = null;
+      }
+    }
+    logToggle.addEventListener("click", function () {
+      polling = !polling;
+      logToggle.setAttribute("aria-pressed", String(polling));
+      logToggle.textContent = polling ? "Pause auto-refresh" : "Auto-refresh every 5s";
+      logStatus.textContent = polling ? "Refreshing…" : "Paused";
+      if (polling) {
+        refreshLogs();
+        logTimer = window.setInterval(refreshLogs, 5000);
+      } else {
+        window.clearInterval(logTimer);
+        if (inFlight) inFlight.abort();
+        inFlight = null;
+      }
+    });
+    document.addEventListener("visibilitychange", refreshLogs);
   }
 
   // Node binary inference and installed runtime quick-picker
@@ -241,6 +304,31 @@ pub const SCRIPT: &str = r#"
     });
   });
 
+  // Restore active tab when ?tab=tab-... is present in query string
+  (function () {
+    if (!window.URLSearchParams) return;
+    var wanted = new URLSearchParams(window.location.search).get("tab");
+    if (!wanted) return;
+    var containers = document.querySelectorAll(".aws-tab-container");
+    containers.forEach(function (container) {
+      var matchBtn = null;
+      container.querySelectorAll("[data-tab-target]").forEach(function (btn) {
+        if (btn.getAttribute("data-tab-target") === wanted) matchBtn = btn;
+      });
+      if (!matchBtn) return;
+      container.querySelectorAll("[data-tab-target]").forEach(function (btn) {
+        var isMatch = btn === matchBtn;
+        btn.classList.toggle("active", isMatch);
+        btn.setAttribute("aria-selected", isMatch ? "true" : "false");
+      });
+      container.querySelectorAll("[data-tab-panel]").forEach(function (panel) {
+        var isMatch = panel.getAttribute("data-tab-panel") === wanted;
+        panel.classList.toggle("active", isMatch);
+        panel.style.display = isMatch ? "block" : "none";
+      });
+    });
+  })();
+
   // CSP-safe bulk toggle all nodes
   document.addEventListener("click", function (event) {
     var btn = event.target && event.target.closest ? event.target.closest('[data-action="toggle-all-nodes"]') : null;
@@ -290,15 +378,17 @@ pub const SCRIPT: &str = r#"
     }
   });
 
-  // Progressive AWS EC2 Master-Detail Row Selection
+  // Progressive Node Master-Detail Row Selection
   document.addEventListener("click", function (event) {
     var row = event.target && event.target.closest ? event.target.closest("tbody tr[data-node-id]") : null;
     if (!row) return;
-    if (event.target.closest("input, button, a, form")) return;
+    if (event.target.closest("input, button, a, form, select, label")) return;
     document.querySelectorAll("tbody tr[data-node-id]").forEach(function (r) {
       r.classList.remove("aws-row-selected");
+      r.removeAttribute("aria-selected");
     });
     row.classList.add("aws-row-selected");
+    row.setAttribute("aria-selected", "true");
     var drawer = document.getElementById("ec2-instance-drawer");
     if (!drawer) return;
     var name = row.getAttribute("data-node-name");
@@ -317,7 +407,7 @@ pub const SCRIPT: &str = r#"
     }
     if (id) {
       var idEl = drawer.querySelector("[data-drawer-id]");
-      if (idEl) idEl.textContent = "(i-" + id + ")";
+      if (idEl) idEl.textContent = "(" + id + ")";
       var studioLink = drawer.querySelector("[data-drawer-studio-link]");
       if (studioLink) studioLink.href = "/nodes/" + encodeURIComponent(id);
       var logLink = drawer.querySelector("[data-drawer-log-link]");
@@ -325,7 +415,7 @@ pub const SCRIPT: &str = r#"
     }
     if (type) {
       var typeEl = drawer.querySelector("[data-drawer-type]");
-      if (typeEl) typeEl.textContent = "t3." + type;
+      if (typeEl) typeEl.textContent = type;
     }
     if (ver) {
       var verEl = drawer.querySelector("[data-drawer-ami]");
@@ -337,11 +427,11 @@ pub const SCRIPT: &str = r#"
     }
     if (rpc) {
       var rpcEl = drawer.querySelector("[data-drawer-rpc]");
-      if (rpcEl) rpcEl.textContent = ":" + rpc;
+      if (rpcEl) rpcEl.textContent = rpc === "0" ? "off" : ":" + rpc;
     }
     if (p2p) {
       var p2pEl = drawer.querySelector("[data-drawer-p2p]");
-      if (p2pEl) p2pEl.textContent = ":" + p2p;
+      if (p2pEl) p2pEl.textContent = p2p === "0" ? "off" : ":" + p2p;
     }
     if (signer) {
       var signerEl = drawer.querySelector("[data-drawer-signer]");
@@ -354,11 +444,21 @@ pub const SCRIPT: &str = r#"
     if (status) {
       var statusEl = drawer.querySelector("[data-drawer-status]");
       if (statusEl) {
-        var cls = status.toLowerCase() === "running" ? "running" : (status.toLowerCase() === "stopped" ? "stopped" : "error");
+        var s = status.toLowerCase();
+        var cls = s === "running" ? "running" : (s === "starting" ? "starting" : (s === "stopped" ? "stopped" : "error"));
         statusEl.className = "badge " + cls;
         statusEl.textContent = status;
       }
     }
+  });
+
+  // A file download leaves the review page open. Clear the operator token
+  // once the browser has copied the form data for this single-use request.
+  document.addEventListener("formdata", function (event) {
+    var form = event.target;
+    if (!form || form.getAttribute("action") !== "/assistant/sign") return;
+    var token = form.querySelector("input[name=token]");
+    if (token) token.value = "";
   });
 
   // A form that takes a while leaves the operator staring at a page that has

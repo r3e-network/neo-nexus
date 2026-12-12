@@ -4,7 +4,10 @@ use super::super::*;
 fn rpc_health_cli_reports_unreachable_endpoint() -> Result<()> {
     let action = action_from_args(["neo-nexus", "--rpc-health", "127.0.0.1:1"])?;
 
-    assert!(matches!(action, CliAction::Print(text) if text.contains("rpc-health: unreachable")));
+    assert!(matches!(
+        action,
+        CliAction::PrintWithExitCode { text, exit_code: 1 } if text.contains("rpc-health: unreachable")
+    ));
     Ok(())
 }
 

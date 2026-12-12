@@ -36,41 +36,86 @@ pub fn designation_status(
         &agent,
         endpoint,
         "invokefunction",
-        json!([
-            ROLE_MANAGEMENT_HASH,
-            "getDesignatedByRole",
-            [
-                { "type": "Integer", "value": role.on_chain_value().to_string() },
-                { "type": "Integer", "value": height.to_string() },
-            ]
-        ]),
+        designation_params(role, height),
     )?;
-    let designated = parse_designated(&invocation_stack("getDesignatedByRole", &result)?)?;
+    let designated = designation_keys(&result)?;
     Ok(RoleDesignation {
         role,
-        includes_node_key: node_public_key
-            .map(|key| designated.iter().any(|designated| designated == key)),
+        includes_node_key: node_public_key.map(|key| key_in_designated(key, &designated)),
         designated,
     })
+}
+
+pub(crate) fn designation_params(role: ChainRole, height: u64) -> Value {
+    json!([
+        ROLE_MANAGEMENT_HASH,
+        "getDesignatedByRole",
+        [
+            { "type": "Integer", "value": role.on_chain_value().to_string() },
+            { "type": "Integer", "value": height.to_string() },
+        ]
+    ])
+}
+
+pub(crate) fn designation_keys(result: &Value) -> Result<Vec<String>, ChainQueryError> {
+    if result["stack"].as_array().is_none_or(|s| s.len() != 1) {
+        return Err(ChainQueryError::Unexpected(
+            "Expected one designation result".into(),
+        ));
+    }
+    let keys = parse_designated(&invocation_stack("getDesignatedByRole", result)?)?;
+    if keys.iter().collect::<std::collections::HashSet<_>>().len() != keys.len() {
+        return Err(ChainQueryError::Unexpected(
+            "Duplicate designated key".into(),
+        ));
+    }
+    Ok(keys)
+}
+
+pub(super) fn key_in_designated(node_public_key: &str, designated: &[String]) -> bool {
+    let trimmed = node_public_key.trim();
+    let normalized = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    designated
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(normalized))
 }
 
 fn block_count(agent: &ureq::Agent, endpoint: &str) -> Result<u64, ChainQueryError> {
     call(agent, endpoint, "getblockcount", json!([]))?
         .as_u64()
+        .filter(|h| *h > 0 && *h <= u32::MAX as u64)
         .ok_or_else(|| ChainQueryError::Unexpected("getblockcount is not a number".to_string()))
 }
 
 /// The contract returns an array of ByteString items, each a base64-encoded
 /// compressed public key.
 pub(super) fn parse_designated(item: &Value) -> Result<Vec<String>, ChainQueryError> {
+    if item["type"] != "Array" {
+        return Err(ChainQueryError::Unexpected(
+            "expected a designation array".into(),
+        ));
+    }
     let Some(entries) = item.get("value").and_then(Value::as_array) else {
         return Err(ChainQueryError::Unexpected(
             "getDesignatedByRole did not return an array".to_string(),
         ));
     };
+    if entries.len() > 1024 {
+        return Err(ChainQueryError::Unexpected(
+            "Oversized designation list".into(),
+        ));
+    }
     entries
         .iter()
         .map(|entry| {
+            if entry["type"] != "ByteString" {
+                return Err(ChainQueryError::Unexpected(
+                    "expected a designated ByteString".into(),
+                ));
+            }
             entry
                 .get("value")
                 .and_then(Value::as_str)
@@ -94,7 +139,13 @@ fn decode_public_key(encoded: &str) -> Result<String, ChainQueryError> {
             bytes.len()
         )));
     }
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    let key: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    if !crate::wallet::crypto::valid_compressed_public_key(&key) {
+        return Err(ChainQueryError::Unexpected(
+            "invalid designated public key".into(),
+        ));
+    }
+    Ok(key)
 }
 
 #[cfg(test)]

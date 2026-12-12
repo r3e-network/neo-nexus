@@ -91,7 +91,17 @@ fn create_temporary_file(
         options.write(true).create_new(true);
         configure_creation_permissions(&mut options, owner_only);
         match options.open(&temporary) {
-            Ok(file) => return Ok((temporary, file)),
+            Ok(file) => {
+                #[cfg(windows)]
+                if owner_only {
+                    if let Err(error) = crate::secret_file::protect_secret(&temporary) {
+                        drop(file);
+                        let _ = fs::remove_file(&temporary);
+                        return Err(error);
+                    }
+                }
+                return Ok((temporary, file));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
                 return Err(error)

@@ -153,7 +153,7 @@ fn render_body(
     let watchdog = workspace.load_watchdog_policy()?;
     let rpc_health = workspace.load_rpc_health_monitor_policy()?;
     let federation = workspace.load_remote_federation_monitor_policy()?;
-    let upgrade = workspace.load_runtime_upgrade_policy()?;
+    let upgrade = workspace.load_runtime_upgrade_policy();
     let density = workspace
         .load_app_ui_density()?
         .as_deref()
@@ -215,7 +215,12 @@ fn render_body(
             RemoteFederationMonitorPolicy::MAX_INTERVAL_SECONDS,
             federation_refused,
         ),
-        upgrade = upgrade_form(&upgrade, upgrade_refused),
+        upgrade = match upgrade {
+            Ok(policy)=>upgrade_form(&policy,upgrade_refused),
+            Err(e) if crate::repository::Repository::invalid_upgrade_policy(&e)=>format!(r#"<div role="alert">Automatic upgrades paused. {} Reset clears the schedule and its timestamps. Node versions, pins and ongoing checks are preserved.</div>
+<form method="post" action="/settings/runtime-upgrade"><button name="reset_invalid" value="true" type="submit">Reset schedule to disabled defaults</button></form>"#,html::escape(&format!("{e:#}"))),
+            Err(e)=>return Err(e)
+        },
     ))
 }
 
@@ -419,12 +424,18 @@ fn upgrade_form(
     policy: &RuntimeUpgradePolicy,
     refused: Option<(&RuntimeUpgradeDraft, &FieldErrors)>,
 ) -> String {
+    let now = crate::web::time::now_unix();
+    let next = match policy.next_check_at(now) {
+        Some(t) if t <= now => "due now".into(),
+        Some(t) => crate::web::time::utc_label(t),
+        None => "paused".into(),
+    };
     let last_checked = policy
         .last_checked_at_unix
-        .map_or_else(|| "never".to_string(), |unix| format!("{unix} (unix)"));
+        .map_or_else(|| "never".to_string(), crate::web::time::utc_label);
     let last_applied = policy
         .last_applied_at_unix
-        .map_or_else(|| "never".to_string(), |unix| format!("{unix} (unix)"));
+        .map_or_else(|| "never".to_string(), crate::web::time::utc_label);
     let errors: &FieldErrors = match refused {
         Some((_, errors)) => errors,
         None => no_errors(),
@@ -469,7 +480,8 @@ fn upgrade_form(
     };
     let summary = refused_summary(draft.is_some(), errors);
     format!(
-        r#"<p class="muted">The supervision engine reads this policy on its own tick and upgrades eligible fleet nodes within the batch size and maintenance window it defines. Last checked {last_checked}; last applied {last_applied}.</p>
+        r#"<p class="muted">Last checked {last_checked}. Last applied {last_applied}. Earliest next check {next}.</p>
+<p class="muted">This schedule covers all networks. Pinned nodes are skipped. A batch can restart one node per network. Further upgrades on that network wait for verification. Pausing the schedule keeps pending checks active. The catalogue signature covers the published hashes. Executable signatures are tracked separately.</p>
 {summary}
 <form class="filters" method="post" action="/settings/runtime-upgrade">
 {enabled}
@@ -512,14 +524,9 @@ fn upgrade_form(
             RuntimeUpgradePolicy::MAX_INTERVAL_MINUTES,
             crate::web::form_state::error_for(errors, "interval_minutes"),
         ),
-        // Named for what it does. This build verifies a release's SHA-256 and
-        // cannot verify a publisher signature — the catalogue schema carries
-        // none — so requiring one means no automatic upgrade runs at all. The
-        // setting had no reader in the upgrade engine whatsoever before; its
-        // only consumer was a display string.
         signed = checkbox_field(
             "upgrade-signed",
-            "Require a signed catalogue (stops automatic upgrades: signatures are not verifiable in this build)",
+            "Require a verified Ed25519 catalogue signature and check the release SHA-256",
             "require_signed_catalog",
             require_signed,
             crate::web::form_state::error_for(errors, "require_signed_catalog"),

@@ -14,9 +14,15 @@ pub use presets::role_presets_picker;
 use std::collections::BTreeMap;
 
 use axum::{
-    extract::{Form, Path, State},
+    extract::{Form, Path, Query, State},
     response::{Html, IntoResponse, Redirect, Response},
 };
+
+#[derive(Default, serde::Deserialize)]
+pub struct NewNodeQuery {
+    #[serde(default)]
+    pub from: String,
+}
 
 use crate::{
     catalog::{PluginCatalog, PluginId},
@@ -135,14 +141,74 @@ impl EditorContext {
     }
 }
 
-pub async fn new_form(State(state): State<WebState>) -> Response {
+pub async fn new_form(
+    State(state): State<WebState>,
+    Query(query): Query<NewNodeQuery>,
+) -> Response {
     let context = EditorContext::load(&state);
-    render(
-        &NodeDraft::blank_with_installations_and_fleet(&context.installations, &context.fleet),
-        &EditorMode::Create,
-        &FieldErrors::new(),
-        &context,
-    )
+    let source_id = query.from.trim();
+    let draft = if !source_id.is_empty() {
+        if let Some(source) = context.fleet.iter().find(|node| node.id == source_id) {
+            clone_draft(&state, source, &context.fleet)
+        } else {
+            NodeDraft::blank_with_installations_and_fleet(&context.installations, &context.fleet)
+        }
+    } else {
+        NodeDraft::blank_with_installations_and_fleet(&context.installations, &context.fleet)
+    };
+    render(&draft, &EditorMode::Create, &FieldErrors::new(), &context)
+}
+
+fn clone_draft(state: &WebState, source: &NodeConfig, fleet: &[NodeConfig]) -> NodeDraft {
+    let role = state.workspace.load_node_role(&source.id).ok().flatten();
+    let plugins = state
+        .workspace
+        .list_plugin_states(&source.id)
+        .unwrap_or_default();
+    let hermes = state
+        .workspace
+        .load_hermes_agent(&source.id)
+        .ok()
+        .flatten()
+        .is_some_and(|assoc| assoc.enabled);
+
+    // Intentionally omit signer_backend/signer_key to preserve single-owner signer lease isolation.
+    let mut draft = NodeDraft::from_node_with_role_and_plugins(source, role, &plugins)
+        .with_hermes_enabled(hermes);
+    draft.name = unique_clone_name(&source.name, fleet);
+
+    if let Some(suggested) = draft.suggest_ports(fleet, None) {
+        draft.p2p_port = suggested.p2p_port;
+        if source.rpc_port == 0 {
+            draft.rpc_port.clear();
+            draft.ws_port.clear();
+            draft.enable_rpc = "0".to_string();
+        } else {
+            draft.rpc_port = suggested.rpc_port;
+            draft.ws_port = suggested.ws_port;
+        }
+    }
+    draft
+}
+
+fn unique_clone_name(source_name: &str, fleet: &[NodeConfig]) -> String {
+    let base = source_name.trim();
+    let candidate = format!("{base}-copy");
+    let exists = |name: &str| {
+        fleet
+            .iter()
+            .any(|node| node.name.eq_ignore_ascii_case(name))
+    };
+    if !exists(&candidate) {
+        return candidate;
+    }
+    for suffix in 2..=1_000 {
+        let numbered = format!("{base}-copy-{suffix}");
+        if !exists(&numbered) {
+            return numbered;
+        }
+    }
+    candidate
 }
 
 pub async fn edit_form(State(state): State<WebState>, Path(id): Path<String>) -> Response {
@@ -159,12 +225,19 @@ pub async fn edit_form(State(state): State<WebState>, Path(id): Path<String>) ->
                 .load_node_signer_key(&node.id)
                 .ok()
                 .flatten();
+            let hermes = state
+                .workspace
+                .load_hermes_agent(&node.id)
+                .ok()
+                .flatten()
+                .is_some_and(|assoc| assoc.enabled);
             let draft = NodeDraft::from_node_with_role_plugins_and_signer(
                 node,
                 role,
                 &plugins,
                 signer.as_ref(),
-            );
+            )
+            .with_hermes_enabled(hermes);
             render(
                 &draft,
                 &EditorMode::Edit {
@@ -290,7 +363,23 @@ fn save_edit(
     let name = input.name.clone();
     match state.commands.update_node(id, input) {
         Ok(node) => {
-            let unapplied = apply_node_settings(state, &draft, &node);
+            let mut unapplied = apply_node_settings(state, &draft, &node);
+            let existing_hermes = state.workspace.load_hermes_agent(&node.id).ok().flatten();
+            if draft.is_hermes_enabled() {
+                let mut assoc = existing_hermes
+                    .unwrap_or_else(|| crate::agents::HermesAgentAssociation::new(&node.id));
+                assoc.enabled = true;
+                if let Err(error) = state.commands.save_hermes_agent(&assoc) {
+                    unapplied.push(format!("guest agent not enabled: {error}"));
+                }
+            } else if let Some(mut assoc) = existing_hermes {
+                if assoc.enabled {
+                    assoc.enabled = false;
+                    if let Err(error) = state.commands.save_hermes_agent(&assoc) {
+                        unapplied.push(format!("guest agent not disabled: {error}"));
+                    }
+                }
+            }
             journal(
                 state,
                 &node.id,
@@ -390,9 +479,20 @@ fn render(
     errors: &FieldErrors,
     context: &EditorContext,
 ) -> Response {
+    let running_notice = mode
+        .current_id()
+        .and_then(|id| context.fleet.iter().find(|node| node.id == id))
+        .filter(|node| node.status.is_active() || node.pid.is_some())
+        .map_or_else(String::new, |_| {
+            html::notice(
+                "warn",
+                "This node is currently running. Stop it before saving configuration changes.",
+            )
+        });
     let body = format!(
         r#"{breadcrumb}
 {head}
+{running_notice}
 {summary}
 <form method="post" action="{target}">
 <div class="aws-wizard-container" style="display: flex; flex-direction: column; gap: 16px;">
@@ -409,26 +509,26 @@ fn render(
         <div class="grid">{name}</div>
     </div>
 
-    <!-- Step 2: Application and OS Images (Client Engine / AMI) -->
+    <!-- Step 2: Client Engine & Runtime Version -->
     <div class="panel aws-wizard-card" style="padding: 16px; border: 1px solid var(--line); border-radius: 8px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px;">
             <div>
-                <strong style="font-size: 15px;">2. Application and OS Images (Client Engine &amp; Runtime AMI)</strong>
+                <strong style="font-size: 15px;">2. Client Engine &amp; Runtime Version</strong>
                 <div class="muted" style="font-size: 12px;">Select blockchain client engine, executable binary path, and runtime version.</div>
             </div>
-            <span class="badge">AMI Specification</span>
+            <span class="badge">Runtime</span>
         </div>
         <div class="grid">{client}{binary}{version}{args}</div>
     </div>
 
-    <!-- Step 3: Network settings & Security Groups (Firewall) -->
+    <!-- Step 3: Network settings & Ports -->
     <div class="panel aws-wizard-card" style="padding: 16px; border: 1px solid var(--line); border-radius: 8px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px;">
             <div>
-                <strong style="font-size: 15px;">3. Network settings &amp; Security Groups (Firewall Rules)</strong>
-                <div class="muted" style="font-size: 12px;">Configure network mesh cluster, P2P listener port, and JSON-RPC firewall rules.</div>
+                <strong style="font-size: 15px;">3. Network settings &amp; Port Bindings</strong>
+                <div class="muted" style="font-size: 12px;">Configure network cluster, P2P listener port, and JSON-RPC listener rules.</div>
             </div>
-            <span class="badge">Security Group</span>
+            <span class="badge">Networking</span>
         </div>
         <div class="grid">
             {network}
@@ -439,35 +539,35 @@ fn render(
         </div>
     </div>
 
-    <!-- Step 4: Configure storage (EBS Volume) -->
+    <!-- Step 4: Configure storage -->
     <div class="panel aws-wizard-card" style="padding: 16px; border: 1px solid var(--line); border-radius: 8px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px;">
             <div>
-                <strong style="font-size: 15px;">4. Configure storage (Block Device / Volume Driver)</strong>
-                <div class="muted" style="font-size: 12px;">Select local persistent RocksDB block store or memory storage engine.</div>
+                <strong style="font-size: 15px;">4. Configure storage (Local Storage Engine)</strong>
+                <div class="muted" style="font-size: 12px;">Select local persistent RocksDB block store or LevelDB storage engine.</div>
             </div>
-            <span class="badge">EBS Volume</span>
+            <span class="badge">Storage Engine</span>
         </div>
         <div class="grid">{storage}</div>
     </div>
 
-    <!-- Step 5: Security & IAM Identity -->
+    <!-- Step 5: Signer Identity -->
     <div class="panel aws-wizard-card" style="padding: 16px; border: 1px solid var(--line); border-radius: 8px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px;">
             <div>
-                <strong style="font-size: 15px;">5. Security &amp; IAM Identity (Cryptographic Signer Lease)</strong>
+                <strong style="font-size: 15px;">5. Security &amp; Signer Identity (Cryptographic Signer Lease)</strong>
                 <div class="muted" style="font-size: 12px;">Bind isolated cryptographic consensus signing keys with double-signing prevention.</div>
             </div>
-            <span class="badge">IAM Role</span>
+            <span class="badge">Signer Lease</span>
         </div>
         {signer_section}
     </div>
 
-    <!-- Step 6: Systems Manager & AI Copilot -->
+    <!-- Step 6: Supervision & AI Copilot -->
     <div class="panel aws-wizard-card" style="padding: 16px; border: 1px solid var(--line); border-radius: 8px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px;">
             <div>
-                <strong style="font-size: 15px;">6. Systems Manager &amp; AI Copilot (Autonomous Supervision)</strong>
+                <strong style="font-size: 15px;">6. Supervision &amp; AI Copilot (Autonomous Supervision)</strong>
                 <div class="muted" style="font-size: 12px;">Enable autonomous self-healing, crash recovery, and guest copilot agent.</div>
             </div>
             <span class="badge">Guest Agent</span>
@@ -500,12 +600,13 @@ fn render(
     </div>
 </div>
 </form>"#,
-        breadcrumb = html::breadcrumb(&[("EC2", "/nodes"), ("Instances", "/nodes"), (mode.title(), "")]),
+        breadcrumb = html::breadcrumb(&[("Nodes", "/nodes"), (mode.title(), "")]),
         head = html::page_head(
             mode.title(),
-            "Provision a blockchain virtual machine instance with automated networking, isolated IAM identity, and guest agent copilot.",
+            "Provision a local blockchain node instance with managed networking, isolated signer lease, and optional guest agent supervision.",
             "",
         ),
+        running_notice = running_notice,
         summary = crate::web::form_state::banner(errors),
         target = mode.post_target(),
         cancel = mode.cancel_target(),

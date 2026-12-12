@@ -6,7 +6,9 @@ mod model;
 mod notices;
 mod panels;
 
-pub use audit::audit_table;
+#[cfg(test)]
+pub use audit::audit_panel;
+pub use audit::{audit_table, AuditFilter};
 #[cfg(test)]
 pub use callers::{new_caller_form, new_workload_caller_form};
 pub use model::{inventory, Inventory};
@@ -38,6 +40,7 @@ pub fn render_body(
     inventory: &Inventory,
     secret: Option<&str>,
     tab: SignerTab,
+    audit_filter: &AuditFilter,
 ) -> String {
     let Inventory {
         keys,
@@ -59,8 +62,8 @@ pub fn render_body(
             callers::api_reference()
         ),
         SignerTab::Audit => format!(
-            r#"<div class="section-head"><h2>Custody audit</h2><span class="muted">Latest {AUDIT_ROWS} service decisions.</span></div>{}"#,
-            audit::audit_table(audit, keys, callers)
+            r#"<div class="section-head"><h2>Custody audit</h2><span class="muted">Latest {AUDIT_ROWS} service decisions (including transaction digest links when supplied).</span></div>{}"#,
+            audit::audit_panel(audit, keys, callers, audit_filter)
         ),
     };
     let secret = secret.map_or_else(String::new, |token| {

@@ -51,11 +51,13 @@ impl SignerTab {
 
 pub async fn signer(State(state): State<WebState>, RawQuery(query): RawQuery) -> Response {
     let flash = html::flash(query.as_deref());
+    let audit_filter = overview::AuditFilter::from_query(query.as_deref());
     render_tab(
         &state,
         &flash,
         None,
         SignerTab::from_query(query.as_deref()),
+        &audit_filter,
     )
     .await
 }
@@ -76,7 +78,14 @@ pub(crate) async fn render(
     flash: &html::Flash,
     secret: Option<&str>,
 ) -> Response {
-    render_tab(state, flash, secret, SignerTab::Callers).await
+    render_tab(
+        state,
+        flash,
+        secret,
+        SignerTab::Callers,
+        &overview::AuditFilter::default(),
+    )
+    .await
 }
 
 /// Render the key page with the boundary an operator posted still in its form.
@@ -100,12 +109,13 @@ async fn render_tab(
     flash: &html::Flash,
     secret: Option<&str>,
     tab: SignerTab,
+    audit_filter: &overview::AuditFilter,
 ) -> Response {
     let banner = overview::custody_notice(state.custody());
     let body = match state.custody().local_wallet_signer() {
         Some(signer) => overview::render_local_wallet(&banner, signer, tab),
         None => match state.custody().ask(overview::inventory).await {
-            Ok(inventory) => overview::render_body(&banner, &inventory, secret, tab),
+            Ok(inventory) => overview::render_body(&banner, &inventory, secret, tab, audit_filter),
             Err(error) => overview::closed_page(&banner, &error, tab),
         },
     };

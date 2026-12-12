@@ -1,13 +1,14 @@
 //! Node detail studio view: configuration facts, health history, plugins, and control bar.
 
 use axum::{
-    extract::{Path, RawQuery, State},
+    extract::{Form, Path, RawQuery, State},
+    http::HeaderMap,
     response::{Html, IntoResponse, Redirect, Response},
 };
 
 use crate::{
     core::node::NodeConfig,
-    web::{fleet::Fleet, html, WebState},
+    web::{html, WebState},
 };
 
 use super::list::resolve_density;
@@ -16,31 +17,50 @@ pub async fn node_detail(
     State(state): State<WebState>,
     Path(id): Path<String>,
     RawQuery(query): RawQuery,
+    headers: HeaderMap,
 ) -> Response {
-    let density = resolve_density(&state);
-    // A freshly minted agent secret is never read back from the URL. It used to
-    // be: provisioning redirected to `?hermes_token=<secret>`, which put the
-    // credential in the browser's history, in the `Referer` of everything the
-    // page loads, and in any proxy or access log between here and the operator.
-    // The POST that mints it renders the page itself and shows it once.
-    let body = match render_detail(&state, &id, None) {
-        Ok(body) => body,
-        Err(err) => {
-            eprintln!("Error rendering node detail for '{id}': {err:?}");
-            return Redirect::to(
-                &html::Flash::danger(format!("Node error: {err}")).redirect("/nodes"),
-            )
-            .into_response();
-        }
+    let origin = request_origin(&headers);
+    let wants_chain_probe = query
+        .as_deref()
+        .unwrap_or("")
+        .split('&')
+        .any(|pair| pair == "probe=chain");
+    let active_tab = html::query_value(query.as_deref(), "tab");
+    let live_probe = if wants_chain_probe {
+        maybe_probe_live_chain(&state, &id).await
+    } else {
+        None
     };
-    Html(html::layout_with_density(
-        "Node",
-        "nodes",
-        html::flash(query.as_deref()),
-        &body,
-        density,
-    ))
-    .into_response()
+    crate::web::control::blocking(move || {
+        let density = resolve_density(&state);
+        let body = match render_detail(
+            &state,
+            &id,
+            None,
+            origin.as_deref(),
+            live_probe.as_ref(),
+            None,
+            active_tab.as_deref().unwrap_or("tab-details"),
+        ) {
+            Ok(body) => body,
+            Err(err) => {
+                log::error!("Error rendering node detail for '{id}': {err:?}");
+                return Redirect::to(
+                    &html::Flash::danger(format!("Node error: {err}")).redirect("/nodes"),
+                )
+                .into_response();
+            }
+        };
+        Html(html::layout_with_density(
+            "Node",
+            "nodes",
+            html::flash(query.as_deref()),
+            &body,
+            density,
+        ))
+        .into_response()
+    })
+    .await
 }
 
 pub async fn toggle_hermes_healing(
@@ -120,6 +140,7 @@ pub async fn test_hermes_ping(State(state): State<WebState>, Path(id): Path<Stri
 pub async fn provision_hermes_token(
     State(state): State<WebState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
 ) -> Response {
     let node = match state
         .workspace
@@ -166,26 +187,38 @@ pub async fn provision_hermes_token(
             // and carry the secret in the query string — writes the credential
             // into browser history, `Referer` headers and proxy logs, and this
             // is the only moment it exists in plaintext.
-            let density = resolve_density(&state);
-            match render_detail(&state, &id, Some(&secret)) {
-                Ok(body) => Html(html::layout_with_density(
-                    "Node",
-                    "nodes",
-                    html::flash(Some("flash=Hermes%20Agent%20scoped%20token%20provisioned")),
-                    &body,
-                    density,
-                ))
-                .into_response(),
-                // The credential exists and cannot be shown again, so send the
-                // operator somewhere that says so rather than a blank failure.
-                Err(error) => Redirect::to(
-                    &html::Flash::danger(format!(
-                        "Token provisioned, but the page could not be rendered to show it ({error}). Revoke it under API tokens and provision again."
+            let origin = request_origin(&headers);
+            crate::web::control::blocking(move || {
+                let density = resolve_density(&state);
+                match render_detail(
+                    &state,
+                    &id,
+                    Some(&secret),
+                    origin.as_deref(),
+                    None,
+                    None,
+                    "tab-security",
+                ) {
+                    Ok(body) => Html(html::layout_with_density(
+                        "Node",
+                        "nodes",
+                        html::flash(Some("flash=Hermes%20Agent%20scoped%20token%20provisioned")),
+                        &body,
+                        density,
                     ))
-                    .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
-                )
-                .into_response(),
-            }
+                    .into_response(),
+                    // The credential exists and cannot be shown again, so send the
+                    // operator somewhere that says so rather than a blank failure.
+                    Err(error) => Redirect::to(
+                        &html::Flash::danger(format!(
+                            "Token provisioned, but the page could not be rendered to show it ({error}). Revoke it under API tokens and provision again."
+                        ))
+                        .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
+                    )
+                    .into_response(),
+                }
+            })
+            .await
         }
         Err(e) => Redirect::to(
             &html::Flash::danger(format!("Failed to provision token: {e}"))
@@ -195,19 +228,243 @@ pub async fn provision_hermes_token(
     }
 }
 
-fn render_detail(state: &WebState, id: &str, new_token: Option<&str>) -> anyhow::Result<String> {
-    let fleet = Fleet::load(&state.workspace)?;
-    let row = fleet
-        .rows
+fn request_origin(headers: &HeaderMap) -> Option<String> {
+    let host = headers
+        .get(axum::http::header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| matches!(*value, "http" | "https"))
+        .unwrap_or("http");
+    Some(format!("{scheme}://{host}"))
+}
+
+#[derive(Default, serde::Deserialize)]
+pub struct NodeRpcForm {
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub params_json: String,
+}
+
+pub async fn execute_node_rpc(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Form(input): Form<NodeRpcForm>,
+) -> Response {
+    let method = input.method.trim().to_string();
+    let params_json = if input.params_json.trim().is_empty() {
+        "[]".to_string()
+    } else {
+        input.params_json.clone()
+    };
+    let Some(node) = state
+        .workspace
+        .list_nodes()
+        .ok()
+        .and_then(|nodes| nodes.into_iter().find(|n| n.id == id))
+    else {
+        return Redirect::to(
+            &html::Flash::danger(format!("node {id} was not found")).redirect("/nodes"),
+        )
+        .into_response();
+    };
+    let output = if node.rpc_port == 0 {
+        Err("JSON-RPC is disabled for this node (rpc_port is 0).".to_string())
+    } else if !node.status.is_running() {
+        Err("Start this node before sending a read-only JSON-RPC query.".to_string())
+    } else {
+        match serde_json::from_str::<serde_json::Value>(&params_json) {
+            Ok(params @ serde_json::Value::Array(_)) => {
+                let endpoint = crate::rpc_health::node_rpc_endpoint(&node);
+                let family = node.node_type.family();
+                let method_for_task = method.clone();
+                match tokio::task::spawn_blocking(move || {
+                    crate::core::node_chain::call_read_only_rpc(
+                        &endpoint,
+                        family,
+                        &method_for_task,
+                        params,
+                        std::time::Duration::from_secs(3),
+                    )
+                    .map_err(|err| err.message().to_string())
+                })
+                .await
+                {
+                    Ok(Ok(mut value)) => {
+                        crate::redaction::redact_rpc_result(&mut value);
+                        let rendered = serde_json::to_string_pretty(&value)
+                            .unwrap_or_else(|_| value.to_string());
+                        Ok(rendered)
+                    }
+                    Ok(Err(err)) => Err(crate::redaction::redact_sensitive_text(&err)),
+                    Err(err) => Err(format!("RPC console task failed: {err}")),
+                }
+            }
+            Ok(_) => Err("Params JSON must be a JSON array, e.g. [] or [0].".to_string()),
+            Err(err) => Err(format!("Invalid params JSON: {err}")),
+        }
+    };
+    let console = super::detail_tabs::RpcConsoleResult {
+        method,
+        params_json,
+        output,
+    };
+    let origin = request_origin(&headers);
+    crate::web::control::blocking(move || {
+        let density = resolve_density(&state);
+        match render_detail(
+            &state,
+            &id,
+            None,
+            origin.as_deref(),
+            None,
+            Some(&console),
+            "tab-networking",
+        ) {
+            Ok(body) => Html(html::layout_with_density(
+                "Node",
+                "nodes",
+                html::Flash::default(),
+                &body,
+                density,
+            ))
+            .into_response(),
+            Err(err) => {
+                Redirect::to(&html::Flash::danger(format!("Node error: {err}")).redirect("/nodes"))
+                    .into_response()
+            }
+        }
+    })
+    .await
+}
+
+fn resolve_bound_public_key(
+    registry: &crate::signing::SignerRegistry,
+    key_ref: &crate::signing::SignerKeyRef,
+) -> Option<String> {
+    if let Ok(crate::signer_client::Outcome::Allowed(info)) = registry.key_info(key_ref) {
+        return Some(info.public_key);
+    }
+    registry
+        .backend(&key_ref.backend_id)
+        .ok()
+        .and_then(|backend| {
+            backend
+                .local_signer_config()
+                .map(|c| c.public_key().to_string())
+        })
+}
+
+async fn maybe_probe_live_chain(
+    state: &WebState,
+    id: &str,
+) -> Option<super::detail_tabs::LiveChainProbe> {
+    let node = state
+        .workspace
+        .list_nodes()
+        .ok()?
+        .into_iter()
+        .find(|n| n.id == id)?;
+    if node.rpc_port == 0 || !node.status.is_running() {
+        return None;
+    }
+    let role = state.workspace.load_node_role(&node.id).ok().flatten();
+    let signer = state
+        .workspace
+        .load_node_signer_key(&node.id)
+        .ok()
+        .flatten();
+    let lab_public = state
+        .engine_state()
+        .repository
+        .lab_validator_key(&node.id)
+        .ok()
+        .flatten();
+    let registry = state.custody().registry().clone();
+    let endpoint = crate::rpc_health::node_rpc_endpoint(&node);
+    let family = node.node_type.family();
+    let timeout = std::time::Duration::from_secs(3);
+    tokio::task::spawn_blocking(move || {
+        let bound_public_key = signer
+            .as_ref()
+            .and_then(|key_ref| resolve_bound_public_key(&registry, key_ref))
+            .or(lab_public);
+        let peers = crate::core::node_chain::peer_telemetry(&endpoint, family, timeout)
+            .map_err(|err| err.message().to_string());
+        let mempool = crate::core::node_chain::mempool_telemetry(&endpoint, family, timeout)
+            .map_err(|err| err.message().to_string());
+        let governance = if family == crate::types::ChainFamily::NeoN3 {
+            Some(
+                crate::core::node_chain::governance_snapshot(&endpoint, timeout)
+                    .map_err(|err| err.message().to_string()),
+            )
+        } else {
+            None
+        };
+        let designation = if family == crate::types::ChainFamily::NeoN3 {
+            role.and_then(|r| r.designation()).map(|chain_role| {
+                crate::core::node_chain::designation_status(
+                    &endpoint,
+                    chain_role,
+                    bound_public_key.as_deref(),
+                    timeout,
+                )
+                .map_err(|err| err.message().to_string())
+            })
+        } else {
+            None
+        };
+        super::detail_tabs::LiveChainProbe {
+            peers,
+            mempool,
+            governance,
+            designation,
+            bound_public_key,
+        }
+    })
+    .await
+    .ok()
+}
+
+fn resolve_active_tab(requested: &str) -> &'static str {
+    match requested {
+        "tab-details" => "tab-details",
+        "tab-status" => "tab-status",
+        "tab-monitoring" => "tab-monitoring",
+        "tab-networking" => "tab-networking",
+        "tab-security" => "tab-security",
+        "tab-storage" => "tab-storage",
+        "tab-tags" => "tab-tags",
+        "tab-iac" => "tab-iac",
+        _ => "tab-details",
+    }
+}
+
+fn render_detail(
+    state: &WebState,
+    id: &str,
+    new_token: Option<&str>,
+    origin: Option<&str>,
+    live_probe: Option<&super::detail_tabs::LiveChainProbe>,
+    rpc_console: Option<&super::detail_tabs::RpcConsoleResult>,
+    requested_tab: &str,
+) -> anyhow::Result<String> {
+    let nodes = state.workspace.list_nodes()?;
+    let node = nodes
         .iter()
-        .find(|row| row.node.id == id)
+        .find(|node| node.id == id)
         .ok_or_else(|| anyhow::anyhow!("node {id} was not found"))?;
-    let node = &row.node;
     let history = state.workspace.node_rpc_health_history(&node.id, 10)?;
     let now_unix = crate::web::time::now_unix();
     let chain = state
         .workspace
-        .node_chain_view(&fleet_nodes(&fleet), &node.id, now_unix)?;
+        .node_chain_view(&nodes, &node.id, now_unix)?;
     let timeline = state
         .workspace
         .node_health_timeline(&node.id, crate::core::node_health::TIMELINE_LENGTH)?;
@@ -215,13 +472,10 @@ fn render_detail(state: &WebState, id: &str, new_token: Option<&str>) -> anyhow:
     let encoded = html::urlencoding_lite(id);
 
     let header_actions = format!(
-        r#"<form method="post" action="/nodes/{encoded}/smoke" style="display:inline;"><button class="btn" type="submit" title="Run supervised binary & RPC smoke test">🩺 SRE Health Sweep</button></form><a class="btn" href="/nodes/{encoded}/edit">Edit</a><a class="btn" href="/logs?node={encoded}">Logs</a><a class="btn" href="/plugins?node={encoded}">Plugins</a>"#
+        r#"<form method="post" action="/nodes/{encoded}/smoke" style="display:inline;"><button class="btn" type="submit" title="Run supervised binary & RPC smoke test">🩺 SRE Health Sweep</button></form><a class="btn" href="/nodes/{encoded}/edit">Edit</a><a class="btn" href="/nodes/new?from={encoded}">Clone</a><a class="btn" href="/logs?node={encoded}">Logs</a><a class="btn" href="/plugins?node={encoded}">Plugins</a><a class="btn" href="/config?node={encoded}">Config</a><a class="btn" href="/roles?node={encoded}">Role</a><a class="btn" href="/snapshots?node={encoded}">Snapshots</a>"#
     );
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+    let now = i64::try_from(now_unix).unwrap_or_default();
     let assoc = state
         .workspace
         .load_hermes_agent(&node.id)
@@ -229,9 +483,41 @@ fn render_detail(state: &WebState, id: &str, new_token: Option<&str>) -> anyhow:
         .flatten()
         .unwrap_or_else(|| crate::agents::HermesAgentAssociation::unenrolled(&node.id));
     let role = state.workspace.load_node_role(&node.id).ok().flatten();
+    let restart_held = state
+        .workspace
+        .node_restart_hold(&node.id)
+        .ok()
+        .flatten()
+        .is_some();
+    let quarantined = state
+        .workspace
+        .quarantined_runtime_spec(&node.id)
+        .ok()
+        .flatten()
+        .is_some();
 
-    let summary = super::detail_tabs::summary_banner(node, role, signer.as_ref());
-    let tab1 = super::detail_tabs::render_tab_details(node);
+    let repo = state.engine_state().repository;
+    let labs = repo.lab_groups()?;
+    let lab_magic = labs.get(id).copied();
+    let lab_validator = lab_magic.is_some() && repo.lab_validator_key(id)?.is_some();
+    let configured_peers = nodes
+        .iter()
+        .filter(|n| {
+            n.id != node.id
+                && n.network == node.network
+                && n.node_type.family() == node.node_type.family()
+                && labs.get(&n.id).copied() == lab_magic
+        })
+        .collect::<Vec<_>>();
+    let summary = super::detail_tabs::summary_banner(
+        node,
+        role,
+        signer.as_ref(),
+        lab_validator,
+        restart_held,
+        quarantined,
+    );
+    let tab1 = super::detail_tabs::render_tab_details(state, node, role);
     let tab2 = super::detail_tabs::render_tab_health(
         state,
         node,
@@ -245,46 +531,85 @@ fn render_detail(state: &WebState, id: &str, new_token: Option<&str>) -> anyhow:
         },
     );
     let tab3 = super::detail_tabs::render_tab_monitoring(state, node, &history, chain.as_ref());
-    let tab4 = super::detail_tabs::render_tab_networking(state, node);
-    let tab5 = super::detail_tabs::render_tab_security(state, node, signer.as_ref(), new_token);
+    let tab4 = super::detail_tabs::render_tab_networking(
+        state,
+        node,
+        origin,
+        live_probe,
+        rpc_console,
+        lab_magic,
+        &configured_peers,
+    );
+    let tab5 =
+        super::detail_tabs::render_tab_security(state, node, signer.as_ref(), new_token, origin);
     let plugins = state
         .workspace
         .list_plugin_states(&node.id)
         .unwrap_or_default();
-    let tab6 = super::detail_tabs::render_tab_config(node, &plugins);
+    let tab6 = super::detail_tabs::render_tab_config(state, node, role, &plugins);
     let tab7 = super::detail_tabs::render_tab_tags(node, role);
     let tab8 = super::detail_tabs::render_tab_iac(node, role, signer.as_ref(), &assoc);
     let activity = super::activity::instance_activity_card(state, node);
 
+    let active_tab = resolve_active_tab(requested_tab);
+    let tab_buttons = [
+        ("tab-details", "Details"),
+        ("tab-status", "Health"),
+        ("tab-monitoring", "Monitoring"),
+        ("tab-networking", "Networking"),
+        ("tab-security", "Security &amp; Signer"),
+        ("tab-storage", "Config file"),
+        ("tab-tags", "Tags"),
+        ("tab-iac", "Launch Template &amp; IaC"),
+    ]
+    .into_iter()
+    .map(|(tid, label)| {
+        let is_active = tid == active_tab;
+        let cls = if is_active { "aws-tab-btn active" } else { "aws-tab-btn" };
+        let aria = if is_active { "true" } else { "false" };
+        format!(
+            r#"<button type="button" class="{cls}" data-tab-target="{tid}" role="tab" aria-selected="{aria}">{label}</button>"#
+        )
+    })
+    .collect::<Vec<_>>()
+    .join("\n                ");
+    let tab_panels = [
+        ("tab-details", tab1),
+        ("tab-status", tab2),
+        ("tab-monitoring", tab3),
+        ("tab-networking", tab4),
+        ("tab-security", tab5),
+        ("tab-storage", tab6),
+        ("tab-tags", tab7),
+        ("tab-iac", tab8),
+    ]
+    .into_iter()
+    .map(|(tid, content)| {
+        let is_active = tid == active_tab;
+        let cls = if is_active {
+            "aws-tab-panel active"
+        } else {
+            "aws-tab-panel"
+        };
+        let style = if is_active {
+            ""
+        } else {
+            r#" style="display: none;""#
+        };
+        format!(
+            r#"<div class="{cls}" data-tab-panel="{tid}" role="tabpanel"{style}>{content}</div>"#
+        )
+    })
+    .collect::<Vec<_>>()
+    .join("\n            ");
+
     let tab_container = format!(
         r#"<div class="aws-tab-container" style="margin-top: 16px;">
             <div class="aws-tab-bar" role="tablist">
-                <button type="button" class="aws-tab-btn active" data-tab-target="tab-details" role="tab" aria-selected="true">Details</button>
-                <button type="button" class="aws-tab-btn" data-tab-target="tab-status" role="tab" aria-selected="false">Health</button>
-                <button type="button" class="aws-tab-btn" data-tab-target="tab-monitoring" role="tab" aria-selected="false">Monitoring</button>
-                <button type="button" class="aws-tab-btn" data-tab-target="tab-networking" role="tab" aria-selected="false">Networking</button>
-                <button type="button" class="aws-tab-btn" data-tab-target="tab-security" role="tab" aria-selected="false">Security &amp; IAM</button>
-                <button type="button" class="aws-tab-btn" data-tab-target="tab-storage" role="tab" aria-selected="false">Config file</button>
-                <button type="button" class="aws-tab-btn" data-tab-target="tab-tags" role="tab" aria-selected="false">Tags</button>
-                <button type="button" class="aws-tab-btn" data-tab-target="tab-iac" role="tab" aria-selected="false">Launch Template &amp; IaC</button>
+                {tab_buttons}
             </div>
-            <div class="aws-tab-panel active" data-tab-panel="tab-details" role="tabpanel">{tab1}</div>
-            <div class="aws-tab-panel" data-tab-panel="tab-status" role="tabpanel" style="display: none;">{tab2}</div>
-            <div class="aws-tab-panel" data-tab-panel="tab-monitoring" role="tabpanel" style="display: none;">{tab3}</div>
-            <div class="aws-tab-panel" data-tab-panel="tab-networking" role="tabpanel" style="display: none;">{tab4}</div>
-            <div class="aws-tab-panel" data-tab-panel="tab-security" role="tabpanel" style="display: none;">{tab5}</div>
-            <div class="aws-tab-panel" data-tab-panel="tab-storage" role="tabpanel" style="display: none;">{tab6}</div>
-            <div class="aws-tab-panel" data-tab-panel="tab-tags" role="tabpanel" style="display: none;">{tab7}</div>
-            <div class="aws-tab-panel" data-tab-panel="tab-iac" role="tabpanel" style="display: none;">{tab8}</div>
-        </div>"#,
-        tab1 = tab1,
-        tab2 = tab2,
-        tab3 = tab3,
-        tab4 = tab4,
-        tab5 = tab5,
-        tab6 = tab6,
-        tab7 = tab7,
-        tab8 = tab8,
+            {tab_panels}
+        </div>"#
     );
 
     Ok(format!(
@@ -294,8 +619,7 @@ fn render_detail(state: &WebState, id: &str, new_token: Option<&str>) -> anyhow:
 {summary}
 {tab_container}
 {activity}"#,
-        breadcrumb =
-            html::breadcrumb(&[("EC2", "/nodes"), ("Instances", "/nodes"), (&node.name, "")]),
+        breadcrumb = html::breadcrumb(&[("Nodes", "/nodes"), (&node.name, "")]),
         head = html::page_head(
             &node.name,
             &format!(
@@ -347,9 +671,10 @@ fn control_bar(node: &NodeConfig) -> String {
                 <form method="post" action="/nodes/{encoded}/smoke" style="display: inline;">
                     <button type="submit" class="btn small" title="Run supervised SRE smoke test">🩺 SRE Health Sweep</button>
                 </form>
-                <a class="btn small" href="/logs?node={encoded}" title="View live CloudWatch stream">📋 System Log</a>
+                <a class="btn small" href="/logs?node={encoded}" title="View live node log stream">📋 System Log</a>
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">
+                <a class="btn small" href="/assistant?node={encoded}">AI assistant</a>
                 <a class="btn small" href="/nodes/{encoded}/edit" title="Edit instance configuration">⚙️ Edit</a>
                 <a class="btn small danger" href="/nodes/{encoded}/delete" title="Terminate instance">🗑️ Terminate</a>
             </div>
@@ -365,11 +690,9 @@ pub(crate) fn hermes_agent_card(
     state: &WebState,
     node: &NodeConfig,
     new_token: Option<&str>,
+    origin: Option<&str>,
 ) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+    let now = i64::try_from(crate::web::time::now_unix()).unwrap_or_default();
     let assoc = state
         .workspace
         .load_hermes_agent(&node.id)
@@ -402,7 +725,7 @@ pub(crate) fn hermes_agent_card(
     let hour_ago = now.saturating_sub(3600);
     let recent_events = state
         .workspace
-        .list_events(crate::events::RuntimeEventFilter::new(None, &node.name, 50))
+        .list_events(crate::events::RuntimeEventFilter::new(None, "", 50).for_node(&node.id))
         .unwrap_or_default();
     let recent_restarts = recent_events
         .iter()
@@ -410,7 +733,6 @@ pub(crate) fn hermes_agent_card(
             (e.occurred_at_unix as i64) >= hour_ago
                 && (e.kind == crate::events::EventKind::NodeRestarted
                     || e.kind == crate::events::EventKind::NodeStartFailed)
-                && (e.node_id.as_deref() == Some(node.id.as_str()) || e.message.contains(&node.id))
         })
         .count();
 
@@ -420,7 +742,11 @@ pub(crate) fn hermes_agent_card(
         r#"<span class="badge running" title="Circuit breaker armed: autonomous recovery permitted">🟢 Breaker Armed</span>"#
     };
 
-    let mcp_url = format!("http://127.0.0.1:8080/api/nodes/{}/mcp", node.id);
+    let encoded_id = html::urlencoding_lite(&node.id);
+    let mcp_url = origin.map_or_else(
+        || format!("/api/nodes/{encoded_id}/mcp"),
+        |base| format!("{base}/api/nodes/{encoded_id}/mcp"),
+    );
     let token_placeholder = new_token.unwrap_or("${NEONEXUS_AGENT_TOKEN}");
     let mut config_snippet =
         crate::agents::generate_hermes_config_snippet(&node.id, &node.name, &mcp_url);
@@ -449,7 +775,6 @@ pub(crate) fn hermes_agent_card(
         String::new()
     };
 
-    let encoded_id = html::urlencoding_lite(&node.id);
     let last_hb_text = match assoc.last_heartbeat_unix {
         Some(t) => {
             let diff = now.saturating_sub(t);
@@ -481,11 +806,11 @@ pub(crate) fn hermes_agent_card(
     );
 
     let curl_example = format!(
-        r#"curl -s -X POST http://127.0.0.1:8080/api/nodes/{}/mcp \
+        r#"curl -s -X POST {mcp_url} \
   -H "Authorization: Bearer {}" \
   -H "Content-Type: application/json" \
   -d '{{"jsonrpc":"2.0","id":1,"method":"tools/list"}}'"#,
-        node.id, token_placeholder
+        token_placeholder
     );
 
     format!(
@@ -541,24 +866,37 @@ pub(crate) fn hermes_agent_card(
     )
 }
 
-pub(crate) fn endpoints_card(state: &WebState, node: &NodeConfig) -> String {
+pub(crate) fn endpoints_card(
+    node: &NodeConfig,
+    origin: Option<&str>,
+    configured_peers: &[&NodeConfig],
+    ws_requested: bool,
+) -> String {
     let rpc_text = if node.rpc_port == 0 {
-        "Disabled (Zero RPC attack surface)".to_string()
+        "Disabled (no managed RPC listener)".to_string()
     } else {
         format!("http://127.0.0.1:{}", node.rpc_port)
     };
     let ws_text = node.ws_port.map_or_else(
         || "Not configured".to_string(),
-        |p| format!("ws://127.0.0.1:{}", p),
+        |p| {
+            if ws_requested {
+                format!("ws://127.0.0.1:{}", p)
+            } else {
+                format!("Port {p} reserved only")
+            }
+        },
     );
     let p2p_text = format!("127.0.0.1:{}", node.p2p_port);
-    let metrics_text = format!("http://127.0.0.1:8080/api/nodes/{}/metrics", node.id);
+    let encoded_id = html::urlencoding_lite(&node.id);
+    let metrics_text = origin.map_or_else(
+        || format!("/api/nodes/{encoded_id}/metrics"),
+        |base| format!("{base}/api/nodes/{encoded_id}/metrics"),
+    );
     let p2p_multiaddr = format!("/ip4/127.0.0.1/tcp/{}", node.p2p_port);
 
-    let all_nodes = state.workspace.list_nodes().unwrap_or_default();
-    let peers_on_net = all_nodes
+    let peers_on_net = configured_peers
         .iter()
-        .filter(|n| n.id != node.id && n.network == node.network)
         .map(|n| {
             format!(
                 r#"<span class="badge" title="P2P 127.0.0.1:{port}">📡 {name} (:{port})</span>"#,
@@ -573,7 +911,7 @@ pub(crate) fn endpoints_card(state: &WebState, node: &NodeConfig) -> String {
     } else {
         format!(
             r#"<div style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);">
-                <span class="help">Discovered Fleet Peers on {network} mesh:</span>
+                <span class="help">Other configured nodes on {network}</span>
                 <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px;">
                     {peers}
                 </div>
@@ -620,12 +958,4 @@ pub(crate) fn endpoints_card(state: &WebState, node: &NodeConfig) -> String {
         p2p_multiaddr = html::escape(&p2p_multiaddr),
         peer_section = peer_section,
     )
-}
-
-/// The fleet as plain node configurations.
-///
-/// A node's lag is measured against the highest height among the nodes sharing
-/// its chain, so resolving one node's chain view needs the group it belongs to.
-fn fleet_nodes(fleet: &Fleet) -> Vec<crate::types::NodeConfig> {
-    fleet.rows.iter().map(|row| row.node.clone()).collect()
 }

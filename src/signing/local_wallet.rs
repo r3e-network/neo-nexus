@@ -7,7 +7,7 @@
 //! signer clones so signing does not repeat the memory-hard NEP-2 KDF.
 
 mod config;
-mod crypto;
+pub(crate) mod crypto;
 mod document;
 mod files;
 mod transaction;
@@ -139,6 +139,43 @@ impl LocalWalletSigner {
             ServiceWallet::at(self.config.wallet_path.to_string_lossy().into_owned())
                 .unlocked_with(password.as_str()),
         )
+    }
+
+    /// neo-node opens the entire wallet, independently of the manager's account selector.
+    pub(crate) fn isolated_node_wallet(&self) -> Result<(tempfile::TempPath, Zeroizing<String>)> {
+        let wallet = read_wallet_pinned(&self.config.wallet_path, &self.wallet_sha256)?;
+        anyhow::ensure!(
+            wallet.document.accounts.len() == 1,
+            "neo-rs 需要专用的单账户 NEP-6 钱包。"
+        );
+        let account = selected_account(&wallet.document, self.config.account.as_deref())?;
+        validate_account_identity(&account, &self.identity)?;
+        let password = read_password(&self.config.password_file)?;
+        anyhow::ensure!(!password.contains('\0'), "钱包口令包含无法传入节点的字符。");
+        let key = decrypt_nep2(&account.encrypted_key, password.as_str(), account.scrypt)
+            .context("无法重新解锁绑定的 NEP-6 账户。")?;
+        anyhow::ensure!(
+            *key == *self.secret.private_key,
+            "钱包账户已变更，请重新绑定。"
+        );
+        // The 0.24.0 release reads only hex verification scripts. Build a
+        // single encrypted snapshot from the pinned bytes. Do not forward
+        // arbitrary metadata, the original wallet path or the decrypted key.
+        let s = account.scrypt;
+        let snapshot = serde_json::json!({
+            "name":"neo-nexus","version":"1.0","extra":null,
+            "scrypt":{"n":s.n,"r":s.r,"p":s.p},
+            "accounts":[{"address":account.address,"label":"node","isDefault":true,"lock":false,
+                "key":account.encrypted_key,"extra":null,
+                "contract":{"script":account.verification_script,"parameters":[{"name":"signature","type":"Signature"}],"deployed":false}}]
+        });
+        let mut file = tempfile::Builder::new()
+            .prefix("neo-nexus-node-")
+            .suffix(".json")
+            .tempfile()?;
+        crate::secret_file::protect_secret(file.path())?;
+        serde_json::to_writer(file.as_file_mut(), &snapshot)?;
+        Ok((file.into_temp_path(), password))
     }
 
     pub fn sign_transaction(&self, request: &SignRequest) -> Result<Signature> {

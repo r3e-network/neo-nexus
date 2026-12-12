@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use super::{fleet::Fleet, WebState};
 
+pub(crate) mod diagnosis;
 pub mod hermes_mcp;
 mod hermes_tools;
 pub mod iac;
@@ -62,13 +63,21 @@ pub fn chain_metric_rows(
                 process_running: node.status.is_running(),
                 block_height: latest.and_then(|latest| latest.block_height.value().copied()),
                 header_height: latest.and_then(|latest| latest.header_height.value().copied()),
-                peers_connected: latest.and_then(|latest| latest.peers_connected.value().copied()),
+                peers_connected: view.and_then(|view| {
+                    view.derived
+                        .peers_connected
+                        .or_else(|| latest.and_then(|l| l.peers_connected.value().copied()))
+                }),
                 rpc_latency_ms: latest.and_then(|latest| latest.head_latency_ms),
                 head_lag_blocks: view.and_then(|view| view.derived.head_lag),
                 seconds_since_height_changed: view
                     .and_then(|view| view.derived.height_unchanged_seconds),
                 seconds_since_head_block: view.and_then(|view| view.derived.chain_lag_seconds),
-                observed_magic: latest.and_then(|latest| latest.observed_magic.value().copied()),
+                observed_magic: view.and_then(|view| {
+                    view.derived
+                        .observed_magic
+                        .or_else(|| latest.and_then(|l| l.observed_magic.value().copied()))
+                }),
                 sampled_at_unix: latest.map(|latest| latest.sampled_at_unix),
             }
         })
@@ -102,6 +111,7 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
         .list_all_signer_bindings()
         .unwrap_or_default();
     let all_hermes = state.workspace.list_hermes_agents().unwrap_or_default();
+    let all_roles = state.workspace.list_node_roles().unwrap_or_default();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -112,11 +122,9 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                 .rows
                 .iter()
                 .map(|row| {
-                    let role = state
-                        .workspace
-                        .load_node_role(&row.node.id)
-                        .ok()
-                        .flatten()
+                    let role = all_roles
+                        .get(&row.node.id)
+                        .copied()
                         // `None` is not a duty. It was reported as "standard"
                         // here, "observer" in five IaC generators, "Node" over
                         // MCP and "Observer" on the detail page — four
@@ -127,6 +135,7 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                         "rpc-api" => "8 vCPU · 32 GB RAM · 1 Gbps",
                         "relay" => "2 vCPU · 4 GB RAM · Low Latency",
                         "validator" => "4 vCPU · 16 GB RAM · NVMe · Leased Signer",
+                        "auditor" => "Allow disk space for state and execution history",
                         "indexer" => "16 vCPU · 64 GB RAM · 2 TB NVMe",
                         "oracle" => "4 vCPU · 16 GB RAM · HTTPS Outbound",
                         "observer" => "2 vCPU · 8 GB RAM · 500 GB SSD",
@@ -170,17 +179,18 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
 pub fn fleet_diagnostics(state: &WebState) -> anyhow::Result<crate::diagnostics::FleetDiagnostics> {
     let repository = &state.workspace;
     let nodes = repository.list_nodes()?;
-    let plugin_states = nodes
-        .iter()
-        .map(|node| {
-            repository
-                .list_plugin_states(&node.id)
-                .map(|states| (node.id.clone(), states))
-        })
-        .collect::<anyhow::Result<std::collections::BTreeMap<_, _>>>()?;
-    Ok(crate::core::operations::evaluate_fleet(
+    let mut plugin_states = repository.list_all_plugin_states()?;
+    for node in &nodes {
+        plugin_states.entry(node.id.clone()).or_default();
+    }
+    let roles: std::collections::BTreeMap<_, _> =
+        repository.list_node_roles()?.into_iter().collect();
+    let nodes_root = state.workspace_child_dir("nodes");
+    Ok(crate::core::operations::evaluate_fleet_with_roles(
         &nodes,
         &plugin_states,
+        &roles,
+        &nodes_root,
     ))
 }
 
@@ -219,9 +229,10 @@ pub async fn metrics_prometheus(State(state): State<WebState>) -> Response {
 }
 
 fn error_response(error: &anyhow::Error) -> Response {
+    error!("Internal API error: {error:#}");
     (
         StatusCode::INTERNAL_SERVER_ERROR,
-        Json(serde_json::json!({ "error": error.to_string() })),
+        Json(serde_json::json!({ "error": "internal server error" })),
     )
         .into_response()
 }
@@ -367,6 +378,64 @@ pub async fn plugins(axum::extract::Query(query): axum::extract::Query<PluginsQu
     Json(PluginsPayload {
         node_type: node_type_filter,
         plugins,
+    })
+    .into_response()
+}
+
+#[derive(Default, serde::Deserialize)]
+pub struct LogsTailQuery {
+    #[serde(default)]
+    pub lines: Option<usize>,
+}
+
+#[derive(Serialize)]
+pub struct NodeLogsTailResponse {
+    pub node_id: String,
+    pub node_name: String,
+    pub exists: bool,
+    pub total_lines: usize,
+    pub truncated: bool,
+    pub lines: Vec<String>,
+}
+
+/// Return redacted tail log lines for a single node as JSON.
+pub async fn node_logs_tail(
+    State(state): State<WebState>,
+    axum::extract::Path(node_id): axum::extract::Path<String>,
+    axum::extract::Query(query): axum::extract::Query<LogsTailQuery>,
+) -> Response {
+    let nodes = match state.workspace.list_nodes() {
+        Ok(nodes) => nodes,
+        Err(error) => return error_response(&error),
+    };
+    let Some(node) = nodes.into_iter().find(|n| n.id == node_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": format!("node {node_id} not found") })),
+        )
+            .into_response();
+    };
+    let max_lines = query.lines.unwrap_or(50).clamp(1, 200);
+    let log_path = crate::core::runtime::log_path_for(state.workspace_child_dir("logs"), &node);
+    const API_LOG_READ_BUDGET_BYTES: usize = 64 * 1024;
+    let snapshot =
+        match crate::core::runtime::LogReader::snapshot(&log_path, API_LOG_READ_BUDGET_BYTES) {
+            Ok(snapshot) => snapshot,
+            Err(error) => return error_response(&error),
+        };
+    let total_lines = snapshot.lines.len();
+    let start = total_lines.saturating_sub(max_lines);
+    let lines = snapshot.lines[start..]
+        .iter()
+        .map(|line| crate::redaction::redact_sensitive_text(line))
+        .collect();
+    Json(NodeLogsTailResponse {
+        node_id: node.id,
+        node_name: node.name,
+        exists: snapshot.exists,
+        total_lines,
+        truncated: snapshot.truncated || start > 0,
+        lines,
     })
     .into_response()
 }

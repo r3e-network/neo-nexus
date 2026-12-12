@@ -26,12 +26,13 @@ pub(crate) fn neo_address_payload(value: &str) -> Option<Vec<u8>> {
 
 /// Neo N3 single-signature verification script:
 /// `0c21 <33B compressed pubkey> 4156e7b327` — `PUSHDATA1 33`, the key, then
-/// the `System.Contract.CreateStandardAccount` syscall. The N2 shape
+/// the `System.Crypto.CheckSig` syscall. The N2 shape
 /// (`21 <pubkey> ac`) is not accepted: every real N3 wallet carries the
 /// syscall form.
 pub(crate) fn extract_single_sig_contract_public_key(script: &str) -> Option<String> {
     let normalized = script.trim().trim_start_matches("0x").to_ascii_lowercase();
     if normalized.len() != 80
+        || !normalized.is_ascii()
         || !normalized.starts_with("0c21")
         || !normalized.ends_with("4156e7b327")
     {

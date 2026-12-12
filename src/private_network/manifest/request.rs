@@ -43,9 +43,9 @@ fn validate_materialized_nodes(request: &PrivateNetworkDeploymentRequest) -> Res
         if node.network != Network::Private {
             anyhow::bail!("{} is not a private-network node", node.name);
         }
-        if matches!(node.status, NodeStatus::Running | NodeStatus::Starting) {
+        if node.status.is_active() || node.pid.is_some() {
             anyhow::bail!(
-                "stop {} before exporting a private network launch pack",
+                "stop {} and confirm its process exited before exporting a private network launch pack",
                 node.name
             );
         }

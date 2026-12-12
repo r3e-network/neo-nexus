@@ -1,6 +1,47 @@
 use super::*;
 
+pub(super) fn check_planned_ports(tx: &rusqlite::Transaction<'_>, node: &NodeConfig) -> Result<()> {
+    let conflict: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM nodes WHERE id<>?1 AND
+        (?2 IN (rpc_port,p2p_port,ws_port) OR ?3 IN (rpc_port,p2p_port,ws_port)
+         OR ?4 IN (rpc_port,p2p_port,ws_port)))",
+        params![node.id, node.rpc_port, node.p2p_port, node.ws_port],
+        |r| r.get(0),
+    )?;
+    anyhow::ensure!(
+        !conflict,
+        "Another node reserved a port during setup. Review the port plan"
+    );
+    Ok(())
+}
+
 impl Repository {
+    pub(crate) fn create_planned_node(
+        &self,
+        input: NewNode,
+        package: &crate::runtime::RuntimeInstallation,
+    ) -> Result<NodeConfig> {
+        anyhow::ensure!(
+            input.node_type == package.node_type
+                && input.runtime_version == package.version
+                && input.binary_path == package.binary_path
+                && package.platform == crate::runtime::RuntimePlatform::current(),
+            "Review the installed client for this host"
+        );
+        crate::config::check_public_runtime(input.node_type, input.network, &package.version)?;
+        crate::runtime::RuntimePackageManager::verify_installation(package)?;
+        let node = new_node_config(input)?;
+        self.insert_nodes(vec![(node,vec![])],|tx,_,node|{
+            let registered:bool=tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runtime_installations WHERE package_id=?1 AND node_type=?2
+                 AND version=?3 AND binary_path=?4 AND sha256=?5 AND bytes=?6)",
+                params![package.package_id,package.node_type.to_string(),package.version,package.binary_path.to_string_lossy(),
+                    package.sha256,package.bytes],|r|r.get(0))?;
+            anyhow::ensure!(registered,"Runtime registration changed during setup");
+            check_planned_ports(tx,node)
+        })?.into_iter().next().context("Missing node after creation")
+    }
+
     pub fn create_node(&self, input: NewNode) -> Result<NodeConfig> {
         self.create_nodes_with_plugins(vec![(input, Vec::new())])?
             .into_iter()
@@ -17,13 +58,21 @@ impl Repository {
             nodes.push((new_node_config(input)?, plugins));
         }
 
+        self.insert_nodes(nodes, |_, _, _| Ok(()))
+    }
+
+    pub(in crate::repository) fn insert_nodes(
+        &self,
+        nodes: Vec<(NodeConfig, Vec<PluginState>)>,
+        mut after_insert: impl FnMut(&rusqlite::Transaction<'_>, usize, &NodeConfig) -> Result<()>,
+    ) -> Result<Vec<NodeConfig>> {
         if nodes.is_empty() {
             return Ok(Vec::new());
         }
 
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
-        for (node, plugins) in &nodes {
+        for (index, (node, plugins)) in nodes.iter().enumerate() {
             transaction.execute(
                 "INSERT INTO nodes (
                     id, name, node_type, network, binary_path, args,
@@ -54,6 +103,7 @@ impl Repository {
                     params![&node.id, plugin.plugin_id.to_string(), plugin.enabled],
                 )?;
             }
+            after_insert(&transaction, index, node)?;
         }
         transaction.commit()?;
 

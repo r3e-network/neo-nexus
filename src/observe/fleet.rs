@@ -6,7 +6,10 @@
 
 use std::collections::BTreeMap;
 
-use super::{derive::ReferenceHead, sample::NodeSample};
+use super::{
+    derive::ReferenceHead,
+    sample::{latest_chain_key, NodeSample},
+};
 use crate::types::NodeConfig;
 
 /// Where each node's chain believes its head to be.
@@ -29,11 +32,14 @@ pub fn reference_heads(
 ) -> BTreeMap<String, ReferenceHead> {
     let mut chains: BTreeMap<String, Vec<(&NodeConfig, u64)>> = BTreeMap::new();
     for node in nodes {
-        let Some(latest) = histories.get(&node.id).and_then(|history| history.first()) else {
+        let Some(history) = histories.get(&node.id) else {
+            continue;
+        };
+        let Some(latest) = history.first() else {
             continue;
         };
         let (Some(key), Some(height)) = (
-            latest.chain_key(node.node_type.family()),
+            latest_chain_key(history, node.node_type.family()),
             latest.block_height.value().copied(),
         ) else {
             continue;

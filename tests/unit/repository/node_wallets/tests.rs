@@ -129,3 +129,32 @@ fn a_wallet_profile_signs_for_one_node_only() {
         Some("wallet-a")
     );
 }
+
+#[test]
+fn node_wallet_rejects_missing_or_running_node_and_lists_bindings() {
+    use crate::types::NodeStatus;
+
+    let (_dir, repository, id) = repo_with_node();
+
+    let missing_err = repository
+        .set_node_wallet("nonexistent-node", Some("wallet-x"))
+        .expect_err("binding wallet to nonexistent node must fail");
+    assert!(missing_err.to_string().contains("was not found"));
+
+    repository
+        .update_node_status(&id, NodeStatus::Running, Some(4242))
+        .unwrap();
+    let running_err = repository
+        .set_node_wallet(&id, Some("wallet-x"))
+        .expect_err("binding wallet to running node must fail");
+    assert!(running_err.to_string().contains("stop node"));
+
+    repository
+        .update_node_status(&id, NodeStatus::Stopped, None)
+        .unwrap();
+    repository.set_node_wallet(&id, Some("wallet-x")).unwrap();
+    assert_eq!(
+        repository.list_all_node_wallets().unwrap(),
+        vec![(id, "wallet-x".to_string())]
+    );
+}

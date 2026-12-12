@@ -141,7 +141,7 @@ pub(super) fn invocation_script(signature: &[u8; 64]) -> Vec<u8> {
     script
 }
 
-pub(super) fn decode_request_hex(value: &str) -> Result<Vec<u8>> {
+pub(crate) fn decode_request_hex(value: &str) -> Result<Vec<u8>> {
     let encoded = value.trim().strip_prefix("0x").unwrap_or(value.trim());
     if encoded.is_empty() || !encoded.len().is_multiple_of(2) {
         bail!("signing bytes must be non-empty even-length hexadecimal");
@@ -168,7 +168,7 @@ pub(super) fn decode_request_hex(value: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(super) fn transaction_hash_display(unsigned: &[u8]) -> String {
+pub(crate) fn transaction_hash_display(unsigned: &[u8]) -> String {
     display_hash(&Sha256::digest(unsigned), true)
 }
 
@@ -183,7 +183,7 @@ pub(super) fn sha256_display(bytes: &[u8], reverse: bool, prefix: bool) -> Strin
     }
 }
 
-pub(super) fn hex_encode(bytes: &[u8]) -> String {
+pub(crate) fn hex_encode(bytes: &[u8]) -> String {
     let mut encoded = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         let _ = write!(encoded, "{byte:02x}");
@@ -234,4 +234,38 @@ fn display_hash(bytes: &[u8], prefix: bool) -> String {
     } else {
         encoded
     }
+}
+
+/// Create a disposable NEP-6 validator identity for one isolated lab.
+/// Only the public key and encrypted wallet leave this function.
+pub(crate) fn new_lab_wallet(password: &str) -> Result<(String, Vec<u8>)> {
+    use aes::cipher::BlockEncrypt;
+    use base64::Engine;
+    use rand::RngCore;
+    let mut key = Zeroizing::new([0u8; 32]);
+    rand::rngs::OsRng.try_fill_bytes(&mut *key)?;
+    let id = identity_parts(&key)?;
+    let salt = double_sha256(id.address.as_bytes());
+    let mut derived = Zeroizing::new([0u8; 64]);
+    let params = scrypt::Params::new(14, 8, 8, 64)
+        .map_err(|_| anyhow::anyhow!("invalid NEP-2 parameters"))?;
+    scrypt::scrypt(password.as_bytes(), &salt[..4], &params, &mut *derived)
+        .context("lab wallet derivation failed")?;
+    for (byte, mask) in key.iter_mut().zip(derived.iter()) {
+        *byte ^= mask;
+    }
+    let cipher = aes::Aes256::new_from_slice(&derived[32..])
+        .map_err(|_| anyhow::anyhow!("invalid NEP-2 AES key"))?;
+    for block in key.as_chunks_mut::<16>().0 {
+        cipher.encrypt_block(block.into());
+    }
+    let payload = [&[0x01, 0x42, 0xe0][..], &salt[..4], &key[..]].concat();
+    let wallet = serde_json::json!({
+        "name":"Disposable NeoNexus lab validator","version":"1.0",
+        "scrypt":{"n":16384,"r":8,"p":8},
+        "accounts":[{"address":id.address,"isDefault":true,"lock":false,"key":base58check_encode(&payload),
+            "contract":{"script":base64::engine::general_purpose::STANDARD.encode(&id.verification_script),
+            "parameters":[{"name":"signature","type":"Signature"}],"deployed":false}}]
+    });
+    Ok((hex_encode(&id.public_key), serde_json::to_vec(&wallet)?))
 }

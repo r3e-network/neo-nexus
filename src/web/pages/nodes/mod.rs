@@ -14,12 +14,18 @@ mod iac_spec;
 mod list;
 
 pub use activity::instance_activity_card;
-pub use binding::{save_signer_binding, SignerBindingForm};
+pub(crate) use binding::{plan_signer_binding, plan_wallet_binding};
+pub use binding::{save_signer_binding, save_wallet_binding, SignerBindingForm, WalletBindingForm};
 pub use delete::{delete, delete_form};
-pub use detail::{node_detail, provision_hermes_token, test_hermes_ping, toggle_hermes_healing};
+pub use detail::{
+    execute_node_rpc, node_detail, provision_hermes_token, test_hermes_ping, toggle_hermes_healing,
+};
+pub(crate) use iac_spec::sanitize_k8s_slug;
 pub use iac_spec::{
-    generate_fleet_cloudformation, generate_fleet_compose, generate_fleet_k8s,
-    generate_fleet_terraform, generate_node_iac, iac_spec_card, IacFormat,
+    generate_fleet_cloudformation, generate_fleet_cloudformation_with_roles,
+    generate_fleet_compose, generate_fleet_k8s, generate_fleet_k8s_with_roles,
+    generate_fleet_terraform, generate_fleet_terraform_with_roles, generate_node_iac,
+    iac_spec_card, IacFormat,
 };
 pub use list::{node_list, resolve_density, NodeListQuery};
 

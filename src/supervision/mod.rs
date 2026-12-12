@@ -29,6 +29,7 @@ mod state;
 mod upgrade;
 
 pub use engine::Engine;
+pub(crate) use launch::operator_launch;
 pub use launch::{launch_node, stop_node};
 pub use state::EngineState;
 

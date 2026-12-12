@@ -62,6 +62,8 @@ pub struct NodeDraft {
     #[serde(default)]
     pub hermes_enabled: String,
     #[serde(default)]
+    pub hermes_configured: String,
+    #[serde(default)]
     pub signer_backend: String,
     #[serde(default)]
     pub signer_key: String,
@@ -137,7 +139,21 @@ impl NodeDraft {
 
     /// Whether Hermes guest agent is enabled for this draft.
     pub fn is_hermes_enabled(&self) -> bool {
-        self.hermes_enabled.trim() != "0"
+        if !self.hermes_configured.trim().is_empty() {
+            return matches!(
+                self.hermes_enabled.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "on" | "yes"
+            );
+        }
+        let raw = self.hermes_enabled.trim();
+        raw != "0" && !raw.eq_ignore_ascii_case("false")
+    }
+
+    /// Explicitly record whether Hermes guest agent is enabled for this draft.
+    pub fn with_hermes_enabled(mut self, enabled: bool) -> Self {
+        self.hermes_enabled = if enabled { "1" } else { "0" }.to_string();
+        self.hermes_configured = "1".to_string();
+        self
     }
 
     pub fn selected_plugins(&self) -> Vec<crate::catalog::PluginId> {

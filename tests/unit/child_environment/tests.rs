@@ -3,6 +3,18 @@ use std::{collections::BTreeMap, ffi::OsString, process::Command};
 use super::{is_control_plane_environment, remove_control_plane_environment};
 
 #[test]
+fn observers_and_helpers_do_not_inherit_the_shells_neo_rs_wallet() {
+    for key in ["NEO_WALLET", "NEO_WALLET_PASSWORD", "Neo_Wallet_Password"] {
+        let mut command = Command::new("not-started-by-this-test");
+        remove_control_plane_environment(&mut command, [key, "NEO_WALLET_SCAN", "NEO_LOG_LEVEL"]);
+        let overrides = command.get_envs().collect::<Vec<_>>();
+        assert_eq!(overrides.len(), 1);
+        assert_eq!(overrides[0].0, key);
+        assert!(overrides[0].1.is_none());
+    }
+}
+
+#[test]
 fn every_control_plane_setting_is_removed_from_the_child() {
     let control_plane_names = [
         "NEONEXUS_SIGNER_SERVICE_URL",

@@ -293,9 +293,9 @@ fn journal(events: &[RuntimeEvent]) -> String {
 
 fn severity_badge(severity: EventSeverity) -> String {
     let (class, prefix) = match severity {
-        EventSeverity::Critical => ("badge error", "▲ "),
-        EventSeverity::Warning => ("badge stopped", "▲ "),
-        EventSeverity::Info => ("badge running", "● "),
+        EventSeverity::Critical => ("badge event-critical", "▲ "),
+        EventSeverity::Warning => ("badge event-warning", "▲ "),
+        EventSeverity::Info => ("badge event-info", "● "),
     };
     format!(
         r#"<span class="{class}">{prefix}{}</span>"#,

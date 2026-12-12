@@ -1,397 +1,452 @@
-//! The scheduled runtime upgrade pass: when the policy says a fleet upgrade is
-//! due, download and install the catalog release for a bounded batch of nodes.
-//!
-//! A node that was running before the upgrade is stopped first and started again
-//! afterwards; a node that was already stopped is left stopped. Each batch is
-//! capped by `max_nodes_per_run` so one tick cannot rebuild the whole fleet.
-
-use std::collections::HashMap;
-
-use log::{info, warn};
-
+//! Staged, verified runtime changes under the workspace upgrade policy.
+//! Recheck the live schedule and inventory before a process is interrupted.
+use super::{launch::launch_node, state::EngineState};
 use crate::{
-    core::{lifecycle::LaunchAction, node::NodeConfig},
+    core::{consensus::quorum, lifecycle::LaunchAction, runtime_change::Plan},
     events::{EventKind, EventSeverity, NewRuntimeEvent},
-    runtime::{RuntimePackageManager, RuntimePlatform},
-    types::{node_workspace_path, NewNode},
+    runtime::{
+        RuntimeCatalogProfile, RuntimeInstallation, RuntimePackageManager, RuntimePlatform,
+        RuntimeRelease, RuntimeUpgradePolicy,
+    },
+    types::NodeConfig,
+};
+use anyhow::{ensure, Context, Result};
+use std::collections::HashSet;
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |v| v.as_secs())
+}
+
+fn fleet(state: &EngineState, kind: EventKind, severity: EventSeverity, message: String) {
+    let _ = state.repository.record_event(NewRuntimeEvent {
+        node_id: None,
+        node_name: None,
+        kind,
+        severity,
+        message: crate::redaction::redact_multiline(&message),
+    });
+}
+
+use super::observation::UpgradeAdvisor;
+use crate::core::chain_comparison::upgrade as review;
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
 };
 
-use super::{
-    launch::{launch_node, stop_node},
-    state::{EngineState, LoopState},
-};
-
-impl LoopState {
-    /// Check if runtime upgrade policy is due and execute upgrade batch.
-    pub(super) fn probe_runtime_upgrade(&mut self, state: &EngineState) {
-        // 1. 加载 policy
-        let Ok(policy) = state.repository.load_runtime_upgrade_policy() else {
-            warn!("neo-nexus: failed to load runtime upgrade policy");
-            return;
-        };
-
-        if !policy.enabled {
-            return; // disabled by config
-        }
-
-        // 2. 计算 now_unix
-        let now_unix = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-
-        if !policy.is_due(now_unix) {
-            return; // not yet due
-        }
-
-        // 3. 获取 nodes
-        let Ok(nodes) = state.repository.list_nodes() else {
-            warn!("neo-nexus: failed to list nodes for upgrade check");
-            return;
-        };
-
-        if nodes.is_empty() {
-            // No nodes at all - still update last_checked_at
-            let updated_policy = policy.with_checked_at(now_unix);
-            let _ = state
-                .repository
-                .save_runtime_upgrade_policy(&updated_policy);
-            return;
-        }
-
-        // 4. 验证 catalog_profile_id 配置
-        let Some(profile_id) = policy.catalog_profile_id.as_deref() else {
-            warn!("neo-nexus: catalog profile ID not configured");
-            let updated_policy = policy.with_checked_at(now_unix);
-            let _ = state
-                .repository
-                .save_runtime_upgrade_policy(&updated_policy);
-            return;
-        };
-
-        // 5. 读取 catalog profile
-        let Ok(profiles) = state.repository.list_runtime_catalog_profiles() else {
-            warn!("neo-nexus: failed to list catalog profiles");
-            let updated_policy = policy.with_checked_at(now_unix);
-            let _ = state
-                .repository
-                .save_runtime_upgrade_policy(&updated_policy);
-            return;
-        };
-
-        let Some(profile) = profiles.iter().find(|p| p.id == *profile_id) else {
-            warn!("neo-nexus: catalog profile {} not found", profile_id);
-            let updated_policy = policy.with_checked_at(now_unix);
-            let _ = state
-                .repository
-                .save_runtime_upgrade_policy(&updated_policy);
-            return;
-        };
-
-        // 6. 从 source 读取 catalog JSON
-        let request = profile.load_request();
-        let Ok(load_result) = RuntimePackageManager::load_release_catalog(&request) else {
-            warn!(
-                "neo-nexus: failed to load release catalog from {}",
-                request.source
-            );
-            let updated_policy = policy.with_checked_at(now_unix);
-            let _ = state
-                .repository
-                .save_runtime_upgrade_policy(&updated_policy);
-            return;
-        };
-
-        let catalog = &load_result.catalog;
-
-        // The checkbox the Settings page saves had no reader here at all: its
-        // only consumer was a display string. A policy a product offers and
-        // does not enforce is worse than one it does not offer, because an
-        // operator ticks it and believes something.
-        //
-        // This build cannot verify a publisher signature on a catalogue
-        // release — the schema carries no signature and nothing fetches one —
-        // so honouring the setting means refusing to upgrade at all. That is
-        // the safe direction and it is what the setting now says it does.
-        if policy.require_signed_catalog {
-            let _ = state.repository.record_event(NewRuntimeEvent {
-                node_id: None,
-                node_name: None,
-                kind: EventKind::RuntimeUpgradePolicyRun,
-                severity: EventSeverity::Warning,
-                message:
-                    "No automatic upgrade ran: this policy requires a signed catalogue, and this \
-                     build cannot verify a publisher signature on a release. Install runtimes \
-                     from the Runtimes page, or turn the requirement off to accept \
-                     checksum-only verification."
-                        .to_string(),
-            });
-            let updated_policy = policy.with_checked_at(now_unix);
-            let _ = state
-                .repository
-                .save_runtime_upgrade_policy(&updated_policy);
-            return;
-        }
-
-        // 7. 使用当前平台
-        let platform = RuntimePlatform::current();
-
-        // 8. 生成 upgrade plan
-        let plan = RuntimePackageManager::plan_catalog_fleet_upgrades(&nodes, catalog, &platform);
-        let candidate_count = plan.ready_count();
-
-        if candidate_count == 0 {
-            // No candidates - just update last_checked_at
-            let updated_policy = policy.with_checked_at(now_unix);
-            let _ = state
-                .repository
-                .save_runtime_upgrade_policy(&updated_policy);
-            return;
-        }
-
-        // 9. 记录开始事件 (fleet 级事件，使用 None)
-        let event_message = format!(
-            "Runtime upgrade policy triggered: {} ready ({} stopped, {} running)",
-            candidate_count,
-            plan.stopped_ready_count(),
-            plan.running_ready_count()
-        );
-        let _ = state.repository.record_event(NewRuntimeEvent {
-            node_id: None,
-            node_name: None,
-            kind: EventKind::RuntimeUpgradePolicyRun,
-            severity: EventSeverity::Info,
-            message: event_message,
-        });
-
-        // 10. 分批执行升级（最多 max_nodes_per_run）
-        let max_per_run = policy.max_nodes_per_run;
-        let mut success_count = 0usize;
-
-        // Get full node info for each candidate by looking up by node_id
-        let all_nodes_map: HashMap<String, NodeConfig> =
-            nodes.iter().cloned().map(|n| (n.id.clone(), n)).collect();
-
-        for candidate in plan.into_ready_candidates() {
-            if success_count >= max_per_run {
-                break; // reach limit
-            }
-
-            let node_id = candidate.node_id.clone();
-            let node_name = candidate.node_name.clone();
-            let from_ver = candidate.from_version.clone();
-            let to_ver = candidate.to_version.clone();
-            let release = &candidate.release;
-
-            // Look up full node config
-            let node = match all_nodes_map.get(&node_id) {
-                Some(n) => n,
-                None => {
-                    warn!("neo-nexus: node {} not found in lookup", node_name);
-                    continue;
-                }
-            };
-
-            // Every failure below used to be `warn!` only, and the two
-            // fleet-level `record_event` calls carried `node_id: None` — so an
-            // operator saw "batch completed: 0/3 successful" in the journal with
-            // no reason for any of the three anywhere in the browser. An
-            // automatic upgrade that replaces a node's binary and cannot say
-            // why it failed is worse than one that does not run.
-            let failed = |state: &EngineState, message: String| {
-                let _ = state.repository.record_event(NewRuntimeEvent {
-                    node_id: Some(node.id.clone()),
-                    node_name: Some(node.name.clone()),
-                    kind: EventKind::RuntimeApplied,
-                    severity: EventSeverity::Warning,
-                    message,
-                });
-            };
-
-            // Track if node was running before upgrade
-            let was_running_before_upgrade = node.status.is_running();
-
-            // Stop if running
-            if was_running_before_upgrade && !node_id.is_empty() {
-                match stop_node(state, node) {
-                    Ok(_) => warn!(
-                        "neo-nexus: stopped {} ({}) before upgrade",
-                        node_name, node_id
-                    ),
-                    Err(e) => {
-                        warn!(
-                            "neo-nexus: failed to stop {} before upgrade: {e}",
-                            node_name
-                        );
-                        failed(
-                            state,
-                            format!(
-                                "not upgraded to {to_ver}: it could not be stopped first — {e}"
-                            ),
-                        );
+/// The watchdog must be able to notice exits during downloads and RPC checks.
+/// Continue reviewing committed changes even after scheduling is disabled.
+pub(super) fn worker(state: EngineState, stop: Arc<AtomicBool>) {
+    let mut advisor = UpgradeAdvisor::default();
+    while !stop.load(Ordering::Relaxed) {
+        let at = now();
+        match state.repository.pending_upgrades() {
+            Err(e) => log::warn!("Cannot load scheduled runtime reviews: {e}"),
+            Ok(rows) => {
+                for (id, entry) in rows {
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if at.checked_sub(entry.checked_at).is_some_and(|age| age < 5) {
                         continue;
                     }
-                }
-            }
-
-            // Download binary using the release URL
-            let download_dir = state.workspace_child_dir("runtimes/downloads");
-            let download_request = release.download_request();
-
-            match RuntimePackageManager::download_https(&download_request, &download_dir) {
-                Ok(download) => {
-                    // Create manifest pointing to downloaded file
-                    let manifest = release.manifest_for_source(&download.path);
-
-                    // Install runtime
-                    let install_root = match node_workspace_path(
-                        state.workspace_child_dir("runtimes/installed"),
-                        &node_id,
-                    ) {
-                        Ok(path) => path,
-                        Err(e) => {
-                            warn!(
-                                "neo-nexus: failed to create install path for {}: {e}",
-                                node_name
-                            );
-                            failed(
-                                state,
-                                format!("not upgraded to {to_ver}: no install directory — {e}"),
-                            );
-                            continue;
-                        }
-                    };
-
-                    match RuntimePackageManager::install(&manifest, &install_root) {
-                        Ok(installation) => {
-                            // `/runtimes` reads `runtime_installations`, and
-                            // this never wrote one — so the page kept listing
-                            // the version the node had *before* an upgrade that
-                            // had already replaced its binary.
-                            if let Err(error) =
-                                state.repository.upsert_runtime_installation(&installation)
-                            {
-                                warn!(
-                                    "neo-nexus: failed to record the installed runtime for {}: {error}",
-                                    node_name
-                                );
-                            }
-                            // Update node with new binary
-                            let new_node = NewNode {
-                                name: node.name.clone(),
-                                node_type: node.node_type,
-                                network: node.network,
-                                binary_path: installation.binary_path.clone(),
-                                args: node.args.clone(),
-                                runtime_version: installation.version.clone(),
-                                storage_engine: node.storage_engine,
-                                rpc_port: node.rpc_port,
-                                p2p_port: node.p2p_port,
-                                ws_port: node.ws_port,
-                            };
-
-                            match state.repository.update_node(&node_id, new_node) {
-                                Ok(_updated) => {
-                                    // Restart node if it was running before
-                                    if was_running_before_upgrade {
-                                        match launch_node(state, node, LaunchAction::Start) {
-                                            Ok(msg) => {
-                                                info!("neo-nexus: {} upgraded from {from_ver} to {to_ver}: {msg}", node_name);
-                                                let _ = state.repository.record_event(NewRuntimeEvent {
-                                                    node_id: Some(node.id.clone()),
-                                                    node_name: Some(node.name.clone()),
-                                                    kind: EventKind::RuntimeApplied,
-                                                    severity: EventSeverity::Info,
-                                                    message: format!(
-                                                        "upgraded from {from_ver} to {to_ver} and restarted"
-                                                    ),
-                                                });
-                                                success_count += 1;
-                                            }
-                                            Err(e) => {
-                                                warn!("neo-nexus: failed to start {} after upgrade: {e}", node_name);
-                                                // The dangerous outcome: the
-                                                // binary was replaced and the
-                                                // node is now down.
-                                                let _ = state.repository.record_event(NewRuntimeEvent {
-                                                    node_id: Some(node.id.clone()),
-                                                    node_name: Some(node.name.clone()),
-                                                    kind: EventKind::RuntimeApplied,
-                                                    severity: EventSeverity::Critical,
-                                                    message: format!(
-                                                        "upgraded from {from_ver} to {to_ver}, but it did not start again — {e}. Its binary is the new one."
-                                                    ),
-                                                });
-                                            }
-                                        }
-                                    } else {
-                                        info!("neo-nexus: {} upgraded from {from_ver} to {to_ver} (not restarting)", node_name);
-                                        let _ = state.repository.record_event(NewRuntimeEvent {
-                                            node_id: Some(node.id.clone()),
-                                            node_name: Some(node.name.clone()),
-                                            kind: EventKind::RuntimeApplied,
-                                            severity: EventSeverity::Info,
-                                            message: format!(
-                                                "upgraded from {from_ver} to {to_ver}; it was not running, so it was left stopped"
-                                            ),
-                                        });
-                                        success_count += 1;
-                                    }
-                                }
-                                Err(e) => {
-                                    warn!(
-                                        "neo-nexus: failed to update node {} binary: {e}",
-                                        node_name
-                                    );
-                                    failed(
-                                        state,
-                                        format!("not upgraded to {to_ver}: the new binary was installed but the node still points at the old one — {e}"),
-                                    );
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            warn!(
-                                "neo-nexus: failed to install runtime for {}: {e}",
-                                node_name
-                            );
-                            failed(
-                                state,
-                                format!("not upgraded to {to_ver}: the download would not install — {e}"),
+                    match review::inspect(&state.repository, &id, &entry, now()) {
+                        Ok(Some((n, change)))
+                            if change.status.severity() != EventSeverity::Info =>
+                        {
+                            advisor.enqueue(
+                                &state,
+                                &n,
+                                "scheduled runtime verification",
+                                change.brief(),
                             );
                         }
+                        Err(e) => log::warn!("Scheduled verification deferred: {e}"),
+                        _ => {}
                     }
-                }
-                Err(e) => {
-                    warn!(
-                        "neo-nexus: failed to download runtime for {}: {e}",
-                        node_name
-                    );
-                    failed(
-                        state,
-                        format!("not upgraded to {to_ver}: the release would not download — {e}"),
-                    );
                 }
             }
         }
-
-        // 11. 更新 policy 时间戳
-        let updated_policy = policy.with_applied_at(now_unix);
-        let _ = state
-            .repository
-            .save_runtime_upgrade_policy(&updated_policy);
-
-        // 12. 记录最终结果
-        let final_message = format!(
-            "Runtime upgrade batch completed: {}/{} successful",
-            success_count, candidate_count
-        );
-        let _ = state.repository.record_event(NewRuntimeEvent {
-            node_id: None,
-            node_name: None,
-            kind: EventKind::RuntimeFleetUpgradeRun,
-            severity: EventSeverity::Info,
-            message: final_message,
-        });
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        probe(&state, &stop);
+        std::thread::park_timeout(Duration::from_secs(1));
     }
 }
+
+#[cfg(test)]
+impl super::state::LoopState {
+    pub(super) fn probe_runtime_upgrade(&mut self, state: &EngineState) {
+        probe(state, &AtomicBool::new(false));
+    }
+}
+fn probe(state: &EngineState, stop: &AtomicBool) {
+    let Ok(policy) = state.repository.load_runtime_upgrade_policy() else {
+        log::warn!("Cannot load runtime upgrade policy");
+        return;
+    };
+    if !policy.is_due(now()) {
+        return;
+    }
+    let applied = match run(state, &policy, stop) {
+        Ok(n) => n > 0,
+        Err(err) => {
+            fleet(
+                state,
+                EventKind::RuntimeUpgradePolicyRun,
+                EventSeverity::Warning,
+                format!("Automatic upgrade skipped. {err}"),
+            );
+            false
+        }
+    };
+    if let Err(e) = state
+        .repository
+        .finish_runtime_upgrade_pass(&policy, now(), applied)
+    {
+        log::warn!("Cannot record automatic upgrade result: {e}");
+    }
+}
+
+fn run(state: &EngineState, policy: &RuntimeUpgradePolicy, stop: &AtomicBool) -> Result<usize> {
+    let repo = &state.repository;
+    let pinned = repo.pinned_runtime_ids()?;
+    let mut nodes = repo.list_nodes()?;
+    let groups = repo.lab_groups()?;
+    let pending = repo.pending_upgrades()?;
+    let held_nodes: HashSet<_> = pending.iter().map(|(id, _)| id).collect();
+    let held_networks: HashSet<_> = pending.iter().map(|(_, r)| &r.baseline.scope).collect();
+    nodes.retain(|n| {
+        !pinned.contains(&n.id)
+            && !held_nodes.contains(&n.id)
+            && !held_networks.contains(&review::scope(n, &groups))
+    });
+    if nodes.is_empty() {
+        return Ok(0);
+    }
+    let profile = repo
+        .list_runtime_catalog_profiles()?
+        .into_iter()
+        .find(|p| Some(&p.id) == policy.catalog_profile_id.as_ref() && p.enabled)
+        .context("Select an enabled release catalogue profile.")?;
+    let catalog = RuntimePackageManager::load_release_catalog(&profile.load_request()).context(
+        "Cannot load or verify the configured release catalogue. Check the source and signature.",
+    )?;
+    ensure!(!policy.require_signed_catalog||catalog.signature_verified==Some(true),
+        "This policy requires a verified Ed25519 catalogue signature. Configure the public key and signature source.");
+    let plan = RuntimePackageManager::plan_catalog_fleet_upgrades(
+        &nodes,
+        &catalog.catalog,
+        &RuntimePlatform::current(),
+    );
+    if plan.ready_count() == 0 {
+        return Ok(0);
+    }
+    let count = plan.ready_count().min(policy.max_nodes_per_run);
+    fleet(
+        state,
+        EventKind::RuntimeUpgradePolicyRun,
+        EventSeverity::Info,
+        format!(
+            "Runtime upgrade policy triggered. {}. Catalogue signature verified {}.",
+            plan.ready_breakdown_label(),
+            catalog.signature_verified == Some(true)
+        ),
+    );
+    let mut done = 0;
+    let mut live_networks = HashSet::new();
+    let mut attempts = 0;
+    for candidate in plan.into_ready_candidates() {
+        if attempts == count || stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let Some(node) = nodes.iter().find(|n| n.id == candidate.node_id) else {
+            continue;
+        };
+        if node.status.is_running() && !live_networks.insert(review::scope(node, &groups)) {
+            continue;
+        }
+        attempts += 1;
+        let result = (|| -> Result<()> {
+            check_policy(state, policy, &profile)?;
+            ensure!(
+                repo.quarantined_runtime_spec(&node.id)?.is_none(),
+                "Imported runtime remains quarantined. Bind a trusted runtime manually."
+            );
+            lab_guard(state, node)?;
+            repo.allow_upgrade(node)?;
+            let package = stage(state, &candidate.release)?;
+            apply_staged(state, node, &package, policy, &profile, stop)
+        })();
+        match result {
+            Ok(()) => {
+                done += 1;
+                state.journal(node,EventKind::RuntimeApplied,EventSeverity::Info,format!("Upgraded {} to {}. Catalogue signature verified {}. Package SHA-256 {}. {}",
+                    node.runtime_version,candidate.to_version,catalog.signature_verified==Some(true),candidate.release.expected_sha256,
+                    if node.status.is_running(){"Restart requested. Awaiting chain verification before another upgrade on this network."}else{"Left stopped."}));
+            }
+            Err(e) => {
+                state.journal(
+                    node,
+                    EventKind::RuntimeApplied,
+                    EventSeverity::Warning,
+                    crate::redaction::redact_multiline(&format!(
+                        "Automatic upgrade to {} did not complete. {e}",
+                        candidate.to_version
+                    )),
+                );
+            }
+        }
+    }
+    fleet(
+        state,
+        EventKind::RuntimeFleetUpgradeRun,
+        if done == attempts {
+            EventSeverity::Info
+        } else {
+            EventSeverity::Warning
+        },
+        format!("Runtime upgrade batch completed. {done}/{attempts} applied. Running nodes require separate chain verification."),
+    );
+    Ok(done)
+}
+
+fn check_policy(
+    state: &EngineState,
+    policy: &RuntimeUpgradePolicy,
+    profile: &RuntimeCatalogProfile,
+) -> Result<()> {
+    let repo = &state.repository;
+    ensure!(
+        repo.load_runtime_upgrade_policy()? == *policy && policy.is_due(now()),
+        "Upgrade policy changed or the maintenance window closed."
+    );
+    ensure!(
+        repo.list_runtime_catalog_profiles()?
+            .iter()
+            .any(|p| p.id == profile.id && p.enabled && p.load_request() == profile.load_request()),
+        "The release catalogue was changed or disabled."
+    );
+    Ok(())
+}
+
+fn lab_guard(state: &EngineState, node: &NodeConfig) -> Result<()> {
+    if !node.status.is_running() || state.repository.lab_validator_key(&node.id)?.is_none() {
+        return Ok(());
+    }
+    let report = quorum::for_node(&state.repository, &node.id, now())?
+        .context("Missing validator roster")?;
+    ensure!(
+        report.monitor_enabled
+            && report.running > report.required
+            && report.aligned > report.required
+            && report.condition != quorum::Condition::IncompleteRoster,
+        "Cannot confirm enough remaining validators for automatic maintenance. {}",
+        report.summary()
+    );
+    Ok(())
+}
+
+fn stage(state: &EngineState, release: &RuntimeRelease) -> Result<RuntimeInstallation> {
+    let repo = &state.repository;
+    let sha = crate::snapshots::normalize_sha256(&release.expected_sha256)?;
+    if let Some(p) = repo
+        .list_runtime_installations()?
+        .into_iter()
+        .find(|p| p.package_id == release.id)
+    {
+        ensure!(
+            p.node_type == release.node_type
+                && p.platform == release.platform
+                && p.version == release.version
+                && crate::snapshots::normalize_sha256(&p.sha256)? == sha,
+            "This package ID is already bound to different contents. Review the release catalogue."
+        );
+        // apply_staged checks the actual file before any stop or binding change.
+        return Ok(p);
+    }
+    let download = RuntimePackageManager::download_https(
+        &release.download_request(),
+        state.workspace_child_dir("runtimes/downloads"),
+    )?;
+    let manifest = release.manifest_for_source(&download.path);
+    // A fleet shares one immutable install per digest. Per-node directories
+    // used to overwrite the one catalogue registration for the same ID.
+    let root = state
+        .workspace_child_dir("runtimes/installed/catalog")
+        .join(sha);
+    let package = RuntimePackageManager::install(&manifest, root)?;
+    repo.register_scheduled_package(&package)?;
+    Ok(package)
+}
+
+fn apply_staged(
+    state: &EngineState,
+    node: &NodeConfig,
+    package: &RuntimeInstallation,
+    policy: &RuntimeUpgradePolicy,
+    profile: &RuntimeCatalogProfile,
+    stop: &AtomicBool,
+) -> Result<()> {
+    let repo = &state.repository;
+    let plan = Plan::for_operation(repo, node, package, "scheduled")?;
+    let authorize = || -> Result<()> {
+        ensure!(
+            !stop.load(Ordering::Relaxed),
+            "Maintenance cancelled during shutdown."
+        );
+        repo.allow_upgrade(node)?;
+        check_policy(state, policy, profile)?;
+        ensure!(
+            repo.quarantined_runtime_spec(&node.id)?.is_none(),
+            "Runtime is quarantined."
+        );
+        Ok(())
+    };
+    if node.status.is_stopped() {
+        plan.apply_checked(repo, authorize, None)?;
+        return Ok(());
+    }
+    ensure!(
+        node.status.is_running() && node.pid.is_some(),
+        "Node is not ready for a managed restart."
+    );
+    let prior=plan.prior_package(&repo.list_runtime_installations()?).cloned()
+        .context("No unique registered fallback for this running node. Stop it manually and select a trusted package.")?;
+    RuntimePackageManager::verify_installation(&prior)?;
+    RuntimePackageManager::verify_installation(package)?;
+    authorize()?;
+    let baseline = review::capture(repo, node)?;
+    authorize()?;
+    lab_guard(state, node)?;
+    ensure!(
+        repo.node_by_name_or_id(&node.id)? == *node
+            && Plan::for_operation(repo, node, package, "scheduled")? == plan,
+        "Node or package inventory changed during staging."
+    );
+    let exit = crate::node_lifecycle::stop_for_upgrade(repo, &mut state.supervisor(), node)?;
+    state.journal(
+        node,
+        EventKind::NodeStopped,
+        exit.event_severity(),
+        format!("Scheduled maintenance · {}", exit.operator_summary()),
+    );
+    if !exit.graceful || exit.forced || exit.exit_code != Some(0) {
+        let stopped = repo.node_by_name_or_id(&node.id)?;
+        plan.after_stop(&stopped)?;
+        let message=format!("Unclean shutdown during maintenance ({}). Left stopped on the original runtime. Check chain data before starting.",exit.operator_summary());
+        state.journal(
+            node,
+            EventKind::RuntimeApplied,
+            EventSeverity::Critical,
+            message.clone(),
+        );
+        crate::core::runtime_change::PinChange::prepare(repo, &stopped, true)?.apply(repo)?;
+        anyhow::bail!("{message}")
+    }
+    activate_staged(state, &plan, &prior, Some(&baseline), authorize)
+}
+
+fn activate_staged(
+    state: &EngineState,
+    plan: &Plan,
+    prior: &RuntimeInstallation,
+    baseline: Option<&review::Baseline>,
+    authorize: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let repo = &state.repository;
+    let node = &plan.node;
+    let package = &plan.target;
+    let stopped = repo.node_by_name_or_id(&node.id)?;
+    let after = plan.after_stop(&stopped)?;
+    let receipt = match after.apply_checked(repo, authorize, baseline) {
+        Ok(value) => value,
+        Err(error) => {
+            let restart = restart_verified(state, &stopped, prior, after.revision);
+            return recovery_result(state, node, error, restart);
+        }
+    };
+    let mut updated = stopped.clone();
+    updated.binary_path.clone_from(&package.binary_path);
+    updated.runtime_version.clone_from(&package.version);
+    let revision = receipt["sequence"]
+        .as_i64()
+        .context("Missing version revision")?;
+    if let Err(error) = restart_verified(state, &updated, package, Some(revision)) {
+        let restart = (|| -> Result<()> {
+            let failed = repo.node_by_name_or_id(&updated.id)?;
+            ensure!(
+                !failed.status.is_active() && failed.pid.is_none(),
+                "Process exit not confirmed."
+            );
+            updated.status = failed.status;
+            ensure!(failed == updated, "Node was edited during restart.");
+            let restore = Plan::for_operation(repo, &failed, prior, "recovery")?;
+            ensure!(
+                restore.revision == Some(revision),
+                "Version history has changed."
+            );
+            let reverted = restore.apply(repo)?;
+            let mut restored = stopped.clone();
+            restored.status = failed.status;
+            restart_verified(state, &restored, prior, reverted["sequence"].as_i64())
+        })();
+        return recovery_result(state, node, error, restart);
+    }
+    Ok(())
+}
+
+fn restart_verified(
+    state: &EngineState,
+    expected: &NodeConfig,
+    package: &RuntimeInstallation,
+    revision: Option<i64>,
+) -> Result<()> {
+    let repo = &state.repository;
+    RuntimePackageManager::verify_installation(package)?;
+    ensure!(
+        repo.list_runtime_installations()?.contains(package)
+            && repo
+                .runtime_changes(&expected.id)?
+                .first()
+                .map(|entry| entry.sequence)
+                == revision
+            && repo.node_by_name_or_id(&expected.id)? == *expected
+            && expected.binary_path == package.binary_path
+            && expected.runtime_version == package.version,
+        "Runtime binding or package changed before restart."
+    );
+    launch_node(state, expected, LaunchAction::Start)?;
+    Ok(())
+}
+
+fn recovery_result(
+    state: &EngineState,
+    node: &NodeConfig,
+    error: anyhow::Error,
+    restart: Result<()>,
+) -> Result<()> {
+    match restart {
+        Ok(()) => anyhow::bail!("{error}. Prior runtime restarted. Check live health."),
+        Err(failure) => {
+            let message=crate::redaction::redact_multiline(&format!("Upgrade interrupted. {error}. Recovery failed. {failure}. Check process and database compatibility before starting manually."));
+            state.journal(
+                node,
+                EventKind::RuntimeApplied,
+                EventSeverity::Critical,
+                message.clone(),
+            );
+            anyhow::bail!("{message}")
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/supervision/upgrade/staged.rs"]
+mod staged;

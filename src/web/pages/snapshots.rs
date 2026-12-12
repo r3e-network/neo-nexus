@@ -25,6 +25,8 @@ use super::super::{
 #[derive(Default, Deserialize)]
 pub struct SnapshotQuery {
     #[serde(default)]
+    node: String,
+    #[serde(default)]
     network: String,
     #[serde(default)]
     runtime: String,
@@ -66,8 +68,17 @@ pub async fn snapshots(
         }
     };
 
-    let visible = filter_snapshots(&snapshots, &snapshot_filter(&params));
-    let body = render_body(&snapshots, &visible, &nodes, &params, None);
+    let focused_node = find_node(&nodes, &params.node);
+    let effective_params = effective_params(&params, focused_node);
+    let visible = filter_snapshots(&snapshots, &snapshot_filter(&effective_params));
+    let body = render_body(
+        &snapshots,
+        &visible,
+        &nodes,
+        &effective_params,
+        focused_node,
+        None,
+    );
 
     Html(html::layout(
         "Snapshots",
@@ -102,8 +113,48 @@ pub(crate) fn render_with_draft(
         &visible,
         &nodes,
         &params,
+        None,
         Some((draft, errors)),
     ))
+}
+
+fn find_node<'a>(nodes: &'a [NodeConfig], wanted: &str) -> Option<&'a NodeConfig> {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    nodes
+        .iter()
+        .find(|node| node.id == wanted || node.name == wanted)
+}
+
+fn effective_params(params: &SnapshotQuery, focused_node: Option<&NodeConfig>) -> SnapshotQuery {
+    let Some(node) = focused_node else {
+        return SnapshotQuery {
+            node: params.node.clone(),
+            network: params.network.clone(),
+            runtime: params.runtime.clone(),
+            verified: params.verified.clone(),
+            cached: params.cached.clone(),
+            q: params.q.clone(),
+        };
+    };
+    SnapshotQuery {
+        node: params.node.clone(),
+        network: if params.network.trim().is_empty() {
+            node.network.to_string()
+        } else {
+            params.network.clone()
+        },
+        runtime: if params.runtime.trim().is_empty() {
+            node.node_type.to_string()
+        } else {
+            params.runtime.clone()
+        },
+        verified: params.verified.clone(),
+        cached: params.cached.clone(),
+        q: params.q.clone(),
+    }
 }
 
 /// An unparseable narrowing is simply no narrowing: the page should still show
@@ -131,26 +182,41 @@ fn render_body(
     visible: &[FastSyncSnapshot],
     nodes: &[NodeConfig],
     params: &SnapshotQuery,
+    focused_node: Option<&NodeConfig>,
     refused: Option<(&SnapshotDraft, &FieldErrors)>,
 ) -> String {
-    // "EBS Snapshots" named the wrong direction entirely: these are *inbound*
-    // archives a node fast-syncs from, not a capture of this workspace's state.
-    let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Fast-sync archives", "")]);
+    let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Fast-sync snapshots", "")]);
     let head = html::page_head(
-        "EBS Snapshots & Fast-Sync",
-        "Point-in-time cryptographic block volume checkpoints, SHA-256 integrity verifications, and one-click instance attachments.",
-        r#"<a class="btn" href="/config">⚙️ Volumes Config</a> <a class="btn primary" href="/nodes">⬡ EC2 Instances</a>"#,
+        "Fast-sync snapshots",
+        "Point-in-time block archive checkpoints, SHA-256 integrity verification, and node fast-sync application.",
+        r#"<a class="btn" href="/config">Configuration</a> <a class="btn primary" href="/nodes">Nodes</a>"#,
     );
+    let node_banner = focused_node.map_or_else(String::new, |node| {
+        format!(
+            r#"<div class="notice info" style="margin-bottom: 12px;">Showing snapshots compatible with <strong>{}</strong> ({} / {}) — <a href="/nodes/{}">Back to node</a> · <a href="/snapshots">Show all snapshots</a></div>"#,
+            html::escape(&node.name),
+            html::escape(&node.node_type.to_string()),
+            html::escape(&node.network.to_string()),
+            html::urlencoding_lite(&node.id),
+        )
+    });
+    let hidden_node: Vec<(&str, &str)> = if params.node.trim().is_empty() {
+        Vec::new()
+    } else {
+        vec![("node", params.node.trim())]
+    };
     format!(
         r#"{breadcrumb}
 {head}
 {tiles}
 {register}
+{node_banner}
 {filters}
-<h2>EBS Snapshot Inventory</h2>
+<h2>Snapshot inventory</h2>
 {table}"#,
         breadcrumb = breadcrumb,
         head = head,
+        node_banner = node_banner,
         tiles = html::cards(&[
             ("Known Snapshots", all.len().to_string()),
             (
@@ -166,17 +232,31 @@ fn render_body(
         register = register_form(refused),
         filters = html::typed_filter_form(
             "/snapshots",
-            &[],
+            &hidden_node,
             &[
-                html::FilterControl::Text {
+                html::FilterControl::Select {
                     label: "Network",
                     name: "network",
-                    value: &params.network,
+                    selected: &params.network,
+                    options: &[
+                        ("", "All networks"),
+                        ("mainnet", "mainnet"),
+                        ("testnet", "testnet"),
+                        ("private", "private"),
+                    ],
                 },
-                html::FilterControl::Text {
+                html::FilterControl::Select {
                     label: "Runtime",
                     name: "runtime",
-                    value: &params.runtime,
+                    selected: &params.runtime,
+                    options: &[
+                        ("", "All runtimes"),
+                        ("neo-cli", "neo-cli"),
+                        ("neo-go", "neo-go"),
+                        ("neo-rs", "neo-rs"),
+                        ("neox-geth", "neox-geth"),
+                        ("neox-rs", "neox-rs"),
+                    ],
                 },
                 html::FilterControl::Select {
                     label: "Verification",
@@ -230,10 +310,12 @@ fn snapshot_table(snapshots: &[FastSyncSnapshot], nodes: &[NodeConfig]) -> Strin
     let rows = snapshots
         .iter()
         .map(|snapshot| {
-            // Find nodes that can use this snapshot (matching node_type)
+            // Find nodes that can use this snapshot (matching both runtime and network)
             let compatible_nodes: Vec<&NodeConfig> = nodes
                 .iter()
-                .filter(|node| node.node_type == snapshot.node_type)
+                .filter(|node| {
+                    node.node_type == snapshot.node_type && node.network == snapshot.network
+                })
                 .collect();
 
             // Build apply buttons HTML for compatible nodes

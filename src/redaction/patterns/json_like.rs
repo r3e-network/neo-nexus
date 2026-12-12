@@ -25,9 +25,8 @@ pub(in crate::redaction) fn redact_json_like_sensitive_values(value: &str) -> Op
         let Some(value_start) = next_non_whitespace(value, colon + 1) else {
             break;
         };
-        let value_end = json_like_value_end(value, value_start);
-
         if is_sensitive_arg(key) {
+            let value_end = json_like_value_end(value, value_start);
             output.push_str(&value[cursor..colon + 1]);
             output.push_str(REDACTED_VALUE);
             cursor = value_end;
@@ -38,7 +37,7 @@ pub(in crate::redaction) fn redact_json_like_sensitive_values(value: &str) -> Op
             // are still examined instead of being skipped as an opaque value.
             scan_from = value_start + 1;
         } else {
-            scan_from = value_end;
+            scan_from = json_like_value_end(value, value_start);
         }
     }
 

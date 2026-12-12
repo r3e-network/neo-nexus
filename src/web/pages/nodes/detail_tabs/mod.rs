@@ -12,7 +12,9 @@ mod monitoring;
 mod summary;
 
 pub use access::{render_tab_iac, render_tab_security, render_tab_tags};
-pub use configuration::{render_tab_config, render_tab_networking};
+pub use configuration::{
+    render_tab_config, render_tab_networking, LiveChainProbe, RpcConsoleResult,
+};
 pub use health::{render_tab_health, HealthTabFacts};
 pub use monitoring::render_tab_monitoring;
 pub use summary::{render_tab_details, summary_banner};

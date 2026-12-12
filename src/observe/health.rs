@@ -105,6 +105,22 @@ impl HealthState {
         )
     }
 
+    /// Sort key for fleet health views: critical connectivity/liveness defects
+    /// first, then synchronization work, then healthy and stopped nodes.
+    pub fn severity_rank(self) -> u8 {
+        match self {
+            Self::Unreachable => 0,
+            Self::Stalled => 1,
+            Self::Isolated => 2,
+            Self::Degraded => 3,
+            Self::Syncing => 4,
+            Self::Starting => 5,
+            Self::Unknown => 6,
+            Self::Healthy => 7,
+            Self::Stopped => 8,
+        }
+    }
+
     /// How this state is coloured. `Unknown` is grey, never green — the whole
     /// point of the type is that "we have not looked" cannot read as a pass.
     pub fn tone(self) -> HealthTone {

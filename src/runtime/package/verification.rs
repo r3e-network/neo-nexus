@@ -9,6 +9,22 @@ use super::super::{
 use super::RuntimePackageManager;
 
 impl RuntimePackageManager {
+    /// Recheck the local artifact before switching nodes to an installation
+    /// that may have changed since it was recorded in the workspace.
+    pub fn verify_installation(installation: &super::super::RuntimeInstallation) -> Result<()> {
+        anyhow::ensure!(
+            installation.platform == RuntimePlatform::current(),
+            "installed runtime targets another platform"
+        );
+        let path = verified_source_path(&installation.binary_path)?;
+        let (digest, bytes) = sha256_file(&path)?;
+        anyhow::ensure!(
+            bytes == installation.bytes && digest == normalize_sha256(&installation.sha256)?,
+            "installed runtime size or SHA-256 changed. Reinstall the package before switching"
+        );
+        Ok(())
+    }
+
     pub fn verify(manifest: &RuntimePackageManifest) -> Result<RuntimePackageVerification> {
         validate_runtime_manifest(manifest)?;
         let source = verified_source_path(&manifest.source_path)?;

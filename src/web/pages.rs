@@ -2,11 +2,14 @@
 
 pub mod alerts;
 pub mod api_tokens;
+pub mod assistant;
 pub mod backup;
+pub mod compare;
 pub mod config;
 pub mod events;
 pub mod federation;
 pub mod home;
+pub mod labs;
 pub mod login;
 pub mod logs;
 pub mod method_not_allowed;

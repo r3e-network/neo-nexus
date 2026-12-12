@@ -16,7 +16,8 @@ pub fn custody_notice(custody: &Custody) -> String {
                 "",
                 "Local encrypted wallet ready",
                 &format!(
-                    "Account {} · Neo N3 transaction signing only · encrypted wallet fingerprint {}. No public relay or remote-admin surface is enabled.",
+                    "Key id {} · Account {} · Neo N3 transaction signing only · encrypted wallet fingerprint {}. No public relay or remote-admin surface is enabled.",
+                    key.key_id,
                     key.address,
                     fingerprint(signer.wallet_sha256())
                 ),
@@ -93,11 +94,17 @@ fn registry_notice(custody: &Custody) -> String {
             } else {
                 roles.join(" + ")
             };
+            let sole_suffix = registry
+                .backend(&profile.id)
+                .ok()
+                .and_then(|backend| backend.sole_key_id())
+                .map_or_else(String::new, |sole| format!(" · key {sole}"));
             format!(
-                "<li><strong>{}</strong><span>{} · {}</span></li>",
+                "<li><strong>{}</strong><span>{} · {}{}</span></li>",
                 html::escape(&profile.label),
                 html::escape(profile.kind.slug()),
-                html::escape(&roles)
+                html::escape(&roles),
+                html::escape(&sole_suffix),
             )
         })
         .collect::<String>();
@@ -122,6 +129,7 @@ pub fn render_local_wallet(
     });
     let rows = [
         ("Backend type", "Local encrypted wallet".to_string()),
+        ("Key ID", key.key_id.clone()),
         ("Account", key.address.clone()),
         ("Public key", key.public_key.clone()),
         ("Network", key.network.clone()),
@@ -156,7 +164,7 @@ pub fn render_local_wallet(
         unsupported.unwrap_or_default(),
         html::notice(
             "",
-            "The password is read once from a protected local file and is not retained. One zeroizing private-key allocation remains in this process until the profile is dropped; it is never stored in neonexus.db, rendered in HTML, or accepted from a browser. The wallet is hash-pinned and rechecked before each operation."
+            "The manager checks the wallet fingerprint before signing and holds one key in memory until the profile is dropped. Native signing nodes also read wallet credentials at launch. For neo-rs 0.24.0 the node receives a temporary encrypted wallet path and a password through its process environment. Use a dedicated OS account. The consensus API setting above applies to direct signing requests."
         ),
         html::table(&["Property", "Value"], &rows),
     )
@@ -167,7 +175,7 @@ fn page_head_local() -> String {
     format!(
         "{breadcrumb}{}",
         html::page_head(
-            "KMS & Custody Signer",
+            "Signing Keys & Custody Signer",
             "Explicit local-wallet backend with a narrow Neo N3 capability set.",
             "",
         )

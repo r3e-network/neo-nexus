@@ -14,6 +14,7 @@ use pragmas::{
     foreign_key_check_error, foreign_key_violations, pragma_texts, pragma_u32, pragma_u64,
 };
 use row_counts::row_counts;
+pub(in crate::workspace_integrity) use schema_checks::table_index_specs;
 use schema_checks::{required_index_checks, required_table_checks};
 
 use super::WorkspaceIntegrityReport;

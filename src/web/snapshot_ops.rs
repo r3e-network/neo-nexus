@@ -41,31 +41,39 @@ pub async fn verify_snapshot(
     State(state): State<WebState>,
     Path(snapshot_id): Path<String>,
 ) -> Response {
-    let outcome = (|| -> anyhow::Result<String> {
-        let snapshot = load_snapshot(&state, &snapshot_id)?;
-        let verification = FastSyncSnapshotManager::verify(&snapshot)
-            .map_err(|error| anyhow::anyhow!("verification failed: {error}"))?;
-        if !verification.matches {
-            anyhow::bail!(
-                "snapshot '{}' failed verification: expected {}, got {}",
-                snapshot.label,
-                short_hash(&verification.expected_sha256),
-                short_hash(&verification.sha256),
-            );
-        }
-        state
-            .commands
-            .mark_fast_sync_snapshot_verified(&snapshot.id, &verification)?;
-        let message = format!(
-            "snapshot '{}' verified — sha256 {} ({})",
-            snapshot.label,
-            short_hash(&verification.sha256),
-            format_bytes(verification.bytes),
-        );
-        record(&state, EventKind::SnapshotVerified, message.clone());
-        Ok(message)
-    })();
+    let outcome =
+        match tokio::task::spawn_blocking(move || verify_blocking(&state, &snapshot_id)).await {
+            Ok(inner) => inner,
+            Err(joined) => Err(anyhow::anyhow!(
+                "verification task did not finish: {joined}"
+            )),
+        };
     respond(outcome)
+}
+
+fn verify_blocking(state: &WebState, snapshot_id: &str) -> anyhow::Result<String> {
+    let snapshot = load_snapshot(state, snapshot_id)?;
+    let verification = FastSyncSnapshotManager::verify(&snapshot)
+        .map_err(|error| anyhow::anyhow!("verification failed: {error}"))?;
+    if !verification.matches {
+        anyhow::bail!(
+            "snapshot '{}' failed verification: expected {}, got {}",
+            snapshot.label,
+            short_hash(&verification.expected_sha256),
+            short_hash(&verification.sha256),
+        );
+    }
+    state
+        .commands
+        .mark_fast_sync_snapshot_verified(&snapshot.id, &verification)?;
+    let message = format!(
+        "snapshot '{}' verified — sha256 {} ({})",
+        snapshot.label,
+        short_hash(&verification.sha256),
+        format_bytes(verification.bytes),
+    );
+    record(state, EventKind::SnapshotVerified, message.clone());
+    Ok(message)
 }
 
 /// Download a snapshot over HTTPS into the workspace cache.
@@ -114,23 +122,29 @@ pub async fn cache_snapshot(
     State(state): State<WebState>,
     Path(snapshot_id): Path<String>,
 ) -> Response {
-    let outcome = (|| -> anyhow::Result<String> {
-        let snapshot = load_snapshot(&state, &snapshot_id)?;
-        let cache = FastSyncSnapshotManager::cache(&snapshot, state.workspace_child_dir(CACHE_DIR))
-            .map_err(|error| anyhow::anyhow!("cache failed: {error}"))?;
-        state
-            .commands
-            .mark_fast_sync_snapshot_cached(&snapshot.id, &cache)?;
-        let message = format!(
-            "snapshot '{}' cached — {} ({})",
-            snapshot.label,
-            cache.path.display(),
-            format_bytes(cache.bytes),
-        );
-        record(&state, EventKind::SnapshotCached, message.clone());
-        Ok(message)
-    })();
+    let outcome =
+        match tokio::task::spawn_blocking(move || cache_blocking(&state, &snapshot_id)).await {
+            Ok(inner) => inner,
+            Err(joined) => Err(anyhow::anyhow!("cache task did not finish: {joined}")),
+        };
     respond(outcome)
+}
+
+fn cache_blocking(state: &WebState, snapshot_id: &str) -> anyhow::Result<String> {
+    let snapshot = load_snapshot(state, snapshot_id)?;
+    let cache = FastSyncSnapshotManager::cache(&snapshot, state.workspace_child_dir(CACHE_DIR))
+        .map_err(|error| anyhow::anyhow!("cache failed: {error}"))?;
+    state
+        .commands
+        .mark_fast_sync_snapshot_cached(&snapshot.id, &cache)?;
+    let message = format!(
+        "snapshot '{}' cached — {} ({})",
+        snapshot.label,
+        cache.path.display(),
+        format_bytes(cache.bytes),
+    );
+    record(state, EventKind::SnapshotCached, message.clone());
+    Ok(message)
 }
 
 /// Register or update a snapshot manifest, then journal it as saved.

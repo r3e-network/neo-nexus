@@ -1,0 +1,292 @@
+use crate::{
+    core::lifecycle::LaunchAction,
+    roles::PrivateNetworkTemplate,
+    runtime::RuntimePlatform,
+    supervision,
+    types::NodeType,
+    web::{html, WebState},
+};
+use anyhow::{ensure, Context, Result};
+use axum::{
+    extract::{Form, RawQuery, State},
+    response::{Html, Redirect},
+};
+use std::collections::BTreeMap;
+
+pub async fn page(State(state): State<WebState>, RawQuery(query): RawQuery) -> Html<String> {
+    let body = tokio::task::spawn_blocking(move || render(&state))
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("Unable to load private labs")))
+        .unwrap_or_else(|e| html::notice("danger", &e.to_string()));
+    Html(html::layout(
+        "Private labs",
+        "labs",
+        html::flash(query.as_deref()),
+        &body,
+    ))
+}
+
+fn render(state: &WebState) -> Result<String> {
+    let preparing = html::pending_marker("Creating encrypted wallets and starting nodes…");
+    let working = html::pending_marker("Updating the lab…");
+    let mut body=html::page_head("Private labs",
+        "Run a disposable Neo N3 network on this machine. Every lab has its own network magic, committee, loopback ports and independent LevelDB stores.",
+        r#"<a class="btn" href="/runtimes">Runtimes</a> <a class="btn" href="/compare">Compare nodes</a>"#);
+    let options = state
+        .workspace
+        .list_runtime_installations()?
+        .iter()
+        .filter(|r| r.node_type == NodeType::NeoGo && r.platform == RuntimePlatform::current())
+        .map(|r| {
+            format!(
+                r#"<option value="{}">neo-go {} · {}</option>"#,
+                html::escape(&r.package_id),
+                html::escape(&r.version),
+                html::escape(&r.label)
+            )
+        })
+        .collect::<String>();
+    if options.is_empty() {
+        body.push_str(&html::notice(
+            "warn",
+            "Install a neo-go runtime for this platform to create a lab.",
+        ));
+    } else {
+        body.push_str(&format!(r#"<form method="post" action="/private-network">
+            <label class="field"><span>Installed runtime</span><select name="package" required>{options}</select></label>
+            <p>Creation starts the nodes and generates a separate encrypted test wallet for every validator. The local node needs its unlock password on disk. Never fund these wallets or use them outside the lab.</p>
+            <p class="muted">Seven nodes includes four validators, one RPC node, one state node and one indexer. Key generation may take a minute.</p>
+            <div class="actions"><button type="submit" class="btn primary" name="action" value="1">Create 1 node</button>
+            <button type="submit" class="btn" name="action" value="4">Create 4 nodes</button>
+            <button type="submit" class="btn" name="action" value="7">Create 7 nodes</button>{preparing}</div></form>"#));
+    }
+    let labs = state.engine_state().repository.lab_groups()?;
+    let roles = state.workspace.list_node_roles()?;
+    let mut groups = BTreeMap::<u32, Vec<String>>::new();
+    let nodes = state
+        .workspace
+        .list_nodes()?
+        .into_iter()
+        .filter(|n| labs.contains_key(&n.id))
+        .collect::<Vec<_>>();
+    let now = crate::web::time::now_unix();
+    let repo = state.engine_state().repository;
+    let reports = crate::core::consensus::quorum::overview(&repo, &nodes, now)?;
+    let histories = repo.fleet_sample_histories(&nodes, 1)?;
+    let health_rows = repo
+        .list_node_health()?
+        .into_iter()
+        .map(|h| (h.node_id.clone(), h))
+        .collect::<BTreeMap<_, _>>();
+    for n in &nodes {
+        if let Some(magic) = labs.get(&n.id) {
+            let link = format!(
+                r#"<a href="/nodes/{}">{}</a>"#,
+                html::urlencoding_lite(&n.id),
+                html::escape(&n.name)
+            );
+            let endpoint = crate::rpc_health::node_rpc_endpoint(n);
+            let sample = histories
+                .get(&n.id)
+                .and_then(|rows| rows.first())
+                .filter(|s| s.endpoint == endpoint);
+            let height = sample
+                .and_then(|s| s.block_height.value()?.checked_sub(1))
+                .map_or_else(|| "—".into(), |n| n.to_string());
+            let peers = sample
+                .and_then(|s| s.peers_connected.value())
+                .map_or_else(|| "—".into(), u32::to_string);
+            let age = sample.map_or_else(
+                || "No sample".into(),
+                |s| crate::web::time::relative(s.sampled_at_unix, now),
+            );
+            let health = if !n.status.is_running() {
+                "—"
+            } else {
+                health_rows
+                    .get(&n.id)
+                    .filter(|h| h.state != crate::observe::HealthState::Stopped)
+                    .map_or("Checking", |h| h.state.label())
+            };
+            groups.entry(*magic).or_default().push(html::row(&[
+                html::raw_cell(&link),
+                html::cell(roles.get(&n.id).map_or("Unknown", |r| r.label())),
+                html::cell(&n.runtime_version),
+                html::cell(&n.status.to_string()),
+                html::cell(health),
+                html::cell(&height),
+                html::cell(&peers),
+                html::cell(&age),
+                html::cell(&n.rpc_port.to_string()),
+                html::cell(&n.p2p_port.to_string()),
+            ]));
+        }
+    }
+    for (magic, rows) in groups {
+        body.push_str(&format!("<h2>Network {magic}</h2>"));
+        if let Some(report) = reports.get(&magic) {
+            use crate::core::consensus::quorum::Condition::*;
+            let detail = match report.condition {
+                Inactive => "Lab stopped.",
+                IncompleteRoster => "Check for missing or duplicate validator identities.",
+                BelowThreshold => "Below threshold. Restore missing validators first.",
+                AtThreshold => "No spare validators. Avoid further downtime.",
+                InsufficientEvidence => "Insufficient evidence. Check sampling, RPC and peers.",
+                HeightsApart => "No threshold group within one block. Compare chain progress.",
+                Partial => "Check lagging or unobserved validators.",
+                Aligned if report.configured == 1 => "Single validator. No redundancy.",
+                Aligned => "All sampled heights are within one block.",
+            };
+            let kind = match report.severity() {
+                crate::events::EventSeverity::Critical => "danger",
+                crate::events::EventSeverity::Warning => "warn",
+                _ => "ok",
+            };
+            body.push_str(&html::notice(kind,&format!("Validator processes {}/{} · dBFT threshold {} · Valid samples {} · Within one block {}. {detail}{}",
+                report.running,report.configured,report.required,report.sampled,report.aligned,
+                if report.monitor_enabled {""}else{" Monitoring is off."})));
+        }
+        body.push_str(&format!(r#"<form method="post" action="/private-network" class="actions">
+            <input type="hidden" name="magic" value="{magic}"><button class="btn" name="action" value="start">Start stopped nodes</button>
+            <button class="btn" name="action" value="stop">Stop lab</button>{working}</form>"#));
+        if !options.is_empty() {
+            body.push_str(&format!(r#"<form method="post" action="/private-network" class="actions">
+                <input type="hidden" name="magic" value="{magic}">
+                <input type="hidden" name="action" value="replica">
+                <label class="field"><span>Observer runtime</span><select name="package" required>{options}</select></label>
+                <button type="submit" class="btn">Add read-only replica</button>{working}</form>
+                <p class="muted">The replica syncs into a new store and never receives validator keys. Compare its execution after it catches up.</p>"#));
+        }
+        body.push_str(&html::table(
+            &[
+                "Node",
+                "Duty",
+                "Version",
+                "Process",
+                "Health",
+                "Last height",
+                "Peers",
+                "Sample",
+                "RPC",
+                "P2P",
+            ],
+            &rows,
+        ));
+    }
+    Ok(body)
+}
+
+#[derive(serde::Deserialize)]
+pub struct Request {
+    pub(super) action: String,
+    pub(super) package: Option<String>,
+    pub(super) magic: Option<u32>,
+}
+
+pub async fn apply(State(state): State<WebState>, Form(req): Form<Request>) -> Redirect {
+    let result = tokio::task::spawn_blocking(move || operate(&state, req))
+        .await
+        .unwrap_or_else(|_| {
+            Err(anyhow::anyhow!(
+                "Lab operation failed. Check the node list."
+            ))
+        });
+    let flash = result.map_or_else(|e| html::Flash::danger(e.to_string()), html::Flash::ok);
+    Redirect::to(&flash.redirect("/private-network"))
+}
+
+pub(super) fn operate(state: &WebState, req: Request) -> Result<String> {
+    operate_reviewed(state, req, None, None)
+}
+
+pub(super) fn operate_reviewed(
+    state: &WebState,
+    req: Request,
+    expected_nodes: Option<Vec<crate::types::NodeConfig>>,
+    expected_runtime: Option<&crate::runtime::RuntimeInstallation>,
+) -> Result<String> {
+    static BUSY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _permit = BUSY
+        .try_acquire()
+        .context("Another private lab operation is in progress")?;
+    let engine = state.engine_state();
+    let repo = &engine.repository;
+    let stop = req.action == "stop";
+    let members = if let Some(magic) = req.magic {
+        let groups = repo.lab_groups()?;
+        let mut nodes = repo
+            .list_nodes()?
+            .into_iter()
+            .filter(|n| groups.get(&n.id) == Some(&magic))
+            .collect::<Vec<_>>();
+        nodes.sort_by(|a, b| a.id.cmp(&b.id));
+        if let Some(expected) = expected_nodes {
+            ensure!(nodes == expected, "私链成员或进程状态已变化，请重新确认。");
+        }
+        Some(nodes)
+    } else {
+        None
+    };
+    let nodes = if matches!(req.action.as_str(), "start" | "stop") {
+        members.context("Select a lab")?
+    } else {
+        let template = match req.action.as_str() {
+            "replica" => None,
+            "1" => Some(PrivateNetworkTemplate::SingleValidator),
+            "4" => Some(PrivateNetworkTemplate::FourValidators),
+            "7" => Some(PrivateNetworkTemplate::SevenNodeLab),
+            _ => anyhow::bail!("Select a 1, 4 or 7 node lab"),
+        };
+        let package = req.package.context("Select an installed runtime")?;
+        let runtime = repo
+            .list_runtime_installations()?
+            .into_iter()
+            .find(|r| r.package_id == package)
+            .context("Runtime is no longer installed")?;
+        ensure!(
+            expected_runtime.is_none_or(|expected| expected == &runtime),
+            "运行版本已变化，请重新确认。"
+        );
+        if let Some(template) = template {
+            repo.create_private_lab(&state.workspace_child_dir("nodes"), template, &runtime)?
+        } else {
+            vec![repo.add_lab_replica(req.magic.context("Choose a lab")?, &runtime)?]
+        }
+    };
+    ensure!(!nodes.is_empty(), "Lab was not found");
+    let mut errors = Vec::new();
+    let mut changed = 0;
+    for node in &nodes {
+        let result = if stop {
+            if node.status.is_stopped() && node.pid.is_none() {
+                continue;
+            }
+            supervision::stop_node(&engine, node)
+        } else {
+            if node.status.is_running() {
+                continue;
+            }
+            supervision::launch_node(&engine, node, LaunchAction::Start)
+        };
+        match result {
+            Ok(_) => changed += 1,
+            Err(e) => errors.push(format!("{} · {e}", node.name)),
+        }
+    }
+    if !errors.is_empty() {
+        let details = errors
+            .iter()
+            .take(7)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        anyhow::bail!(
+            "{} of {} lab operations failed. Completed {changed}, skipped {}. Check each affected node before retrying.\n{details}",
+            errors.len(),
+            nodes.len(),
+            nodes.len() - changed - errors.len()
+        );
+    }
+    let action = if stop { "Stopped" } else { "Started" };
+    Ok(format!("{action} {changed} of {} lab nodes.", nodes.len()))
+}

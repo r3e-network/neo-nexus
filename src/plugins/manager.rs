@@ -82,7 +82,7 @@ impl PluginPackageManager {
             anyhow::bail!("plugin package did not contain installable files");
         }
 
-        write_install_manifest(InstallManifestRequest {
+        if let Err(error) = write_install_manifest(InstallManifestRequest {
             manifest,
             node,
             source_path: &source_path,
@@ -91,7 +91,10 @@ impl PluginPackageManager {
             install_result: &install_result,
             installed_at_unix,
             staging_dir: &staging_dir,
-        })?;
+        }) {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(error);
+        }
 
         if let Err(error) = replace_plugin_directory(&staging_dir, &target_dir, &backup_dir) {
             let _ = fs::remove_dir_all(&staging_dir);

@@ -20,9 +20,13 @@ mod render;
 mod rpc;
 
 pub use designation::designation_status;
+pub(crate) use designation::{designation_keys, designation_params};
 pub use governance::governance_snapshot;
+pub(crate) use governance::{governance_at, parse_candidates, public_key_list};
 pub use mempool::{mempool_telemetry, MempoolCongestion, MempoolTelemetry};
 pub use model::{
     CandidateStanding, ChainQueryError, DesignationStatus, GovernanceSnapshot, RoleDesignation,
 };
 pub use peers::{peer_telemetry, PeerConnectivity, PeerEndpoint, PeerTelemetry};
+pub(crate) use rpc::ReadOnlyRpc;
+pub use rpc::{call_read_only_rpc, NEOX_READ_ONLY_RPC_METHODS, NEO_N3_READ_ONLY_RPC_METHODS};

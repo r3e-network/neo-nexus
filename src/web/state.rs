@@ -52,6 +52,7 @@ pub struct WebState {
     metrics: Arc<MetricsStore>,
     /// Long work that outlives the request which started it.
     pub jobs: Jobs,
+    pub(crate) conversations: super::pages::assistant::Conversations,
     /// Concurrent named signing backends with explicit console, relay, and
     /// internal-signing routes. There is never an automatic fallback.
     custody: Custody,
@@ -104,6 +105,7 @@ impl WebState {
             processes,
             metrics: Arc::new(MetricsStore::default()),
             jobs: Jobs::default(),
+            conversations: Default::default(),
             custody: Custody::from_env()?,
             signer_relay: Arc::new(Semaphore::new(SIGNER_RELAY_CONCURRENCY)),
         })

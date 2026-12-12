@@ -38,6 +38,7 @@ pub(in crate::private_network) fn committee_sidecar_process(
     signer_endpoint: Option<String>,
     plan: &SignerCommandPlan,
 ) -> Result<CommitteeSidecarProcess> {
+    validate_signer_label(label)?;
     validate_signer_command_plan(plan)?;
     let binary_path = signer_sidecar_process_binary_path(launch_pack_root, &plan.binary);
     let sidecar_dir = signer_sidecar_work_dir(launch_pack_root, label);
@@ -81,6 +82,18 @@ pub(in crate::private_network) fn deployment_sidecar_processes(
 
 fn signer_sidecar_work_dir(root_path: &Path, label: &str) -> PathBuf {
     root_path.join(SIGNER_SIDECAR_ROOT).join(label)
+}
+
+fn validate_signer_label(label: &str) -> Result<()> {
+    let trimmed = label.trim();
+    if trimmed.is_empty()
+        || trimmed != label
+        || matches!(trimmed, "." | "..")
+        || trimmed.contains(['/', '\\', ':', '\0'])
+    {
+        anyhow::bail!("committee signer label {label:?} is not a safe directory component");
+    }
+    Ok(())
 }
 
 fn deployment_signer_sidecar_process(

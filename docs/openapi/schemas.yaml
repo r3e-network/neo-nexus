@@ -11,10 +11,15 @@ FleetNode:
   required:
     - id
     - name
+    - role
+    - flavor
+    - client
     - status
     - network
+    - p2p_port
     - rpc_port
     - rpc_health
+    - hermes_connected
   properties:
     id:
       type: string
@@ -29,6 +34,27 @@ FleetNode:
       minLength: 1
       maxLength: 128
       example: Validator Alpha
+
+    role:
+      type: string
+      description: Assigned node duty slug, or empty string when unassigned
+      example: validator
+
+    flavor:
+      type: string
+      description: Sizing profile summary for the assigned duty
+      example: 4 vCPU · 16 GB RAM · NVMe · Leased Signer
+
+    client:
+      type: string
+      description: Client implementation
+      enum:
+        - neo-cli
+        - neo-go
+        - neo-rs
+        - neox-geth
+        - neox-rs
+      example: neo-cli
 
     status:
       type: string
@@ -47,16 +73,22 @@ FleetNode:
       enum:
         - mainnet
         - testnet
-        - devnet
-        - custom
+        - private
       example: mainnet
+
+    p2p_port:
+      type: integer
+      description: P2P listener port number
+      minimum: 0
+      maximum: 65535
+      example: 10333
 
     rpc_port:
       type: integer
-      description: RPC endpoint port number
-      minimum: 1024
+      description: RPC endpoint port number (0 disables JSON-RPC)
+      minimum: 0
       maximum: 65535
-      example: 8545
+      example: 10332
 
     rpc_health:
       type: string
@@ -67,6 +99,17 @@ FleetNode:
         - unreachable
         - unknown
       example: healthy
+
+    signer_binding:
+      type: string
+      nullable: true
+      description: Bound signer backend/key pair (`<backend_id>/<key_id>`)
+      example: local-wallet/wallet-N123
+
+    hermes_connected:
+      type: boolean
+      description: Whether a guest Hermes agent heartbeat is active
+      example: false
 
 FleetPayload:
   type: object
@@ -83,10 +126,67 @@ FleetPayload:
       example:
         - id: mainnet-validator-01
           name: Validator Alpha
+          role: validator
+          flavor: 4 vCPU · 16 GB RAM · NVMe · Leased Signer
+          client: neo-cli
           status: running
           network: mainnet
-          rpc_port: 8545
+          p2p_port: 10333
+          rpc_port: 10332
           rpc_health: healthy
+          signer_binding: local-wallet/wallet-N123
+          hermes_connected: false
+
+PublicStatusEnvelope:
+  type: object
+  description: Redacted public workspace status envelope
+  required:
+    - status
+  properties:
+    status:
+      $ref: "#/PublicStatus"
+
+PublicStatus:
+  type: object
+  description: Inventory-minimized public node summary (camelCase)
+  required:
+    - totalNodes
+    - runningNodes
+    - syncingNodes
+    - errorNodes
+    - nodesNeedingAttention
+    - timestamp
+  properties:
+    totalNodes:
+      type: integer
+      example: 2
+    runningNodes:
+      type: integer
+      example: 1
+    syncingNodes:
+      type: integer
+      example: 1
+    errorNodes:
+      type: integer
+      example: 0
+    totalBlocks:
+      type: integer
+      nullable: true
+      description: Intentionally null on public surface
+      example: null
+    totalPeers:
+      type: integer
+      nullable: true
+      description: Intentionally null on public surface
+      example: null
+    nodesNeedingAttention:
+      type: integer
+      example: 0
+    timestamp:
+      type: integer
+      format: int64
+      description: Unix timestamp in milliseconds
+      example: 1760000000000
 
 NodeMetricsResponse:
   type: object
@@ -116,8 +216,8 @@ NodeMetricsResponse:
       type: string
       nullable: true
       format: uri
-      description: Metrics exporter URL (if adapter installed)
-      example: http://localhost:9090/metrics
+      description: Configured Prometheus metrics URL if this runtime exposes an active HTTP exporter (null otherwise)
+      example: null
 
     sync_progress:
       $ref: "#/SyncProgress"
@@ -465,102 +565,66 @@ JobProgress:
 
 PluginListResponse:
   type: object
-  description: Plugin inventory with version compatibility
+  description: Plugin catalog inventory returned by GET /api/plugins
+  required:
+    - plugins
   properties:
     node_type:
       type: string
-      description: Filtered node type
-      example: neochain
+      description: Present only when filtered by a valid node_type query parameter
+      example: neo-cli
 
     plugins:
       type: array
       items:
         $ref: "#/PluginInfo"
 
-    version_matrix:
-      $ref: "#/VersionCompatibilityMatrix"
-
 PluginInfo:
   type: object
-  description: Single plugin record
+  description: Single catalog plugin entry
   required:
+    - id
     - name
-    - version
-    - status
+    - category
+    - description
     - compatible_node_types
+    - requires_restart
   properties:
+    id:
+      type: string
+      example: state-service
+
     name:
       type: string
-      example: prometheus-exporter
+      example: StateService
 
-    version:
+    category:
       type: string
-      format: semver
-      example: "1.2.3"
+      example: State & Indexing
 
-    status:
+    description:
       type: string
-      enum:
-        - deployed
-        - unavailable
-        - incompatible
-      example: deployed
+      example: MPT state verification and historical state root RPC
 
     compatible_node_types:
       type: array
       items:
         type: string
       example:
-        - neochain
-        - ethereum
+        - neo-cli
 
-VersionCompatibilityMatrix:
-  type: object
-  description: Node type to supported versions mapping
-  additionalProperties:
-    type: array
-    items:
-      type: string
-      format: semver
-    description: Supported plugin versions for each node type
+    requires_restart:
+      type: boolean
+      example: true
 
 ErrorResponse:
   type: object
-  description: Standardized error response structure
+  description: Standard API error payload
   required:
     - error
   properties:
     error:
-      $ref: "#/ErrorDetail"
-
-ErrorDetail:
-  type: object
-  description: Detailed error information
-  required:
-    - code
-    - message
-  properties:
-    code:
       type: string
-      description: Machine-readable error code
-      pattern: "^[A-Z_]+$"
-      example: NODE_NOT_FOUND
-
-    message:
-      type: string
-      description: Human-readable error explanation
-      example: "Node 'test-node' not found in workspace"
-
-    details:
-      type: array
-      items:
-        type: string
-      description: Additional context array
-      example:
-        - "node_id must exist before lifecycle operations"
-
-    suggestion:
-      type: string
-      description: Recommended remediation action
-      example: "List available nodes first via GET /api/fleet"
+      description: Human-readable error message
+      example: "Node 'test-node' not found"
 

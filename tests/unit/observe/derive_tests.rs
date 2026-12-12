@@ -215,3 +215,65 @@ fn a_single_block_of_progress_counts_as_advancing() {
     let never_read = [NodeSample::not_observable("node-1", NOW)];
     assert!(!derive(&never_read, &ReferenceHead::SelfOnly, NOW).height_advanced_in_window);
 }
+
+#[test]
+fn sparse_multi_cadence_history_carries_identity_time_and_pool_capacity_forward() {
+    let evidence = |method: &'static str, field: &'static str, value: &str, ts: u64| {
+        Evidence::recorded(method, field, value, "http://127.0.0.1:10332", ts)
+    };
+    let mut head_only = NodeSample::unreachable(
+        "node-1",
+        NOW,
+        "http://127.0.0.1:10332",
+        crate::observe::NotSampled::NotRecorded,
+    );
+    head_only.head_ok = true;
+    head_only.block_height =
+        Observation::Known(105, evidence("getblockcount", "result", "105", NOW));
+
+    let mut pool_round = NodeSample::unreachable(
+        "node-1",
+        NOW - 120,
+        "http://127.0.0.1:10332",
+        crate::observe::NotSampled::NotRecorded,
+    );
+    pool_round.head_ok = true;
+    pool_round.block_height =
+        Observation::Known(97, evidence("getblockcount", "result", "97", NOW - 120));
+    pool_round.mempool_verified =
+        Observation::Known(250, evidence("getrawmempool", "verified", "250", NOW - 120));
+    pool_round.mempool_unverified =
+        Observation::Known(50, evidence("getrawmempool", "unverified", "50", NOW - 120));
+
+    let mut identity_round = NodeSample::unreachable(
+        "node-1",
+        NOW - 600,
+        "http://127.0.0.1:10332",
+        crate::observe::NotSampled::NotRecorded,
+    );
+    identity_round.head_ok = true;
+    identity_round.block_height =
+        Observation::Known(65, evidence("getblockcount", "result", "65", NOW - 600));
+    identity_round.observed_magic = Observation::Known(
+        860_833_102,
+        evidence("getversion", "network", "860833102", NOW - 600),
+    );
+    identity_round.ms_per_block = Observation::Known(
+        4_000,
+        evidence("getversion", "msperblock", "4000", NOW - 600),
+    );
+    identity_round.mempool_capacity =
+        Observation::Known(1_000, evidence("getversion", "cap", "1000", NOW - 600));
+    identity_round.head_block_time_unix =
+        Observation::Known(NOW - 30, evidence("getblockheader", "time", "0", NOW - 600));
+
+    let history = [head_only, pool_round, identity_round];
+    let derived = derive(&history, &ReferenceHead::SelfOnly, NOW);
+    assert_eq!(derived.observed_magic, Some(860_833_102));
+    assert_eq!(derived.block_interval_seconds, Some(4));
+    assert_eq!(derived.chain_lag_seconds, Some(30));
+    let util = derived
+        .mempool_utilisation
+        .expect("capacity and pool carried forward");
+    assert!((util - 0.3).abs() < 1e-6);
+}

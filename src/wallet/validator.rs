@@ -19,4 +19,13 @@ impl NeoWalletValidator {
     ) -> Result<NeoWalletProfile> {
         profile::profile_from_path(path, id, label, validated_at_unix)
     }
+
+    pub fn profile_with_report_from_path(
+        path: impl AsRef<Path>,
+        id: impl Into<String>,
+        label: impl Into<String>,
+        validated_at_unix: u64,
+    ) -> Result<(NeoWalletProfile, NeoWalletValidationReport)> {
+        profile::profile_with_report_from_path(path, id, label, validated_at_unix)
+    }
 }

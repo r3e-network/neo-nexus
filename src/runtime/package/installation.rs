@@ -1,6 +1,7 @@
 use std::{fs, path::Path};
 
 use anyhow::{Context, Result};
+use uuid::Uuid;
 
 use super::super::{
     current_unix_time,
@@ -54,15 +55,28 @@ impl RuntimePackageManager {
         })?;
 
         let executable_name = safe_file_name(&manifest.executable_name)?;
-        let binary_path = install_dir.join(executable_name);
-        let temp_path = binary_path.with_extension("installing");
-        let (copied_sha256, copied_bytes) = copy_file_hashed(&source, &temp_path)?;
+        let binary_path = install_dir.join(&executable_name);
+        let temp_path = install_dir.join(format!(
+            "{executable_name}.{}.installing",
+            Uuid::new_v4().simple()
+        ));
+        let (copied_sha256, copied_bytes) = match copy_file_hashed(&source, &temp_path) {
+            Ok(result) => result,
+            Err(error) => {
+                let _ = fs::remove_file(&temp_path);
+                return Err(error);
+            }
+        };
         if copied_sha256 != verification.sha256 || copied_bytes != verification.bytes {
             let _ = fs::remove_file(&temp_path);
             anyhow::bail!("runtime package copy verification failed before install");
         }
-        replace_file(&temp_path, &binary_path)?;
-        make_executable(&binary_path)?;
+        if let Err(error) =
+            make_executable(&temp_path).and_then(|()| replace_file(&temp_path, &binary_path))
+        {
+            let _ = fs::remove_file(&temp_path);
+            return Err(error);
+        }
 
         let installed_at_unix = current_unix_time()?;
         let installation = RuntimeInstallation {

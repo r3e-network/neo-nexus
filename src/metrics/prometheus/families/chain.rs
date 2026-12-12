@@ -56,75 +56,83 @@ pub(in crate::metrics::prometheus) fn push_chain_metrics(
         return;
     }
 
-    const FAMILIES: [(&str, &str); 8] = [
-        (
-            "neonexus_node_running",
-            "1 when NeoNexus believes a process is running for this node, 0 otherwise.",
-        ),
-        (
-            "neonexus_node_health",
-            "1 for the node's current chain health state, carried in the state label.",
-        ),
-        (
-            "neonexus_node_block_height",
-            "Blocks the node reported holding. Absent when the height was not read.",
-        ),
-        (
-            "neonexus_node_header_height",
-            "Headers the node reported holding. Absent when not read.",
-        ),
-        (
-            "neonexus_node_peers_connected",
-            "Peers the node reported. Absent when the client was not asked or does not answer.",
-        ),
-        (
-            "neonexus_node_rpc_latency_seconds",
-            "Round trip of the node's head call, in seconds. Absent when not measured.",
-        ),
-        (
-            "neonexus_node_head_lag_blocks",
-            "Blocks behind the highest node on the same chain. Absent with nothing to compare against.",
-        ),
-        (
-            "neonexus_node_seconds_since_height_changed",
-            "Seconds since the node's height last increased. Absent without enough history.",
-        ),
-    ];
-    for (name, help) in FAMILIES {
-        push_header(output, name, help);
-    }
+    let labeled: Vec<_> = rows.iter().map(|row| (labels_for(row), row)).collect();
 
-    for row in rows {
-        let labels = labels_for(row);
+    push_header(
+        output,
+        "neonexus_node_running",
+        "1 when NeoNexus believes a process is running for this node, 0 otherwise.",
+    );
+    for (labels, row) in &labeled {
         push_sample(
             output,
             "neonexus_node_running",
-            &labels,
+            labels,
             u8::from(row.process_running),
         );
+    }
+
+    push_header(
+        output,
+        "neonexus_node_health",
+        "1 for the node's current chain health state, carried in the state label.",
+    );
+    for (labels, row) in &labeled {
         if let Some(state) = &row.health_state {
             let mut with_state = labels.clone();
             with_state.push(("state", state.clone()));
             push_sample(output, "neonexus_node_health", &with_state, 1);
         }
+    }
+
+    push_header(
+        output,
+        "neonexus_node_block_height",
+        "Blocks the node reported holding. Absent when the height was not read.",
+    );
+    for (labels, row) in &labeled {
         push_optional(
             output,
             "neonexus_node_block_height",
-            &labels,
+            labels,
             row.block_height,
         );
+    }
+
+    push_header(
+        output,
+        "neonexus_node_header_height",
+        "Headers the node reported holding. Absent when not read.",
+    );
+    for (labels, row) in &labeled {
         push_optional(
             output,
             "neonexus_node_header_height",
-            &labels,
+            labels,
             row.header_height,
         );
+    }
+
+    push_header(
+        output,
+        "neonexus_node_peers_connected",
+        "Peers the node reported. Absent when the client was not asked or does not answer.",
+    );
+    for (labels, row) in &labeled {
         push_optional(
             output,
             "neonexus_node_peers_connected",
-            &labels,
+            labels,
             row.peers_connected,
         );
+    }
+
+    push_header(
+        output,
+        "neonexus_node_rpc_latency_seconds",
+        "Round trip of the node's head call, in seconds. Absent when not measured.",
+    );
+    for (labels, row) in &labeled {
         if let Some(latency_ms) = row.rpc_latency_ms {
             // Seconds, because that is the unit Prometheus expects and the
             // documented name promises. A `_seconds` metric carrying
@@ -132,20 +140,36 @@ pub(in crate::metrics::prometheus) fn push_chain_metrics(
             push_sample(
                 output,
                 "neonexus_node_rpc_latency_seconds",
-                &labels,
+                labels,
                 f64::from(latency_ms) / 1_000.0,
             );
         }
+    }
+
+    push_header(
+        output,
+        "neonexus_node_head_lag_blocks",
+        "Blocks behind the highest node on the same chain. Absent with nothing to compare against.",
+    );
+    for (labels, row) in &labeled {
         push_optional(
             output,
             "neonexus_node_head_lag_blocks",
-            &labels,
+            labels,
             row.head_lag_blocks,
         );
+    }
+
+    push_header(
+        output,
+        "neonexus_node_seconds_since_height_changed",
+        "Seconds since the node's height last increased. Absent without enough history.",
+    );
+    for (labels, row) in &labeled {
         push_optional(
             output,
             "neonexus_node_seconds_since_height_changed",
-            &labels,
+            labels,
             row.seconds_since_height_changed,
         );
     }

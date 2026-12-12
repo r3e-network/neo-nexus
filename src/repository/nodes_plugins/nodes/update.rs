@@ -1,16 +1,108 @@
 use super::*;
 
 impl Repository {
+    /// Keep start, rebind and role changes out of the final directory rename.
+    /// The expensive client replay happens before this short write reservation.
+    pub(crate) fn publish_replay(&self, publish: impl FnOnce() -> Result<()>) -> Result<()> {
+        let mut db = self.connection()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        publish()?;
+        tx.commit()?;
+        Ok(())
+    }
+    /// Recheck both selections after the binary digest has been computed. Leave
+    /// arguments, listener settings and concurrent edits to other fields intact.
+    pub(crate) fn bind_installation(
+        &self,
+        node: &NodeConfig,
+        package: &crate::runtime::RuntimeInstallation,
+    ) -> Result<()> {
+        crate::core::runtime_change::Plan::selected(self, node, package)?.apply(self)?;
+        Ok(())
+    }
+
+    /// Editing listeners must never replace launch arguments or release an
+    /// imported runtime from quarantine. Compare the network snapshot too, so
+    /// two editors cannot silently overwrite each other's port changes.
+    pub fn update_node_network(&self, node: &NodeConfig, input: &NewNode) -> Result<()> {
+        crate::types::validate_node_id(&node.id)?;
+        crate::types::validate_node_ports(input.rpc_port, input.p2p_port, input.ws_port)?;
+        anyhow::ensure!(
+            !node.status.is_active() && node.pid.is_none(),
+            "stop the node before changing network settings"
+        );
+        let mut connection = self.connection()?;
+        let tx = connection.transaction()?;
+        if node.network != input.network {
+            Self::check_network_bindings(&tx, &node.id)?;
+        } else if node.rpc_port != 0 && input.rpc_port == 0 {
+            Self::check_route_binding(&tx, &node.id)?;
+        }
+        for port in [Some(input.p2p_port), Some(input.rpc_port), input.ws_port]
+            .into_iter()
+            .flatten()
+            .filter(|p| *p != 0)
+        {
+            let conflict: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM nodes WHERE id <> ?1 AND ?2 IN (rpc_port, p2p_port, ws_port))",
+                params![node.id, port], |row| row.get(0))?;
+            anyhow::ensure!(!conflict, "port {port} is already reserved by another node");
+        }
+        let changed = tx.execute(
+            "UPDATE nodes SET network = ?1, rpc_port = ?2, p2p_port = ?3, ws_port = ?4
+             WHERE id = ?5 AND node_type = ?6 AND status = ?7 AND pid IS NULL
+               AND network = ?8 AND rpc_port = ?9 AND p2p_port = ?10 AND ws_port IS ?11",
+            params![
+                input.network.to_string(),
+                input.rpc_port,
+                input.p2p_port,
+                input.ws_port,
+                node.id,
+                node.node_type.to_string(),
+                node.status.to_string(),
+                node.network.to_string(),
+                node.rpc_port,
+                node.p2p_port,
+                node.ws_port
+            ],
+        )?;
+        anyhow::ensure!(
+            changed == 1,
+            "node changed while saving. Reload and review its network settings"
+        );
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn check_network_bindings(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
+        Self::check_route_binding(tx, id)?;
+        let bound: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM node_signer_bindings WHERE node_id = ?1)
+                 OR EXISTS(SELECT 1 FROM node_wallets WHERE node_id = ?1)",
+            params![id],
+            |row| row.get(0),
+        )?;
+        anyhow::ensure!(!bound, "unbind the wallet and signer before switching networks or chain families. Review both identities before rebinding");
+        Ok(())
+    }
+
     pub fn update_node(&self, id: &str, input: NewNode) -> Result<NodeConfig> {
         crate::types::validate_node_id(id)?;
         validate_node_input(&input)?;
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
-        let (status_raw, pid) = transaction
+        let (status_raw, pid, prior_network, prior_type) = transaction
             .query_row(
-                "SELECT status, pid FROM nodes WHERE id = ?1",
+                "SELECT status, pid, network, node_type FROM nodes WHERE id = ?1",
                 params![id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<u32>>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<u32>>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                },
             )
             .with_context(|| format!("node {id} was not found"))?;
         let status = NodeStatus::from_str(&status_raw)?;
@@ -18,6 +110,11 @@ impl Repository {
             anyhow::bail!(
                 "stop node {id} before changing its runtime, arguments, network or ports"
             );
+        }
+        if prior_network != input.network.to_string()
+            || NodeType::from_str(&prior_type)?.family() != input.node_type.family()
+        {
+            Self::check_network_bindings(&transaction, id)?;
         }
         let name = input.name.trim().to_string();
         let runtime_version = normalize_runtime_version(&input.runtime_version);
@@ -169,7 +266,14 @@ impl Repository {
                AND p2p_port = ?12
                AND ws_port IS ?13
                AND status = ?14
-               AND pid IS ?15",
+               AND pid IS ?15
+               AND NOT EXISTS (
+                    SELECT 1 FROM node_signer_bindings mine
+                    JOIN node_signer_bindings peer ON peer.backend_id=mine.backend_id AND peer.key_id=mine.key_id
+                    JOIN nodes other ON other.id=peer.node_id
+                    WHERE mine.node_id=?3 AND other.id<>?3
+                    AND (other.status IN ('starting','running') OR other.pid IS NOT NULL)
+               )",
             params![
                 NodeStatus::Starting.to_string(),
                 node.pid,

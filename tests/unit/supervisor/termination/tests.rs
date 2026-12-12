@@ -207,3 +207,38 @@ fn pid_stop_reports_success_only_after_the_original_process_is_gone() {
     assert_ne!(recorded_process(&node), RecordedProcess::Alive);
     let _ = witness.wait();
 }
+
+#[test]
+fn invalid_pids_and_deleted_exe_suffix_are_handled_safely() {
+    assert!(!super::process_is_live(0));
+    assert!(!super::process_is_live(u32::MAX));
+    let exe = std::env::current_exe().expect("current exe path");
+    let deleted = PathBuf::from(format!("{} (deleted)", exe.display()));
+    assert_eq!(super::executable_paths_match(&deleted, &exe), Some(true));
+}
+
+#[test]
+fn batch_recorded_processes_classifies_multiple_nodes_in_one_scan() {
+    let mut witness = spawn_witness();
+    let pid = witness.id();
+    let binary = if cfg!(windows) {
+        r"C:\Windows\System32\ping.exe"
+    } else {
+        "/bin/sleep"
+    };
+    let mut alive = node_recorded_as(binary, Some(pid));
+    alive.id = "alive-node".to_string();
+    let mut gone = node_recorded_as(binary, Some(4_000_000));
+    gone.id = "gone-node".to_string();
+
+    let mut duplicate = alive.clone();
+    duplicate.id = "same-process".to_string();
+    let verdicts = super::recorded_processes(&[alive, gone, duplicate]);
+    assert_eq!(verdicts.get("same-process"), Some(&RecordedProcess::Alive));
+    assert!(super::live_pids(&[pid, pid]).contains(&pid));
+    assert_eq!(verdicts.get("alive-node"), Some(&RecordedProcess::Alive));
+    assert_eq!(verdicts.get("gone-node"), Some(&RecordedProcess::Gone));
+
+    let _ = witness.kill();
+    let _ = witness.wait();
+}

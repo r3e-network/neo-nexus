@@ -1,10 +1,14 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result};
 
 use crate::{
     catalog::PluginState,
-    config::format::{config_filename, config_format},
+    config::format::{config_filename, config_format, GenerationContext},
+    roles::NodeRole,
     types::{node_workspace_path, NodeConfig},
 };
 
@@ -13,10 +17,12 @@ use super::super::{model::NodeConfigExportReport, node::ConfigExporter};
 pub(super) fn export_node_configs(
     output_dir: &Path,
     nodes: &[(NodeConfig, Vec<PluginState>)],
+    roles: &HashMap<String, NodeRole>,
 ) -> Result<Vec<NodeConfigExportReport>> {
     let mut reports = Vec::with_capacity(nodes.len());
     for (node, plugins) in nodes {
-        reports.push(export_node_config(output_dir, node, plugins)?);
+        let role = roles.get(&node.id).copied();
+        reports.push(export_node_config(output_dir, node, plugins, role)?);
     }
     Ok(reports)
 }
@@ -25,10 +31,14 @@ fn export_node_config(
     output_dir: &Path,
     node: &NodeConfig,
     plugins: &[PluginState],
+    role: Option<NodeRole>,
 ) -> Result<NodeConfigExportReport> {
     let path = node_config_path(output_dir, node)?;
-    let export = ConfigExporter::write_node_config_to_path(&path, node, plugins)
-        .with_context(|| format!("failed to export config for {}", node.name))?;
+    let context = role.map(GenerationContext::for_role).unwrap_or_default();
+    let export = ConfigExporter::write_node_config_to_path_with_context(
+        &path, node, plugins, None, &context,
+    )
+    .with_context(|| format!("failed to export config for {}", node.name))?;
 
     Ok(NodeConfigExportReport {
         node_id: node.id.clone(),

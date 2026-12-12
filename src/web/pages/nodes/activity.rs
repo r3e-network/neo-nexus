@@ -7,26 +7,17 @@ use crate::{
 };
 
 pub fn instance_activity_card(state: &WebState, node: &NodeConfig) -> String {
-    let filter = RuntimeEventFilter::new(None, &node.name, 25);
+    let filter = RuntimeEventFilter::new(None, "", 25).for_node(&node.id);
     let events = state.workspace.list_events(filter).unwrap_or_default();
-    let node_events: Vec<&RuntimeEvent> = events
-        .iter()
-        .filter(|e| {
-            e.node_id.as_deref() == Some(node.id.as_str())
-                || e.node_name.as_deref() == Some(node.name.as_str())
-                || e.message.contains(&node.name)
-                || e.message.contains(&node.id)
-        })
-        .take(8)
-        .collect();
+    let node_events: Vec<&RuntimeEvent> = events.iter().take(8).collect();
 
     let rows = node_events
         .iter()
         .map(|event| {
             let severity_badge = match event.severity {
-                EventSeverity::Info => r#"<span class="badge running">INFO</span>"#,
-                EventSeverity::Warning => r#"<span class="badge warn">WARN</span>"#,
-                EventSeverity::Critical => r#"<span class="badge stopped">CRIT</span>"#,
+                EventSeverity::Info => r#"<span class="badge event-info">INFO</span>"#,
+                EventSeverity::Warning => r#"<span class="badge event-warning">WARN</span>"#,
+                EventSeverity::Critical => r#"<span class="badge event-critical">CRIT</span>"#,
             };
             html::row(&[
                 html::raw_cell(&time::time_cell(Some(event.occurred_at_unix))),

@@ -6,7 +6,7 @@ use std::{
 use super::*;
 use crate::{
     events::{EventKind, RuntimeEventFilter},
-    observe::{Evidence, HealthState, Observation},
+    observe::{Evidence, HealthState, NodeSample, Observation},
     repository::Repository,
     signing::SignerRegistry,
     supervisor::ProcessSupervisor,

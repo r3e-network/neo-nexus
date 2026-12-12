@@ -66,33 +66,49 @@ pub(super) fn evaluate_fleet(
     nodes: &[NodeConfig],
     tracker: &mut HealthTracker,
     now_unix: u64,
-) {
+) -> BTreeMap<String, Vec<NodeSample>> {
     let Ok(stored) = state.repository.list_node_health() else {
-        return;
+        return BTreeMap::new();
     };
     let stored: BTreeMap<String, NodeHealth> = stored
         .into_iter()
         .map(|health| (health.node_id.clone(), health))
         .collect();
 
-    let histories: BTreeMap<String, Vec<NodeSample>> = nodes
-        .iter()
-        .filter_map(|node| {
-            state
-                .repository
-                .recent_node_samples(&node.id, DERIVE_WINDOW)
-                .ok()
-                .map(|history| (node.id.clone(), history))
-        })
-        .collect();
+    let histories = state
+        .repository
+        .fleet_sample_histories(nodes, DERIVE_WINDOW)
+        .unwrap_or_else(|error| {
+            // Keep judging unaffected nodes if a single history is unreadable.
+            log::warn!(
+                "Cannot read fleet history in one snapshot: {error}. Reading individual nodes."
+            );
+            nodes
+                .iter()
+                .filter_map(|node| {
+                    state
+                        .repository
+                        .recent_node_samples(&node.id, DERIVE_WINDOW)
+                        .ok()
+                        .map(|history| (node.id.clone(), history))
+                })
+                .collect()
+        });
+    let labs = state.repository.lab_expected_peers().unwrap_or_default();
     let references = reference_heads(nodes, &histories);
+
+    let monitor_interval_secs = state
+        .repository
+        .load_rpc_health_monitor_policy()
+        .map_or(15, |policy| policy.normalized().interval_seconds);
 
     let mut changed = false;
     for node in nodes {
         let history = histories.get(&node.id).map(Vec::as_slice).unwrap_or(&[]);
         let reference = references.get(&node.id).unwrap_or(&ReferenceHead::SelfOnly);
         let derived = derive(history, reference, now_unix);
-        let policy = HealthPolicy::for_block_interval(derived.block_interval_seconds);
+        let policy = HealthPolicy::for_block_interval(derived.block_interval_seconds)
+            .with_monitor_interval(monitor_interval_secs);
         let uptime = state
             .supervisor()
             .started_at_unix(&node.id)
@@ -111,9 +127,8 @@ pub(super) fn evaluate_fleet(
             latest: history.first(),
             derived: &derived,
             consecutive_failures: scheduler.consecutive_failures(&node.id),
-            // Not yet knowable: it needs the network's own seed list, and a
-            // guessed number would make a correctly-peered node look thin.
-            expected_peers: None,
+            // A solitary lab creates blocks itself and has no peer to dial.
+            expected_peers: labs.get(&node.id).copied(),
             policy,
         });
         changed |= commit(
@@ -131,6 +146,7 @@ pub(super) fn evaluate_fleet(
             .repository
             .prune_health_transitions_keep_recent_per_node(TRANSITIONS_KEPT_PER_NODE);
     }
+    histories
 }
 
 /// Store the verdict, and say so if it is new.

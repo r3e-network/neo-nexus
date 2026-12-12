@@ -99,8 +99,14 @@ impl ConfigExporter {
         }
 
         let path = path.as_ref().to_path_buf();
-        let sidecars =
-            Self::write_config_set(&path, rendered.text.as_bytes(), node, plugins, context)?;
+        let sidecars = Self::write_config_set(
+            &path,
+            rendered.text.as_bytes(),
+            node,
+            plugins,
+            profile,
+            context,
+        )?;
 
         Ok(ConfigExport {
             bytes_written: rendered.text.len() + sidecars.bytes_written,
@@ -175,6 +181,7 @@ impl ConfigExporter {
         primary_text: &[u8],
         node: &NodeConfig,
         plugins: &[PluginState],
+        profile: Option<&crate::config::RuntimeConfigProfile>,
         context: &GenerationContext,
     ) -> Result<WrittenSidecars> {
         let Some(node_dir) = primary.parent() else {
@@ -184,7 +191,9 @@ impl ConfigExporter {
             );
         };
 
-        let generated = ConfigGenerator::sidecars_for_node_with_context(node, plugins, context);
+        let generated = ConfigGenerator::sidecars_for_node_with_profile_and_context(
+            node, plugins, profile, context,
+        );
         let mut written = WrittenSidecars::default();
         let mut staged_sidecars = Vec::with_capacity(generated.len());
         for sidecar in &generated {

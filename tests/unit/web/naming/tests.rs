@@ -44,38 +44,45 @@ fn breadcrumb_trails() -> Vec<(String, Vec<(String, String)>)> {
     for (path, text) in page_sources() {
         let mut rest = text.as_str();
         while let Some(at) = rest.find("breadcrumb(&[") {
-            let after = &rest[at..];
-            let Some(end) = after.find("]);") else { break };
-            let block = &after[..end];
+            let after_open = &rest[at + "breadcrumb(&[".len()..];
+            let Some(block_end) = find_closing_bracket(after_open) else {
+                break;
+            };
+            let block = &after_open[..block_end];
             let mut crumbs = Vec::new();
-            for line in block.lines() {
-                let line = line.trim();
-                if line.starts_with("//") {
+            let mut scan = block;
+            while let Some(open) = scan.find("(\"") {
+                // Skip commented-out examples on the same line.
+                let prefix = &scan[..open];
+                if prefix
+                    .rsplit('\n')
+                    .next()
+                    .is_some_and(|line| line.contains("//"))
+                {
+                    scan = &scan[open + 2..];
                     continue;
                 }
-                // `("Label", "/href"),`
-                let Some(open) = line.find("(\"") else {
-                    continue;
-                };
-                let tail = &line[open + 2..];
+                let tail = &scan[open + 2..];
                 let Some(label_end) = tail.find('"') else {
-                    continue;
+                    break;
                 };
                 let label = &tail[..label_end];
                 let after_label = &tail[label_end + 1..];
                 let Some(href_open) = after_label.find('"') else {
+                    scan = after_label;
                     continue;
                 };
                 let href_tail = &after_label[href_open + 1..];
                 let Some(href_end) = href_tail.find('"') else {
-                    continue;
+                    break;
                 };
                 crumbs.push((label.to_string(), href_tail[..href_end].to_string()));
+                scan = &href_tail[href_end + 1..];
             }
             if !crumbs.is_empty() {
                 trails.push((path.clone(), crumbs));
             }
-            rest = &after[end..];
+            rest = &after_open[block_end + 1..];
         }
     }
     assert!(
@@ -84,6 +91,36 @@ fn breadcrumb_trails() -> Vec<(String, Vec<(String, String)>)> {
         trails.len()
     );
     trails
+}
+
+fn find_closing_bracket(source: &str) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (idx, ch) in source.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(idx);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Every crumb, flattened, with the file it came from.

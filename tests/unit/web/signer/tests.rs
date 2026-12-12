@@ -129,3 +129,61 @@ fn caller_rotation_and_deletion_require_review_pages() {
     assert!(rotate.contains(r#"class="danger""#));
     assert!(delete.contains(r#"class="danger""#));
 }
+
+#[test]
+fn signer_audit_panel_renders_tx_id_and_filters_rows() {
+    use crate::signer_client::{AuditRow, KeyPublic};
+
+    let keys = vec![KeyPublic {
+        key_id: "key-consensus-1".to_string(),
+        label: "Consensus Key".to_string(),
+        network: "private".to_string(),
+        network_magic: None,
+        chain_family: Some("neo_n3".to_string()),
+        chain_id: None,
+        public_key: "03aaaa".to_string(),
+        script_hash: "0x1111".to_string(),
+        address: "N1111".to_string(),
+        verification_script: "0c21".to_string(),
+        signing_enabled: true,
+        additional_fields: Default::default(),
+    }];
+    let rows = vec![
+        AuditRow {
+            id: 1,
+            recorded_at_unix: 1_760_000_000,
+            action: "sign_tx".to_string(),
+            outcome: "allowed".to_string(),
+            caller_id: Some("caller-1".to_string()),
+            key_id: Some("key-consensus-1".to_string()),
+            tx_id: Some("0xdeadbeef123456".to_string()),
+            reason: None,
+            detail: Some("vote cast".to_string()),
+            origin: Some("http://127.0.0.1:8080".to_string()),
+        },
+        AuditRow {
+            id: 2,
+            recorded_at_unix: 1_760_000_100,
+            action: "sign_raw".to_string(),
+            outcome: "refused".to_string(),
+            caller_id: Some("caller-2".to_string()),
+            key_id: Some("key-other".to_string()),
+            tx_id: Some("0xcafebabe9999".to_string()),
+            reason: Some("raw_disabled".to_string()),
+            detail: None,
+            origin: None,
+        },
+    ];
+
+    let all_html = overview::audit_panel(&rows, &keys, &[], &overview::AuditFilter::default());
+    assert!(all_html.contains("Tx ID"));
+    assert!(all_html.contains("0xdeadbeef123456"));
+    assert!(all_html.contains("0xcafebabe9999"));
+
+    let filter = overview::AuditFilter::from_query(Some(
+        "tab=audit&outcome=allowed&key=key-consensus-1&q=deadbeef",
+    ));
+    let filtered_html = overview::audit_panel(&rows, &keys, &[], &filter);
+    assert!(filtered_html.contains("0xdeadbeef123456"));
+    assert!(!filtered_html.contains("0xcafebabe9999"));
+}

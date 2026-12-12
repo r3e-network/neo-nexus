@@ -16,20 +16,25 @@ pub(super) fn check(
     check_toml_u64_eq(report, value, &["Eth", "NetworkId"], chain_id, "Chain id");
     check_toml_string(report, value, &["Eth", "SyncMode"], "snap", "Sync mode");
 
-    check_toml_u16(
-        report,
-        value,
-        &["Node", "HTTPPort"],
-        node.rpc_port,
-        "RPC port",
-    );
-    check_toml_string(
-        report,
-        value,
-        &["Node", "HTTPHost"],
-        "127.0.0.1",
-        "RPC bind",
-    );
+    if node.rpc_port == 0 {
+        check_toml_absent(report, value, &["Node", "HTTPPort"], "RPC port disabled");
+        check_toml_absent(report, value, &["Node", "HTTPHost"], "RPC bind disabled");
+    } else {
+        check_toml_u16(
+            report,
+            value,
+            &["Node", "HTTPPort"],
+            node.rpc_port,
+            "RPC port",
+        );
+        check_toml_string(
+            report,
+            value,
+            &["Node", "HTTPHost"],
+            "127.0.0.1",
+            "RPC bind",
+        );
+    }
     check_toml_string(
         report,
         value,
@@ -60,10 +65,26 @@ fn bootnodes(network: Network, report: &mut ConfigValidationReport, value: &toml
     if expected.is_empty() {
         if actual.is_empty() {
             report.pass("Bootnodes", "A private network carries no bootnodes.");
-        } else {
+            return;
+        }
+        if let Some(peer) = actual.iter().find(|peer| !is_enode(peer)) {
+            report.critical("Bootnodes", format!("`{peer}` is not an enode URL."));
+            return;
+        }
+        let public_mainnet = neox_bootnodes(Network::Mainnet);
+        let public_testnet = neox_bootnodes(Network::Testnet);
+        if actual.iter().any(|peer| {
+            public_mainnet.iter().any(|known| known == peer)
+                || public_testnet.iter().any(|known| known == peer)
+        }) {
             report.critical(
                 "Bootnodes",
                 "A private network must not carry public Neo X bootnodes.",
+            );
+        } else {
+            report.pass(
+                "Bootnodes",
+                format!("{} private bootnode(s) configured.", actual.len()),
             );
         }
         return;
@@ -81,13 +102,24 @@ fn bootnodes(network: Network, report: &mut ConfigValidationReport, value: &toml
         );
         return;
     }
-    match actual.iter().find(|peer| !is_enode(peer)) {
-        Some(peer) => report.critical("Bootnodes", format!("`{peer}` is not an enode URL.")),
-        None => report.pass(
-            "Bootnodes",
-            format!("{} peer(s) for {network}.", actual.len()),
-        ),
+    if let Some(peer) = actual.iter().find(|peer| !is_enode(peer)) {
+        report.critical("Bootnodes", format!("`{peer}` is not an enode URL."));
+        return;
     }
+    if let Some(missing) = expected
+        .iter()
+        .find(|expected_peer| !actual.iter().any(|peer| peer == expected_peer))
+    {
+        report.critical(
+            "Bootnodes",
+            format!("missing expected {network} bootnode `{missing}`."),
+        );
+        return;
+    }
+    report.pass(
+        "Bootnodes",
+        format!("{} peer(s) for {network}.", actual.len()),
+    );
 }
 
 /// An `enode://` URL is `enode://<128 hex>@host:port`. A truncated one is a

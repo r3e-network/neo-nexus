@@ -20,21 +20,47 @@ impl Repository {
     pub fn set_node_wallet(&self, node_id: &str, profile_id: Option<&str>) -> Result<()> {
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
+        Self::set_node_wallet_tx(&transaction, node_id, profile_id)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub(in crate::repository) fn set_node_wallet_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        node_id: &str,
+        profile_id: Option<&str>,
+    ) -> Result<()> {
+        crate::types::validate_node_id(node_id)?;
+        let (status_raw, pid) = transaction
+            .query_row(
+                "SELECT status, pid FROM nodes WHERE id = ?1",
+                rusqlite::params![node_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<u32>>(1)?)),
+            )
+            .with_context(|| format!("node {node_id} was not found"))?;
+        let status = NodeStatus::from_str(&status_raw)?;
+        if status.is_active() || pid.is_some() {
+            anyhow::bail!("stop node {node_id} before changing its wallet binding");
+        }
         match profile_id {
             Some(profile_id) => {
                 let existing_owner: Option<String> = transaction
                     .query_row(
-                        "SELECT node_id FROM node_wallets WHERE wallet_profile_id = ?1",
-                        rusqlite::params![profile_id],
+                        "SELECT w.node_id FROM node_wallets w
+                         LEFT JOIN neo_wallet_profiles owner ON owner.id = w.wallet_profile_id
+                         LEFT JOIN neo_wallet_profiles candidate ON candidate.id = ?1
+                         WHERE w.node_id <> ?2 AND (w.wallet_profile_id = ?1
+                           OR owner.wallet_sha256 = candidate.wallet_sha256 COLLATE NOCASE
+                           OR owner.primary_address = candidate.primary_address)
+                         LIMIT 1",
+                        rusqlite::params![profile_id, node_id],
                         |row| row.get(0),
                     )
                     .optional()?;
                 if let Some(owner) = existing_owner {
-                    if owner != node_id {
-                        anyhow::bail!(
+                    anyhow::bail!(
                             "wallet profile '{profile_id}' is already leased to instance '{owner}'. One wallet signs for one node; release it there first."
                         );
-                    }
                 }
                 transaction.execute(
                     "INSERT INTO node_wallets (node_id, wallet_profile_id) VALUES (?1, ?2)
@@ -47,7 +73,6 @@ impl Repository {
                 rusqlite::params![node_id],
             )?,
         };
-        transaction.commit()?;
         Ok(())
     }
 
@@ -62,6 +87,16 @@ impl Repository {
             return Ok(None);
         };
         Ok(Some(row.get(0)?))
+    }
+
+    /// Every `(node_id, wallet_profile_id)` lease in the workspace.
+    pub fn list_all_node_wallets(&self) -> Result<Vec<(String, String)>> {
+        let connection = self.connection()?;
+        let mut statement = connection
+            .prepare("SELECT node_id, wallet_profile_id FROM node_wallets ORDER BY node_id ASC")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("failed to load wallet leases")
     }
 }
 

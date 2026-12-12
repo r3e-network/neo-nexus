@@ -13,12 +13,11 @@ pub(super) fn check(
     value: &toml::Value,
 ) {
     check_toml_u16(report, value, &["p2p", "port"], node.p2p_port, "P2P port");
-    check_toml_string(
+    check_toml_absent(
         report,
         value,
         &["p2p", "bind_address"],
-        "0.0.0.0",
-        "P2P bind",
+        "Unsupported P2P bind setting",
     );
     check_toml_u32(
         report,

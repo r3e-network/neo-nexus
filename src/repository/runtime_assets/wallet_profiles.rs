@@ -2,9 +2,16 @@ use super::*;
 
 impl Repository {
     pub fn upsert_neo_wallet_profile(&self, profile: &NeoWalletProfile) -> Result<()> {
-        validate_neo_wallet_profile(profile)?;
         let connection = self.connection()?;
-        connection.execute(
+        Self::upsert_neo_wallet_profile_on(&connection, profile)
+    }
+
+    pub(in crate::repository) fn upsert_neo_wallet_profile_on(
+        connection: &Connection,
+        profile: &NeoWalletProfile,
+    ) -> Result<()> {
+        validate_neo_wallet_profile(profile)?;
+        let changed = connection.execute(
             "INSERT INTO neo_wallet_profiles (
                 id, label, source_path, wallet_version, primary_address,
                 contract_public_keys, wallet_sha256, account_count, encrypted_account_count,
@@ -24,7 +31,11 @@ impl Repository {
                 default_account_count = excluded.default_account_count,
                 watch_only_account_count = excluded.watch_only_account_count,
                 validated_at_unix = excluded.validated_at_unix,
-                last_used_at_unix = excluded.last_used_at_unix",
+                last_used_at_unix = excluded.last_used_at_unix
+             WHERE NOT EXISTS (SELECT 1 FROM node_wallets WHERE wallet_profile_id = excluded.id)
+                OR (neo_wallet_profiles.wallet_sha256 = excluded.wallet_sha256
+                    AND neo_wallet_profiles.primary_address = excluded.primary_address
+                    AND neo_wallet_profiles.source_path = excluded.source_path)",
             params![
                 &profile.id,
                 &profile.label,
@@ -41,6 +52,10 @@ impl Repository {
                 profile.last_used_at_unix,
             ],
         )?;
+        anyhow::ensure!(
+            changed == 1,
+            "release the bound wallet profile before replacing its file or identity"
+        );
         Ok(())
     }
 
@@ -73,10 +88,21 @@ impl Repository {
     }
 
     pub fn delete_neo_wallet_profile(&self, id: &str) -> Result<()> {
-        let connection = self.connection()?;
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction()?;
+        let bound: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM node_wallets WHERE wallet_profile_id = ?1)",
+            params![id],
+            |row| row.get(0),
+        )?;
+        anyhow::ensure!(
+            !bound,
+            "release the wallet profile from its node before deleting it"
+        );
         let deleted =
-            connection.execute("DELETE FROM neo_wallet_profiles WHERE id = ?1", params![id])?;
+            transaction.execute("DELETE FROM neo_wallet_profiles WHERE id = ?1", params![id])?;
         ensure_affected_rows(deleted, "Neo wallet profile", id)?;
+        transaction.commit()?;
         Ok(())
     }
 }
