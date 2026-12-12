@@ -1,4 +1,4 @@
-use chrono::{DateTime, NaiveDateTime};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use super::{LogEntry, SyncProgress};
 
@@ -37,27 +37,17 @@ pub(super) fn ts_parse_timestamp(ts_str: &str) -> Option<u64> {
 
 pub(super) fn parse_iso_timestamp_str(raw: &str) -> Option<u64> {
     let trimmed = raw.trim();
-    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
-        return u64::try_from(dt.timestamp()).ok();
+    let parse = |s: &str| OffsetDateTime::parse(s, &Rfc3339);
+    if let Ok(dt) = parse(trimmed) {
+        return u64::try_from(dt.unix_timestamp()).ok();
     }
     let normalized = trimmed.replace('/', "-").replace(' ', "T");
-    // Support `+0000` / `-0500` timezone offsets without colon (e.g. Geth logs)
-    if let Some(colon_fixed) = normalize_compact_offset(&normalized) {
-        if let Ok(dt) = DateTime::parse_from_rfc3339(&colon_fixed) {
-            return u64::try_from(dt.timestamp()).ok();
-        }
-    }
-    for fmt in [
-        "%Y-%m-%dT%H:%M:%S%.f",
-        "%Y-%m-%dT%H:%M:%S",
-        "%m-%d|%H:%M:%S%.f",
-        "%m-%d|%H:%M:%S",
-    ] {
-        if let Ok(naive) = NaiveDateTime::parse_from_str(&normalized, fmt) {
-            return u64::try_from(naive.and_utc().timestamp()).ok();
-        }
-    }
-    None
+    // Accept Geth's compact offsets. A timestamp without a zone is UTC.
+    let fixed = normalize_compact_offset(&normalized).unwrap_or(normalized);
+    let dt = parse(&fixed)
+        .or_else(|_| parse(&format!("{fixed}Z")))
+        .ok()?;
+    u64::try_from(dt.unix_timestamp()).ok()
 }
 
 fn normalize_compact_offset(s: &str) -> Option<String> {

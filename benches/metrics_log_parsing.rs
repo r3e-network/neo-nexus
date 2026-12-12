@@ -116,7 +116,7 @@ fn bench_metrics_config_generation(c: &mut Criterion) {
 
     for (name, binary) in node_types {
         c.bench_with_input(
-            criterion::BenchmarkId::from_parameter(name),
+            criterion::BenchmarkId::new("metrics_config", name),
             &binary,
             |b, _binary| {
                 b.iter(|| {

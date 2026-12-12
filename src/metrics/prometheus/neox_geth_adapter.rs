@@ -271,11 +271,12 @@ impl NeoXGethMetricsAdapter {
             ) {
                 // Use a fixed reference year (2024) for approximation
                 let year = 2024;
-                if let Ok(unix_epoch) = chrono::DateTime::parse_from_rfc3339(&format!(
-                    "{}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-                    year, month, day, hour, min, sec
-                )) {
-                    return unix_epoch.timestamp() as u64;
+                let text = format!("{year}-{month:02}-{day:02}T{hour:02}:{min:02}:{sec:02}Z");
+                if let Ok(dt) = time::OffsetDateTime::parse(
+                    &text,
+                    &time::format_description::well_known::Rfc3339,
+                ) {
+                    return u64::try_from(dt.unix_timestamp()).unwrap_or_default();
                 }
             }
         }

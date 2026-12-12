@@ -189,16 +189,42 @@ jobs:
       - name: Install flamegraph tool
         run: cargo install flamegraph --version 0.6.14 --locked
       
+      - name: Check whether the runner supports CPU sampling
+        id: sampling
+        run: |
+          if perf record -F 99 -o "$RUNNER_TEMP/probe.data" -- true; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::CPU sampling is unavailable. Recording Criterion timings instead."
+          fi
+
       - name: Run benchmark with flamegraph
+        if: steps.sampling.outputs.available == 'true'
         run: |
           cargo flamegraph --bench node_manager_bench \
             --output flamegraph.svg \
             --freq 99 \
             --title "NeoNexus Node Manager Benchmarks"
-      
+
       - name: Upload flamegraph
+        if: steps.sampling.outputs.available == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: flamegraphs
           path: flamegraph.svg
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Record benchmark timings without CPU sampling
+        if: steps.sampling.outputs.available == 'false'
+        run: cargo bench --locked --bench node_manager_bench -- --quick
+
+      - name: Upload Criterion timings
+        if: steps.sampling.outputs.available == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: criterion-timings
+          path: target/criterion/
+          if-no-files-found: error
           retention-days: 30

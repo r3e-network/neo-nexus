@@ -184,3 +184,23 @@ fn log_parsers_handle_unicode_trace_and_real_client_formats() {
     assert_eq!(parsed_reth_text.message, "Block execution finished");
     assert_eq!(parsed_reth_text.source.as_deref(), Some("reth::node"));
 }
+
+#[test]
+fn log_timestamp_offsets_and_naive_utc_agree() {
+    for s in [
+        "1970-01-01T00:00:01Z",
+        "1970-01-01T08:00:01.125+0800",
+        "1969-12-31T19:00:01-05:00",
+        "1970/01/01 00:00:01.9",
+    ] {
+        assert_eq!(parse_iso_timestamp_str(s), Some(1), "{s}");
+    }
+    for s in [
+        "2026-02-30T12:00:00Z",
+        "1969-12-31T23:59:59Z",
+        "1970-01-01T00:00:01+2800",
+        "no date",
+    ] {
+        assert_eq!(parse_iso_timestamp_str(s), None, "{s}");
+    }
+}
