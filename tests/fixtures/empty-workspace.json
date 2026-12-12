@@ -1,0 +1,12 @@
+{
+  "schema_version": 5,
+  "application": "NeoNexus",
+  "application_version": "ci",
+  "exported_at_unix": 1800000000,
+  "workspace_settings": [],
+  "runtime_catalog_profiles": [],
+  "runtime_signer_profiles": [],
+  "fast_sync_snapshots": [],
+  "nodes": [],
+  "events": []
+}

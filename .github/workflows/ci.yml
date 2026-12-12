@@ -171,7 +171,15 @@ jobs:
           Remove-Item $runtime -ErrorAction SilentlyContinue
 
       - name: RPC health CLI
-        run: cargo run -- --rpc-health 127.0.0.1:1
+        shell: pwsh
+        run: |
+          $report = cargo run -- --rpc-health 127.0.0.1:1
+          $exitCode = $LASTEXITCODE
+          $report
+          if ($exitCode -ne 1 -or $report -cnotcontains 'rpc-health: unreachable') {
+            throw "expected an unreachable RPC report and exit code 1, got $exitCode"
+          }
+          exit 0
 
       - name: RPC health JSON CLI (Unix)
         if: runner.os != 'Windows'
@@ -208,6 +216,7 @@ jobs:
         run: |
           tmp_dir="$(mktemp -d)"
           trap 'rm -rf "$tmp_dir"' EXIT
+          cargo run -- --import-backup "$tmp_dir/neonexus.db" tests/fixtures/empty-workspace.json
           cargo run -- --workspace-readiness "$tmp_dir/neonexus.db"
           cargo run -- --workspace-readiness-json "$tmp_dir/neonexus.db"
           cargo run -- --workspace-metrics "$tmp_dir/neonexus.db"
@@ -257,6 +266,7 @@ jobs:
           Remove-Item $eventDir -Recurse -ErrorAction SilentlyContinue
           Remove-Item $configDir -Recurse -ErrorAction SilentlyContinue
           Remove-Item $configJsonDir -Recurse -ErrorAction SilentlyContinue
+          cargo run -- --import-backup $db tests/fixtures/empty-workspace.json
           cargo run -- --workspace-readiness $db
           cargo run -- --workspace-readiness-json $db
           cargo run -- --workspace-metrics $db
@@ -330,26 +340,15 @@ jobs:
         run: |
           tmp_dir="$(mktemp -d)"
           trap 'rm -rf "$tmp_dir"' EXIT
+          cargo run -- --import-backup "$tmp_dir/neonexus.db" tests/fixtures/empty-workspace.json
           cargo run -- --workspace-readiness "$tmp_dir/neonexus.db"
           cargo run -- --export-backup "$tmp_dir/neonexus.db" "$tmp_dir/backups"
           test -f "$tmp_dir/backups"/neonexus-backup-*.json
+          cargo run -- --import-backup "$tmp_dir/neonexus-json.db" tests/fixtures/empty-workspace.json
           cargo run -- --workspace-readiness "$tmp_dir/neonexus-json.db"
           cargo run -- --export-backup-json "$tmp_dir/neonexus-json.db" "$tmp_dir/backups-json"
           test -f "$tmp_dir/backups-json"/neonexus-backup-*.json
-          backup_file="$tmp_dir/neonexus-backup-1800000000.json"
-          printf '%s\n' \
-            '{' \
-            '  "schema_version": 5,' \
-            '  "application": "NeoNexus",' \
-            '  "application_version": "ci",' \
-            '  "exported_at_unix": 1800000000,' \
-            '  "workspace_settings": [],' \
-            '  "runtime_catalog_profiles": [],' \
-            '  "runtime_signer_profiles": [],' \
-            '  "fast_sync_snapshots": [],' \
-            '  "nodes": [],' \
-            '  "events": []' \
-            '}' > "$backup_file"
+          backup_file=tests/fixtures/empty-workspace.json
           cargo run -- --validate-backup "$backup_file"
           cargo run -- --validate-backup-json "$backup_file"
           cargo run -- --import-backup "$tmp_dir/import.db" "$backup_file"
@@ -367,28 +366,15 @@ jobs:
           Remove-Item $jsonDb -ErrorAction SilentlyContinue
           Remove-Item $backupDir -Recurse -ErrorAction SilentlyContinue
           Remove-Item $backupJsonDir -Recurse -ErrorAction SilentlyContinue
+          cargo run -- --import-backup $db tests/fixtures/empty-workspace.json
           cargo run -- --workspace-readiness $db
           cargo run -- --export-backup $db $backupDir
+          cargo run -- --import-backup $jsonDb tests/fixtures/empty-workspace.json
           cargo run -- --workspace-readiness $jsonDb
           cargo run -- --export-backup-json $jsonDb $backupJsonDir
           if (-not (Get-ChildItem $backupDir -Filter "neonexus-backup-*.json")) { throw "missing backup export" }
           if (-not (Get-ChildItem $backupJsonDir -Filter "neonexus-backup-*.json")) { throw "missing JSON backup export" }
-          $backupFile = Join-Path $env:RUNNER_TEMP "neonexus-backup-1800000000.json"
-          $backupJson = @(
-            "{"
-            "  `"schema_version`": 5,"
-            "  `"application`": `"NeoNexus`","
-            "  `"application_version`": `"ci`","
-            "  `"exported_at_unix`": 1800000000,"
-            "  `"workspace_settings`": [],"
-            "  `"runtime_catalog_profiles`": [],"
-            "  `"runtime_signer_profiles`": [],"
-            "  `"fast_sync_snapshots`": [],"
-            "  `"nodes`": [],"
-            "  `"events`": []"
-            "}"
-          ) -join [Environment]::NewLine
-          Set-Content -Path $backupFile -Value $backupJson -NoNewline
+          $backupFile = "tests/fixtures/empty-workspace.json"
           cargo run -- --validate-backup $backupFile
           cargo run -- --validate-backup-json $backupFile
           $importDb = Join-Path $env:RUNNER_TEMP "neonexus-import.db"
@@ -403,7 +389,6 @@ jobs:
           Remove-Item $importJsonDb -ErrorAction SilentlyContinue
           Remove-Item $backupDir -Recurse -ErrorAction SilentlyContinue
           Remove-Item $backupJsonDir -Recurse -ErrorAction SilentlyContinue
-          Remove-Item $backupFile -ErrorAction SilentlyContinue
 
       - name: Wallet validation CLI (Unix)
         if: runner.os != 'Windows'
