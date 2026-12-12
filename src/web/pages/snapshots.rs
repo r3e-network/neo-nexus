@@ -50,7 +50,7 @@ pub async fn snapshots(
         (Ok(snapshots), Ok(nodes)) => (snapshots, nodes),
         (Err(error), _) => {
             return Html(html::layout(
-                "Snapshots",
+                "Fast-sync archives",
                 "snapshots",
                 html::flash(flash.as_deref()),
                 &html::note(&format!("failed to load snapshots: {error}")),
@@ -59,7 +59,7 @@ pub async fn snapshots(
         }
         (_, Err(error)) => {
             return Html(html::layout(
-                "Snapshots",
+                "Fast-sync archives",
                 "snapshots",
                 html::flash(flash.as_deref()),
                 &html::note(&format!("failed to load nodes: {error}")),
@@ -81,7 +81,7 @@ pub async fn snapshots(
     );
 
     Html(html::layout(
-        "Snapshots",
+        "Fast-sync archives",
         "snapshots",
         html::flash(flash.as_deref()),
         &body,
@@ -185,9 +185,9 @@ fn render_body(
     focused_node: Option<&NodeConfig>,
     refused: Option<(&SnapshotDraft, &FieldErrors)>,
 ) -> String {
-    let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Fast-sync snapshots", "")]);
+    let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Fast-sync archives", "")]);
     let head = html::page_head(
-        "Fast-sync snapshots",
+        "Fast-sync archives",
         "Point-in-time block archive checkpoints, SHA-256 integrity verification, and node fast-sync application.",
         r#"<a class="btn" href="/config">Configuration</a> <a class="btn primary" href="/nodes">Nodes</a>"#,
     );

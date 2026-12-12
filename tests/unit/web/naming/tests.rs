@@ -198,10 +198,9 @@ fn every_nav_label_appears_on_the_page_it_opens() {
     for (key, label) in crate::web::nav::destinations() {
         // The page module is found by its nav key; a handful do not map
         // one-to-one and are checked by the route-reachability gate instead.
-        let Some((_, text)) = sources
-            .iter()
-            .find(|(path, _)| path.contains(&format!("/{}.rs", key.replace('-', "_"))))
-        else {
+        let module = format!("{}.rs", key.replace('-', "_"));
+        let expected = Path::new("src/web/pages").join(module);
+        let Some((_, text)) = sources.iter().find(|(path, _)| Path::new(path) == expected) else {
             continue;
         };
         if !text.contains(label) {
