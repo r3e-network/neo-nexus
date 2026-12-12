@@ -166,3 +166,5 @@ mod plugins_snapshots;
 mod roles_private_network;
 #[path = "domain/runtime_federation.rs"]
 mod runtime_federation;
+#[path = "support/wallet_fixture.rs"]
+mod wallet_fixture;

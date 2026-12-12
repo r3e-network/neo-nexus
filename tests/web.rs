@@ -1698,6 +1698,8 @@ fn long_running_command() -> (PathBuf, Vec<String>) {
 
 #[path = "support/stub_runtime.rs"]
 mod stub_runtime;
+#[path = "support/wallet_fixture.rs"]
+mod wallet_fixture;
 
 /// A runtime that rejects its own command line dies in milliseconds. Reporting
 /// that as "launched with PID n" hands the operator a number that is already

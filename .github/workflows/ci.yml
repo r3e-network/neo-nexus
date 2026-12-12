@@ -51,6 +51,8 @@ jobs:
           cargo deny --all-features check
 
       - name: Test
+        # Fail on the first failing suite, including on Windows.
+        shell: bash
         run: |
           cargo test --lib
           cargo test --test ci_policy

@@ -33,22 +33,7 @@ fn fixture(path: &Path) -> (Custody, SignerKeyRef) {
     )
     .unwrap();
     std::fs::write(&password_file, "correct horse battery staple\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&password_file, std::fs::Permissions::from_mode(0o600)).unwrap();
-    }
-    #[cfg(windows)]
-    {
-        let grant = format!("{}:(F)", std::env::var("USERNAME").unwrap());
-        assert!(std::process::Command::new("icacls.exe")
-            .arg(&password_file)
-            .args(["/inheritance:r", "/grant:r", &grant])
-            .output()
-            .unwrap()
-            .status
-            .success());
-    }
+    crate::wallet_fixture::protect_password(&password_file);
     let wallet = LocalWalletSigner::open(LocalWalletConfig {
         wallet_path,
         password_file,

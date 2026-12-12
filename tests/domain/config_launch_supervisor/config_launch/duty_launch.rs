@@ -182,7 +182,7 @@ fn exact_wallet_registry(temp: &tempfile::TempDir) -> (SignerRegistry, SignerKey
     });
     std::fs::write(&wallet_path, serde_json::to_vec_pretty(&wallet).unwrap()).unwrap();
     std::fs::write(&password_path, format!("{PASSWORD}\n")).unwrap();
-    protect_test_secret(&password_path);
+    crate::wallet_fixture::protect_password(&password_path);
 
     let signer = LocalWalletSigner::open(LocalWalletConfig {
         wallet_path,
@@ -204,23 +204,4 @@ fn exact_wallet_registry(temp: &tempfile::TempDir) -> (SignerRegistry, SignerKey
     let backend = ConfiguredSignerBackend::local_wallet(profile, signer).unwrap();
     let registry = SignerRegistry::new([backend], None, None).unwrap();
     (registry, key)
-}
-
-fn protect_test_secret(path: &std::path::Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
-    }
-    #[cfg(windows)]
-    {
-        let account = std::env::var("USERNAME").expect("Windows test account");
-        let grant = format!("{account}:(F)");
-        let status = std::process::Command::new("icacls.exe")
-            .arg(path)
-            .args(["/inheritance:r", "/grant:r", grant.as_str()])
-            .status()
-            .expect("icacls runs");
-        assert!(status.success(), "icacls protects the fixture secret");
-    }
 }
