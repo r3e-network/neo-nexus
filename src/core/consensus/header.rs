@@ -98,7 +98,7 @@ impl Header {
         message.extend(self.digest);
         let mut votes = keys.into_iter().map(|k| (k, false)).collect::<Vec<_>>();
         let mut candidates = votes.iter_mut();
-        for push in invocation.chunks_exact(66) {
+        for push in invocation.as_chunks::<66>().0 {
             ensure!(
                 push.starts_with(&[0x0c, 64]),
                 "Unsupported invocation script"

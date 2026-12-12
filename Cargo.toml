@@ -15,6 +15,11 @@ name = "neo-nexus"
 path = "src/main.rs"
 test = false
 
+[[bench]]
+name = "node_manager_bench"
+path = "benches/metrics_log_parsing.rs"
+harness = false
+
 # Keep lab wallet creation and runtime verification responsive in cargo run
 # and test builds. Wallet parameters and release builds are unaffected.
 [profile.dev.package.scrypt]

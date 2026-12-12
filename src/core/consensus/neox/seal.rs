@@ -54,7 +54,8 @@ impl<'a> Extra<'a> {
 
     fn verify_ecdsa(&self, message: &[u8]) -> Result<Vec<String>> {
         let mut allowed = BTreeSet::new();
-        for address in self.committee.chunks_exact(20) {
+        for address in self.committee.as_chunks::<20>().0 {
+            let address = address.as_slice();
             ensure!(
                 address != [0; 20] && allowed.insert(address),
                 "Invalid validator address set"
@@ -62,7 +63,7 @@ impl<'a> Extra<'a> {
         }
         let hash = Keccak256::digest(message);
         let mut included = BTreeSet::new();
-        for raw in self.signatures.chunks_exact(65) {
+        for raw in self.signatures.as_chunks::<65>().0 {
             ensure!(raw[64] <= 1, "Invalid ECDSA parity");
             let sig = Signature::from_slice(&raw[..64])
                 .map_err(|_| anyhow::anyhow!("Invalid ECDSA signature"))?;
