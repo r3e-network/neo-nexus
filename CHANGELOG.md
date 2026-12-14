@@ -216,6 +216,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The node editor no longer validates a draft against an empty fleet.** Its
+  context and its save path read the fleet and fell back to an empty list when
+  the read failed: a name already in use, a port already taken and an instance
+  that exists all went unchecked, and the edit page answered that the node did
+  not exist while dropping the form. Both now refuse the read failure with a
+  page that names it. The same read was behind the runtime list and the signer
+  leases the editor offers, which fell back to empty as well.
+- **An API key page no longer claims there are no other credentials.** After
+  creating a key the page re-reads the inventory and fell back to an empty list
+  when the read failed, showing an empty table beside the one secret. The
+  secret is shown only once, so the page still renders — and says the inventory
+  could not be read instead of listing nothing.
 - **The automatic upgrade probe now says when it cannot read its policy.**
   The whole pass hangs off one read of the upgrade policy: no schedule is
   evaluated and no upgrade runs, while the Settings page keeps showing the

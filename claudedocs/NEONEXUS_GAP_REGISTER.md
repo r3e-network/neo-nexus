@@ -137,6 +137,24 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the hundredth round
+
+* **The editor judged drafts against an empty fleet when the fleet could not
+  be read.** `EditorContext::load` and `load_nodes` fell back to an empty
+  list, so a name already in use, a port already taken and an instance that
+  exists all passed unchecked on save, and the edit page treated a read
+  failure as a node that does not exist and redirected to the list, dropping
+  the form. The context now returns a result, and every caller answers a
+  failure with a page that names it.
+* **The key page could claim there were no other credentials.** After
+  creating an API key it re-read the inventory and fell back to an empty
+  list, showing an empty table beside the one secret. Refusing the page would
+  have lost a secret that is shown only once, so the page renders and says
+  the inventory could not be read.
+* **One test pins it**: a node whose stored port cannot be decoded makes the
+  edit page say the fleet could not be read and render no form, and the form
+  comes back once the port is restored. Reverted, it fails.
+
 ### Closed in the ninety-ninth round
 
 * **The agent was blind to the workspace's own journal.** Every entry a

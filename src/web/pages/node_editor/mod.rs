@@ -101,20 +101,19 @@ pub struct EditorContext {
 }
 
 impl EditorContext {
-    fn load(state: &WebState) -> Self {
-        Self {
-            installations: state
-                .workspace
-                .list_runtime_installations()
-                .unwrap_or_default(),
+    /// Read what the editor judges a draft against.
+    ///
+    /// Every read is answered or refused. The fleet is what a name collision
+    /// and a port already in use are judged against, so falling back to an
+    /// empty fleet let every one of those checks pass.
+    fn load(state: &WebState) -> anyhow::Result<Self> {
+        Ok(Self {
+            installations: state.workspace.list_runtime_installations()?,
             profiles: state.custody().profiles().cloned().collect(),
-            leases: state
-                .workspace
-                .list_all_signer_bindings()
-                .unwrap_or_default(),
-            fleet: state.workspace.list_nodes().unwrap_or_default(),
+            leases: state.workspace.list_all_signer_bindings()?,
+            fleet: load_nodes(state)?,
             sole_keys: state.custody().registry().sole_key_ids(),
-        }
+        })
     }
 
     /// Name an instance the way the operator does.
@@ -145,7 +144,10 @@ pub async fn new_form(
     State(state): State<WebState>,
     Query(query): Query<NewNodeQuery>,
 ) -> Response {
-    let context = EditorContext::load(&state);
+    let context = match EditorContext::load(&state) {
+        Ok(context) => context,
+        Err(error) => return fleet_unreadable(&error),
+    };
     let source_id = query.from.trim();
     let draft = if !source_id.is_empty() {
         if let Some(source) = context.fleet.iter().find(|node| node.id == source_id) {
@@ -212,7 +214,10 @@ fn unique_clone_name(source_name: &str, fleet: &[NodeConfig]) -> String {
 }
 
 pub async fn edit_form(State(state): State<WebState>, Path(id): Path<String>) -> Response {
-    let context = EditorContext::load(&state);
+    let context = match EditorContext::load(&state) {
+        Ok(context) => context,
+        Err(error) => return fleet_unreadable(&error),
+    };
     match context.fleet.iter().find(|node| node.id == id) {
         Some(node) => {
             let role = state.workspace.load_node_role(&node.id).ok().flatten();
@@ -260,17 +265,21 @@ pub async fn update(
     Path(id): Path<String>,
     Form(form): Form<NodeDraft>,
 ) -> Response {
-    if find_node(&state, &id).is_none() {
-        return Redirect::to("/nodes").into_response();
+    match find_node(&state, &id) {
+        Ok(Some(_)) => submit(&state, form, &EditorMode::Edit { id }),
+        Ok(None) => Redirect::to("/nodes").into_response(),
+        Err(error) => fleet_unreadable(&error),
     }
-    submit(&state, form, &EditorMode::Edit { id })
 }
 
 /// Handle a post. The two non-saving intents are answered before any field is
 /// judged, because a half-filled form is not a mistake while the operator is
 /// still choosing a client.
 fn submit(state: &WebState, form: NodeDraft, mode: &EditorMode) -> Response {
-    let context = EditorContext::load(state);
+    let context = match EditorContext::load(state) {
+        Ok(context) => context,
+        Err(error) => return fleet_unreadable(&error),
+    };
 
     // Read the intent before the draft is normalised, which consumes it.
     let wants_client_defaults = form.wants_client_defaults();
@@ -656,12 +665,26 @@ fn render(
     Html(html::layout("Node", "nodes", "", &body)).into_response()
 }
 
-fn load_nodes(state: &WebState) -> Vec<NodeConfig> {
-    state.workspace.list_nodes().unwrap_or_default()
+fn load_nodes(state: &WebState) -> anyhow::Result<Vec<NodeConfig>> {
+    state.workspace.list_nodes()
 }
 
-fn find_node(state: &WebState, id: &str) -> Option<NodeConfig> {
-    load_nodes(state).into_iter().find(|node| node.id == id)
+fn find_node(state: &WebState, id: &str) -> anyhow::Result<Option<NodeConfig>> {
+    Ok(load_nodes(state)?.into_iter().find(|node| node.id == id))
+}
+
+/// Answer a read the editor could not make with a page that says so.
+///
+/// The editor and its save path judge the draft against the fleet — a name
+/// already used, a port already taken, an instance that does not exist — so
+/// a failed read refuses the form instead of rendering one that validates
+/// against nothing and saves a draft the checks never saw.
+fn fleet_unreadable(error: &anyhow::Error) -> Response {
+    let body = format!(
+        r#"<div class="notice warn">The fleet could not be read, so this form was not shown and nothing was saved: {}</div>"#,
+        html::escape(&error.to_string())
+    );
+    Html(html::layout("Node", "nodes", "", &body)).into_response()
 }
 
 fn redirect_to(id: &str, flash: &html::Flash) -> String {

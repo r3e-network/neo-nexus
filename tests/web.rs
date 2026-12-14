@@ -13577,6 +13577,52 @@ fn an_agent_can_read_the_journal_entries_that_belong_to_the_workspace() {
         "an unknown kind was answered as if it had no history: {unknown}"
     );
 }
+/// The editor judges a draft against the fleet: a name already used, a port
+/// already taken, an instance that does not exist. A fleet read that failed
+/// fell back to an empty fleet, so every one of those checks passed and the
+/// edit page answered that the node did not exist.
+#[test]
+fn an_unreadable_fleet_is_refused_by_the_editor_instead_of_validating_nothing() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "editor-target", 27332);
+
+    // A port that is not a number: the write lands, the fleet read does not,
+    // and every other writer in the workspace keeps working.
+    let db = rusqlite::Connection::open(&server.db_path).expect("sqlite");
+    db.execute(
+        "UPDATE nodes SET rpc_port = 'unreadable' WHERE id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("corrupt the port");
+
+    let page = get_page(&http, &session, &format!("{base}/nodes/{node_id}/edit"))
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("The fleet could not be read"),
+        "an unreadable fleet was answered as a missing node: {page}"
+    );
+    assert!(
+        !page.contains("name=\"rpc_port\""),
+        "a form was rendered that validates against nothing: {page}"
+    );
+
+    db.execute(
+        "UPDATE nodes SET rpc_port = 27332 WHERE id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("restore the port");
+    let restored = get_page(&http, &session, &format!("{base}/nodes/{node_id}/edit"))
+        .into_string()
+        .expect("html");
+    assert!(
+        restored.contains("name=\"rpc_port\""),
+        "the edit form did not come back: {restored}"
+    );
+}
 /// A read that failed is journalled without a node, so the agent's node-scoped
 /// journal tool never returned it. An agent that cannot tell "nothing to
 /// report" from "nobody is looking" reads a stopped monitor as a quiet fleet

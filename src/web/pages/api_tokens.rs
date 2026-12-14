@@ -333,8 +333,17 @@ fn render_with_created_token(
     token: &crate::wallet::ApiToken,
     secret: &str,
 ) -> String {
-    let tokens = workspace.list_api_tokens().unwrap_or_default();
-    let token_table = render_token_table(&tokens);
+    // The secret is shown on this page and nowhere else, so a failed read of
+    // the inventory must not cost the operator the secret: the page still
+    // renders and says the inventory could not be read, rather than showing
+    // an empty table that claims there are no other credentials.
+    let token_table = match workspace.list_api_tokens() {
+        Ok(tokens) => render_token_table(&tokens),
+        Err(error) => format!(
+            r#"<div class="notice warn">The access key inventory could not be read, so the other credentials are not listed here: {}</div>"#,
+            html::escape(&error.to_string())
+        ),
+    };
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("API tokens", "")]);
     let head = html::page_head(
         "API Tokens & Security Credentials",
