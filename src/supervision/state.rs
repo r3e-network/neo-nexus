@@ -65,25 +65,37 @@ impl EngineState {
                         stop.operator_summary()
                     ),
                 });
-            } else if let Ok(node) = self.repository.node_by_name_or_id(&id) {
-                if node.id == id && node.pid == Some(stop.pid) {
-                    let saved = self.repository.transition_node_status(
-                        &id,
-                        node.status,
-                        node.pid,
-                        crate::types::NodeStatus::Stopped,
-                        None,
-                    );
-                    if !matches!(saved, Ok(true)) {
-                        failures.push(format!("{id} · could not settle stopped process"));
-                        continue;
+            } else {
+                match self.repository.node_by_name_or_id(&id) {
+                    Ok(node) => {
+                        if node.id == id && node.pid == Some(stop.pid) {
+                            let saved = self.repository.transition_node_status(
+                                &id,
+                                node.status,
+                                node.pid,
+                                crate::types::NodeStatus::Stopped,
+                                None,
+                            );
+                            if !matches!(saved, Ok(true)) {
+                                failures.push(format!("{id} · could not settle stopped process"));
+                                continue;
+                            }
+                            self.journal(
+                                &node,
+                                EventKind::NodeStopped,
+                                severity,
+                                format!("Workbench shutdown · {}", stop.operator_summary()),
+                            );
+                        }
                     }
-                    self.journal(
-                        &node,
-                        EventKind::NodeStopped,
-                        severity,
-                        format!("Workbench shutdown · {}", stop.operator_summary()),
-                    );
+                    // The process this workbench owned has been stopped, but the
+                    // row that records it could not be read: whether it still named
+                    // this generation could not be checked, and the row may keep
+                    // saying the node runs. Reporting a clean shutdown would hide
+                    // exactly that.
+                    Err(error) => failures.push(format!(
+                        "{id} · could not read the node to settle its stopped process ({error})"
+                    )),
                 }
             }
         }

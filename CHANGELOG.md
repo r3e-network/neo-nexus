@@ -234,6 +234,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A shutdown that cannot read a node row no longer reports a clean stop.**
+  `shutdown_owned` stopped the process this workbench owned and then read the
+  node row to settle it to `Stopped`; when that read failed the error was
+  dropped, the failure list stayed empty and shutdown returned success while
+  the row could still name that process as running. The row is now read in a
+  `match`, so a failure is recorded against the node id and shutdown reports
+  the row it could not settle, while the process it owned is still stopped.
+
 - **A skill step the dispatcher would refuse is no longer stored or called**
   **runnable.** Schema validation accepted steps whose arguments the tool then
   rejects: an event kind label this build does not know, an RPC method outside

@@ -82,3 +82,33 @@ fn shutdown_settles_only_the_owned_generation_and_is_idempotent() {
         );
     }
 }
+
+/// A stopped process whose node row cannot be read is not a clean shutdown:
+/// leaving the row saying the node runs while shutdown reports success hides
+/// the one thing the shutdown had to report.
+#[test]
+fn a_shutdown_that_cannot_read_a_node_reports_the_row_it_could_not_settle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, node) = log_collection_state(dir.path());
+    let pid = spawn(&state, &node, "--help");
+    state
+        .repository
+        .update_node_status(&node.id, NodeStatus::Running, Some(pid))
+        .unwrap();
+    rusqlite::Connection::open(dir.path().join("workspace.db"))
+        .unwrap()
+        .execute_batch("DROP TABLE nodes;")
+        .unwrap();
+    let error = state
+        .shutdown_owned()
+        .expect_err("an unreadable row must make shutdown report a failure");
+    let message = format!("{error:#}");
+    assert!(
+        message.contains(&node.id) && message.contains("could not read the node"),
+        "{message}"
+    );
+    assert!(
+        !state.supervisor().is_managing(&node.id),
+        "the owned process must still have been stopped"
+    );
+}
