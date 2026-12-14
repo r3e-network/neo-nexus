@@ -18,7 +18,16 @@ use super::state::EngineState;
 pub(super) fn reconcile_startup(state: &EngineState) {
     let mut settled = Vec::new();
     let mut recycled = Vec::new();
-    for node in state.nodes() {
+    let nodes = match state.nodes() {
+        Ok(nodes) => nodes,
+        Err(error) => {
+            log::warn!(
+                "neo-nexus: could not read the node list to settle stale runtime state: {error}"
+            );
+            return;
+        }
+    };
+    for node in nodes {
         if !matches!(node.status, NodeStatus::Running | NodeStatus::Starting) {
             continue;
         }

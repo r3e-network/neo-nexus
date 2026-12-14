@@ -97,7 +97,18 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
         ..ObservationPolicy::default()
     };
 
-    let nodes = state.nodes();
+    // A failed read is not an empty fleet: `forget_missing` would drop
+    // everything the loop remembers about every node, and the next pass would
+    // rebuild it from scratch.
+    let nodes = match state.nodes() {
+        Ok(nodes) => nodes,
+        Err(error) => {
+            log::warn!(
+                "neo-nexus: could not read the node list, skipping this observation pass: {error}"
+            );
+            return;
+        }
+    };
     // Done before the pass and regardless of whether sampling is enabled, so a
     // workspace that churns nodes does not grow the loop's maps for the life of
     // the process just because monitoring is switched off.

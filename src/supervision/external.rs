@@ -18,12 +18,17 @@ impl LoopState {
         // on every tick, and holding the supervisor lock across a SQLite read
         // would put every start, stop and restart from the browser behind that
         // read for as long as the database is busy.
-        let running: Vec<NodeConfig> = state
-            .nodes()
-            .into_iter()
-            .filter(|node| node.status.is_running())
-            .filter(|node| node.pid.is_some())
-            .collect();
+        let running: Vec<NodeConfig> = match state.nodes() {
+            Ok(nodes) => nodes
+                .into_iter()
+                .filter(|node| node.status.is_running())
+                .filter(|node| node.pid.is_some())
+                .collect(),
+            Err(error) => {
+                log::warn!("neo-nexus: could not read the node list, skipping the external-process sweep: {error}");
+                return;
+            }
+        };
         if running.is_empty() {
             return;
         }

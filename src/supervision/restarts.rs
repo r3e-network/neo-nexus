@@ -41,6 +41,17 @@ impl LoopState {
     /// Take every process the supervisor was watching that has now finished,
     /// and decide what it means.
     pub(super) fn reconcile_exits(&mut self, state: &EngineState) {
+        // The fleet is read before anything is reaped. `reap_finished` consumes
+        // the exits, and a failed read used to become an empty fleet: every exit
+        // then matched no node and was dropped, so a crash was neither journalled
+        // nor restarted, and the next sweep settled the node as merely stopped.
+        let nodes = match state.nodes() {
+            Ok(nodes) => nodes,
+            Err(error) => {
+                warn!("neo-nexus: could not read the node list, leaving finished processes for the next tick: {error}");
+                return;
+            }
+        };
         let exits = match state.supervisor().reap_finished() {
             Ok(exits) => exits,
             Err(error) => {
@@ -51,7 +62,6 @@ impl LoopState {
         if exits.is_empty() {
             return;
         }
-        let nodes = state.nodes();
         for exit in exits {
             if exit.process_id.starts_with("neofs:") {
                 crate::neofs::exited(state, &mut self.watchdog, &exit);
@@ -138,7 +148,22 @@ impl LoopState {
         // way to stop the watchdog relaunching the node an operator was editing
         // was to disable automatic restart for the entire fleet — leaving every
         // other node unsupervised for the duration.
-        if let Ok(Some((_, hold_reason))) = state.repository.node_restart_hold(&node.id) {
+        let held = match state.repository.node_restart_hold(&node.id) {
+            Ok(Some((_, hold_reason))) => Some(hold_reason),
+            Ok(None) => None,
+            Err(error) => {
+                // A hold that cannot be read is not a hold that is absent.
+                // Relaunching a node an operator parked while editing it is the
+                // one thing this branch exists to prevent, so the node stays
+                // down and the journal says why.
+                warn!(
+                    "neo-nexus: could not read the restart hold for {}: {error}",
+                    node.id
+                );
+                Some(format!("the hold could not be read ({error})"))
+            }
+        };
+        if let Some(hold_reason) = held {
             self.watchdog.clear(&node.id);
             let _ = state.repository.transition_node_status(
                 &node.id,
@@ -202,11 +227,21 @@ impl LoopState {
 
     pub(super) fn run_due_restarts(&mut self, state: &EngineState) {
         self.watchdog.clear_stable(std::time::Instant::now());
+        // `due_restarts` consumes the pending timestamp, so the fleet is read
+        // first: a failed read used to become an empty fleet, and every node it
+        // could not see had its schedule cleared — a restart cancelled with
+        // nothing journalled anywhere.
+        let nodes = match state.nodes() {
+            Ok(nodes) => nodes,
+            Err(error) => {
+                warn!("neo-nexus: could not read the node list, leaving scheduled restarts pending: {error}");
+                return;
+            }
+        };
         let due = self.watchdog.due_restarts(std::time::Instant::now());
         if due.is_empty() {
             return;
         }
-        let nodes = state.nodes();
         for attempt in due {
             if attempt.node_id.starts_with("neofs:") {
                 crate::neofs::retry(state, &mut self.watchdog, &attempt.node_id);
@@ -223,7 +258,18 @@ impl LoopState {
                 self.watchdog.clear(&attempt.node_id);
                 continue;
             }
-            if let Ok(Some((_, hold_reason))) = state.repository.node_restart_hold(&node.id) {
+            let held = match state.repository.node_restart_hold(&node.id) {
+                Ok(Some((_, hold_reason))) => Some(hold_reason),
+                Ok(None) => None,
+                Err(error) => {
+                    warn!(
+                        "neo-nexus: could not read the restart hold for {}: {error}",
+                        node.id
+                    );
+                    Some(format!("the hold could not be read ({error})"))
+                }
+            };
+            if let Some(hold_reason) = held {
                 self.watchdog.clear(&node.id);
                 state.journal(
                     node,

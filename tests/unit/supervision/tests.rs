@@ -411,3 +411,27 @@ fn watchdog_stability_window_tracks_repeated_crashes_and_respects_hold() {
     ));
     assert!(watchdog.has_pending_restart());
 }
+
+/// A workspace that cannot be read is not an empty workspace.
+///
+/// `nodes()` turned a failed read into an empty fleet, and every caller that
+/// decides something from the list then acted on "there are no nodes": finished
+/// processes were dropped without a journal entry, scheduled restarts were
+/// cancelled, and the observation loop forgot everything it remembered.
+#[test]
+fn an_unreadable_workspace_is_not_an_empty_fleet() {
+    let directory = tempfile::tempdir().unwrap();
+    let (state, _node) = log_collection_state(directory.path());
+    assert!(state.nodes().is_ok(), "a workspace that exists reads");
+
+    std::fs::rename(
+        directory.path().join("workspace.db"),
+        directory.path().join("moved.db"),
+    )
+    .unwrap();
+
+    assert!(
+        state.nodes().is_err(),
+        "a workspace whose file is gone must be an error, not an empty list"
+    );
+}

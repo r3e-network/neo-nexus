@@ -83,8 +83,12 @@ impl Incident {
     fn record(self, engine: &EngineState, raw: Option<&str>) {
         match self.target {
             Target::Node(node) => {
-                if !engine.nodes().contains(&node) {
-                    return;
+                // A list that could not be read is not a list without this
+                // node: skip rather than record an incident against a
+                // workspace this round never saw.
+                match engine.nodes() {
+                    Ok(nodes) if nodes.contains(&node) => {}
+                    _ => return,
                 }
                 let message = match raw.and_then(|text| recommendation(text, false)) {
                     Some(checks) => {

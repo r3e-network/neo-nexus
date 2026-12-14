@@ -102,8 +102,15 @@ impl EngineState {
         self.data_dir.join(child)
     }
 
-    pub(super) fn nodes(&self) -> Vec<NodeConfig> {
-        self.repository.list_nodes().unwrap_or_default()
+    /// The fleet, or the reason it could not be read.
+    ///
+    /// A failed read used to become an empty fleet. Every caller that decides
+    /// something from this list — settle a stale row, reap an exit, cancel a
+    /// scheduled restart, forget what the observation loop remembers — then
+    /// acted on "there are no nodes", which is a different statement from
+    /// "the database did not answer".
+    pub(super) fn nodes(&self) -> anyhow::Result<Vec<NodeConfig>> {
+        self.repository.list_nodes()
     }
 
     pub(super) fn journal(
@@ -152,6 +159,11 @@ impl LoopState {
         self.watch_external_processes(state);
         // Cheap: the store decides whether a sample is due, and a reading that
         // is not due costs one comparison.
-        state.metrics.refresh_if_due(&state.nodes());
+        match state.nodes() {
+            Ok(nodes) => state.metrics.refresh_if_due(&nodes),
+            Err(error) => {
+                log::warn!("neo-nexus: could not read the node list for metrics: {error}")
+            }
+        }
     }
 }
