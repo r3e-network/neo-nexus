@@ -259,10 +259,7 @@ fn failed_watchdog_attempt_schedules_the_next_attempt() {
     let policy =
         RestartPolicy::with_enabled(true, 3, Duration::from_secs(1), Duration::from_secs(4));
     let now = Instant::now();
-    let mut loop_state = LoopState {
-        watchdog: Watchdog::new(policy),
-        applied_policy: policy,
-    };
+    let mut loop_state = LoopState::with_policy(policy, false);
     loop_state.watchdog.record_failure(&node.id, now);
     assert_eq!(
         loop_state

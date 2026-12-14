@@ -18,7 +18,7 @@ use crate::{
     repository::Repository,
     signing::SignerRegistry,
     supervisor::ProcessSupervisor,
-    watchdog::{default_restart_policy, RestartPolicy, Watchdog},
+    watchdog::{unreadable_restart_policy, RestartPolicy, Watchdog},
 };
 
 /// Everything the engine needs to run one tick.
@@ -138,18 +138,74 @@ pub(super) struct LoopState {
     /// The policy the watchdog is running under, so a tick that reads an
     /// unchanged policy leaves scheduled restarts alone.
     pub(super) applied_policy: RestartPolicy,
+    /// Whether the workspace has ever answered with a restart policy.
+    ///
+    /// A policy nobody could read is not the built-in default. Until the
+    /// workspace answers, the loop runs under [`unreadable_restart_policy`],
+    /// which relaunches nothing.
+    pub(super) policy_never_read: bool,
+    /// Whether the last attempt to read the policy failed, so one failure is
+    /// reported once instead of on every tick.
+    policy_read_failing: bool,
 }
 
 impl LoopState {
     pub(super) fn bootstrap(state: &EngineState) -> Self {
-        let policy = state
-            .repository
-            .load_watchdog_policy()
-            .unwrap_or_else(|_| default_restart_policy());
+        match state.repository.load_watchdog_policy() {
+            Ok(policy) => Self::with_policy(policy, false),
+            Err(error) => {
+                let mut loop_state = Self::with_policy(unreadable_restart_policy(), true);
+                loop_state.note_policy_read_failure(state, &error);
+                loop_state
+            }
+        }
+    }
+
+    pub(super) fn with_policy(policy: RestartPolicy, policy_never_read: bool) -> Self {
         Self {
             watchdog: Watchdog::new(policy),
             applied_policy: policy,
+            policy_never_read,
+            policy_read_failing: false,
         }
+    }
+
+    /// The workspace answered with a policy again.
+    pub(super) fn note_policy_read(&mut self) {
+        self.policy_never_read = false;
+        self.policy_read_failing = false;
+    }
+
+    /// Say once, in the journal, that the workspace is not answering.
+    ///
+    /// The Settings page tells an operator that a saved policy is applied by
+    /// this process on its own tick. While the read fails it is not: either the
+    /// loop has never seen a policy and refuses to restart anything, or it
+    /// keeps the last policy it did read and a change saved now does not take
+    /// effect. Both are states an operator has to be told about, and once is
+    /// enough — the loop ticks every second.
+    pub(super) fn note_policy_read_failure(&mut self, state: &EngineState, error: &anyhow::Error) {
+        if self.policy_read_failing {
+            return;
+        }
+        self.policy_read_failing = true;
+        log::warn!("neo-nexus: could not read the watchdog restart policy: {error}");
+        let message = if self.policy_never_read {
+            format!(
+                "The watchdog restart policy could not be read ({error}); automatic restarts stay off until the workspace answers"
+            )
+        } else {
+            format!(
+                "The watchdog restart policy could not be read ({error}); the last policy this workbench read stays in force, so a change saved now does not take effect"
+            )
+        };
+        let _ = state.repository.record_event(NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::WatchdogPolicyUnreadable,
+            severity: EventSeverity::Warning,
+            message,
+        });
     }
 
     pub(super) fn tick(&mut self, state: &EngineState) {

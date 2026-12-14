@@ -16,7 +16,7 @@ use crate::{
     signing::SignerRegistry,
     supervisor::ProcessSupervisor,
     types::{Network, NewNode, NodeType, StorageEngine},
-    watchdog::{default_restart_policy, Watchdog},
+    watchdog::default_restart_policy,
 };
 
 #[test]
@@ -49,10 +49,7 @@ fn test_probe_runtime_upgrade_disabled_by_default() {
         metrics: Arc::new(crate::metrics::MetricsStore::default()),
     };
 
-    let mut loop_state = LoopState {
-        watchdog: Watchdog::new(default_restart_policy()),
-        applied_policy: default_restart_policy(),
-    };
+    let mut loop_state = LoopState::with_policy(default_restart_policy(), false);
 
     // This should return early because policy.enabled is false by default
     loop_state.probe_runtime_upgrade(&state);
@@ -136,10 +133,7 @@ fn test_probe_runtime_upgrade_respects_interval() {
         metrics: Arc::new(crate::metrics::MetricsStore::default()),
     };
 
-    let mut loop_state = LoopState {
-        watchdog: Watchdog::new(default_restart_policy()),
-        applied_policy: default_restart_policy(),
-    };
+    let mut loop_state = LoopState::with_policy(default_restart_policy(), false);
 
     // Should NOT run because we just checked (interval has not elapsed)
     loop_state.probe_runtime_upgrade(&state);
@@ -240,10 +234,7 @@ fn test_probe_runtime_upgrade_respects_maintenance_window() {
         metrics: Arc::new(crate::metrics::MetricsStore::default()),
     };
 
-    let mut loop_state = LoopState {
-        watchdog: Watchdog::new(default_restart_policy()),
-        applied_policy: default_restart_policy(),
-    };
+    let mut loop_state = LoopState::with_policy(default_restart_policy(), false);
 
     // Should NOT run because we're outside maintenance window
     loop_state.probe_runtime_upgrade(&state);
@@ -290,10 +281,7 @@ fn test_probe_runtime_upgrade_returns_early_without_catalog_config() {
         metrics: Arc::new(crate::metrics::MetricsStore::default()),
     };
 
-    let mut loop_state = LoopState {
-        watchdog: Watchdog::new(default_restart_policy()),
-        applied_policy: default_restart_policy(),
-    };
+    let mut loop_state = LoopState::with_policy(default_restart_policy(), false);
 
     // Should return early due to no catalog profile config
     loop_state.probe_runtime_upgrade(&state);

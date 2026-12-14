@@ -13,6 +13,22 @@ pub fn default_restart_policy() -> RestartPolicy {
     )
 }
 
+/// The policy a loop runs under before it has ever read the workspace's own.
+///
+/// The same numbers as [`default_restart_policy`] with automatic restarts off.
+/// That default has them on, so a failed read used to relaunch a node under a
+/// budget no operator chose — including every node of an operator who had
+/// switched automatic restarts off. A policy nobody stored must not relaunch
+/// anything.
+pub fn unreadable_restart_policy() -> RestartPolicy {
+    RestartPolicy::with_enabled(
+        false,
+        DEFAULT_MAX_RESTART_ATTEMPTS,
+        DEFAULT_BASE_DELAY,
+        DEFAULT_MAX_DELAY,
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RestartPolicy {
     pub enabled: bool,

@@ -132,6 +132,12 @@ define_event_kinds! {
     WatchdogExhausted => "watchdog-exhausted",
     WatchdogSkipped => "watchdog-skipped",
     WatchdogPolicyUpdated => "watchdog-policy-updated",
+    // The supervision loop could not read the restart policy, so it is
+    // running under a policy that relaunches nothing and says so. A kind of
+    // its own because nothing else in the journal distinguishes "the
+    // operator switched automatic restarts off" from "the workspace did
+    // not answer".
+    WatchdogPolicyUnreadable => "watchdog-policy-unreadable",
     WorkspaceReadinessReportExported => "workspace-readiness-report-exported",
     WorkspaceIntegrityChecked => "workspace-integrity-checked",
     SupportBundleExported => "support-bundle-exported",

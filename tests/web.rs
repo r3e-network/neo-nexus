@@ -2590,6 +2590,100 @@ fn the_watchdog_notices_a_crash_and_restarts_the_node() {
     );
 }
 
+/// A policy nobody could read is not the built-in default. That default has
+/// automatic restarts on, so a workspace that stopped answering used to
+/// relaunch a crashed node under a budget no operator chose — including every
+/// node of an operator who had switched automatic restarts off.
+#[test]
+fn an_unreadable_watchdog_policy_does_not_restart_a_node() {
+    let mut server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+
+    let repository = Repository::open(&server.db_path).expect("open workspace");
+    // What the operator asked for: automatic restarts off for this fleet.
+    repository
+        .save_watchdog_policy(RestartPolicy::with_enabled(
+            false,
+            1,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        ))
+        .expect("watchdog policy");
+
+    let (binary, args) = crashing_after_startup_command();
+    let node = repository
+        .create_node(NewNode {
+            name: "policy-crasher".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: binary,
+            args,
+            runtime_version: "test".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 26732,
+            p2p_port: 26733,
+            ws_port: None,
+        })
+        .expect("node creation");
+
+    // A stored policy this build cannot decode: the write lands and the read
+    // back does not, which is what a failed read looks like from here.
+    // Dropping the table would be the wrong seam — the alert trigger on the
+    // journal reads it too, and every event insert would fail with it.
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute(
+            "UPDATE workspace_settings SET value = x'00' WHERE key = 'watchdog.enabled'",
+            [],
+        )
+        .expect("store a policy this build cannot decode");
+
+    server._engine = Some(
+        neo_nexus::supervision::Engine::start(server.state.engine_state())
+            .expect("supervision engine starts"),
+    );
+
+    let started = into_response(
+        http.post(&format!("{base}/nodes/{}/start", node.id))
+            .set("cookie", &session)
+            .set("origin", base)
+            .call(),
+    );
+    assert_eq!(started.status(), 303);
+
+    let journal = || -> Vec<String> {
+        repository
+            .list_events(RuntimeEventFilter::new(None, "", 100))
+            .unwrap_or_default()
+            .iter()
+            .map(|event| format!("{}:: {}", event.kind, event.message))
+            .collect()
+    };
+
+    assert!(
+        wait_until(Duration::from_secs(20), || journal().iter().any(|entry| {
+            entry.starts_with("node-exited") && entry.contains("could not be read")
+        })),
+        "the crash was never settled against an unreadable policy; journal was {:?}",
+        journal()
+    );
+
+    let seen = journal();
+    assert!(
+        !seen.iter().any(|entry| {
+            entry.starts_with("watchdog-scheduled") || entry.starts_with("watchdog-restarted")
+        }),
+        "a policy nobody could read relaunched the node; journal was {seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .any(|entry| entry.starts_with("watchdog-policy-unreadable")),
+        "the journal never said the policy could not be read; journal was {seen:?}"
+    );
+}
+
 /// A node recorded Running that this server holds no handle for must not stay
 /// Running once its process is gone.
 #[test]

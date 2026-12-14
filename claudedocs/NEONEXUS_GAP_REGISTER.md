@@ -207,6 +207,23 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the eighty-second round
+
+* **A restart policy nobody could read was the built-in default.** The
+  supervision loop read the watchdog policy once at startup and fell back to
+  `default_restart_policy()` when the read failed — and that default has
+  automatic restarts on. A workspace that did not answer therefore relaunched
+  crashed nodes under a budget no operator chose, including every node of an
+  operator who had switched automatic restarts off. The loop now runs under
+  `unreadable_restart_policy()` (the same numbers, automatic restarts off)
+  until the workspace answers, journals `watchdog-policy-unreadable` once, and
+  settles a crash in that state by saying the policy could not be read rather
+  than that restarts are off. A read that starts failing later keeps the last
+  policy read — cancelling a scheduled retry would leave a node down — and
+  says in the journal that a change saved now does not take effect.
+* **One test pins it**: a node that crashes while the stored policy cannot be
+  decoded is not relaunched, and the journal carries the reason. Reverted, the
+  watchdog restarts it three times.
 ### Closed in the eighty-first round
 
 * **One stored procedure carried two opposite runnability verdicts.**

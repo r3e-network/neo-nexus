@@ -178,6 +178,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A restart policy nobody could read is not the built-in default.** The
+  supervision loop read the watchdog policy once at startup and fell back to
+  `default_restart_policy()` on a failed read — and that default has automatic
+  restarts on. A workspace that did not answer therefore relaunched a crashed
+  node under a budget no operator chose, including every node of an operator
+  who had switched automatic restarts off. The loop now runs under
+  `unreadable_restart_policy()` — the same numbers with automatic restarts off
+  — until the workspace answers, journals `watchdog-policy-unreadable` once,
+  and settles a crash in that state with the reason rather than claiming that
+  restarts are off. A read that starts failing later keeps the last policy it
+  read, because cancelling a scheduled retry would leave a node down, and says
+  in the journal that a change saved now does not take effect.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

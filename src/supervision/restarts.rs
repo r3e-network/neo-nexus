@@ -26,15 +26,22 @@ const LOG_MAX_BYTES: usize = 64 * 1024;
 
 impl LoopState {
     pub(super) fn sync_policy(&mut self, state: &EngineState) {
-        let Ok(policy) = state.repository.load_watchdog_policy() else {
-            return;
-        };
-        // `update_policy` clears pending restarts, so pushing it on every tick
-        // would wipe a scheduled retry before its delay ever elapsed.
-        if policy != self.applied_policy {
-            self.watchdog.update_policy(policy);
-            crate::neofs::sync_pending(state, &mut self.watchdog);
-            self.applied_policy = policy;
+        match state.repository.load_watchdog_policy() {
+            Ok(policy) => {
+                self.note_policy_read();
+                // `update_policy` clears pending restarts, so pushing it on every tick
+                // would wipe a scheduled retry before its delay ever elapsed.
+                if policy != self.applied_policy {
+                    self.watchdog.update_policy(policy);
+                    crate::neofs::sync_pending(state, &mut self.watchdog);
+                    self.applied_policy = policy;
+                }
+            }
+            // The last policy this loop read stays in force. Cancelling a
+            // scheduled retry because the workspace stopped answering would
+            // leave a crashed node down for as long as the read is broken;
+            // the journal says what is happening instead.
+            Err(error) => self.note_policy_read_failure(state, &error),
         }
     }
 
@@ -220,7 +227,11 @@ impl LoopState {
                 node,
                 EventKind::NodeExited,
                 EventSeverity::Warning,
-                format!("{reason}; automatic restart is off"),
+                if self.policy_never_read {
+                    format!("{reason}; automatic restart is off because the watchdog restart policy could not be read")
+                } else {
+                    format!("{reason}; automatic restart is off")
+                },
             ),
         }
     }
