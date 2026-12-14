@@ -10,6 +10,34 @@ These entries were written for the unreleased line and moved here verbatim
 so [CHANGELOG.md](../CHANGELOG.md) stays within the maintenance-file size
 limit; the newest unreleased entries stay in that file.
 
+- **`--generate-node-config` no longer destroys the file it writes over.** The
+  path is one the operator names, and it may already hold a config somebody
+  edited: a rerun with different ports overwrote those edits, and the write
+  removed any plugin sidecar a bare render does not produce, with no copy left
+  behind. `--reconcile-node-config` has always saved one. The generator now does
+  too — for the primary file, every sidecar it replaces and every sidecar it
+  deletes, named `<file>.generate-bak.<timestamp>` — and both the text and JSON
+  reports list what it saved. A first generation has nothing to lose and reports
+  `backup: none` rather than littering a directory with empty copies.
+- **A reading too old to judge a node is no longer the reference head for its
+  chain.** `reference_heads` grouped every node whose history carried a
+  height, whatever its age, and elected the highest — so a node whose sampling
+  stopped while it was ahead stayed the yardstick for as long as its rows were
+  retained, and every healthy node on the chain was reported as behind a height
+  nobody was producing. The guard chain already refused to judge that node from
+  a reading this old; the election now refuses it too, on the same threshold
+  (`stale_sample_seconds`), and a reading dated in the future is refused with
+  it. A chain left with fewer than two fresh members reports no reference head
+  rather than comparing a node against itself. When the monitor policy cannot
+  be read, the default interval is used instead of a hardcoded 15s.
+- **The exposition now says when a health verdict was reached.** The `state`
+  label said what the workspace concluded and nothing said when, so a
+  supervision loop that had stopped left `neonexus_node_health{state="healthy"}`
+  published for as long as the database kept it and a scraper read a healthy
+  node. `neonexus_node_health_judged_at_unix` carries the evaluation timestamp
+  as an absolute value, so `time() - neonexus_node_health_judged_at_unix > 300`
+  catches the stale verdict; it is absent, like the state itself, for a node
+  nobody has judged.
 - **A peer or mempool reply that cannot be read is no longer counted as zero.**
   A `getpeers` answer without a connected list, an unparseable
   `getconnectioncount`, `net_peerCount`, `eth_getBlockTransactionCountByNumber`
