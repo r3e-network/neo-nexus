@@ -58,7 +58,7 @@ impl WorkspaceSupportBundleExporter {
         )?;
 
         let (bundle_id, bundle_dir, archive_path) =
-            next_bundle_paths(output_dir, generated_at_unix);
+            next_bundle_paths(output_dir, generated_at_unix)?;
         let staging_dir =
             output_dir.join(format!(".{bundle_id}-{}.staging", Uuid::new_v4().simple()));
         fs::create_dir_all(&staging_dir).with_context(|| {
@@ -141,22 +141,43 @@ impl WorkspaceSupportBundleExporter {
     }
 }
 
-fn next_bundle_paths(output_dir: &Path, generated_at_unix: u64) -> (String, PathBuf, PathBuf) {
+pub(super) fn next_bundle_paths(
+    output_dir: &Path,
+    generated_at_unix: u64,
+) -> Result<(String, PathBuf, PathBuf)> {
     let base = format!("neo-nexus-support-bundle-{generated_at_unix}");
     let first_dir = output_dir.join(&base);
     let first_zip = output_dir.join(format!("{base}.zip"));
-    if !first_dir.exists() && !first_zip.exists() {
-        return (base, first_dir, first_zip);
+    if !bundle_name_is_taken(&first_dir)? && !bundle_name_is_taken(&first_zip)? {
+        return Ok((base, first_dir, first_zip));
     }
     let mut seq = 1u64;
     loop {
         let id = format!("{base}-{seq}");
         let dir = output_dir.join(&id);
         let zip = output_dir.join(format!("{id}.zip"));
-        if !dir.exists() && !zip.exists() {
-            return (id, dir, zip);
+        if !bundle_name_is_taken(&dir)? && !bundle_name_is_taken(&zip)? {
+            return Ok((id, dir, zip));
         }
         seq += 1;
+    }
+}
+
+/// Whether a bundle name beside the output directory is already occupied.
+///
+/// Only NotFound means the name is free. Any other stat failure is returned
+/// rather than read as an empty slot, which could pick a name already taken
+/// by an export this run never saw.
+fn bundle_name_is_taken(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "support bundle path {} could not be inspected",
+                path.display()
+            )
+        }),
     }
 }
 

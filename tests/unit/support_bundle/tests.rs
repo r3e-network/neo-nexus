@@ -376,3 +376,26 @@ fn a_failed_export_does_not_destroy_the_bundle_another_call_published() -> Resul
     );
     Ok(())
 }
+
+/// A support bundle name that cannot be checked for occupancy is refused
+/// rather than handed out as free, and an occupied name still shifts to the
+/// next sequence.
+#[test]
+fn a_bundle_path_that_cannot_be_inspected_is_not_assumed_free() -> Result<()> {
+    let error =
+        super::exporter::next_bundle_paths(std::path::Path::new("bundles\0dir"), 1_800_000_000)
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+    assert!(error.contains("could not be inspected"), "{error}");
+    assert!(error.contains("bundles"), "{error}");
+
+    let temp = tempfile::tempdir()?;
+    let taken = temp.path().join("neo-nexus-support-bundle-1800000000");
+    std::fs::create_dir_all(&taken)?;
+    let (id, dir, zip) = super::exporter::next_bundle_paths(temp.path(), 1_800_000_000)?;
+    assert_eq!(id, "neo-nexus-support-bundle-1800000000-1");
+    assert_eq!(dir, temp.path().join(&id));
+    assert_eq!(zip, temp.path().join(format!("{id}.zip")));
+    Ok(())
+}
