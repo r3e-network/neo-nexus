@@ -234,6 +234,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A busy journal can no longer reset an agent action budget.** The hourly
+  breaker for restarts, starts, stops, smoke tests and skill proposals and
+  outcome reports counted matching events from the newest 500 rows of the
+  node's journal, whatever their kind. A node that logged heavily — including
+  the `AgentActionRefused` entry each refused attempt writes — pushed its own
+  counted actions out of that window, so the breaker read zero and let the
+  next action through with no operator involved. Each counted kind is now
+  queried by kind, so unrelated entries cannot evict it.
 - **A cached snapshot path that is not a regular file no longer reads as a**
   **missing file.** The snapshot inventory, the apply confirmation and the
   unapplicable reason asked `Path::is_file()`, so a cached path holding a

@@ -2103,10 +2103,13 @@ pub(crate) fn lifecycle_budget(state: &WebState, node: &NodeConfig) -> Lifecycle
 
 /// How many of `kinds` this node's journal holds in the last hour.
 ///
-/// The read covers the window rather than the last screenful of events: a node
-/// that logs heavily used to push its own restarts out of the 100 rows fetched
-/// here, so the breaker counted fewer actions than had happened. A journal that
-/// cannot be read refuses the action instead of waving it through.
+/// Each kind is read through its own kind-filtered query rather than one
+/// unfiltered screenful of this node's history. That screenful is clamped to
+/// 500 rows, so a node that logged heavily — including the
+/// `AgentActionRefused` entries every refused attempt writes — pushed its own
+/// restarts and skill proposals out of the window and let the breaker recover
+/// with no operator involved. A journal that cannot be read refuses the action
+/// instead of waving it through.
 fn count_recent_actions(
     state: &WebState,
     node: &NodeConfig,
@@ -2116,13 +2119,17 @@ fn count_recent_actions(
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let events = state.workspace.list_events(
-        crate::core::operations::RuntimeEventFilter::new(None, "", 2000).for_node(&node.id),
-    )?;
-    Ok(events
-        .into_iter()
-        .filter(|e| kinds.contains(&e.kind) && now.saturating_sub(e.occurred_at_unix) < 3600)
-        .count())
+    let mut recent = 0usize;
+    for &kind in kinds {
+        let events = state.workspace.list_events(
+            crate::core::operations::RuntimeEventFilter::of_kind(kind, 2000).for_node(&node.id),
+        )?;
+        recent += events
+            .into_iter()
+            .filter(|e| now.saturating_sub(e.occurred_at_unix) < 3600)
+            .count();
+    }
+    Ok(recent)
 }
 
 /// The refusal once `kinds` reaches `limit` in the last hour.

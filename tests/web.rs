@@ -14801,3 +14801,60 @@ fn a_cached_snapshot_path_that_is_not_a_file_is_not_reported_as_missing() {
         "the confirmation page still offered an apply over a directory: {confirm}"
     );
 }
+
+/// A full journal window must not reset an agent action budget.
+///
+/// The count fetched the newest events of the node of any kind, and the event
+/// filter clamps that to 500 rows. A node that logged heavily — or an agent
+/// retrying against its own refusals, each journalled as an entry — pushed
+/// its five lifecycle actions out of that window, the breaker counted zero,
+/// and the next action was allowed with no operator involved.
+#[test]
+fn a_busy_journal_cannot_reset_an_agent_action_budget() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+
+    let mut assoc = neo_nexus::agents::HermesAgentAssociation::enrolled(&node_a);
+    assoc.autonomous_healing = true;
+    repository
+        .save_hermes_agent(&assoc)
+        .expect("enable autonomous healing");
+    for idx in 0..5 {
+        repository
+            .record_event(neo_nexus::events::NewRuntimeEvent {
+                node_id: Some(node_a.clone()),
+                node_name: Some("alpha".to_string()),
+                kind: neo_nexus::events::EventKind::NodeRestarted,
+                severity: neo_nexus::events::EventSeverity::Warning,
+                message: format!("restart #{idx}"),
+            })
+            .expect("record restart event");
+    }
+    for idx in 0..520 {
+        repository
+            .record_event(neo_nexus::events::NewRuntimeEvent {
+                node_id: Some(node_a.clone()),
+                node_name: Some("alpha".to_string()),
+                kind: neo_nexus::events::EventKind::RpcConsoleCommand,
+                severity: neo_nexus::events::EventSeverity::Info,
+                message: format!("unrelated console command #{idx}"),
+            })
+            .expect("record unrelated event");
+    }
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"restart_node"}}"#,
+    );
+    assert_eq!(status, 200);
+    assert!(
+        body.contains("Circuit breaker active"),
+        "a busy journal handed the breaker a fresh budget: {body}"
+    );
+    assert!(body.contains("5/5"), "{body}");
+}
