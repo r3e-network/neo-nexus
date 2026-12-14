@@ -362,12 +362,17 @@ pub(crate) fn hermes_skills_card(state: &WebState, node: &NodeConfig) -> String 
         return String::new();
     }
     let encoded_id = html::urlencoding_lite(&node.id);
+    // The catalogue a credential confined to this instance is offered, the
+    // same one the enable path checks against, so the panel says which
+    // procedures this build can still run rather than only what they were
+    // stored as.
+    let catalogue = crate::web::api::hermes_tools::catalogue(true);
     let body = if skills.is_empty() {
         "<p class=\"muted\" style=\"font-size: 13px; margin: 0;\">This node has no stored skills. An enrolled agent can propose one, and you can write one below; either way it does nothing until you enable it here.</p>".to_string()
     } else {
         skills
             .iter()
-            .map(|skill| skill_panel(&encoded_id, skill))
+            .map(|skill| skill_panel(&encoded_id, skill, &catalogue))
             .collect::<Vec<_>>()
             .join("\n")
     };
@@ -384,7 +389,7 @@ pub(crate) fn hermes_skills_card(state: &WebState, node: &NodeConfig) -> String 
     )
 }
 
-fn skill_panel(encoded_id: &str, skill: &HermesSkill) -> String {
+fn skill_panel(encoded_id: &str, skill: &HermesSkill, catalogue: &[serde_json::Value]) -> String {
     let steps: String = skill
         .steps
         .iter()
@@ -432,6 +437,20 @@ fn skill_panel(encoded_id: &str, skill: &HermesSkill) -> String {
             html::escape(&skill.rationale)
         )
     };
+    // A procedure is checked when it is written and again when it is switched
+    // on, but a tool a later build no longer offers leaves one that cannot
+    // run and that nothing re-reads. Saying so here is the difference between
+    // an operator reading "enabled" as "the agent can follow this" and
+    // reading what is true.
+    let blocked = match crate::web::api::hermes_skills::blocked_reason(catalogue, skill) {
+        Some(reason) => html::notice(
+            "warn",
+            &format!(
+                "This build cannot run this procedure: {reason}. An agent that follows it will fail at that step, and enabling it again is refused until every step names a tool this build offers."
+            ),
+        ),
+        None => String::new(),
+    };
     format!(
         r#"<div style="border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px;">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -439,6 +458,7 @@ fn skill_panel(encoded_id: &str, skill: &HermesSkill) -> String {
                 <span>{badge}</span>
             </div>
             <p style="margin: 6px 0;">{description}</p>
+            {blocked}
             {rationale}
             <ol style="margin: 6px 0 6px 20px; font-size: 13px;">{steps}</ol>
             <p class="muted" style="font-size: 12px; margin: 4px 0 8px 0;">{origin}; {usage}.</p>
@@ -446,6 +466,7 @@ fn skill_panel(encoded_id: &str, skill: &HermesSkill) -> String {
         </div>"#,
         name = html::escape(&skill.name),
         badge = state_badge(skill.state),
+        blocked = blocked,
         description = html::escape(&skill.description),
         rationale = rationale,
         steps = steps,

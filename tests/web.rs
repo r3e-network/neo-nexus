@@ -12147,3 +12147,132 @@ fn a_skill_whose_step_a_node_scoped_agent_cannot_call_is_not_enabled() {
         "the refusal must name the step this agent cannot call: {page}"
     );
 }
+
+/// A procedure an operator enabled against an earlier build can name a tool
+/// this one no longer offers. It is checked when it is written and again when
+/// it is switched on, and nothing re-reads it, so the list handed to the agent
+/// said only that it was enabled and the agent found out by calling a tool
+/// that is not there.
+#[test]
+fn the_skill_list_says_whether_a_procedure_can_still_be_followed() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+    let stored = |id: &str, tool: &str| neo_nexus::agents::HermesSkill {
+        id: id.to_string(),
+        node_id: node_a.clone(),
+        name: format!("Procedure {id}"),
+        description: "Read the node before deciding anything".to_string(),
+        steps: vec![neo_nexus::agents::HermesSkillStep {
+            tool: tool.to_string(),
+            arguments: serde_json::json!({}),
+            note: String::new(),
+        }],
+        origin: neo_nexus::agents::HermesSkillOrigin::Operator,
+        state: neo_nexus::agents::HermesSkillState::Enabled,
+        rationale: String::new(),
+        created_at_unix: 1,
+        updated_at_unix: 1,
+        use_count: 0,
+        helped_count: 0,
+        last_used_at_unix: None,
+    };
+    repository
+        .save_hermes_skill(&stored("skill-runnable", "get_node_status"))
+        .expect("runnable procedure");
+    repository
+        .save_hermes_skill(&stored("skill-removed", "purge_chain_data"))
+        .expect("procedure left behind by an earlier build");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_skills","arguments":{}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body).expect("json-rpc answer");
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text content");
+    let listed: serde_json::Value = serde_json::from_str(text).expect("skills json");
+    let skills = listed["skills"].as_array().expect("skills array");
+    assert_eq!(skills.len(), 2, "{body}");
+
+    let runnable = skills
+        .iter()
+        .find(|skill| skill["id"] == "skill-runnable")
+        .expect("runnable procedure");
+    assert_eq!(runnable["runnable"], true, "{body}");
+    assert!(runnable["blocked_reason"].is_null(), "{body}");
+
+    let blocked = skills
+        .iter()
+        .find(|skill| skill["id"] == "skill-removed")
+        .expect("blocked procedure");
+    assert_eq!(blocked["runnable"], false, "{body}");
+    assert!(
+        blocked["blocked_reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("purge_chain_data"),
+        "the reason has to name the step that cannot run: {body}"
+    );
+    assert_eq!(
+        blocked["state"], "enabled",
+        "a read must not rewrite what the operator decided: {body}"
+    );
+}
+
+/// The instance panel rendered such a procedure as enabled and nothing else,
+/// which an operator reads as "the agent can follow this".
+#[test]
+fn the_instance_panel_says_when_a_stored_procedure_cannot_run() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node_id = create_node(&server.db_path, "blocked-procedure", 31711);
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_id,
+        ))
+        .expect("save association");
+    repository
+        .save_hermes_skill(&neo_nexus::agents::HermesSkill {
+            id: "skill-removed".to_string(),
+            node_id: node_id.clone(),
+            name: "Purge and restart".to_string(),
+            description: "Drop the chain data and start again".to_string(),
+            steps: vec![neo_nexus::agents::HermesSkillStep {
+                tool: "purge_chain_data".to_string(),
+                arguments: serde_json::json!({}),
+                note: String::new(),
+            }],
+            origin: neo_nexus::agents::HermesSkillOrigin::Operator,
+            state: neo_nexus::agents::HermesSkillState::Enabled,
+            rationale: String::new(),
+            created_at_unix: 1,
+            updated_at_unix: 1,
+            use_count: 0,
+            helped_count: 0,
+            last_used_at_unix: None,
+        })
+        .expect("procedure left behind by an earlier build");
+
+    let page = get_page(&http, &session, &format!("{base}/nodes/{node_id}"))
+        .into_string()
+        .expect("node page");
+    assert!(
+        page.contains("This build cannot run this procedure") && page.contains("purge_chain_data"),
+        "the panel has to name the step that cannot run: {page}"
+    );
+}

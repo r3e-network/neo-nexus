@@ -207,6 +207,24 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the seventy-seventh round
+
+* **A stored procedure this build can no longer run was offered as though it
+  could.** A procedure is checked against the tool catalogue when it is
+  written and again when an operator switches it on, but the catalogue moves
+  with the build: a tool a later version no longer offers leaves an enabled
+  procedure whose step can never run, and nothing re-reads it. `list_skills`
+  answered with the stored row and nothing else, so an agent read "enabled"
+  and found out by calling a tool that is not there, and the instance panel
+  rendered the same row as though an operator could rely on it. Every entry
+  in `list_skills` now carries `runnable` and `blocked_reason`, and the panel
+  names the step that cannot run. A read changes nothing: the stored state
+  stays what the operator decided, because switching it off is theirs.
+* **Two tests pin it**: the tool answer marks a procedure that names a tool
+  this build does not offer as not runnable, with the reason naming the step
+  and the state left untouched; and the instance panel names the same step.
+  Reverted, each fails on its own surface.
+
 ### Closed in the seventy-sixth round
 
 * **A restore could switch on a procedure this build cannot run.** Every

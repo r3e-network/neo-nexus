@@ -54,7 +54,7 @@ pub(crate) fn definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "list_skills",
-            "description": "Read this node's stored skills: the ones an operator has enabled, and the ones proposed, disabled or rejected. A skill only orchestrates tools you can already call, so reading one grants nothing.",
+            "description": "Read this node's stored skills: the ones an operator has enabled, and the ones proposed, disabled or rejected. A skill only orchestrates tools you can already call, so reading one grants nothing. Every entry carries runnable and blocked_reason: a procedure an operator enabled against an earlier build can name a tool this one no longer offers, and runnable false means following it would fail at that step.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         }),
         json!({
@@ -111,6 +111,20 @@ pub(crate) fn definitions() -> Vec<Value> {
 /// that tool publishes. Re-run whenever a skill is switched on: a tool removed
 /// in a later build leaves a stored step that can no longer run, and that has
 /// to surface at review rather than at execution.
+/// Why a stored procedure cannot be followed on this build, if it cannot.
+///
+/// A procedure is checked when it is written and again when an operator
+/// switches it on, but the catalogue moves with the build: a tool a later
+/// build no longer offers leaves an enabled procedure whose step can never
+/// run, and nothing re-reads it. Every surface that offers a procedure
+/// therefore says whether it can still be followed, rather than letting an
+/// agent find out by calling a tool that is not there.
+pub(crate) fn blocked_reason(catalogue: &[Value], skill: &HermesSkill) -> Option<String> {
+    validate_steps(catalogue, &skill.steps)
+        .err()
+        .map(|error| error.to_string())
+}
+
 pub(crate) fn validate_steps(catalogue: &[Value], steps: &[HermesSkillStep]) -> anyhow::Result<()> {
     for (index, step) in steps.iter().enumerate() {
         let position = index + 1;
@@ -274,7 +288,7 @@ pub(super) fn call(
     tool: &str,
 ) -> Response {
     match tool {
-        "list_skills" => list(state, node, req),
+        "list_skills" => list(state, node, req, confined),
         "propose_skill" => propose(state, node, req, confined),
         "record_skill_outcome" => outcome(state, node, req),
         other => Json(json!({
@@ -286,17 +300,42 @@ pub(super) fn call(
     }
 }
 
-fn list(state: &WebState, node: &NodeConfig, req: &McpRequest) -> Response {
+fn list(state: &WebState, node: &NodeConfig, req: &McpRequest, confined: bool) -> Response {
     let arguments = arguments_of(req);
     if !arguments.as_object().is_some_and(|given| given.is_empty()) {
         return invalid(req.id.as_ref(), "This tool accepts no arguments");
     }
     match state.workspace.list_hermes_skills(&node.id) {
-        Ok(skills) => ok(req.id.as_ref(), json!({ "skills": skills })),
+        Ok(skills) => {
+            let catalogue = super::hermes_tools::catalogue(confined);
+            let listed: Vec<Value> = skills
+                .iter()
+                .map(|skill| listed(&catalogue, skill))
+                .collect();
+            ok(req.id.as_ref(), json!({ "skills": listed }))
+        }
         Err(error) => {
             super::hermes_tools::read_failed(req.id.as_ref(), "this node's skills", &error)
         }
     }
+}
+
+/// One stored procedure, with whether this credential could follow it.
+///
+/// A read changes nothing: an enabled procedure this build cannot run stays
+/// enabled, and says so, because switching it off is the operator's decision
+/// and the review page refuses to switch it on again until it can run.
+fn listed(catalogue: &[Value], skill: &HermesSkill) -> Value {
+    let blocked = blocked_reason(catalogue, skill);
+    let mut value = serde_json::to_value(skill).unwrap_or(Value::Null);
+    if let Some(object) = value.as_object_mut() {
+        object.insert("runnable".to_string(), Value::Bool(blocked.is_none()));
+        object.insert(
+            "blocked_reason".to_string(),
+            blocked.map_or(Value::Null, Value::String),
+        );
+    }
+    value
 }
 
 fn propose(state: &WebState, node: &NodeConfig, req: &McpRequest, confined: bool) -> Response {

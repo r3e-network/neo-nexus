@@ -199,6 +199,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one node that differ only in case — is refused before anything is written,
   rather than failing inside the restore on a constraint error that names
   nothing an operator can act on.
+- **A stored procedure this build can no longer run says so wherever it is
+  offered.** A procedure is checked against the tool catalogue when it is
+  written and again when an operator switches it on, but the catalogue moves
+  with the build: a tool a later version no longer offers leaves an enabled
+  procedure whose step can never run, and nothing re-reads it. `list_skills`
+  now carries `runnable` and `blocked_reason` on every entry, and the instance
+  panel names the step that cannot run, so neither an agent nor an operator
+  reads "enabled" as "the agent can follow this". A read changes nothing:
+  the stored state stays what the operator decided.
 - **A restored procedure this build cannot run is no longer switched on.**
   Every path that writes a procedure checks it against the tool catalogue —
   the agent's own proposal, the form an operator writes with, and the review
