@@ -234,6 +234,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A workspace command no longer calls a directory or an unreadable path a
+  missing database.** The CLI's workspace commands asked `is_file()` whether
+  `neonexus.db` (or the node config given to `--validate-node-config`) was
+  there, which answers false both for an absent path and for one that exists as
+  a directory or whose metadata cannot be read — so pointing a command at a
+  folder sent the operator looking for a typo, and an unreadable file was
+  called missing. A shared check now reports absence, a path that is not a
+  regular file and a failed inspection separately, and every workspace command,
+  config export, backup export, reports, API token command, wallet import,
+  drift check and node-config validation use it.
+
 - **A runtime record whose path is a directory or unreadable no longer reads as
   missing on disk.** The runtimes table, its tiles and the removal confirmation
   all asked `binary_path.is_file()`, which answers false both for an absent path

@@ -24,12 +24,7 @@ pub(in crate::cli::actions) fn import_wallet_profile_action(args: &[String]) -> 
     // path would otherwise import the profile into a brand-new workspace that
     // the running console never reads — and report success.
     let db_path = PathBuf::from(&args[2]);
-    if !db_path.is_file() {
-        anyhow::bail!(
-            "workspace database {} does not exist; pass an existing neonexus.db",
-            db_path.display()
-        );
-    }
+    ensure_workspace_database(&db_path)?;
     let repository = Repository::open(db_path)
         .with_context(|| format!("failed to open workspace database {}", args[2]))?;
     let profile =

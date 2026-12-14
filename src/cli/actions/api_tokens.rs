@@ -9,12 +9,7 @@ use crate::core::security::TokenPermission;
 pub(in crate::cli::actions) fn list_api_tokens_action(args: &[String]) -> Result<CliAction> {
     require_arg_count(args, 3, "--list-api-tokens")?;
     let db_path = PathBuf::from(&args[2]);
-    if !db_path.is_file() {
-        anyhow::bail!(
-            "workspace database {} does not exist; pass an existing neonexus.db",
-            db_path.display()
-        );
-    }
+    ensure_workspace_database(&db_path)?;
     let repository = Repository::open(db_path)
         .with_context(|| format!("failed to open workspace database {}", args[2]))?;
 
@@ -57,12 +52,7 @@ pub(in crate::cli::actions) fn list_api_tokens_action(args: &[String]) -> Result
 pub(in crate::cli::actions) fn list_api_tokens_json_action(args: &[String]) -> Result<CliAction> {
     require_arg_count(args, 3, "--list-api-tokens-json")?;
     let db_path = PathBuf::from(&args[2]);
-    if !db_path.is_file() {
-        anyhow::bail!(
-            "workspace database {} does not exist; pass an existing neonexus.db",
-            db_path.display()
-        );
-    }
+    ensure_workspace_database(&db_path)?;
     let repository = Repository::open(db_path)
         .with_context(|| format!("failed to open workspace database {}", args[2]))?;
 
@@ -101,12 +91,7 @@ pub(in crate::cli::actions) fn create_api_token_action(args: &[String]) -> Resul
     // a path that is not there; this one has to as well, because it hands out
     // a credential the operator is about to trust.
     let db_path = PathBuf::from(&args[2]);
-    if !db_path.is_file() {
-        anyhow::bail!(
-            "workspace database {} does not exist; pass an existing neonexus.db",
-            db_path.display()
-        );
-    }
+    ensure_workspace_database(&db_path)?;
     let repository = Repository::open(db_path)
         .with_context(|| format!("failed to open workspace database {}", args[2]))?;
 
@@ -142,12 +127,7 @@ pub(in crate::cli::actions) fn create_api_token_action(args: &[String]) -> Resul
 pub(in crate::cli::actions) fn revoke_api_token_action(args: &[String]) -> Result<CliAction> {
     require_arg_count(args, 4, "--revoke-api-token")?;
     let db_path = PathBuf::from(&args[2]);
-    if !db_path.is_file() {
-        anyhow::bail!(
-            "workspace database {} does not exist; pass an existing neonexus.db",
-            db_path.display()
-        );
-    }
+    ensure_workspace_database(&db_path)?;
     let repository = Repository::open(db_path)
         .with_context(|| format!("failed to open workspace database {}", args[2]))?;
 

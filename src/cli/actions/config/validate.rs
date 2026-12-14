@@ -25,12 +25,7 @@ fn validate_node_config(
     require_arg_count(args, 8, option)?;
     let spec = NodeConfigCliSpec::from_args(args)?;
     let source_path = PathBuf::from(&args[7]);
-    if !source_path.is_file() {
-        anyhow::bail!(
-            "node config {} does not exist; pass an existing config file",
-            source_path.display()
-        );
-    }
+    ensure_existing_file(&source_path, "node config", "config file")?;
     let text = fs::read_to_string(&source_path)
         .with_context(|| format!("failed to read node config {}", source_path.display()))?;
     let node = spec.validation_node();

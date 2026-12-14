@@ -74,12 +74,7 @@ pub(in crate::cli::actions) fn workspace_integrity_json_action(
 }
 
 pub(in crate::cli::actions) fn workspace_diagnostics(db_path: &Path) -> Result<FleetDiagnostics> {
-    if !db_path.is_file() {
-        anyhow::bail!(
-            "workspace database {} does not exist; pass an existing neonexus.db",
-            db_path.display()
-        );
-    }
+    ensure_workspace_database(db_path)?;
     let repository = Repository::open(db_path)
         .with_context(|| format!("failed to open workspace database {}", db_path.display()))?;
     let nodes = repository
@@ -125,12 +120,7 @@ fn workspace_integrity_report(db_path: PathBuf) -> Result<WorkspaceIntegrityRepo
 }
 
 fn workspace_metrics_snapshot(db_path: PathBuf) -> Result<MetricsSnapshot> {
-    if !db_path.is_file() {
-        anyhow::bail!(
-            "workspace database {} does not exist; pass an existing neonexus.db",
-            db_path.display()
-        );
-    }
+    ensure_workspace_database(&db_path)?;
     let repository = Repository::open(&db_path)
         .with_context(|| format!("failed to open workspace database {}", db_path.display()))?;
     let nodes = repository

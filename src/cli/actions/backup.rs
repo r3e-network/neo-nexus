@@ -44,12 +44,7 @@ pub(in crate::cli::actions) fn import_backup_json_text(args: &[String]) -> Resul
 fn export_backup(args: &[String], option: &str) -> Result<WorkspaceBackupExport> {
     require_arg_count(args, 4, option)?;
     let db_path = PathBuf::from(&args[2]);
-    if !db_path.is_file() {
-        anyhow::bail!(
-            "workspace database {} does not exist; pass an existing neonexus.db",
-            db_path.display()
-        );
-    }
+    ensure_workspace_database(&db_path)?;
     let repository = Repository::open(&db_path)
         .with_context(|| format!("failed to open workspace database {}", db_path.display()))?;
     WorkspaceBackupExporter::write(

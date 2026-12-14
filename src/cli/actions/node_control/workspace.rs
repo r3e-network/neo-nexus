@@ -6,12 +6,7 @@ use super::super::*;
 
 pub(super) fn open_workspace(db_path: &str) -> Result<Repository> {
     let path = PathBuf::from(db_path);
-    if !path.is_file() {
-        anyhow::bail!(
-            "workspace database {} does not exist; pass an existing neonexus.db",
-            path.display()
-        );
-    }
+    ensure_workspace_database(&path)?;
     Repository::open(path).with_context(|| format!("failed to open workspace database {db_path}"))
 }
 

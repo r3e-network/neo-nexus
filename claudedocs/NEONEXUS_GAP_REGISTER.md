@@ -177,6 +177,19 @@ open work.
   `plugin_installations`, uploads a second version and requires the job detail
   to name the failed record and the restored package while the file on disk is
   still version one. Reverted to the old implementation, the web test fails.
+### Closed in the hundred and twenty-ninth round
+
+* **A workspace command called a directory or unreadable path a missing
+  database.** Every workspace action asked `db_path.is_file()`, which is false
+  for an absent path and equally for a directory, another kind or a failed
+  metadata read; `ensure_workspace_database` and `ensure_existing_file` in
+  `src/cli/actions.rs` now report absence, wrong kind and unreadable
+  separately, and backup, reports, config export, api tokens, wallet import,
+  drift, reconcile and `--validate-node-config` use them.
+* **Two tests pin it**: a unit test injects a normal file, absence, a directory
+  and a permission error into the shared check, and a CLI test passes a
+  directory as the database to 13 commands and requires each to say it is not
+  a regular file and never that it does not exist. Reverted, that test fails.
 ### Closed in the hundred and twenty-eighth round
 
 * **A runtime record called a directory or unreadable path missing on disk.**

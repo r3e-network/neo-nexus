@@ -6,12 +6,7 @@ pub(in crate::cli::actions) fn export_event_journal_text(args: &[String]) -> Res
     }
     let db_path = PathBuf::from(&args[2]);
     let output_dir = PathBuf::from(&args[3]);
-    if !db_path.is_file() {
-        anyhow::bail!(
-            "workspace database {} does not exist; pass an existing neonexus.db",
-            db_path.display()
-        );
-    }
+    ensure_workspace_database(&db_path)?;
     let filter = parse_event_export_filter(args)?;
     let repository = Repository::open(&db_path)
         .with_context(|| format!("failed to open workspace database {}", db_path.display()))?;
@@ -93,12 +88,7 @@ fn parse_event_export_limit(value: &str) -> Result<usize> {
 fn export_support_bundle(args: &[String], option: &str) -> Result<WorkspaceSupportBundleExport> {
     require_arg_count(args, 4, option)?;
     let db_path = PathBuf::from(&args[2]);
-    if !db_path.is_file() {
-        anyhow::bail!(
-            "workspace database {} does not exist; pass an existing neonexus.db",
-            db_path.display()
-        );
-    }
+    ensure_workspace_database(&db_path)?;
     let repository = Repository::open(&db_path)
         .with_context(|| format!("failed to open workspace database {}", db_path.display()))?;
     WorkspaceSupportBundleExporter::write(

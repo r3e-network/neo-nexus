@@ -77,3 +77,46 @@ fn require_arg_count(args: &[String], expected: usize, option: &str) -> Result<(
         }
     }
 }
+
+/// What an input path turned out to be when a command checked it before use.
+///
+/// `is_file()` folds a path that is absent, a path that exists as another kind
+/// and a metadata read that failed into the same `false`, so a command that only
+/// said "does not exist" sent the operator looking for a typo when the file was
+/// there under another name, held in a directory, or could not be inspected.
+fn require_existing_file(
+    metadata: std::io::Result<fs::Metadata>,
+    subject: &str,
+    hint: &str,
+) -> Result<()> {
+    match metadata {
+        Ok(metadata) if metadata.is_file() => Ok(()),
+        Ok(_) => anyhow::bail!("{subject} is not a regular file; pass an existing {hint}"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            anyhow::bail!("{subject} does not exist; pass an existing {hint}")
+        }
+        Err(error) => {
+            anyhow::bail!("{subject} could not be inspected ({error}); pass an existing {hint}")
+        }
+    }
+}
+
+fn ensure_existing_file(path: &Path, kind: &str, hint: &str) -> Result<()> {
+    require_existing_file(
+        fs::metadata(path),
+        &format!("{kind} {}", path.display()),
+        hint,
+    )
+}
+
+/// Refuse a workspace database path that is not an existing regular file.
+///
+/// Opening creates the database when the path is absent, so the commands that
+/// must act on an existing workspace need this check first.
+fn ensure_workspace_database(db_path: &Path) -> Result<()> {
+    ensure_existing_file(db_path, "workspace database", "neonexus.db")
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/cli/actions/workspace_database.rs"]
+mod tests;
