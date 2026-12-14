@@ -13480,3 +13480,90 @@ fn an_agent_can_run_the_read_only_console_query_an_operator_can() {
         "an agent's console command was journalled as somebody else's: {events:?}"
     );
 }
+
+/// A read that failed is journalled without a node, so the agent's node-scoped
+/// journal tool never returned it. An agent that cannot tell "nothing to
+/// report" from "nobody is looking" reads a stopped monitor as a quiet fleet
+/// and tells its operator the node is fine.
+#[test]
+fn an_agent_can_ask_whether_the_monitoring_it_reads_still_works() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("enrol the agent");
+    // The entry the loop writes when a read fails carries no node at all.
+    repository
+        .record_event(neo_nexus::events::NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: neo_nexus::events::EventKind::NodeHealthUnreadable,
+            severity: neo_nexus::events::EventSeverity::Warning,
+            message: "The stored node health could not be read, so this round judged nothing."
+                .to_string(),
+        })
+        .expect("journal the failure");
+
+    // The node-scoped journal cannot carry it, which is the whole reason the
+    // tool exists.
+    let (status, journal) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_runtime_events"}}"#,
+    );
+    assert_eq!(status, 200, "{journal}");
+    assert!(
+        !journal.contains("judged nothing"),
+        "an entry with no node must not appear in this node's journal: {journal}"
+    );
+
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(
+        listed.contains("get_monitoring_health"),
+        "the agent is not offered the monitoring read: {listed}"
+    );
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_monitoring_health"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("judged nothing"),
+        "the journalled failure did not reach the agent: {body}"
+    );
+    assert!(
+        body.contains("readable_now"),
+        "the answer does not say whether the read works now: {body}"
+    );
+    // Every kind that says a read failed has to be answered here, or a new
+    // one would land in the journal and stay invisible to the agent.
+    let unreadable = neo_nexus::events::EventKind::ALL
+        .iter()
+        .map(|kind| kind.label())
+        .filter(|label| label.ends_with("-unreadable"))
+        .collect::<Vec<_>>();
+    assert!(!unreadable.is_empty(), "no kind says a read failed");
+    for label in unreadable {
+        assert!(
+            body.contains(label),
+            "the tool does not answer {label}: {body}"
+        );
+    }
+}

@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An agent can tell a quiet fleet from a fleet nobody is watching.** Every
+  entry that says a monitoring read failed is written without a node, and the
+  agent's journal tool is node-scoped, so none of them ever reached the model
+  whose job is to watch the node: it read the last verdicts as current and
+  reported a healthy node. `get_monitoring_health` answers one row per read
+  the monitors hang off — whether that read works right now, and the newest
+  entry saying it failed — and is offered to a credential confined to one
+  instance, because it names no node. An entry records a moment rather than a
+  state, so the two are kept apart, and a readable row says the read works
+  rather than that a monitor is switched on.
 - **An agent can ask its own node a read-only question the operator could
   already ask.** The node page has a JSON-RPC console bounded to a curated
   read-only allowlist, and a credential confined to one instance was offered

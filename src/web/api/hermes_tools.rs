@@ -95,6 +95,15 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             }
         },
         {
+            "name": "get_monitoring_health",
+            "description": "Read whether the monitoring this workspace runs can read what it watches. Each row names one read, answers whether it works right now, and carries the newest journal entry that says it failed. An entry records a moment rather than a state, and a readable row says the read works, not that a monitor is switched on. Messages are redacted, and a credential confined to one instance does not see another instance named in them.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "restart_node",
             "description": "Perform an autonomous safe restart of the node instance. Requires the autonomous-healing grant, is refused while an operator holds automatic restarts of this node, and shares a budget of 5 lifecycle actions per hour.",
             "inputSchema": {
@@ -1707,6 +1716,110 @@ pub(super) async fn call(
                     "jsonrpc": "2.0",
                     "id": req.id,
                     "error": { "code": -32000, "message": "journal read task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
+        "get_monitoring_health" => {
+            let workspace = state.workspace.clone();
+            let repository = state.engine_state().repository;
+            let node_id = node.id.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Value>> {
+                let others: Vec<NodeConfig> = if confined {
+                    workspace
+                        .list_nodes()?
+                        .into_iter()
+                        .filter(|n| n.id != node_id)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                // One row per read a monitor hangs off. The read is the
+                // current answer and the entry is the last time this
+                // workspace said it failed; the two are kept apart because an
+                // entry records a moment rather than a state, and a monitor
+                // that has been failing for a week holds one entry from the
+                // start of it.
+                let watches = vec![
+                    (
+                        "the watchdog restart policy",
+                        EventKind::WatchdogPolicyUnreadable,
+                        workspace.load_watchdog_policy().is_ok(),
+                    ),
+                    (
+                        "the RPC health monitor policy",
+                        EventKind::RpcHealthMonitorPolicyUnreadable,
+                        workspace.load_rpc_health_monitor_policy().is_ok(),
+                    ),
+                    (
+                        "the stored node health",
+                        EventKind::NodeHealthUnreadable,
+                        workspace.list_node_health().is_ok(),
+                    ),
+                    (
+                        "the recorded node duties",
+                        EventKind::NodeRolesUnreadable,
+                        workspace.list_node_roles().is_ok(),
+                    ),
+                    (
+                        "the registered NeoFS services",
+                        EventKind::NeoFsMonitorsUnreadable,
+                        repository.neofs_monitors().is_ok(),
+                    ),
+                    (
+                        "the historical recheck jobs",
+                        EventKind::BackfillJobsUnreadable,
+                        repository.backfill_jobs().is_ok(),
+                    ),
+                    (
+                        "the private lab membership",
+                        EventKind::LabGroupsUnreadable,
+                        repository.lab_groups().is_ok(),
+                    ),
+                ];
+                let mut rows = Vec::new();
+                for (watch, kind, readable) in watches {
+                    let last = workspace
+                        .list_events(crate::core::operations::RuntimeEventFilter::of_kind(
+                            kind, 1,
+                        ))?
+                        .into_iter()
+                        .next();
+                    rows.push(json!({
+                        "watch": watch,
+                        "kind": kind.label(),
+                        "readable_now": readable,
+                        "last_failure": last.map(|event| json!({
+                            "occurred_at_unix": event.occurred_at_unix,
+                            "severity": event.severity.label(),
+                            "message": confine_message(&event.message, &others),
+                        })),
+                    }));
+                }
+                Ok(rows)
+            })
+            .await;
+            match outcome {
+                Ok(Ok(rows)) => {
+                    let text =
+                        serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": { "watches": rows }
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => {
+                    read_failed(req.id.as_ref(), "this workspace monitoring reads", &err)
+                }
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "monitoring read task unavailable" }
                 }))
                 .into_response(),
             }

@@ -207,6 +207,25 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the ninety-fourth round
+
+* **The agent could not see that the monitoring it reads had stopped.** Every
+  entry saying a read failed is written without a node, and
+  `get_runtime_events` filters by this node, so none of them ever reached the
+  model: it read the last verdicts as current and reported a healthy node
+  while nothing was judging it.
+* **`get_monitoring_health` answers one row per read the monitors hang off** —
+  whether that read works right now, and the newest entry saying it failed. It
+  is offered to a credential confined to one instance because it names no
+  node, and it performs the read rather than inferring from the journal,
+  because an entry records a moment: a monitor that has been failing for a
+  week holds one entry from the start of it.
+* **A test pins it**: a journalled failure with no node does not appear in
+  this node's journal, the tool is offered and carries it, and every kind
+  whose label says a read failed has to be answered — so a new one cannot
+  land in the journal and stay invisible. Reverted, it fails on a catalogue
+  without the tool.
+
 ### Closed in the ninety-third round
 
 * **The validator view stopped in silence when the recorded duties could not
