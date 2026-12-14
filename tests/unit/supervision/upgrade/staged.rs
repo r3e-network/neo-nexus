@@ -9,6 +9,16 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ed25519_dalek::{Signer, SigningKey};
 use std::fs;
 
+/// Launch ports are handed out once per workspace.
+///
+/// `launch_port_checks` decides whether a port is free by binding it, so two
+/// tests that share a port race: whichever probes second sees the first one
+/// listener and the launch is refused as `readiness blocked` before it ever
+/// reaches the check the test was written for. That reads as an unrelated
+/// failure in whichever test lost, which is how a changed-file launch check
+/// came to fail on a message about ports.
+static NEXT_LAUNCH_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(21202);
+
 fn setup(
     root: &std::path::Path,
 ) -> Result<(
@@ -39,7 +49,8 @@ fn setup(
     };
     let old = package("old-rs", "0.20.0")?;
     let new = package("new-rs", "0.24.0")?;
-    for port in [21202, 21204] {
+    let base = NEXT_LAUNCH_PORT.fetch_add(4, std::sync::atomic::Ordering::Relaxed);
+    for port in [base, base + 2] {
         repository.create_node(NewNode {
             name: format!("worker-{port}"),
             node_type: old.node_type,
@@ -415,5 +426,37 @@ fn malformed_policy_values_cannot_silently_relax_maintenance_constraints() -> Re
             .finish_runtime_upgrade_pass(&policy, 120, true)
             .is_err());
     }
+    Ok(())
+}
+
+/// Two workspaces built in the same run must not share launch ports. The
+/// readiness check probes each port by binding it, so shared ports let one
+/// test refuse another test launch as blocked — and the refusal arrives before
+/// the check that test was written for, so the failure names the wrong thing.
+#[test]
+fn two_workspaces_in_one_run_do_not_share_launch_ports() -> Result<()> {
+    let first = tempfile::tempdir()?;
+    let second = tempfile::tempdir()?;
+    let (first_state, _, _, _) = setup(first.path())?;
+    let (second_state, _, _, _) = setup(second.path())?;
+
+    let ports = |state: &EngineState| -> Result<std::collections::BTreeSet<u16>> {
+        Ok(state
+            .repository
+            .list_nodes()?
+            .iter()
+            .flat_map(|node| [Some(node.rpc_port), Some(node.p2p_port), node.ws_port])
+            .flatten()
+            .filter(|port| *port != 0)
+            .collect())
+    };
+    let overlap: Vec<u16> = ports(&first_state)?
+        .intersection(&ports(&second_state)?)
+        .copied()
+        .collect();
+    assert!(
+        overlap.is_empty(),
+        "two workspaces in one run share launch ports {overlap:?}"
+    );
     Ok(())
 }
