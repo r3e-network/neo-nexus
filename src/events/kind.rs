@@ -128,6 +128,12 @@ define_event_kinds! {
     // in the journal distinguishes "the operator switched monitoring off"
     // from "the workspace did not answer".
     RpcHealthMonitorPolicyUnreadable => "rpc-health-monitor-policy-unreadable",
+    // The fleet's stored verdicts could not be read, so this round judged
+    // no node and built no quorum view. A kind of its own for the reason
+    // the two unreadable policies have one: nothing else in the journal
+    // distinguishes "nothing was judged" from "nothing needed judging",
+    // and every surface keeps reading the last verdicts back as current.
+    NodeHealthUnreadable => "node-health-unreadable",
     AlertRoutingPolicyUpdated => "alert-routing-policy-updated",
     RemoteServerCreated => "remote-server-created",
     RemoteServerUpdated => "remote-server-updated",

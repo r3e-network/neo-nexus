@@ -64,7 +64,7 @@ impl Tracker {
         state: &EngineState,
         nodes: &[NodeConfig],
         now: u64,
-        histories: &BTreeMap<String, Vec<crate::observe::NodeSample>>,
+        histories: Option<&BTreeMap<String, Vec<crate::observe::NodeSample>>>,
     ) {
         self.guards.tick(state, nodes);
         self.cache.schedule(state, nodes);
@@ -204,9 +204,16 @@ impl Tracker {
         state: &EngineState,
         nodes: &[NodeConfig],
         now: u64,
-        histories: &BTreeMap<String, Vec<crate::observe::NodeSample>>,
+        histories: Option<&BTreeMap<String, Vec<crate::observe::NodeSample>>>,
     ) -> anyhow::Result<()> {
         use crate::core::consensus::quorum::{with_samples, Condition as Group};
+        // No verdict rather than a verdict from nothing: the caller could not
+        // read the stored health, so there is no view to build. "Not evaluated"
+        // and "not enough evidence" are different answers, and the caller has
+        // already put the first one in the journal.
+        let Some(histories) = histories else {
+            return Ok(());
+        };
         let reports = with_samples(&state.repository, nodes, now, Some(histories))?;
         self.groups.retain(|magic, _| reports.contains_key(magic));
         for (magic, report) in reports {

@@ -207,6 +207,28 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the eighty-ninth round
+
+* **A round that could not read the fleet's verdicts judged nothing and
+  said nothing.** The evaluation reads the stored node health once, and
+  every surface — the attention queue, the fleet list, the node page —
+  reads those verdicts back as current. A failed read returned an empty
+  history map, so the round wrote no verdict at all while the console kept
+  showing whatever it last believed. The read is refused rather than
+  defaulted on purpose: a workspace written by a newer build may hold a
+  state this one has never heard of, and mapping it to anything would turn
+  an unrecognised incident into a pass. The evaluation now answers with
+  what it read, and the caller journals one `node-health-unreadable` entry
+  per failure naming what did not run.
+* **No verdict is built from the histories a failed read returned.** The
+  quorum view takes them as an argument, and `None` skips it instead of
+  standing in an empty map for them. The checks that read no verdict —
+  block cache, identity, chain comparisons — keep running.
+* **One test pins it**: two due rounds over a health row this build cannot
+  decode write one entry and write no `node-health-changed`; after a
+  recovery a new failure writes a second. Reverted, it fails on a journal
+  with no such entry.
+
 ### Closed in the eighty-eighth round
 
 * **A pass that could not read its policy ran nothing and said nothing.** The

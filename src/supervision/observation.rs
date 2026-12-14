@@ -80,6 +80,12 @@ pub(super) struct ObservationState {
     /// That read happens on every wake, so the entry saying the loop has
     /// stopped is written once per failure rather than once a second.
     policy_read_failing: bool,
+    /// Whether the last evaluation could not read the stored node health.
+    ///
+    /// Evaluation runs on the monitoring interval rather than on every wake,
+    /// so the entry saying the fleet was not judged is written once per
+    /// failure rather than once a second.
+    health_read_failing: bool,
 }
 
 /// Sample the fleet until told to stop.
@@ -207,16 +213,55 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
     }
     if due {
         observation.last_evaluation = Some(Instant::now());
-        let histories = evaluate_fleet(
+        match evaluate_fleet(
             state,
             &observation.scheduler,
             &nodes,
             &mut observation.health,
             now_unix,
-        );
-        observation
-            .consistency
-            .tick(state, &nodes, now_unix, &histories);
+        ) {
+            Ok(histories) => {
+                if observation.health_read_failing {
+                    observation.health_read_failing = false;
+                    log::info!(
+                        "neo-nexus: the stored node health could be read again; fleet evaluation resumes"
+                    );
+                }
+                observation
+                    .consistency
+                    .tick(state, &nodes, now_unix, Some(&histories));
+            }
+            Err(error) => {
+                // Every surface reads the stored verdicts back as current, so
+                // a round that judged nothing leaves the console showing
+                // whatever it last believed — and nothing anywhere said the
+                // verdicts had stopped moving.
+                if !observation.health_read_failing {
+                    observation.health_read_failing = true;
+                    log::warn!(
+                        "neo-nexus: could not read the stored node health, skipping this evaluation: {error}"
+                    );
+                    let message = crate::redaction::redact_multiline(&format!(
+                        "The stored node health could not be read, so this round judged nothing: no fleet health verdict was computed or stored, and no lab quorum or validator consensus verdict was evaluated. The console keeps showing the last verdicts, which are no longer current. {error}"
+                    ));
+                    if let Err(write_error) = state.repository.record_event(NewRuntimeEvent {
+                        node_id: None,
+                        node_name: None,
+                        kind: EventKind::NodeHealthUnreadable,
+                        severity: EventSeverity::Warning,
+                        message,
+                    }) {
+                        log::error!(
+                            "neo-nexus: could not journal that the stored node health is unreadable: {write_error}"
+                        );
+                    }
+                }
+                // The checks that read no verdict still run — the block cache,
+                // identity and chain comparisons do not depend on one. Only the
+                // two that would have to invent a verdict are skipped.
+                observation.consistency.tick(state, &nodes, now_unix, None);
+            }
+        }
     }
     observation.consistency.poll(state, &nodes);
 }

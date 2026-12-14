@@ -73,6 +73,19 @@ fn answered(node: &NodeConfig, height: u64, at: u64, magic: u64) -> NodeSample {
     sample
 }
 
+/// The evaluator answers with what it could read, and a round that could not
+/// read the stored verdicts has nothing to judge. Every test here judges, so
+/// they all unwrap; the round that cannot read is covered where it is seen.
+fn evaluate_fleet(
+    state: &EngineState,
+    scheduler: &Scheduler,
+    nodes: &[NodeConfig],
+    tracker: &mut HealthTracker,
+    now_unix: u64,
+) -> BTreeMap<String, Vec<NodeSample>> {
+    super::evaluate_fleet(state, scheduler, nodes, tracker, now_unix).unwrap()
+}
+
 /// Run the evaluator enough times to get past the two-evaluation debounce.
 fn settle(state: &EngineState, nodes: &[NodeConfig], tracker: &mut HealthTracker, now_unix: u64) {
     let scheduler = Scheduler::default();

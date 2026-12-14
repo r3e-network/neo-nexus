@@ -446,3 +446,90 @@ fn an_unreadable_monitor_policy_stops_the_pass_and_says_so_once() {
         "a failure after a recovery is a new failure"
     );
 }
+
+/// The evaluation reads the stored verdicts once, and every surface — the
+/// attention queue, the fleet list, the node page — reads them back as
+/// current. When that read fails the round judges nothing, and it used to
+/// say nothing, so a workspace whose health table this build cannot decode
+/// kept showing whatever it last believed.
+#[test]
+fn an_unreadable_health_table_stops_the_verdict_and_says_so_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let node = running_node(&state, "n3-1", NodeType::NeoGo, 1, 10333);
+
+    // A verdict written by a build that knows a state this one does not. The
+    // read refuses it rather than defaulting it, and every other writer in
+    // the workspace keeps working.
+    let unknown_state =
+        "INSERT INTO node_health_state (node_id, state, since_unix, evaluated_at_unix,
+                reason, scope, cause, next_label, next_href)
+         VALUES (?1, 'a-state-this-build-does-not-know', 1, 1, 'stored by a newer build',
+                NULL, NULL, 'none', NULL)
+         ON CONFLICT(node_id) DO UPDATE SET state = excluded.state";
+    let known_state = "UPDATE node_health_state SET state = 'healthy' WHERE node_id = ?1";
+    // `Repository::connection` is private to the repository module, so the row
+    // is written through the workspace file itself.
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+    db.execute(unknown_state, rusqlite::params![node.id])
+        .unwrap();
+
+    let journalled = |state: &EngineState| {
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::NodeHealthUnreadable)
+            .collect::<Vec<_>>()
+    };
+
+    let mut observation = ObservationState::default();
+    observe_once(&state, &mut observation);
+    // Evaluation runs on the monitoring interval, so the next round is not
+    // due yet; make it due rather than waiting for it.
+    observation.last_evaluation = None;
+    observe_once(&state, &mut observation);
+
+    let events = journalled(&state);
+    assert_eq!(
+        events.len(),
+        1,
+        "a round that keeps failing must say so once, not once an interval: {events:?}"
+    );
+    assert_eq!(events[0].severity, crate::events::EventSeverity::Warning);
+    assert!(
+        events[0].message.contains("judged nothing"),
+        "the entry must say what did not run: {}",
+        events[0].message
+    );
+    assert!(
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .iter()
+            .all(|event| event.kind != EventKind::NodeHealthChanged),
+        "a round that could not read the verdicts must not write one"
+    );
+
+    // The read recovers, so the next failure is a new one and says so again.
+    db.execute(known_state, rusqlite::params![node.id]).unwrap();
+    observation.last_evaluation = None;
+    observe_once(&state, &mut observation);
+    assert_eq!(
+        journalled(&state).len(),
+        1,
+        "a recovered read is not a new failure"
+    );
+
+    db.execute(unknown_state, rusqlite::params![node.id])
+        .unwrap();
+    observation.last_evaluation = None;
+    observe_once(&state, &mut observation);
+    assert_eq!(
+        journalled(&state).len(),
+        2,
+        "a failure after a recovery is a new failure"
+    );
+}

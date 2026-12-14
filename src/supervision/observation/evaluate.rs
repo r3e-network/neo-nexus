@@ -60,16 +60,22 @@ impl HealthTracker {
 }
 
 /// Evaluate every node and write down what changed.
+///
+/// Answers with the sample histories this round judged by, so the caller
+/// can hand them to the checks that read them. `Err` means the round could
+/// not read what it judges from, and therefore judged nothing at all.
 pub(super) fn evaluate_fleet(
     state: &EngineState,
     scheduler: &Scheduler,
     nodes: &[NodeConfig],
     tracker: &mut HealthTracker,
     now_unix: u64,
-) -> BTreeMap<String, Vec<NodeSample>> {
-    let Ok(stored) = state.repository.list_node_health() else {
-        return BTreeMap::new();
-    };
+) -> anyhow::Result<BTreeMap<String, Vec<NodeSample>>> {
+    // Every surface reads these verdicts back as current, so a round that
+    // could not read them judged nothing — and must not be mistaken for a
+    // round that found nothing to change. An empty map here would claim the
+    // fleet has no history, which is a different and false statement.
+    let stored = state.repository.list_node_health()?;
     let stored: BTreeMap<String, NodeHealth> = stored
         .into_iter()
         .map(|health| (health.node_id.clone(), health))
@@ -153,7 +159,7 @@ pub(super) fn evaluate_fleet(
             .repository
             .prune_health_transitions_keep_recent_per_node(TRANSITIONS_KEPT_PER_NODE);
     }
-    histories
+    Ok(histories)
 }
 
 /// Store the verdict, and say so if it is new.

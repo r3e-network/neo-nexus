@@ -178,6 +178,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A round that could not read the fleet's verdicts now says it judged
+  nothing.** Every surface reads the stored node health back as current,
+  and a failed read used to end the evaluation in silence: no node was
+  judged, no verdict was stored, and the console kept showing whatever it
+  last believed. The read is refused rather than defaulted on purpose — a
+  workspace written by a newer build may hold a state this one has never
+  heard of — so the failure is a real one and now has a voice. The
+  evaluation answers with what it read, the caller journals one
+  `node-health-unreadable` entry per failure naming what did not run, and
+  the quorum view is skipped rather than handed an empty history. The
+  block cache, identity and chain comparisons that read no verdict keep
+  running.
 - **An observation pass that could not read its policy now says it ran
   nothing.** The RPC health monitor policy gates the whole pass — sampling, the
   fleet health verdict, the block cache, the NeoFS and backfill monitors and the
