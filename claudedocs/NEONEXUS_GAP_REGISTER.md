@@ -207,6 +207,17 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the eighty-seventh round
+
+* **The agent could not read its own liveness.** Every surface an operator
+  reads decides whether an agent is alive, and the one tool that reports the
+  copilot enrolment to the agent itself reported only the version a heartbeat
+  carried. `hermes_copilot` now carries `last_heartbeat_unix` and `is_alive`,
+  and the tool description names them so a model knows the fields exist.
+* **One test pins it**: a fresh beat reads alive, a beat from years ago reads
+  stale, and the recorded timestamp is reported as itself. Reverted, it fails on
+  an answer whose copilot object holds neither field.
+
 ### Closed in the eighty-sixth round
 
 * **A lab start that failed left no trace on the node that failed.** The lab

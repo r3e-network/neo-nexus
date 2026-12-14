@@ -178,6 +178,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A copilot can read whether the console still counts it as alive.** The
+  instance page, the fleet list and the agent status endpoint all decide whether
+  an agent is alive, and no tool told the agent itself: `get_node_config`
+  reported the version a heartbeat carried and not the heartbeat, so a copilot
+  could not tell a current enrolment from one the operator had been looking at as
+  stale for days. `hermes_copilot` now carries `last_heartbeat_unix` and
+  `is_alive`, and the tool description names them; an agent that never sent a
+  beat reports null rather than a beat this console invented.
 - **A lab member that fails to start is journalled as a failed start.** Starting
   a private lab called the bare launch and folded every failure into one flash
   line naming the lab, so a validator that never came up left nothing in its own

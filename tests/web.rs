@@ -11234,6 +11234,64 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
     );
 }
 
+/// The `hermes_copilot` object a `get_node_config` answer carries.
+fn copilot_of(body: &str) -> serde_json::Value {
+    let envelope: serde_json::Value = serde_json::from_str(body).expect("json-rpc envelope");
+    let text = envelope["result"]["content"][0]["text"]
+        .as_str()
+        .expect("tool text");
+    let config: serde_json::Value = serde_json::from_str(text).expect("config json");
+    config["hermes_copilot"].clone()
+}
+
+/// The console decides whether an agent still counts as alive, and every
+/// surface that shows an operator said so — except the one the agent itself
+/// can read. `hermes_copilot` reported the version a heartbeat carried and not
+/// the heartbeat, so a copilot could not tell a current enrolment from one the
+/// instance page had been showing as stale for days.
+#[test]
+fn the_copilot_is_told_when_its_own_heartbeat_has_gone_stale() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("enrol the agent");
+    assert!(repository
+        .record_hermes_heartbeat(&node_a, Some("9.9.9"))
+        .expect("heartbeat"));
+
+    let call =
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_node_config"}}"#;
+    let (status, body) = mcp_call(&http, base, &node_a, &secret, call);
+    assert_eq!(status, 200, "{body}");
+    let fresh = copilot_of(&body);
+    assert!(
+        fresh["last_heartbeat_unix"].is_i64(),
+        "the tool withheld the heartbeat this console recorded: {body}"
+    );
+    assert_eq!(fresh["is_alive"], serde_json::Value::Bool(true), "{body}");
+
+    // A beat from years ago is a stale enrolment, not a live one.
+    let mut stale = neo_nexus::agents::HermesAgentAssociation::enrolled(&node_a);
+    stale.last_heartbeat_unix = Some(1_700_000_000);
+    repository
+        .save_hermes_agent(&stale)
+        .expect("age the heartbeat");
+    let (status, body) = mcp_call(&http, base, &node_a, &secret, call);
+    assert_eq!(status, 200, "{body}");
+    let aged = copilot_of(&body);
+    assert_eq!(aged["is_alive"], serde_json::Value::Bool(false), "{body}");
+    assert_eq!(
+        aged["last_heartbeat_unix"],
+        serde_json::Value::from(1_700_000_000_i64),
+        "the aged heartbeat must be reported as itself: {body}"
+    );
+}
+
 /// The status tool is what a healing agent decides on, so a quantity it does
 /// not measure is named as unmeasured rather than filled in.
 ///
