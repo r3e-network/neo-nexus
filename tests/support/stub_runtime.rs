@@ -65,6 +65,15 @@ const CRASHING_LATE_SOURCE: &str = concat!(
     "}\n"
 );
 
+/// A runtime that survives the launch barrier and then exits normally — the
+/// exit the supervision loop settles without scheduling a restart.
+const CLEAN_LATE_SOURCE: &str = concat!(
+    "fn main() {\n",
+    "    std::thread::sleep(std::time::Duration::from_secs(2));\n",
+    "    std::process::exit(0);\n",
+    "}\n"
+);
+
 /// Exercises the NeoFS launch contract on hosts without NeoFS installed.
 pub fn neofs_binary() -> PathBuf {
     static STUB: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
@@ -126,6 +135,14 @@ pub fn crashing_runtime_binary() -> PathBuf {
 pub fn crashing_late_runtime_binary() -> PathBuf {
     use std::sync::LazyLock;
     static STUB: LazyLock<PathBuf> = LazyLock::new(|| materialise(CRASHING_LATE_SOURCE));
+    STUB.clone()
+}
+
+/// Path to a runtime stand-in that survives startup and exits normally after
+/// two seconds.
+pub fn clean_late_runtime_binary() -> PathBuf {
+    use std::sync::LazyLock;
+    static STUB: LazyLock<PathBuf> = LazyLock::new(|| materialise(CLEAN_LATE_SOURCE));
     STUB.clone()
 }
 

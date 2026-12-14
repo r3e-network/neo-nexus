@@ -157,6 +157,13 @@ fn crashing_after_startup_command() -> (PathBuf, Vec<String>) {
     (stub_runtime::crashing_late_runtime_binary(), Vec::new())
 }
 
+/// A command that starts cleanly, outlives the launch barrier, and then
+/// exits normally — the exit the supervision loop settles and never
+/// schedules a restart for.
+fn clean_exit_after_startup_command() -> (PathBuf, Vec<String>) {
+    (stub_runtime::clean_late_runtime_binary(), Vec::new())
+}
+
 /// Poll `check` until it says yes or the deadline passes.
 fn wait_until(timeout: Duration, mut check: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + timeout;
@@ -2724,6 +2731,167 @@ fn an_unmanaged_node_is_settled_once_its_process_disappears() {
             .is_some_and(|stored| stored.status == neo_nexus::types::NodeStatus::Stopped)
     });
     assert!(settled, "a stale Running row was never settled");
+}
+
+/// A crash the workspace could not record is not a lost race. The claim that
+/// marks a crashed node was read as "a concurrent Stop/Edit/Delete won"
+/// whenever the write failed, so the watchdog gave up on a node that had
+/// died and left nothing behind but a row that still said it was running.
+#[test]
+fn a_crash_the_workspace_cannot_record_is_not_treated_as_a_lost_race() {
+    let server = spawn_supervised_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("open workspace");
+    repository
+        .save_watchdog_policy(RestartPolicy::new(
+            1,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        ))
+        .expect("watchdog policy");
+
+    let (binary, args) = crashing_after_startup_command();
+    let node = repository
+        .create_node(NewNode {
+            name: "unrecordable-crash".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: binary,
+            args,
+            runtime_version: "test".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 26932,
+            p2p_port: 26933,
+            ws_port: None,
+        })
+        .expect("node creation");
+
+    // Every claim of a crash is refused, which is what a workspace that cannot
+    // be written looks like from here.
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute_batch(
+            "CREATE TRIGGER block_crash_claim BEFORE UPDATE ON nodes
+             WHEN NEW.status = 'error'
+             BEGIN SELECT RAISE(ABORT, 'crash claim refused by test'); END;",
+        )
+        .expect("refuse crash claims");
+
+    let started = into_response(
+        http.post(&format!("{base}/nodes/{}/start", node.id))
+            .set("cookie", &session)
+            .set("origin", base)
+            .call(),
+    );
+    assert_eq!(started.status(), 303);
+
+    let journal = || -> Vec<String> {
+        repository
+            .list_events(RuntimeEventFilter::new(None, "", 100))
+            .unwrap_or_default()
+            .iter()
+            .map(|event| format!("{}:: {}", event.kind, event.message))
+            .collect()
+    };
+
+    assert!(
+        wait_until(Duration::from_secs(20), || journal().iter().any(|entry| {
+            entry.starts_with("watchdog-skipped") && entry.contains("could not record the crash")
+        })),
+        "the crash was never reported as unrecordable; journal was {:?}",
+        journal()
+    );
+
+    let seen = journal();
+    assert!(
+        !seen
+            .iter()
+            .any(|entry| entry.starts_with("watchdog-scheduled")),
+        "a crash the workspace could not record was scheduled anyway: {seen:?}"
+    );
+    assert!(
+        !seen
+            .iter()
+            .any(|entry| entry.contains("not supervised by this server")),
+        "the sweep claimed this server never supervised a node it did: {seen:?}"
+    );
+}
+
+/// A clean exit the workspace could not record is still an exit. The settle
+/// was dropped in silence, so the journal read as though the node had simply
+/// gone quiet while its row kept claiming to run.
+#[test]
+fn a_clean_exit_the_workspace_cannot_record_is_journalled() {
+    let server = spawn_supervised_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("open workspace");
+
+    let (binary, args) = clean_exit_after_startup_command();
+    let node = repository
+        .create_node(NewNode {
+            name: "unrecordable-exit".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: binary,
+            args,
+            runtime_version: "test".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 26942,
+            p2p_port: 26943,
+            ws_port: None,
+        })
+        .expect("node creation");
+
+    // Every settle to stopped is refused.
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute_batch(
+            "CREATE TRIGGER block_clean_settle BEFORE UPDATE ON nodes
+             WHEN NEW.status = 'stopped'
+             BEGIN SELECT RAISE(ABORT, 'settle refused by test'); END;",
+        )
+        .expect("refuse settles");
+
+    let started = into_response(
+        http.post(&format!("{base}/nodes/{}/start", node.id))
+            .set("cookie", &session)
+            .set("origin", base)
+            .call(),
+    );
+    assert_eq!(started.status(), 303);
+
+    let journal = || -> Vec<String> {
+        repository
+            .list_events(RuntimeEventFilter::new(None, "", 100))
+            .unwrap_or_default()
+            .iter()
+            .map(|event| format!("{}:: {}", event.kind, event.message))
+            .collect()
+    };
+
+    assert!(
+        wait_until(Duration::from_secs(20), || journal().iter().any(|entry| {
+            entry.starts_with("node-exited") && entry.contains("could not record it")
+        })),
+        "the clean exit was never journalled as unrecordable; journal was {:?}",
+        journal()
+    );
+
+    let stored = repository
+        .list_nodes()
+        .expect("nodes")
+        .into_iter()
+        .find(|stored| stored.id == node.id)
+        .expect("node");
+    assert_eq!(
+        stored.status,
+        neo_nexus::types::NodeStatus::Running,
+        "the row must still say what the workspace could not record"
+    );
 }
 
 /// A settle that could not be written is not a recovery. The startup sweep

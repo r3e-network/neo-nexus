@@ -67,8 +67,14 @@ impl LoopState {
                 EventKind::NodeExited,
                 EventSeverity::Warning,
                 match verdict {
+                    // What this sweep actually knows is that it holds no
+                    // handle for the node. It does not know whether this
+                    // server once did: a node whose crash or clean exit
+                    // could not be recorded reaches this sweep too, and
+                    // "it was not supervised by this server" would be a
+                    // claim about that node that nothing here observed.
                     RecordedProcess::Gone => format!(
-                        "{} is no longer running (pid {pid}); it was not supervised by this server",
+                        "{} is no longer running (pid {pid}); nothing in this workspace was still holding it",
                         node.name
                     ),
                     RecordedProcess::Reused => format!(

@@ -128,6 +128,34 @@ impl EngineState {
             message,
         });
     }
+
+    /// Journal an entry whose loss would leave a decision unrecorded.
+    ///
+    /// [`Self::journal`] describes what already happened, so a failed write
+    /// costs nothing but the entry. This one is for the cases where the loop
+    /// is reporting that it could *not* do something: losing that entry would
+    /// leave an operator reading a silent journal, so the failure to write it
+    /// is logged at error level rather than dropped.
+    pub(super) fn journal_checked(
+        &self,
+        node: &NodeConfig,
+        kind: EventKind,
+        severity: EventSeverity,
+        message: String,
+    ) {
+        if let Err(error) = self.repository.record_event(NewRuntimeEvent {
+            node_id: Some(node.id.clone()),
+            node_name: Some(node.name.clone()),
+            kind,
+            severity,
+            message,
+        }) {
+            log::error!(
+                "neo-nexus: could not journal {kind} for {}: {error}",
+                node.id
+            );
+        }
+    }
 }
 
 /// What the loop remembers between ticks. Policies are re-read every tick so a

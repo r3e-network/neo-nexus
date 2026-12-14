@@ -207,6 +207,22 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the eighty-fifth round
+
+* **A failed write was read as a lost race.** The supervision loop treated a
+  status transition that returned an error exactly as it treated one that
+  returned `false` — "a concurrent Stop/Edit/Delete won" — so a crash the
+  workspace could not record made the watchdog drop the node without a word,
+  and a clean exit it could not record left the journal silent while the row
+  kept claiming to run. Both now name what happened and what did not, through
+  an entry whose own failure to write is logged rather than swallowed.
+* **The sweep no longer claims a node was never supervised here.** It knows
+  only that it holds no handle, and a node whose exit could not be recorded
+  reaches it too.
+* **Two tests pin it**: a crash whose claim is refused is journalled as
+  unscheduled rather than dropped, and a clean exit whose settle is refused is
+  journalled rather than silent. Reverted, both fail on a journal with no such
+  entry.
 ### Closed in the eighty-fourth round
 
 * **A settle that never landed was counted as a recovery.** `reconcile_startup`

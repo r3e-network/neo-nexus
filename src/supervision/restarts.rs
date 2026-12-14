@@ -106,16 +106,39 @@ impl LoopState {
                     NodeStatus::Stopped,
                     None,
                 );
-                if !matches!(settled, Ok(true)) {
-                    continue;
+                match settled {
+                    Ok(true) => {
+                        self.watchdog.clear(&node.id);
+                        state.journal(
+                            node,
+                            EventKind::NodeExited,
+                            EventSeverity::Info,
+                            exit_notice(&node.name, &exit),
+                        );
+                    }
+                    // Another controller already moved this row on; its
+                    // decision stands and nothing here claims it.
+                    Ok(false) => {}
+                    // A clean exit nobody could record is still an exit, and
+                    // the row still says the node runs. Saying so is the whole
+                    // difference between a journal an operator can read and
+                    // one that looks as though the node simply went quiet.
+                    Err(error) => {
+                        warn!(
+                            "neo-nexus: could not record the clean exit of {}: {error}",
+                            node.id
+                        );
+                        state.journal_checked(
+                            node,
+                            EventKind::NodeExited,
+                            EventSeverity::Warning,
+                            format!(
+                                "{} exited normally, but the workspace could not record it ({error}); the row still says it runs until a later sweep settles it",
+                                node.name
+                            ),
+                        );
+                    }
                 }
-                self.watchdog.clear(&node.id);
-                state.journal(
-                    node,
-                    EventKind::NodeExited,
-                    EventSeverity::Info,
-                    exit_notice(&node.name, &exit),
-                );
                 continue;
             }
             let reason = self.exit_notice_with_log(node, &exit, &state.workspace_child_dir("logs"));
@@ -198,11 +221,35 @@ impl LoopState {
             NodeStatus::Error,
             None,
         );
-        if !matches!(claimed, Ok(true)) {
+        match claimed {
+            Ok(true) => {}
             // A concurrent Stop/Edit/Delete won. Its persisted decision takes
             // precedence over a stale exit snapshot.
-            self.watchdog.clear(&node.id);
-            return;
+            Ok(false) => {
+                self.watchdog.clear(&node.id);
+                return;
+            }
+            // The workspace could not record the crash. That is not a lost
+            // race — nothing else decided anything — and the watchdog must not
+            // quietly give up on a node that died. It cannot schedule a retry
+            // either: a retry launches a node whose row does not say it
+            // crashed, so the journal says what happened and what did not.
+            Err(error) => {
+                warn!(
+                    "neo-nexus: could not record the crash of {}: {error}",
+                    node.id
+                );
+                self.watchdog.clear(&node.id);
+                state.journal_checked(
+                    node,
+                    EventKind::WatchdogSkipped,
+                    EventSeverity::Warning,
+                    format!(
+                        "{reason}; no automatic restart was scheduled because the workspace could not record the crash ({error})"
+                    ),
+                );
+                return;
+            }
         }
         match self
             .watchdog

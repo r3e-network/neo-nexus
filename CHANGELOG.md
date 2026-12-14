@@ -178,6 +178,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A write that failed is not a lost race.** The supervision loop read a
+  failed status transition as "a concurrent Stop/Edit/Delete won", so a crash
+  the workspace could not record made the watchdog give up on a node that had
+  died, and a clean exit it could not record left the journal silent while the
+  row kept claiming to run. Both now say what happened and what did not. The
+  sweep that settles a row nobody holds a handle for no longer claims the node
+  was never supervised here — a node whose exit could not be recorded reaches
+  that sweep too.
 - **A stale runtime row that could not be settled is not reported as
   recovered.** The startup sweep counted every row it classified and wrote
   `Recovered N stale runtime state records` whatever the write did, so a
