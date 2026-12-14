@@ -70,6 +70,15 @@ pub use self::model::{
 };
 use self::rows::*;
 pub(crate) use self::schema::create_schema;
+
+/// The workspace schema version this build creates and is willing to open.
+///
+/// A workspace stamped with a higher version is refused by [`Repository::open`],
+/// so a diagnostic that ignores this reports the one database the operator
+/// cannot use as intact.
+pub(crate) fn supported_schema_version() -> u32 {
+    schema::SCHEMA_VERSION
+}
 use self::settings_keys::*;
 
 #[derive(Debug, Clone)]

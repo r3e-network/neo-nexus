@@ -124,3 +124,37 @@ fn counted(text: &str, prefix: &str) -> (usize, usize) {
         .map(|part| part.trim().parse().unwrap_or(0));
     (parts.next().unwrap_or(0), parts.next().unwrap_or(0))
 }
+
+/// A workspace written by a newer build is refused by `Repository::open`. The
+/// check compared every table and index this build creates, found them all,
+/// and called the result intact - so the tool an operator reaches for when the
+/// application will not start told them the database was fine.
+#[test]
+fn workspace_integrity_fails_a_workspace_this_build_cannot_open() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let repository = Repository::open(&db_path)?;
+    drop(repository);
+
+    let connection = rusqlite::Connection::open(&db_path)?;
+    let current: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    connection.execute_batch(&format!("PRAGMA user_version = {};", current + 1))?;
+    drop(connection);
+
+    let db_arg = db_path.display().to_string();
+    let action = action_from_args(["neo-nexus", "--workspace-integrity", &db_arg])?;
+    let CliAction::PrintWithExitCode { text, exit_code } = action else {
+        anyhow::bail!("expected integrity action");
+    };
+
+    assert_eq!(exit_code, 1, "{text}");
+    assert!(text.contains("workspace-integrity: failed"), "{text}");
+    assert!(
+        text.contains("is newer than the") && text.contains("this build supports"),
+        "the report does not say why it failed: {text}"
+    );
+    // The application itself refuses it, which is the answer the operator was
+    // about to get from a check that said ok.
+    assert!(Repository::open(&db_path).is_err());
+    Ok(())
+}

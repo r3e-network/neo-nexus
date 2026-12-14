@@ -30,7 +30,7 @@ impl WorkspaceIntegrityReport {
             .filter(|index| index.present)
             .count();
 
-        vec![
+        let mut lines = vec![
             format!("workspace-integrity: {}", self.status_label()),
             format!("database: {}", self.database),
             format!("database-bytes: {}", self.database_bytes),
@@ -44,7 +44,15 @@ impl WorkspaceIntegrityReport {
                 "foreign-key-violations: {}",
                 self.foreign_key_violations.len()
             ),
-        ]
+        ];
+        let supported = crate::repository::supported_schema_version();
+        if self.sqlite_user_version > supported {
+            lines.push(format!(
+                "schema-version: {} is newer than the {supported} this build supports; upgrade NeoNexus before opening this workspace",
+                self.sqlite_user_version
+            ));
+        }
+        lines
     }
 }
 
