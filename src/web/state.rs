@@ -4,12 +4,13 @@
 //! the whole server shares, and the explicitly routed signer registry.
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
 };
 
 use anyhow::{anyhow, bail, Context, Result};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
 
 use crate::{
     metrics::MetricsStore,
@@ -75,6 +76,10 @@ pub struct WebState {
     signer_relay: Arc<Semaphore>,
     /// The last answer `/ready` gave, for the length of one polling interval.
     readiness: Arc<Mutex<Option<ReadinessSample>>>,
+    /// One lock per node, so a node's budgeted agent actions cannot race each
+    /// other. Created on first use and kept; a workspace holds a bounded number
+    /// of nodes.
+    agent_action_locks: Arc<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>>,
 }
 
 impl WebState {
@@ -125,6 +130,7 @@ impl WebState {
             custody: Custody::from_env()?,
             signer_relay: Arc::new(Semaphore::new(SIGNER_RELAY_CONCURRENCY)),
             readiness: Arc::new(Mutex::new(None)),
+            agent_action_locks: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -148,6 +154,31 @@ impl WebState {
                 payload,
             });
         }
+    }
+
+    /// Serialise one node's budgeted agent actions.
+    ///
+    /// The breaker counts a node's journal and then lets the tool act. Two
+    /// calls arriving together both read a count under the limit and both act,
+    /// so a model firing parallel tool calls could spend more than the budget it
+    /// was held to. Holding this from the check to the end of the action makes
+    /// the two one step. Nodes do not wait on each other, and the read-only
+    /// tools never take it.
+    pub(crate) async fn agent_action_guard(
+        &self,
+        node_id: &str,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self
+                .agent_action_locks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            locks
+                .entry(node_id.to_string())
+                .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+                .clone()
+        };
+        lock.lock_owned().await
     }
 
     /// Install a signing backend the caller already resolved.

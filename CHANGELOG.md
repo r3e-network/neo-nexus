@@ -166,6 +166,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Parallel agent tool calls can no longer overspend an hourly budget.** Every
+  budgeted tool — restart, stop, start, smoke sweep, safety snapshot, skill
+  proposal and skill outcome report — counted this node's journal and then acted,
+  so two calls arriving together both read a count under the limit and both
+  acted: a model firing parallel tool calls spent more than the budget it was
+  held to, and the journal recorded the overspend. The count and the action are
+  now one step per node, held from before the count is read until the action has
+  finished. Nodes never wait on each other and the read-only tools never take
+  the lock.
 - **A workspace backup can no longer contradict itself.** The export reads a
   workspace through many separate connections — six per node plus eight more
   — so a writer could commit between two of those reads and leave an archive

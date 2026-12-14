@@ -423,7 +423,7 @@ was acted on, and two were refuted that way.
   `independent_source: true` is accurate: the inspection refuses a peer that is
   the node itself, so the reader is never the node being read. The other, a
   check-then-act race in the agent action budget, was marked unverified by its
-  own audit and has not been reproduced; it stays open.
+  own audit; it is reproduced and closed in the forty-fifth round.
 
 Not yet acted on, from the backup-restore audit: a destructive import behind a
 `window.confirm` and nothing else, an export with no read transaction across its
@@ -549,6 +549,23 @@ wrong outright.
   leaves the workspace untouched, and the same archive applies when it replaces
   the node that held the wallet.
 
+### Closed in the forty-fifth round
+
+The one item this register still held as unverified. It was real, and it was
+reproducible: with the guard disabled, twelve parallel `propose_skill` calls
+spent six of a five-an-hour budget in three runs out of four.
+
+* **A budgeted agent action counted the journal and then acted, so parallel
+  calls could each pass the same count.** Every budgeted tool — restart, stop,
+  start, smoke sweep, safety snapshot, skill proposal and outcome report — read
+  a count and then did something irreversible. Two calls arriving together both
+  read a count under the limit and both acted, so a model firing parallel tool
+  calls spent more than the budget it was held to, and the journal recorded the
+  overspend. The count and the action are now one step per node: a lock taken
+  before the count is read and held until the action has finished. Nodes do not
+  wait on each other, and the read-only tools never take it.
+* **One test pins it**: twelve proposals arriving at once leave exactly five
+  skills, five `agent-skill-proposed` entries and seven refusals.
 ### Found in the thirty-fourth round, now fully closed
 
 Four read-only audits of the capability surfaces. Ranked by operator harm;

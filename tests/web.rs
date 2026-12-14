@@ -10993,3 +10993,69 @@ fn a_skill_step_cannot_name_a_tool_this_credential_may_not_call() {
         "a refused proposal must not be written"
     );
 }
+
+/// Two calls arriving together must not both spend the last unit of a budget.
+///
+/// Every budgeted tool counted the journal of this node and then acted, so
+/// parallel tool calls could each read a count under the limit and each act:
+/// a model firing a batch of calls spent more than the budget it was held to.
+/// The count and the action are now one step for the node.
+#[test]
+fn parallel_agent_actions_cannot_overspend_their_budget() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let base = server.base_url.clone();
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+
+    let workers: Vec<_> = (0..12u32)
+        .map(|id| {
+            let base = base.clone();
+            let node = node_a.clone();
+            let secret = secret.clone();
+            std::thread::spawn(move || {
+                let http = agent();
+                mcp_call(
+                    &http,
+                    &base,
+                    &node,
+                    &secret,
+                    &format!(
+                        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"propose_skill","arguments":{{"name":"proposal {id}","description":"Read the node before deciding","steps":[{{"tool":"get_node_status"}}]}}}}}}"#
+                    ),
+                )
+            })
+        })
+        .collect();
+    let answers: Vec<(u16, String)> = workers
+        .into_iter()
+        .map(|worker| worker.join().expect("proposal worker"))
+        .collect();
+    for (status, body) in &answers {
+        assert_eq!(*status, 200, "{body}");
+    }
+
+    let stored = repository.list_hermes_skills(&node_a).expect("skills");
+    assert_eq!(
+        stored.len(),
+        5,
+        "twelve parallel proposals may spend the five an hour allows and no more: {answers:?}"
+    );
+    let events = repository.list_all_events().expect("events");
+    let proposed = events
+        .iter()
+        .filter(|event| event.kind == neo_nexus::events::EventKind::AgentSkillProposed)
+        .count();
+    assert_eq!(proposed, 5, "the journal must agree with what was written");
+    let refused = events
+        .iter()
+        .filter(|event| event.kind == neo_nexus::events::EventKind::AgentActionRefused)
+        .count();
+    assert_eq!(
+        refused, 7,
+        "every call past the limit must be journalled as a refusal"
+    );
+}

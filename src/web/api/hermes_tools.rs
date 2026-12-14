@@ -281,6 +281,21 @@ pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
     .into_response()
 }
 
+/// The tools that count this node's journal before they act.
+///
+/// Each of them reads a count and then does something irreversible, so the
+/// count and the action have to be one step — see
+/// [`WebState::agent_action_guard`].
+const BUDGETED_TOOLS: &[&str] = &[
+    "restart_node",
+    "stop_node",
+    "start_node",
+    "smoke_test_node",
+    "take_snapshot",
+    "propose_skill",
+    "record_skill_outcome",
+];
+
 /// `tools/call`: run one tool by name.
 ///
 /// The name is matched here rather than in the envelope, because an unknown
@@ -300,6 +315,15 @@ pub(super) async fn call(
     association: Option<&HermesAgentAssociation>,
 ) -> Response {
     let tool_name = req.params.get("name").and_then(Value::as_str).unwrap_or("");
+    // A budgeted tool counts this node's journal and then acts. Two calls
+    // arriving together both read a count under the limit and both act, so
+    // the check and the action are held as one step for this node. A refusal
+    // is journalled inside the same step, so the next caller sees it.
+    let _action_guard = if BUDGETED_TOOLS.contains(&tool_name) {
+        Some(state.agent_action_guard(&node.id).await)
+    } else {
+        None
+    };
     match tool_name {
         "diagnose_node"
         | "inspect_consensus_witnesses"
