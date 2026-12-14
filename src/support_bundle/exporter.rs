@@ -67,26 +67,20 @@ impl WorkspaceSupportBundleExporter {
 
         let staged_archive = staged_archive_path(&archive_path);
 
-        let write_result = (|| -> Result<(PathBuf, _, String, u64)> {
+        // The directory first, then the archive that describes it. Publishing the
+        // archive first left a `.zip` describing a bundle that was never published
+        // whenever the digest or the directory rename failed, and
+        // `next_bundle_paths` skips any name that exists, so the orphan was never
+        // reused and never cleaned.
+        let prepared = (|| -> Result<(PathBuf, _, String, u64)> {
             let (staging_manifest_path, manifest) =
                 write_support_bundle_directory(&staging_dir, &context)?;
             write_support_bundle_archive(&staging_dir, &staged_archive)?;
             let (archive_sha256, archive_bytes) = sha256_file(&staged_archive)?;
-            // The directory first, then the archive that describes it. Publishing
-            // the archive first left a `.zip` describing a bundle that was never
-            // published whenever the digest or the directory rename failed, and
-            // `next_bundle_paths` skips any name that exists, so the orphan was
-            // never reused and never cleaned.
             fs::rename(&staging_dir, &bundle_dir).with_context(|| {
                 format!(
                     "failed to publish support bundle directory {}",
                     bundle_dir.display()
-                )
-            })?;
-            fs::rename(&staged_archive, &archive_path).with_context(|| {
-                format!(
-                    "failed to publish support bundle archive {}",
-                    archive_path.display()
                 )
             })?;
             let relative_manifest = staging_manifest_path
@@ -100,17 +94,32 @@ impl WorkspaceSupportBundleExporter {
             ))
         })();
 
-        let (manifest_path, manifest, archive_sha256, archive_bytes) = match write_result {
+        // Nothing was published on this path: the bundle is still in staging, and
+        // the published name belongs to whoever won it. `next_bundle_paths` picks
+        // a name by looking, so two exports started in the same second can both
+        // choose the same one; the loser fails at the rename above and must not
+        // delete the winner directory while cleaning up after itself.
+        let (manifest_path, manifest, archive_sha256, archive_bytes) = match prepared {
             Ok(result) => result,
             Err(error) => {
-                // `next_bundle_paths` chose names nothing else holds, so anything
-                // at these paths was written by this call.
                 let _ = fs::remove_dir_all(&staging_dir);
-                let _ = fs::remove_dir_all(&bundle_dir);
                 let _ = fs::remove_file(&staged_archive);
                 return Err(error);
             }
         };
+
+        // From here the published directory is this call own, because the rename
+        // above is what claims the name.
+        if let Err(error) = fs::rename(&staged_archive, &archive_path).with_context(|| {
+            format!(
+                "failed to publish support bundle archive {}",
+                archive_path.display()
+            )
+        }) {
+            let _ = fs::remove_dir_all(&bundle_dir);
+            let _ = fs::remove_file(&staged_archive);
+            return Err(error);
+        }
 
         let status = bundle_status(
             &context.diagnostics,

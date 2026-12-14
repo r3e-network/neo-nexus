@@ -294,3 +294,85 @@ fn support_bundle_readiness_carries_the_signing_runtime_root_finding() -> Result
     );
     Ok(())
 }
+
+/// `next_bundle_paths` picks a bundle name by looking rather than by claiming,
+/// so two exports started in the same second can both choose the same one. The
+/// loser fails at the rename that publishes the directory, and while cleaning up
+/// after itself it must not delete the name the winner published: the winner has
+/// already told its caller where the bundle is, and the caller will read it.
+#[test]
+fn a_failed_export_does_not_destroy_the_bundle_another_call_published() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let repository = Repository::open(&db_path)?;
+    let output_dir = temp_dir.path().join("support");
+    std::fs::create_dir_all(&output_dir)?;
+
+    let generated_at_unix = 1_800_000_000u64;
+    let published_name = format!("neo-nexus-support-bundle-{generated_at_unix}");
+    let stop = std::sync::atomic::AtomicBool::new(false);
+
+    // Watching for the staging directory is what makes the window observable:
+    // it is created after the name is chosen and before the rename that claims
+    // it, so publishing that name now is exactly what a concurrent export that
+    // won the race leaves behind. The directory is built beside the name and
+    // moved into place, so it is never empty while the loser is renaming.
+    let export = std::thread::scope(|scope| {
+        let publisher_dir = output_dir.clone();
+        let publisher_name = published_name.clone();
+        let publisher_stop = &stop;
+        let publisher = scope.spawn(move || {
+            while !publisher_stop.load(std::sync::atomic::Ordering::SeqCst) {
+                let staging_exists = std::fs::read_dir(&publisher_dir)
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|entry| entry.file_name().to_string_lossy().ends_with(".staging"));
+                if staging_exists {
+                    let staged = publisher_dir.join(format!(".{publisher_name}.published"));
+                    let _ = std::fs::create_dir_all(&staged);
+                    let _ = std::fs::write(staged.join("published-by-another-export.txt"), "kept");
+                    let _ = std::fs::rename(&staged, publisher_dir.join(&publisher_name));
+                    return;
+                }
+                std::hint::spin_loop();
+            }
+        });
+        let export = WorkspaceSupportBundleExporter::write_at(
+            &repository,
+            &db_path,
+            &output_dir,
+            "test-version",
+            generated_at_unix,
+        );
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = publisher.join();
+        export
+    });
+
+    assert!(
+        export.is_err(),
+        "an export whose name another call already published has to fail"
+    );
+
+    let marker = output_dir
+        .join(&published_name)
+        .join("published-by-another-export.txt");
+    assert!(
+        marker.is_file(),
+        "a failed export deleted the bundle another call published"
+    );
+
+    // It still cleans up after itself: nothing of its own is left behind.
+    let leftovers: Vec<String> = std::fs::read_dir(&output_dir)?
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".staging") || name.ends_with(".tmp"))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "a failed export left its own staging behind: {leftovers:?}"
+    );
+    Ok(())
+}
