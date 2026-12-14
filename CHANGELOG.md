@@ -234,6 +234,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A NeoFS service path that cannot be inspected is no longer called missing
+  or not regular.** Loading a NeoFS deployment checked its config, wallet and
+  program with `symlink_metadata(...).is_ok_and(...)`, so a path the OS refused
+  to inspect — a malformed path, or a permission refusal — produced the same
+  message as a file that is absent or is a directory. Each case now has its own
+  wording: absence says the path is missing, a directory or other non-file says
+  it is not a regular file, and an inspection failure names the reason. All
+  three name the path that failed.
 - **A wrapper runtime no longer stands in for a wrapped path that cannot be
   inspected.** The smoke test looked for the wrapped runtime with
   `Path::is_file()`, so a malformed or unreadable argument was skipped and the

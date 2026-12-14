@@ -156,3 +156,70 @@ fn an_unreadable_service_list_stops_the_round_and_says_so_once() -> Result<()> {
     );
     Ok(())
 }
+
+/// A stat failure that is not NotFound — a path the OS refuses to inspect —
+/// says so instead of calling the file missing or not regular.
+#[test]
+fn an_uninspectable_neofs_path_is_not_called_missing_or_irregular() -> Result<()> {
+    use crate::metrics::MetricsStore;
+    use crate::signing::SignerRegistry;
+    use crate::supervision::EngineState;
+    use crate::supervisor::ProcessSupervisor;
+    use std::fs;
+    use std::sync::{Arc, Mutex};
+
+    let temp = tempfile::tempdir()?;
+    let repository = Repository::open(temp.path().join("test.db"))?;
+    let data_dir = temp.path().to_path_buf();
+    let service_dir = data_dir.join("neofs").join("storage-1");
+    fs::create_dir_all(&service_dir)?;
+    let state = EngineState {
+        repository,
+        data_dir,
+        supervisor: Arc::new(Mutex::new(ProcessSupervisor::default())),
+        signer_registry: SignerRegistry::empty(),
+        metrics: Arc::new(MetricsStore::default()),
+    };
+    let ep = Endpoint::new("storage-1", "storage", 9191)?;
+    let manifest = |binary: &str| {
+        format!(
+            r#"service = "storage"
+binary = "{binary}"
+sha256 = "00"
+auto_restart = false
+"#
+        )
+    };
+    let load_error = |ep: &Endpoint| {
+        super::profile::Deployment::load(&state, ep)
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default()
+    };
+    let slash_dir = std::env::temp_dir()
+        .display()
+        .to_string()
+        .replace('\\', "/");
+
+    // `\u{0000}` in TOML decodes to a NUL, which no WinAPI path call accepts:
+    // the stat fails with InvalidInput rather than NotFound.
+    let uninspectable = format!("{slash_dir}/neofs-\u{0}-node");
+    let toml_text = manifest(&uninspectable.replace('\u{0}', "\\u0000"));
+    fs::write(service_dir.join("service.toml"), toml_text)?;
+    let error = load_error(&ep);
+    assert!(error.contains("无法检查"), "{error}");
+    assert!(!error.contains("缺失"), "{error}");
+    assert!(!error.contains("不是常规文件"), "{error}");
+
+    let missing = format!("{slash_dir}/neofs-missing-node");
+    fs::write(service_dir.join("service.toml"), manifest(&missing))?;
+    let error = load_error(&ep);
+    assert!(error.contains("缺失"), "{error}");
+    assert!(!error.contains("无法检查"), "{error}");
+
+    fs::write(service_dir.join("service.toml"), manifest(&slash_dir))?;
+    let error = load_error(&ep);
+    assert!(error.contains("不是常规文件"), "{error}");
+    assert!(!error.contains("无法检查"), "{error}");
+    Ok(())
+}

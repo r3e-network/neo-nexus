@@ -39,9 +39,22 @@ pub(super) struct Deployment {
 }
 
 fn regular(path: &Path) -> Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            anyhow::bail!("NeoFS 配置、钱包或程序缺失：{}。", path.display());
+        }
+        Err(error) => {
+            anyhow::bail!(
+                "NeoFS 配置、钱包或程序无法检查（{error}）：{}。",
+                path.display()
+            );
+        }
+    };
     ensure!(
-        fs::symlink_metadata(path).is_ok_and(|m| m.is_file()),
-        "NeoFS 配置、钱包或程序缺失，或不是常规文件。"
+        metadata.is_file(),
+        "NeoFS 配置、钱包或程序不是常规文件：{}。",
+        path.display()
     );
     Ok(())
 }
