@@ -63,7 +63,7 @@ pub use self::backup_restore::{
 pub(crate) use self::events_health::outbox;
 pub(crate) use self::events_health::{SAMPLES_KEPT_PER_NODE, TRANSITIONS_KEPT_PER_NODE};
 use self::helpers::*;
-pub(crate) use self::helpers::{validate_backup_setting_key, validate_node_config};
+pub(crate) use self::helpers::{validate_backup_setting, validate_node_config};
 pub use self::model::QuarantinedRuntimeSpec;
 pub use self::model::{
     RestoreNodeOutcome, RestoredRuntimeEvent, WorkspaceSetting, WorkspaceWriteFence,

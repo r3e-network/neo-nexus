@@ -3,7 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::runtime::RuntimeUpgradePolicy;
 
-use super::super::WORKSPACE_BACKUP_SETTING_KEYS;
+use super::super::{SETTING_ALERT_ROUTING_WEBHOOK_URL, WORKSPACE_BACKUP_SETTING_KEYS};
 
 pub(in crate::repository) fn load_setting(
     connection: &Connection,
@@ -33,12 +33,20 @@ pub(in crate::repository) fn save_setting(
     Ok(())
 }
 
-pub(crate) fn validate_backup_setting_key(key: &str) -> Result<()> {
+fn validate_backup_setting_key(key: &str) -> Result<()> {
     if WORKSPACE_BACKUP_SETTING_KEYS.contains(&key) {
         Ok(())
     } else {
         anyhow::bail!("unsupported workspace setting in backup: {key}");
     }
+}
+
+pub(crate) fn validate_backup_setting(key: &str, value: &str) -> Result<()> {
+    validate_backup_setting_key(key)?;
+    if key == SETTING_ALERT_ROUTING_WEBHOOK_URL && !value.trim().is_empty() {
+        anyhow::bail!("backup workspace setting {key} must not carry a webhook URL");
+    }
+    Ok(())
 }
 
 pub(in crate::repository) fn optional_setting(value: &str) -> Option<String> {

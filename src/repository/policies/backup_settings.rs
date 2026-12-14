@@ -10,7 +10,13 @@ impl Repository {
         let connection = self.connection()?;
         let mut settings = Vec::new();
         for key in WORKSPACE_BACKUP_SETTING_KEYS {
-            if let Some(value) = load_setting(&connection, key)? {
+            if let Some(mut value) = load_setting(&connection, key)? {
+                if *key == SETTING_ALERT_ROUTING_WEBHOOK_URL {
+                    // The target URL is a credential: a backup carries the
+                    // routing shape but never the secret, and a blank value
+                    // clears any webhook already on the restore target.
+                    value.clear();
+                }
                 settings.push(WorkspaceSetting {
                     key: (*key).to_string(),
                     value,
@@ -40,7 +46,7 @@ impl Repository {
         use std::collections::HashSet;
         let keys: HashSet<_> = settings.iter().map(|s| s.key.as_str()).collect();
         for setting in settings {
-            validate_backup_setting_key(&setting.key)?;
+            validate_backup_setting(&setting.key, &setting.value)?;
             save_setting(transaction, &setting.key, &setting.value)?;
         }
         // Ensure legacy default if missing from old backup

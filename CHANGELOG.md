@@ -234,6 +234,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A workspace backup carries alert routing scope without carrying the
+  webhook credential.** The export whitelist omitted every alert routing
+  setting, so restoring a workspace silently lost its provider, severity floor,
+  timeout, kind filters, node scope and enabled flag. Those settings are now
+  exported, while `alert_routing.webhook_url` is written blank — never the
+  stored URL — and restore rejects an archive whose webhook setting carries a
+  value, then clears any webhook already on the target workspace so restored
+  events cannot go to an older destination. An enabled route without a URL is
+  reported by the policy validation for the operator to finish.
 - **A console-installed plugin no longer records an upload path that is
   deleted after the job.** The background installer removed the uploaded
   archive on success while the installation record and installed manifest kept
