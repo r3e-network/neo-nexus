@@ -411,12 +411,19 @@ fn render_runtime_switch_section(state: &WebState, node: &NodeConfig) -> String 
     let options = compatible
         .iter()
         .map(|inst| {
-            let selected =
-                if inst.binary_path == node.binary_path && inst.version == node.runtime_version {
-                    " disabled"
-                } else {
-                    ""
-                };
+            // Only the package this node is actually registered to is a no-op.
+            // A reinstall can leave the same path holding a different file, and
+            // hiding that option is what turns a repairable node into a dead end.
+            // An unreadable history enables the option rather than guessing: the
+            // server re-checks the binding when the switch is applied.
+            let selected = if matches!(
+                crate::core::runtime_change::already_bound(&repo, node, inst),
+                Ok(true)
+            ) {
+                " disabled"
+            } else {
+                ""
+            };
             format!(
                 r#"<option value="{id}"{selected}>{version} · {id} · {signature}</option>"#,
                 signature = if inst.signature_verified {

@@ -14,7 +14,10 @@
 use crate::{
     core::{
         operations::format_bytes,
-        runtime::{RuntimeCatalogProfile, RuntimePackageManager, RuntimePlatform, RuntimeRelease},
+        runtime::{
+            RuntimeCatalogProfile, RuntimeInstallation, RuntimePackageManager, RuntimePlatform,
+            RuntimeRelease,
+        },
     },
     events::{EventKind, EventSeverity, NewRuntimeEvent},
 };
@@ -77,6 +80,21 @@ fn apply(state: &WebState, staged: &Staged, reporter: &JobReporter) -> anyhow::R
             release.label,
             package = release.platform,
             host = RuntimePlatform::current(),
+        );
+    }
+    // The catalogue id is the installation's primary key. Installing a release
+    // whose id is already taken would silently rewrite that record, and every
+    // node whose version history points at it would stop resolving its runtime.
+    if let Some(existing) =
+        conflicting_record(&state.workspace.list_runtime_installations()?, release)
+    {
+        anyhow::bail!(
+            "package id {} is already registered as {} {} for {} with SHA-256 {}. Installing this release would rewrite that record, and any node whose version history points at it would stop resolving its runtime. Remove the record on the Runtimes page, install again, then bind the node to the new record.",
+            release.id,
+            existing.node_type,
+            existing.version,
+            existing.platform,
+            existing.sha256,
         );
     }
     if already_installed(&state.workspace, release)? {
@@ -175,6 +193,27 @@ fn fetch_signature(
     )
     .map_err(|error| anyhow::anyhow!("signature download failed: {error}"))?;
     Ok(Some((path, public_key.to_string())))
+}
+
+/// The record this release would silently overwrite, if any.
+///
+/// A record that already carries this id with the same client, version,
+/// platform and digest is the same installation, and the caller refuses it as
+/// already installed. Anything else under the same id is a different package
+/// that would take over the record.
+fn conflicting_record<'a>(
+    existing: &'a [RuntimeInstallation],
+    release: &RuntimeRelease,
+) -> Option<&'a RuntimeInstallation> {
+    existing.iter().find(|record| {
+        record.package_id == release.id
+            && (record.node_type != release.node_type
+                || record.version != release.version
+                || record.platform != release.platform
+                || !record
+                    .sha256
+                    .eq_ignore_ascii_case(release.expected_sha256.trim()))
+    })
 }
 
 fn already_installed(

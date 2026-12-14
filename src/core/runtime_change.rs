@@ -355,8 +355,18 @@ impl Plan {
             eligible(node, package) && list.contains(package),
             "请选择本机已登记的同客户端运行包。"
         );
+        // The path and version alone cannot say whether this node already runs
+        // the selected package. A reinstall puts a different file at the same
+        // path, so the stamp the version history points at stops matching any
+        // registered package: the node can then neither start nor be rebound.
+        // Binding it again to the package that is registered now is the repair,
+        // so only an exact stamp match is refused. Automatic operations keep the
+        // old rule, because nothing may re-bind a node to its own slot by itself.
+        let same_slot =
+            node.binary_path == package.binary_path && node.runtime_version == package.version;
+        let previous = current(node, list, entries.first());
         ensure!(
-            node.binary_path != package.binary_path || node.runtime_version != package.version,
+            previous.as_ref() != Some(&Stamp::of(package)) && !(same_slot && operation != "switch"),
             "已使用所选版本。"
         );
         crate::config::check_public_runtime(node.node_type, node.network, &package.version)?;
@@ -396,7 +406,7 @@ impl Plan {
                 .filter(|p| p.enabled)
                 .count(),
             dependents: repo.inspection_dependents(&node.id)?.len(),
-            previous: current(node, list, entries.first()),
+            previous,
             pin,
             revision: entries.first().map(|e| e.sequence),
         })
@@ -460,6 +470,9 @@ impl Plan {
         }
         if self.previous.is_none() {
             text.push_str("\n当前包没有唯一匹配的安装登记，切换后无法自动选择该包回退。");
+        }
+        if self.node.binary_path == p.binary_path && self.node.runtime_version == p.version {
+            text.push_str("\n节点仍指向同一路径和版本，但版本历史登记的安装包已不存在；本次按所选安装包重新登记，节点才能再次启动。");
         }
         if self.pin.is_some() || self.auto_pin() {
             text.push_str("\n切换后锁定版本，定时升级将跳过此节点。可用「解除版本锁定」恢复参与。");
@@ -564,3 +577,23 @@ pub(crate) fn diagnosis(
         "last_operation":head.record.operation,"age_seconds":now.saturating_sub(head.record.at)}),
     )
 }
+
+/// Whether this node is already registered to exactly this package.
+///
+/// The path and version are not enough to answer that: a reinstall can put a
+/// different file at the same path, and the node is then bound to a package
+/// that no longer exists. Only the recorded stamp says which package the
+/// version history still points at.
+pub(crate) fn already_bound(
+    repo: &Repository,
+    node: &NodeConfig,
+    package: &RuntimeInstallation,
+) -> Result<bool> {
+    let entries = repo.runtime_changes(&node.id)?;
+    let packages = repo.list_runtime_installations()?;
+    Ok(current(node, &packages, entries.first()).as_ref() == Some(&Stamp::of(package)))
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/core/runtime_change.rs"]
+mod tests;

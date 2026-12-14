@@ -4,9 +4,9 @@
 use crate::{
     core::{
         node::NodeType,
-        runtime::{RuntimeCatalogProfile, RuntimePlatform, RuntimeRelease},
+        runtime::{RuntimeCatalogProfile, RuntimeInstallation, RuntimePlatform, RuntimeRelease},
     },
-    web::runtime_ops::{review_lines, Staged},
+    web::runtime_ops::{conflicting_record, review_lines, Staged},
 };
 
 fn platform(os: &str, arch: &str) -> RuntimePlatform {
@@ -134,4 +134,42 @@ fn a_published_signature_without_a_key_is_reported_as_a_refusal_not_as_verified(
         value_of(&keyed, "Package signature").contains("verified against the catalogue key"),
         "with a signature and a key the review must say the check happens",
     );
+}
+
+fn installation(id: &str, version: &str, sha256: &str) -> RuntimeInstallation {
+    RuntimeInstallation {
+        package_id: id.to_string(),
+        label: id.to_string(),
+        node_type: NodeType::NeoGo,
+        version: version.to_string(),
+        platform: RuntimePlatform::current(),
+        binary_path: std::path::PathBuf::from("runtime"),
+        sha256: sha256.to_string(),
+        signature_verified: false,
+        signer_public_key: None,
+        bytes: 1,
+        installed_at_unix: 1,
+    }
+}
+
+/// The catalogue id is the installation's primary key, so a release that
+/// reuses an id must not be allowed to take over the record nodes are bound
+/// to. The same id with the same file is that installation, and the caller
+/// reports it as already installed instead.
+#[test]
+fn a_release_whose_id_is_registered_to_another_package_is_refused() {
+    let original = release(RuntimePlatform::current());
+    let mut republished = original.clone();
+    republished.expected_sha256 = "b".repeat(64);
+    let record = |version: &str, sha: &str| installation("rel-1", version, sha);
+    assert!(conflicting_record(&[record("0.110.0", &"a".repeat(64))], &original).is_none());
+    assert!(conflicting_record(&[record("0.110.0", &"a".repeat(64))], &republished).is_some());
+    assert!(conflicting_record(&[record("0.111.0", &"b".repeat(64))], &republished).is_some());
+    assert!(conflicting_record(&[record("0.110.0", &"b".repeat(64))], &republished).is_none());
+    assert!(conflicting_record(
+        &[installation("rel-2", "0.110.0", &"a".repeat(64))],
+        &original
+    )
+    .is_none());
+    assert!(conflicting_record(&[], &original).is_none());
 }

@@ -622,9 +622,10 @@ Still open from the same audits:
   can define the chain head for the nodes still running.
 * Reinstalling a runtime version after removing its record replaces the file
   the node's version history pins, and the console then refuses both to start
-  the node and to rebind that package.
+  the node and to rebind that package — closed in the forty-eighth round.
 * The console install rewrites an existing `package_id` with different
-  contents, which the scheduled upgrade path refuses.
+  contents, which the scheduled upgrade path refuses — closed in the
+  forty-eighth round.
 * The plugin "installed" badge reads the database and never the disk, and the
   recorded digest describes an upload temporary file that is then deleted.
 
@@ -651,6 +652,32 @@ first: a failed database read was an empty fleet.
   now treated as a hold, and the journal entry says that it could not be read.
 * **One test pins the distinction**: a workspace whose file has been moved away
   answers with an error rather than an empty fleet.
+
+### Closed in the forty-eighth round
+
+The two runtime items the forty-sixth round's plugin-and-version audit left
+open, read in the source first. Both were reproduced: with the old rule in
+place the two new tests fail.
+
+* **A reinstalled runtime left a node unable to start *and* unable to be
+  rebound.** `Plan::build` refused any package whose path and version matched
+  the node's, so once a reinstall replaced the file the version history pins,
+  the node's `after` stamp resolved to nothing: `verify_binding` cancelled the
+  launch, `rollback_target` refused, and the one repair — binding the package
+  that is registered now — was refused as "already using the selected
+  version". The node page hid that option as well. The refusal is now an exact
+  stamp match (`src/core/runtime_change.rs:358-371`), automatic operations keep
+  the old rule, and `already_bound` decides what the page offers
+  (`src/web/pages/nodes/detail_tabs/summary.rs:414-426`).
+* **A console install could take over a registered package id.**
+  `upsert_runtime_installation` upserts on `package_id`, and the only guard was
+  "same client, version and platform", so a release republished under an id
+  that was already registered with a different file rewrote the record nodes
+  were bound to. `apply` now refuses that before downloading
+  (`src/web/runtime_ops.rs:85-99`), as `register_scheduled_package` already
+  did.
+* **Two tests pin the repair**: a reinstalled package is bindable and the node
+  launches again, and a recovery plan still may not re-bind the same slot.
 
 ### Found in the thirty-fourth round, now fully closed
 
