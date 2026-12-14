@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A support bundle entry that cannot be inspected is no longer quietly left
+  out of the archive.** The archive writer asked `Path::is_dir()` and
+  `Path::is_file()` about each entry, so a metadata failure read as neither and
+  the file vanished from the `.zip` with no warning. Entries are now classified
+  from one metadata read: directories recurse, regular files are added, other
+  kinds and entries that vanished are skipped, and any other failure stops the
+  archive naming the path and the reason.
 - **A backup file that cannot be inspected is no longer skipped when finding
   the latest workspace backup.** The backup directory scan asked
   `Path::is_file()` about each entry, which reports false for a metadata failure

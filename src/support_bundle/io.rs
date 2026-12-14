@@ -82,36 +82,62 @@ fn add_zip_entries(root: &Path, directory: &Path, zip: &mut ZipWriter<File>) -> 
 
     for entry in entries {
         let path = entry.path();
-        if path.is_dir() {
-            add_zip_entries(root, &path, zip)?;
-        } else if path.is_file() {
-            let relative = path.strip_prefix(root).with_context(|| {
-                format!(
-                    "support bundle file {} is outside {}",
-                    path.display(),
-                    root.display()
-                )
-            })?;
-            zip.start_file(zip_entry_name(relative), options)
-                .with_context(|| {
-                    format!("failed to add {} to support bundle archive", path.display())
+        match bundle_entry_kind(&path, fs::metadata(&path))? {
+            BundleEntryKind::Directory => add_zip_entries(root, &path, zip)?,
+            BundleEntryKind::File => {
+                let relative = path.strip_prefix(root).with_context(|| {
+                    format!(
+                        "support bundle file {} is outside {}",
+                        path.display(),
+                        root.display()
+                    )
                 })?;
-            let mut input = File::open(&path).with_context(|| {
-                format!("failed to read support bundle file {}", path.display())
-            })?;
-            let mut buffer = Vec::new();
-            input.read_to_end(&mut buffer).with_context(|| {
-                format!("failed to read support bundle file {}", path.display())
-            })?;
-            zip.write_all(&buffer).with_context(|| {
-                format!(
-                    "failed to write {} into support bundle archive",
-                    path.display()
-                )
-            })?;
+                zip.start_file(zip_entry_name(relative), options)
+                    .with_context(|| {
+                        format!("failed to add {} to support bundle archive", path.display())
+                    })?;
+                let mut input = File::open(&path).with_context(|| {
+                    format!("failed to read support bundle file {}", path.display())
+                })?;
+                let mut buffer = Vec::new();
+                input.read_to_end(&mut buffer).with_context(|| {
+                    format!("failed to read support bundle file {}", path.display())
+                })?;
+                zip.write_all(&buffer).with_context(|| {
+                    format!(
+                        "failed to write {} into support bundle archive",
+                        path.display()
+                    )
+                })?;
+            }
+            BundleEntryKind::Skip => {}
         }
     }
     Ok(())
+}
+
+enum BundleEntryKind {
+    Directory,
+    File,
+    Skip,
+}
+
+fn bundle_entry_kind(
+    path: &Path,
+    metadata: std::io::Result<fs::Metadata>,
+) -> Result<BundleEntryKind> {
+    match metadata {
+        Ok(metadata) if metadata.is_dir() => Ok(BundleEntryKind::Directory),
+        Ok(metadata) if metadata.is_file() => Ok(BundleEntryKind::File),
+        Ok(_) => Ok(BundleEntryKind::Skip),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BundleEntryKind::Skip),
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "support bundle entry {} could not be inspected",
+                path.display()
+            )
+        }),
+    }
 }
 
 fn zip_entry_name(path: &Path) -> String {
@@ -120,3 +146,7 @@ fn zip_entry_name(path: &Path) -> String {
         .collect::<Vec<_>>()
         .join("/")
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/support_bundle/io.rs"]
+mod tests;
