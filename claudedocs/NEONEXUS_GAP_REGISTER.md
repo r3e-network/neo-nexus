@@ -207,6 +207,24 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the sixty-seventh round
+
+* **A release package that failed to finish publishing had already replaced
+  the one that was published.** `package_binary` deleted the archive under its
+  final name, renamed the new one into place, and only then wrote the sidecar
+  manifest and the checksum — so a failure anywhere in the last two steps left
+  a directory holding a new archive beside the manifest and checksum of the
+  old one. The set looks complete, does not verify, and the package the
+  operator already had is gone. The whole set is now staged under temporary
+  names before any published name changes, the digest the manifest carries is
+  taken from the archive about to be published, a published name held by
+  anything that is not a regular file is refused before anything is written,
+  and publishing moves the existing files aside rather than deleting them so a
+  failure part-way through puts the previous package back.
+* **Two tests pin it**: a run that cannot finish leaves the previous archive
+  and checksum byte-for-byte and no staging or set-aside file behind, and
+  re-packaging a version replaces the whole set and still verifies.
+
 ### Closed in the sixty-sixth round
 
 * **Every staged upgrade workspace in one test run drew the same launch
