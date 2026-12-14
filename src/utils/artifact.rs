@@ -91,9 +91,7 @@ fn publish_target_is_file(
 /// Remove whatever is still waiting under a temporary name.
 pub fn discard<'a>(staged: impl IntoIterator<Item = &'a StagedPath>) {
     for file in staged {
-        if file.temp.exists() {
-            let _ = fs::remove_file(&file.temp);
-        }
+        let _ = fs::remove_file(&file.temp);
     }
 }
 

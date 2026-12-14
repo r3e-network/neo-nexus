@@ -10,6 +10,33 @@ These entries were written for the unreleased line and moved here verbatim
 so [CHANGELOG.md](../CHANGELOG.md) stays within the maintenance-file size
 limit; the newest unreleased entries stay in that file.
 
+- **A peer or mempool reply that cannot be read is no longer counted as zero.**
+  A `getpeers` answer without a connected list, an unparseable
+  `getconnectioncount`, `net_peerCount`, `eth_getBlockTransactionCountByNumber`
+  or `txpool_status`, and a `getrawmempool` that answers with neither a list nor
+  a detailed object all became "0 peers" or "0 transactions" — which classified
+  a node nobody could read as `isolated` or idle, the one verdict an operator acts
+  on immediately. The probes now fail with the shape they could not read, and an
+  empty list is still a real zero. `--peer-health`, `--mempool-status`, the node
+  page and the two agent tools report the failure instead of the number.
+- **A node whose runtime was reinstalled can be bound again instead of being
+  stranded.** Reinstalling a release after removing its record puts a different
+  file at the same path, so the stamp the node's version history points at stops
+  matching any registered package. The console then refused to start the node
+  *and* refused to rebind that package as "already using the selected version",
+  and the node page hid the option entirely — so a node stayed down until someone
+  edited the workspace by hand. A switch is now refused only when the node is
+  registered to exactly that package, the preview says the binding is being
+  re-registered, and the page offers the package. Scheduled, rollback and
+  recovery plans keep the old rule, because nothing may re-bind a node to its own
+  slot by itself.
+- **A console install can no longer take over a registered package id.** The
+  catalogue id is the installation's primary key, so a release published under an
+  id that is already registered — from another catalogue, or republished with a
+  different file — silently rewrote that record and broke every node whose
+  version history points at it. The install is now refused before anything is
+  downloaded, and the refusal names the record in the way and how to replace it.
+  The scheduled upgrade path already refused this.
 - **A database that cannot be read no longer looks like an empty fleet.** The
   supervision loop turned a failed node-list read into "there are no nodes"
   and every caller then acted on it: finished processes were reaped and

@@ -542,6 +542,16 @@ Nothing in them is open work.
 * **One test pins it**: a unit test checks a real log, a missing log and a path
   with an embedded NUL and requires `Some(true)`, `Some(false)` and `None`.
   Reverted to `exists()`, the NUL case returns `Some(false)`.
+### Closed in the hundred and fifty-sixth round
+
+* **Temporary artifact cleanup left a dangling link behind.** `discard` asked
+  `Path::exists()` before removing each staged temporary file, which returns
+  false for a dangling link, so the link stayed under the temporary name.
+  Removing the temporary name directly drops any entry there and ignores
+  absence, with no pre-check to misread.
+* **One test pins it**: a unit test plants a dangling link at a staged temporary
+  name, calls `discard` and requires the link to be gone. Reverted to the exists
+  check, it stays.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

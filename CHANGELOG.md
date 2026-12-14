@@ -234,6 +234,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A temporary artifact name held by a dangling link is cleaned up too.** The
+  `discard` helper asked `Path::exists()` before removing each staged temporary
+  file, which answers false for a dangling link, so cleanup left the link
+  behind. It now removes the temporary name directly and ignores absence, with
+  no pre-check to misread.
 - **A support bundle log entry no longer calls an uninspectable log absent.**
   The unreadable-log entry asked `Path::exists()`, which answers false for a
   metadata failure as well as for a missing path. The diagnosis now reports
@@ -930,33 +935,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as an absolute value, so `time() - neonexus_node_health_judged_at_unix > 300`
   catches the stale verdict; it is absent, like the state itself, for a node
   nobody has judged.
-- **A peer or mempool reply that cannot be read is no longer counted as zero.**
-  A `getpeers` answer without a connected list, an unparseable
-  `getconnectioncount`, `net_peerCount`, `eth_getBlockTransactionCountByNumber`
-  or `txpool_status`, and a `getrawmempool` that answers with neither a list nor
-  a detailed object all became "0 peers" or "0 transactions" — which classified
-  a node nobody could read as `isolated` or idle, the one verdict an operator acts
-  on immediately. The probes now fail with the shape they could not read, and an
-  empty list is still a real zero. `--peer-health`, `--mempool-status`, the node
-  page and the two agent tools report the failure instead of the number.
-- **A node whose runtime was reinstalled can be bound again instead of being
-  stranded.** Reinstalling a release after removing its record puts a different
-  file at the same path, so the stamp the node's version history points at stops
-  matching any registered package. The console then refused to start the node
-  *and* refused to rebind that package as "already using the selected version",
-  and the node page hid the option entirely — so a node stayed down until someone
-  edited the workspace by hand. A switch is now refused only when the node is
-  registered to exactly that package, the preview says the binding is being
-  re-registered, and the page offers the package. Scheduled, rollback and
-  recovery plans keep the old rule, because nothing may re-bind a node to its own
-  slot by itself.
-- **A console install can no longer take over a registered package id.** The
-  catalogue id is the installation's primary key, so a release published under an
-  id that is already registered — from another catalogue, or republished with a
-  different file — silently rewrote that record and broke every node whose
-  version history points at it. The install is now refused before anything is
-  downloaded, and the refusal names the record in the way and how to replace it.
-  The scheduled upgrade path already refused this.
 
 ### Removed
 

@@ -2,7 +2,9 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use super::{publish_file_set, publish_staged, publish_target_is_file, staged_path, StagedPath};
+use super::{
+    discard, publish_file_set, publish_staged, publish_target_is_file, staged_path, StagedPath,
+};
 
 #[test]
 fn a_set_is_published_whole_and_replaces_the_previous_one() -> Result<()> {
@@ -189,6 +191,25 @@ fn an_uninspectable_published_name_is_not_read_as_free() -> Result<()> {
         "unexpected error: {error}"
     );
     assert!(error.contains("access denied"), "unexpected error: {error}");
+    Ok(())
+}
+
+/// Cleanup removes the temporary name itself, including a dangling link that
+/// `Path::exists()` answers false for.
+#[test]
+fn discard_removes_a_temporary_name_held_by_a_dangling_link() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let output = dir.path();
+    let file = staged_path(output, "report.json");
+    if link_symlink(&output.join("never-written.json"), &file.temp).is_err() {
+        return Ok(());
+    }
+
+    discard(std::slice::from_ref(&file));
+    assert!(
+        std::fs::symlink_metadata(&file.temp).is_err(),
+        "a link waiting under the temporary name must be removed"
+    );
     Ok(())
 }
 
