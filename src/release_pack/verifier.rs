@@ -16,7 +16,7 @@ use super::{
     manifest::ReleaseSidecarManifestOwned,
     model::ReleasePackageVerification,
     validation::{
-        resolve_release_manifest, safe_file_name, validate_archive_manifest,
+        require_regular_file, resolve_release_manifest, safe_file_name, validate_archive_manifest,
         validate_checksum_file, validate_sidecar_manifest, MAX_RELEASE_ARCHIVE_BYTES,
     },
 };
@@ -86,9 +86,11 @@ impl ReleasePackageVerifier {
             .context("release package manifest must have a parent directory")?;
         let archive_file_name = safe_file_name(&sidecar.archive_file, "archive file")?;
         let archive_path = manifest_dir.join(archive_file_name);
-        if !archive_path.is_file() {
-            anyhow::bail!("release archive {} is missing", archive_path.display());
-        }
+        require_regular_file(
+            &archive_path,
+            "release archive",
+            format!("release archive {} is missing", archive_path.display()),
+        )?;
         let archive_metadata = fs::metadata(&archive_path).with_context(|| {
             format!(
                 "failed to inspect release archive {}",
@@ -101,9 +103,11 @@ impl ReleasePackageVerifier {
             );
         }
         let checksum_path = manifest_dir.join(format!("{archive_file_name}.sha256"));
-        if !checksum_path.is_file() {
-            anyhow::bail!("release checksum {} is missing", checksum_path.display());
-        }
+        require_regular_file(
+            &checksum_path,
+            "release checksum",
+            format!("release checksum {} is missing", checksum_path.display()),
+        )?;
 
         let (archive_sha256, archive_bytes) = sha256_file(&archive_path)?;
         if archive_sha256 != sidecar.archive_sha256 {
@@ -170,12 +174,14 @@ fn verify_manifest_signature(
     trusted_public_key_base64: &str,
     detached_signature_path: &Path,
 ) -> Result<()> {
-    if !detached_signature_path.is_file() {
-        anyhow::bail!(
+    require_regular_file(
+        detached_signature_path,
+        "detached release signature",
+        format!(
             "detached release signature {} is missing",
             detached_signature_path.display()
-        );
-    }
+        ),
+    )?;
     let key_bytes = STANDARD
         .decode(trusted_public_key_base64.trim())
         .context("trusted Ed25519 public key must be base64")?;

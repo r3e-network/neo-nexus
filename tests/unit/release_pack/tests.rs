@@ -428,3 +428,106 @@ fn staged_leftovers(output_dir: &std::path::Path) -> Result<Vec<String>> {
     names.sort();
     Ok(names)
 }
+
+#[test]
+fn release_verifier_does_not_call_a_sidecar_of_the_wrong_kind_absent() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let archive = temp_dir.path().join("neo-nexus-9.8.7-windows-x86_64.zip");
+    std::fs::write(&archive, b"archive placeholder")?;
+    let sidecar = temp_dir
+        .path()
+        .join("neo-nexus-9.8.7-windows-x86_64.manifest.json");
+    std::fs::create_dir(&sidecar)?;
+
+    let error = ReleasePackageVerifier::verify_integrity(&archive)
+        .expect_err("a directory cannot be a sidecar manifest");
+    let message = error.to_string();
+    assert!(message.contains("is not a regular file"), "{message}");
+    assert!(!message.contains("has no sidecar manifest"), "{message}");
+    Ok(())
+}
+
+#[test]
+fn release_verifier_does_not_call_an_archive_of_the_wrong_kind_missing() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let binary_path = temp_dir.path().join("neo-nexus-test");
+    std::fs::write(&binary_path, b"native binary bytes")?;
+    let output_dir = temp_dir.path().join("dist");
+    let package = ReleasePackager::package_binary(
+        &binary_path,
+        &output_dir,
+        "9.8.7",
+        ReleasePackagePlatform {
+            os: "linux".to_string(),
+            arch: "x86_64".to_string(),
+        },
+    )?;
+    std::fs::remove_file(&package.archive_path)?;
+    std::fs::create_dir(&package.archive_path)?;
+
+    let error = ReleasePackageVerifier::verify_integrity(&package.manifest_path)
+        .expect_err("a directory cannot be a release archive");
+    let message = error.to_string();
+    assert!(message.contains("release archive"), "{message}");
+    assert!(message.contains("is not a regular file"), "{message}");
+    assert!(!message.contains("is missing"), "{message}");
+    Ok(())
+}
+
+#[test]
+fn release_verifier_does_not_call_a_checksum_of_the_wrong_kind_missing() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let binary_path = temp_dir.path().join("neo-nexus-test");
+    std::fs::write(&binary_path, b"native binary bytes")?;
+    let output_dir = temp_dir.path().join("dist");
+    let package = ReleasePackager::package_binary(
+        &binary_path,
+        &output_dir,
+        "9.8.7",
+        ReleasePackagePlatform {
+            os: "linux".to_string(),
+            arch: "x86_64".to_string(),
+        },
+    )?;
+    std::fs::remove_file(&package.checksum_path)?;
+    std::fs::create_dir(&package.checksum_path)?;
+
+    let error = ReleasePackageVerifier::verify_integrity(&package.manifest_path)
+        .expect_err("a directory cannot be a release checksum");
+    let message = error.to_string();
+    assert!(message.contains("release checksum"), "{message}");
+    assert!(message.contains("is not a regular file"), "{message}");
+    assert!(!message.contains("is missing"), "{message}");
+    Ok(())
+}
+
+#[test]
+fn release_authenticity_does_not_call_a_signature_of_the_wrong_kind_missing() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let binary_path = temp_dir.path().join("neo-nexus-test");
+    std::fs::write(&binary_path, b"native binary bytes")?;
+    let output_dir = temp_dir.path().join("dist");
+    let package = ReleasePackager::package_binary(
+        &binary_path,
+        &output_dir,
+        "9.8.7",
+        ReleasePackagePlatform {
+            os: "linux".to_string(),
+            arch: "x86_64".to_string(),
+        },
+    )?;
+    let signature_dir = temp_dir.path().join("release.manifest.sig");
+    std::fs::create_dir(&signature_dir)?;
+
+    let error = ReleasePackageVerifier::verify_authenticated(
+        &package.manifest_path,
+        "placeholder-key",
+        &signature_dir,
+    )
+    .expect_err("a directory cannot be a detached signature");
+    let message = error.to_string();
+    assert!(message.contains("detached release signature"), "{message}");
+    assert!(message.contains("is not a regular file"), "{message}");
+    assert!(!message.contains("is missing"), "{message}");
+    Ok(())
+}

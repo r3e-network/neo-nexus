@@ -5,6 +5,28 @@ use std::{
 
 use anyhow::{Context, Result};
 
+/// Refuse a required release-pack path that is not an existing regular file.
+///
+/// Callers asked `is_file()`, which answers false both for a missing path and
+/// for one that exists as a directory or whose metadata cannot be read. Only
+/// the first is absence; the other two say what was actually found, so an
+/// operator does not go looking for a file that is right there.
+pub(in crate::release_pack) fn require_regular_file(
+    path: &Path,
+    label: &str,
+    absent: String,
+) -> Result<()> {
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => Ok(()),
+        Ok(_) => anyhow::bail!("{label} {} is not a regular file", path.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => anyhow::bail!(absent),
+        Err(error) => anyhow::bail!(
+            "{label} {} could not be inspected ({error})",
+            path.display()
+        ),
+    }
+}
+
 pub(in crate::release_pack) fn resolve_release_manifest(input: &Path) -> Result<PathBuf> {
     if input.is_dir() {
         return resolve_manifest_from_directory(input);
@@ -54,14 +76,16 @@ fn resolve_manifest_from_archive(input: &Path) -> Result<PathBuf> {
         || PathBuf::from(&manifest_name),
         |parent| parent.join(&manifest_name),
     );
-    if manifest_path.is_file() {
-        return Ok(manifest_path);
-    }
-    anyhow::bail!(
-        "release archive {} has no sidecar manifest {}",
-        input.display(),
-        manifest_path.display()
-    )
+    require_regular_file(
+        &manifest_path,
+        "release sidecar manifest",
+        format!(
+            "release archive {} has no sidecar manifest {}",
+            input.display(),
+            manifest_path.display()
+        ),
+    )?;
+    Ok(manifest_path)
 }
 
 fn is_release_manifest_path(path: &Path) -> bool {

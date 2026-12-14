@@ -232,6 +232,21 @@ Nothing in them is open work.
   as the intent file to `--node-tx-preview-json` and requires the refusal to
   say it is not a regular file and never that it does not exist. Reverted, it
   fails.
+### Closed in the hundred and thirty-second round
+
+* **Release package files and a backup location of the wrong kind were called
+  missing.** The release verifier and sidecar lookup asked `is_file()`, and
+  backup discovery asked `is_dir()`, which are false for an absent path and
+  equally for a path of the wrong kind or a failed metadata read.
+  `require_regular_file` in `src/release_pack/validation/resolve.rs` now
+  distinguishes absence, a path that is not a regular file and a failed
+  inspection for sidecar manifests, release archives, checksums and detached
+  signatures, and `latest_backup_path` refuses a backup location that is not a
+  directory.
+* **Five tests pin it**: a domain test passes a file as the backup directory,
+  and four release tests pass a directory as the sidecar manifest, the archive,
+  the checksum and the detached signature and require each message to name the
+  wrong kind and never call the path missing. Reverted, each fails.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

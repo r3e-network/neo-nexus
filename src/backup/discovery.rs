@@ -7,8 +7,14 @@ use anyhow::{Context, Result};
 
 pub(super) fn latest_backup_path(input_dir: impl AsRef<Path>) -> Result<Option<PathBuf>> {
     let input_dir = input_dir.as_ref();
-    if !input_dir.is_dir() {
-        return Ok(None);
+    match fs::metadata(input_dir) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => anyhow::bail!("backup location {} is not a directory", input_dir.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => anyhow::bail!(
+            "backup directory {} could not be inspected ({error})",
+            input_dir.display()
+        ),
     }
 
     let mut latest: Option<((u64, u64), PathBuf)> = None;

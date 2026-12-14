@@ -236,3 +236,20 @@ fn latest_backup_discovery_ignores_directories_and_collision_suffixes_win_ties()
         Some("wallet-second")
     );
 }
+
+#[test]
+fn latest_backup_discovery_rejects_an_input_that_is_not_a_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    assert!(
+        neo_nexus::backup::WorkspaceBackupImporter::latest_backup_path(temp.path().join("missing"))
+            .unwrap()
+            .is_none()
+    );
+    let file = temp.path().join("not-a-directory");
+    std::fs::write(&file, b"not a directory").unwrap();
+    let error = neo_nexus::backup::WorkspaceBackupImporter::latest_backup_path(&file)
+        .expect_err("a file is not a backup directory");
+    let message = error.to_string();
+    assert!(message.contains("is not a directory"), "{message}");
+    assert!(!message.contains("no backup"), "{message}");
+}

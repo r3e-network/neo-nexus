@@ -234,6 +234,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A release package path or backup location of the wrong kind is no longer
+  called missing.** The release verifier, sidecar manifest lookup and backup
+  discovery asked `is_file()` or `is_dir()`, which answer false both for an
+  absent path and for a directory, a file or a path whose metadata cannot be
+  read. Release sidecar manifests, archives, checksums and detached signatures
+  now say whether they are absent, not a regular file or could not be
+  inspected, and `WorkspaceBackupImporter::latest_backup_path` refuses a backup
+  location that is not a directory instead of answering that no backup exists.
+
 - **A transaction intent path of the wrong kind is no longer called missing.**
   The CLI transaction preview, check and sign commands asked `is_file()` about
   the intent file, which answers false for a directory or an unreadable path
