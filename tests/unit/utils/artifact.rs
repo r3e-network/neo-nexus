@@ -76,6 +76,77 @@ fn a_publish_that_fails_part_way_puts_the_previous_set_back() -> Result<()> {
     Ok(())
 }
 
+/// A symbolic link is not a regular file, so the check that refuses a
+/// directory has to refuse one too.
+///
+/// The name was inspected through Path::exists and Path::is_file, which both
+/// follow links: a link to a regular file passed, and publishing then renamed
+/// the link aside and deleted it, so an operator who had pointed a published
+/// name at a shared location found a regular file there and no link.
+#[test]
+fn a_name_held_by_a_symbolic_link_is_refused_before_anything_is_written() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let output = dir.path();
+    std::fs::write(output.join("shared.json"), b"{}")?;
+    let link = output.join("report.json");
+    if link_symlink(&output.join("shared.json"), &link).is_err() {
+        // Creating a link needs a privilege Windows does not grant by default.
+        // The directory case above already pins the refusal itself.
+        return Ok(());
+    }
+
+    let error = publish_file_set(output, &[("report.txt", b"text"), ("report.json", b"{}")])
+        .expect_err("a published name held by a link must be refused");
+    assert!(
+        error.to_string().contains("not a regular file"),
+        "the refusal says what it refused: {error}"
+    );
+    assert!(!output.join("report.txt").exists());
+    assert!(
+        std::fs::symlink_metadata(&link)?.file_type().is_symlink(),
+        "the link must still be there"
+    );
+    assert_eq!(std::fs::read(output.join("shared.json"))?, b"{}".to_vec());
+    assert!(leftovers(output)?.is_empty());
+    Ok(())
+}
+
+/// A link whose target is gone is not an empty name: it has to be refused like
+/// any other name that is not a regular file, rather than silently replaced by
+/// a publish that a rollback could not undo.
+#[test]
+fn a_name_held_by_a_dangling_link_is_refused_before_anything_is_written() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let output = dir.path();
+    let link = output.join("report.json");
+    if link_symlink(&output.join("never-written.json"), &link).is_err() {
+        return Ok(());
+    }
+
+    let error = publish_file_set(output, &[("report.txt", b"text"), ("report.json", b"{}")])
+        .expect_err("a published name held by a dangling link must be refused");
+    assert!(
+        error.to_string().contains("not a regular file"),
+        "the refusal says what it refused: {error}"
+    );
+    assert!(
+        std::fs::symlink_metadata(&link)?.file_type().is_symlink(),
+        "the link must still be there"
+    );
+    assert!(leftovers(output)?.is_empty());
+    Ok(())
+}
+
+#[cfg(unix)]
+fn link_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(windows)]
+fn link_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_file(target, link)
+}
+
 fn leftovers(dir: &Path) -> Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in std::fs::read_dir(dir)? {

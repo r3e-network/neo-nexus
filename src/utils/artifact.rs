@@ -47,13 +47,28 @@ pub fn staged_path(output_dir: &Path, file_name: &str) -> StagedPath {
 
 /// Refuse before anything is written if a published name is held by something
 /// that is not a regular file.
+///
+/// The name is inspected without following links. `Path::exists` and
+/// `Path::is_file` both follow them, so a link to a regular file passed this
+/// check and publishing then renamed the link aside and deleted it — an
+/// operator who had pointed a published name somewhere else found a regular
+/// file there and no link. A link whose target is gone read as nothing there
+/// at all, so it was neither refused nor set aside and a rollback could not
+/// put it back.
 pub fn ensure_replaceable<'a>(staged: impl IntoIterator<Item = &'a StagedPath>) -> Result<()> {
     for file in staged {
-        anyhow::ensure!(
-            !file.published.exists() || file.published.is_file(),
-            "refusing to replace {}: it exists and is not a regular file",
-            file.published.display()
-        );
+        match fs::symlink_metadata(&file.published) {
+            Ok(metadata) => anyhow::ensure!(
+                metadata.is_file(),
+                "refusing to replace {}: it exists and is not a regular file",
+                file.published.display()
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(anyhow::Error::new(error)
+                    .context(format!("failed to inspect {}", file.published.display())));
+            }
+        }
     }
     Ok(())
 }
