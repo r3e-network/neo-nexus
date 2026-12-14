@@ -8,6 +8,7 @@ pub(super) const EVENT_FILTER_WHERE_SQL: &str = "
     )
     AND (?4 IS NULL OR kind = ?4)
     AND (?5 IS NULL OR node_id = ?5)
+    AND (?6 = 0 OR node_id IS NULL)
 ";
 
 pub(super) struct EventFilterBinding {
@@ -16,6 +17,7 @@ pub(super) struct EventFilterBinding {
     pub pattern: String,
     pub kind: Option<String>,
     pub node_id: Option<String>,
+    pub workspace_only: i64,
     pub limit: i64,
 }
 
@@ -40,6 +42,7 @@ impl EventFilterBinding {
                 .map(str::trim)
                 .filter(|id| !id.is_empty())
                 .map(str::to_string),
+            workspace_only: i64::from(filter.workspace_only),
             limit: filter.limit.clamp(1, 500) as i64,
         }
     }

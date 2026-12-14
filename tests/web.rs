@@ -13481,6 +13481,102 @@ fn an_agent_can_run_the_read_only_console_query_an_operator_can() {
     );
 }
 
+/// The journal's workspace-level entries carry no node, so the node-scoped
+/// journal tool never returned them. An agent could ask whether a monitor is
+/// broken right now, but not what happened, and no history at all — the same
+/// blind spot the monitoring-health tool closed for one moment at a time.
+#[test]
+fn an_agent_can_read_the_journal_entries_that_belong_to_the_workspace() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("enrol the agent");
+    repository
+        .record_event(neo_nexus::events::NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: neo_nexus::events::EventKind::NodeRolesUnreadable,
+            severity: neo_nexus::events::EventSeverity::Warning,
+            message: "The recorded node duties could not be read, so this round judged no \
+                 validator."
+                .to_string(),
+        })
+        .expect("journal the workspace failure");
+    // A node's own entry must not answer a request for the workspace's
+    // history, and must not push the workspace's entry out of it.
+    repository
+        .record_event(neo_nexus::events::NewRuntimeEvent {
+            node_id: Some(node_a.clone()),
+            node_name: Some("node-a".to_string()),
+            kind: neo_nexus::events::EventKind::NodeStarted,
+            severity: neo_nexus::events::EventSeverity::Info,
+            message: "The node process started under supervision.".to_string(),
+        })
+        .expect("journal the node entry");
+
+    let (status, listing) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#,
+    );
+    assert_eq!(status, 200, "{listing}");
+    assert!(
+        listing.contains("get_workspace_events"),
+        "the agent is not offered the workspace journal: {listing}"
+    );
+
+    let (status, answer) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_workspace_events","arguments":{}}}"#,
+    );
+    assert_eq!(status, 200, "{answer}");
+    assert!(
+        answer.contains("judged no validator"),
+        "the workspace's own entry did not reach the agent: {answer}"
+    );
+    assert!(
+        !answer.contains("started under supervision"),
+        "a node entry answered a request for the workspace journal: {answer}"
+    );
+
+    // One kind, and only that kind.
+    let (status, filtered) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_workspace_events","arguments":{"kind":"node-roles-unreadable","limit":5}}}"#,
+    );
+    assert_eq!(status, 200, "{filtered}");
+    assert!(
+        filtered.contains("judged no validator") && filtered.contains("node-roles-unreadable"),
+        "the kind filter dropped the entry it names: {filtered}"
+    );
+
+    // A kind this build does not know is refused rather than answered as none.
+    let (status, unknown) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_workspace_events","arguments":{"kind":"no-such-kind"}}}"#,
+    );
+    assert_eq!(status, 200, "{unknown}");
+    assert!(
+        unknown.contains("not an event kind this build knows"),
+        "an unknown kind was answered as if it had no history: {unknown}"
+    );
+}
 /// A read that failed is journalled without a node, so the agent's node-scoped
 /// journal tool never returned it. An agent that cannot tell "nothing to
 /// report" from "nobody is looking" reads a stopped monitor as a quiet fleet

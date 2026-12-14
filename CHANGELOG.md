@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An agent can read the workspace's own journal.** Every entry a monitor
+  writes about a read the whole workspace shares — a read that failed, the
+  recovery that followed, a policy change — carries no node, so the
+  node-scoped journal tool never returned one: the agent could ask whether a
+  read works right now, but not what happened. `get_workspace_events` reads
+  them newest first, with an optional `kind` label, and an unknown label is
+  refused rather than answered as an empty history. The repository filter
+  gained `workspace_level_only`, so the query returns those entries instead
+  of taking the newest rows and dropping most of them afterwards.
 - **An agent can tell a quiet fleet from a fleet nobody is watching.** Every
   entry that says a monitoring read failed is written without a node, and the
   agent's journal tool is node-scoped, so none of them ever reached the model

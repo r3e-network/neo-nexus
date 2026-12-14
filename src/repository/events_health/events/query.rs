@@ -32,7 +32,7 @@ impl Repository {
              FROM runtime_events
              WHERE {EVENT_FILTER_WHERE_SQL}
              ORDER BY occurred_at_unix DESC, id DESC
-             LIMIT ?6"
+             LIMIT ?7"
         );
         let mut statement = connection.prepare(&sql)?;
         let rows = statement.query_map(
@@ -42,6 +42,7 @@ impl Repository {
                 binding.pattern,
                 binding.kind,
                 binding.node_id,
+                binding.workspace_only,
                 binding.limit,
             ],
             event_from_row,
@@ -66,7 +67,8 @@ impl Repository {
                 binding.query,
                 binding.pattern,
                 binding.kind,
-                binding.node_id
+                binding.node_id,
+                binding.workspace_only
             ],
             |row| row.get::<_, usize>(0),
         )?;

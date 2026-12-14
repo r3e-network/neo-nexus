@@ -95,6 +95,18 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             }
         },
         {
+            "name": "get_workspace_events",
+            "description": "Read the workspace's own journal entries, newest first: the ones that belong to no single instance, such as a monitor that could not read what it watches. A failed read is a warning entry and the read working again is an information entry of the same kind, so both ends of an outage are here. Node history stays in get_runtime_events. Messages are redacted, and a credential confined to one instance does not see another instance named.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 },
+                    "kind": { "type": "string", "description": "One event kind label, such as node-roles-unreadable." }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "get_monitoring_health",
             "description": "Read whether the monitoring this workspace runs can read what it watches. Each row names one read, answers whether it works right now, and carries the newest journal entry that says it failed; a later entry saying the read works again is not a failure and is not shown here. An entry records a moment rather than a state, and a readable row says the read works, not that a monitor is switched on. Messages are redacted, and a credential confined to one instance does not see another instance named in them.",
             "inputSchema": {
@@ -1712,6 +1724,105 @@ pub(super) async fn call(
                     .into_response()
                 }
                 Ok(Err(err)) => read_failed(req.id.as_ref(), "this node's journal", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "journal read task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
+        "get_workspace_events" => {
+            let limit = match req.params.get("arguments").and_then(|a| a.get("limit")) {
+                None => 20usize,
+                Some(value) => match value
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| (1..=100).contains(n))
+                {
+                    Some(n) => n,
+                    None => {
+                        return Json(json!({
+                            "jsonrpc": "2.0",
+                            "id": req.id,
+                            "error": { "code": -32602, "message": "limit must be an integer between 1 and 100" }
+                        }))
+                        .into_response();
+                    }
+                },
+            };
+            let kind = match req.params.get("arguments").and_then(|a| a.get("kind")) {
+                None => None,
+                Some(value) => match value.as_str() {
+                    None => {
+                        return Json(json!({
+                            "jsonrpc": "2.0",
+                            "id": req.id,
+                            "error": { "code": -32602, "message": "kind must be an event kind label" }
+                        }))
+                        .into_response();
+                    }
+                    Some(label) => match label.parse::<EventKind>() {
+                        Ok(kind) => Some(kind),
+                        Err(_) => {
+                            return Json(json!({
+                                "jsonrpc": "2.0",
+                                "id": req.id,
+                                "error": { "code": -32602, "message": "kind is not an event kind this build knows" }
+                            }))
+                            .into_response();
+                        }
+                    },
+                },
+            };
+            let workspace = state.workspace.clone();
+            let node_id = node.id.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Value>> {
+                // Workspace entries only: a node-scoped filter answers "no
+                // history" to every one of them, which is what the agent
+                // used to receive when it asked about a failed read.
+                let events = workspace.list_events(
+                    crate::core::operations::RuntimeEventFilter::new(None, "", limit)
+                        .of(kind)
+                        .workspace_level_only(),
+                )?;
+                let others: Vec<NodeConfig> = if confined {
+                    workspace
+                        .list_nodes()?
+                        .into_iter()
+                        .filter(|n| n.id != node_id)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                Ok(events
+                    .into_iter()
+                    .map(|e| {
+                        json!({
+                            "occurred_at_unix": e.occurred_at_unix,
+                            "kind": e.kind.label(),
+                            "severity": e.severity.label(),
+                            "message": confine_message(&e.message, &others),
+                        })
+                    })
+                    .collect())
+            })
+            .await;
+            match outcome {
+                Ok(Ok(rows)) => {
+                    let text =
+                        serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": { "events": rows }
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the workspace journal", &err),
                 Err(_) => Json(json!({
                     "jsonrpc": "2.0",
                     "id": req.id,

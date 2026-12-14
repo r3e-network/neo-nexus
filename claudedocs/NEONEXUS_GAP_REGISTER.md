@@ -137,6 +137,27 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the ninety-ninth round
+
+* **The agent was blind to the workspace's own journal.** Every entry a
+  monitor writes about a workspace-wide read carries no node, and the
+  agent's journal tool is node-scoped, so none of them ever reached it — not
+  the failure, not the recovery the ninety-sixth round added, not a policy
+  change. It could ask whether a read works right now, and nothing about what
+  had happened.
+* **A filter option rather than a post-filter.** `RuntimeEventFilter` gained
+  `workspace_level_only`, which adds one condition to the shared event SQL, so
+  the query returns the newest workspace-level entries. Fetching the newest
+  rows and dropping the node ones would have answered "no history" on any
+  busy workspace.
+* **`get_workspace_events` reads them, with an optional `kind`.** An unknown
+  label is refused rather than answered as an empty history, since an agent
+  reads an empty answer as "nothing happened". Messages go through the same
+  redaction and instance confinement as the node journal.
+* **One test pins it**: the tool is offered, returns the workspace entry,
+  never returns a node's own entry, honours the kind filter, and refuses an
+  unknown kind. Reverted, it fails on the offered catalogue.
+
 ### Closed in the ninety-eighth round
 
 * **The automatic upgrade probe stopped without saying so.** Its pass hangs

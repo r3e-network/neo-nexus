@@ -33,6 +33,8 @@ pub struct RuntimeEventFilter {
     /// not, so the node page's "view the full journal" link dumped the whole
     /// workspace's history and left the operator to find their node in it.
     pub node_id: Option<String>,
+    /// Only entries that belong to the workspace rather than to one node.
+    pub workspace_only: bool,
 }
 
 impl RuntimeEventFilter {
@@ -43,6 +45,7 @@ impl RuntimeEventFilter {
             limit,
             kind: None,
             node_id: None,
+            workspace_only: false,
         }
     }
 
@@ -63,6 +66,18 @@ impl RuntimeEventFilter {
     #[must_use]
     pub fn at_severity(mut self, severity: EventSeverity) -> Self {
         self.severity = Some(severity);
+        self
+    }
+
+    /// Only entries that belong to the workspace rather than to one node.
+    ///
+    /// The journal carries both: a node's own history, and the entries a
+    /// monitor writes about a read the whole workspace shares. A reader that
+    /// knows only one of them answers "no history" to the other, which is
+    /// what a node-scoped filter does to every workspace-level entry.
+    #[must_use]
+    pub fn workspace_level_only(mut self) -> Self {
+        self.workspace_only = true;
         self
     }
 
@@ -87,6 +102,7 @@ impl Default for RuntimeEventFilter {
             limit: 120,
             kind: None,
             node_id: None,
+            workspace_only: false,
         }
     }
 }

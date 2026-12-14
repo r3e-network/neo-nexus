@@ -584,6 +584,7 @@ Nous Hermes AI Copilot Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for au
   - `get_node_config`: Inspect declarative role, network, and signer lease
   - `get_node_logs`: Stream recent log observation tail. A log file that
     cannot be read is an error, not output
+  - `get_workspace_events`: The journal entries that belong to no single instance, newest first, `limit` 1–100 and an optional `kind` label. A failed read is a warning entry and the read working again an information entry of the same kind, so both ends of an outage are here; an unknown `kind` is refused rather than answered as no history
   - `get_runtime_events`: This instance's journal, newest first, `limit` 1–100
     (default 50). Messages are redacted, and a confined credential does not see
     another instance named in them
