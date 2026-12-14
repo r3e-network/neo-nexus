@@ -278,3 +278,105 @@ fn catalog_feature_toggle_returns_error_no_changes() {
     assert!(content.contains("neo-rs-test"));
     assert!(!content.contains("rocksdb"));
 }
+
+#[test]
+fn install_guarded_refusal_before_publish_keeps_the_previous_package_and_removes_staging() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let repo = Repository::open(temp_dir.path().join("neonexus.db")).unwrap();
+    let node_id = create_node(&repo, "neo-cli", NodeType::NeoCli);
+    let node = repo
+        .list_nodes()
+        .unwrap()
+        .into_iter()
+        .find(|node| node.id == node_id)
+        .unwrap();
+    let node_work_dir = temp_dir.path().join("nodes").join(&node.id);
+    let source_v1 = temp_dir.path().join("rpc-server-v1.zip");
+    let source_v2 = temp_dir.path().join("rpc-server-v2.zip");
+    write_zip_snapshot(&source_v1, &[("RpcServer.dll", b"version one")]);
+    write_zip_snapshot(&source_v2, &[("RpcServer.dll", b"version two")]);
+    let (sha_v1, _) = sha256_file(&source_v1).unwrap();
+    let (sha_v2, _) = sha256_file(&source_v2).unwrap();
+
+    PluginPackageManager::install(
+        &PluginPackageManifest {
+            plugin_id: PluginId::RpcServer,
+            label: "JSON-RPC API".to_string(),
+            source_path: source_v1,
+            expected_sha256: sha_v1,
+        },
+        &node,
+        &node_work_dir,
+    )
+    .unwrap();
+
+    let staging_root = node_work_dir.join("Plugins/.neonexus/staging");
+    let mut checked = false;
+    let mut saw_staging = false;
+    let error = PluginPackageManager::install_guarded(
+        &PluginPackageManifest {
+            plugin_id: PluginId::RpcServer,
+            label: "JSON-RPC API".to_string(),
+            source_path: source_v2.clone(),
+            expected_sha256: sha_v2.clone(),
+        },
+        &node,
+        &node_work_dir,
+        || {
+            checked = true;
+            saw_staging = staging_root
+                .read_dir()
+                .map(|mut entries| entries.next().is_some())
+                .unwrap_or(false);
+            Err(anyhow::anyhow!(
+                "the node started while the package was being unpacked"
+            ))
+        },
+    )
+    .unwrap_err();
+
+    assert!(
+        checked,
+        "the guard should run before the package is published"
+    );
+    assert!(
+        saw_staging,
+        "the guard should run with the new package already staged"
+    );
+    assert!(error
+        .to_string()
+        .contains("the node started while the package was being unpacked"));
+    assert_eq!(
+        std::fs::read_to_string(node_work_dir.join("Plugins/RpcServer/RpcServer.dll")).unwrap(),
+        "version one"
+    );
+    assert!(
+        !staging_root
+            .read_dir()
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false),
+        "a refused publish should remove its staging tree"
+    );
+
+    let mut allowed = false;
+    let installation = PluginPackageManager::install_guarded(
+        &PluginPackageManifest {
+            plugin_id: PluginId::RpcServer,
+            label: "JSON-RPC API".to_string(),
+            source_path: source_v2,
+            expected_sha256: sha_v2,
+        },
+        &node,
+        &node_work_dir,
+        || {
+            allowed = true;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(allowed, "the guard should run on a publish it allows");
+    assert_eq!(
+        std::fs::read_to_string(installation.installed_path.join("RpcServer.dll")).unwrap(),
+        "version two"
+    );
+}

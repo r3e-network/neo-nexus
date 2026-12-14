@@ -10,6 +10,46 @@ These entries were written for the unreleased line and moved here verbatim
 so [CHANGELOG.md](../CHANGELOG.md) stays within the maintenance-file size
 limit; the newest unreleased entries stay in that file.
 
+- **A fast-sync archive that cannot be published leaves nothing behind.** The
+  archive is moved into the node's chain data directory one entry at a time, so
+  a failure part-way through left the entries that had already landed there,
+  where nothing removed them and the next attempt failed with "already exists".
+  The publish now takes back everything it created and moved, and the error says
+  whether the directory is clean or names what it could not remove.
+- **A snapshot that is a single file is no longer reported as applied.** Anything
+  that was not a `.tar`, `.tar.gz` or `.zip` — an `.acc` export, most commonly —
+  was copied into a directory no client reads, and the console then said the
+  snapshot had been applied. The apply is now refused with the reason before
+  anything is written, and the page says why instead of offering a button.
+- **A workspace backup carries the whole event journal.** The export took only
+  the 256 newest events, so a restore replaced the target's journal with a
+  truncated one. Every event is now written.
+- **A stall at the highest head this workspace can see is attributed to the
+  chain.** `stall_scope` returned `Node` unconditionally, so `StallScope::Chain`
+  was never produced and a chain that stopped producing was reported on each of
+  its nodes as that node's own fault. A stalled node that no node on its chain is
+  ahead of is now `Chain`, and its reason says so.
+- **A fast-sync archive is no longer written into a directory the node never
+  reads.** A node whose arguments name a config file of its own is launched
+  without a managed config, so where it keeps its chain data is whatever that
+  file says. Applying an archive still wrote into the managed path and reported
+  success — "snapshot applied to node X — N files" — for data that node would
+  never open. The apply is now refused with the reason, nothing is created on
+  disk, and the Fast-sync archives page says why instead of offering a button.
+  Neo X nodes that pass `--datadir` are unaffected: the flag decides the
+  directory there.
+- **The ports tab uses the launcher's own rule for an operator config.** The tab
+  looked for `--config`, `--config=` and `--config-file`, while the launcher
+  also treats `-c` and `--config-path` as a config NeoNexus did not write. A
+  neo-go node started with `-c mine.yml` was therefore shown the binds NeoNexus
+  writes into a managed config it does not inject.
+- **A log line number is now the line's position in the file.** Every surface
+  that prints a log tail numbered the lines from the start of its own window, so
+  the same line carried four different numbers across the logs page, the
+  download, the monitoring tab and the CLI — none of them the position an
+  operator needs to find that line on the host. The reader now counts the
+  newlines before the window; a log whose earlier part is too large to scan says
+  so, and its numbers are stated as counting from the first line shown.
 - **Stopping or restarting a selection of instances now reviews first.**
   `POST /nodes/batch-action` took a stop or restart as a single form post, so
   one click on the nodes page signalled every selected instance and nothing on

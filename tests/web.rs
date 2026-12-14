@@ -6145,6 +6145,145 @@ fn plugin_package_upload_installs_and_journals_via_a_background_job() {
     assert_eq!(anonymous.header("location"), Some("/login"));
 }
 
+/// A node started while a plugin package is being unpacked is not written to.
+///
+/// The upload job read the node once, then hashed and unpacked the archive. A
+/// node started in that window stayed eligible until the new tree replaced its
+/// `Plugins` directory. The publish now re-reads the node once the package is
+/// staged and refuses without touching what is installed.
+#[test]
+fn a_node_started_while_a_plugin_package_unpacks_gets_no_published_package() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_neo_cli_node(&server.db_path, "plugin-race-host", 27336);
+
+    // Enough files, each synced by the installer, that unpacking is still in
+    // progress when the test marks the node running.
+    let mut package = Vec::new();
+    {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut package));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer
+            .start_file("RpcServer.dll", options)
+            .expect("zip entry");
+        writer.write_all(b"stub").expect("zip entry");
+        for index in 0..800 {
+            writer
+                .start_file(format!("part-{index:04}.bin"), options)
+                .expect("zip entry");
+            writer.write_all(&[b'x'; 8192]).expect("zip entry");
+        }
+        writer.finish().expect("finish zip");
+    }
+    let expected_sha256 = neo_nexus::snapshots::sha256_bytes(&package);
+    let (content_type, body) = multipart_body(
+        "neonexusPluginBoundary",
+        &[
+            ("node_id", &node_id),
+            ("plugin_id", "RpcServer"),
+            ("label", "RPC server"),
+            ("expected_sha256", &expected_sha256),
+        ],
+        "package",
+        "rpc-server.zip",
+        &package,
+    );
+    let url = format!("{base}/plugins/install");
+    let accepted = into_response(
+        http.post(&url)
+            .set("cookie", &session)
+            .set("origin", &request_origin(&url))
+            .set("content-type", &content_type)
+            .send_bytes(&body),
+    );
+    assert_eq!(accepted.status(), 303);
+    assert!(
+        accepted
+            .header("location")
+            .is_some_and(|location| location.contains("install%20started")),
+        "the upload should start the plugin install job"
+    );
+
+    let plugins_root = server
+        .state
+        .workspace_child_dir("nodes")
+        .join(&node_id)
+        .join("Plugins");
+    let staging_root = plugins_root.join(".neonexus").join("staging");
+    let staged_deadline = Instant::now() + Duration::from_secs(10);
+    let mut staged = false;
+    while Instant::now() < staged_deadline {
+        let has_staging = std::fs::read_dir(&staging_root)
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false);
+        if has_staging {
+            staged = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        staged,
+        "the installer never staged the package, so the race window was not reached"
+    );
+
+    let repository = Repository::open(&server.db_path).expect("reopen workspace");
+    repository
+        .update_node_status(&node_id, NodeStatus::Running, Some(43210))
+        .expect("mark the node running");
+
+    let mut detail = String::new();
+    let mut settled = false;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        let response = into_response(
+            http.get(&format!("{base}/api/jobs"))
+                .set("cookie", &session)
+                .call(),
+        );
+        if response.status() == 200 {
+            let body = json_body(response);
+            let finished = body["jobs"].as_array().and_then(|jobs| {
+                jobs.iter()
+                    .find(|job| job["lane"] == "plugin" && job["status"] != "running")
+            });
+            if let Some(job) = finished {
+                detail = job["detail"].as_str().unwrap_or_default().to_string();
+                settled = true;
+                break;
+            }
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(settled, "the plugin install job never settled");
+    assert!(
+        detail.contains("nothing was published"),
+        "the job should refuse to publish after the node started: {detail}"
+    );
+    let installations = Repository::open(&server.db_path)
+        .expect("reopen workspace")
+        .list_plugin_installations(&node_id)
+        .expect("plugin installations");
+    assert!(
+        installations.is_empty(),
+        "a refused publish must not leave an installation record: {installations:?}"
+    );
+    assert!(
+        !plugins_root.join("RpcServer").exists(),
+        "a node that started while its package was staged must not receive a published plugin directory"
+    );
+    assert!(
+        !staging_root
+            .read_dir()
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false),
+        "a refused publish should remove its staging tree"
+    );
+}
+
 // -- node lifecycle edge cases --------------------------------------------------
 
 /// Test restart handler over HTTP and verify node-restarted event is recorded.

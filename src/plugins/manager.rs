@@ -32,10 +32,29 @@ use manifest::{write_install_manifest, InstallManifestRequest};
 pub struct PluginPackageManager;
 
 impl PluginPackageManager {
+    /// Verify a plugin package and publish it into a stopped node's `Plugins`
+    /// directory.
     pub fn install(
         manifest: &PluginPackageManifest,
         node: &NodeConfig,
         node_work_dir: impl AsRef<Path>,
+    ) -> Result<PluginInstallation> {
+        Self::install_guarded(manifest, node, node_work_dir, || Ok(()))
+    }
+
+    /// Install a package, calling `before_publish` once the new tree is staged
+    /// and before it replaces the node's plugin directory.
+    ///
+    /// Hashing and unpacking a large package takes time, and a node that was
+    /// stopped when the install began can be started while it runs. A caller
+    /// that can re-read the node passes a guard here so the publish is refused
+    /// when the node is no longer a valid target; the staging tree is removed
+    /// and the installed directory is left as it was.
+    pub fn install_guarded(
+        manifest: &PluginPackageManifest,
+        node: &NodeConfig,
+        node_work_dir: impl AsRef<Path>,
+        before_publish: impl FnOnce() -> Result<()>,
     ) -> Result<PluginInstallation> {
         ensure_plugin_installable(node)?;
         validate_plugin_package_manifest(manifest)?;
@@ -96,6 +115,11 @@ impl PluginPackageManager {
             installed_at_unix,
             staging_dir: &staging_dir,
         }) {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(error);
+        }
+
+        if let Err(error) = before_publish() {
             let _ = fs::remove_dir_all(&staging_dir);
             return Err(error);
         }

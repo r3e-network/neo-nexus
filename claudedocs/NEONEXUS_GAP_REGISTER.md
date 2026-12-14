@@ -143,6 +143,23 @@ seventy-seventh through ninetieth rounds, so this file stays inside the
 maintenance-file line limit the source-quality gate enforces. Nothing in them is
 open work.
 
+### Closed in the hundred and twenty-sixth round
+
+* **A node started while a plugin package unpacked still received it.** The
+  browser upload job re-read the node before hashing and unpacking the archive,
+  and nothing checked it again until the staged tree replaced `Plugins/<id>`,
+  so a node started in that window was written to. `PluginPackageManager`
+  now exposes `install_guarded`, which runs a caller-supplied check once the
+  package is staged and before the publish replaces anything, removes the
+  staging tree and leaves the installed directory untouched when the check
+  fails; the upload job re-reads the node there and refuses when it is no
+  longer stopped and settled. `install` delegates with an always-ok guard.
+* **Two tests pin it**: a domain test drives `install_guarded` over an existing
+  package and requires a refused publish to keep version one, remove staging
+  and allow a later guarded publish; a web test uploads an 801-file package,
+  marks the node running once staging appears and requires the job to fail with
+  `nothing was published`, no installation row and no `Plugins/RpcServer`.
+  Reverted to the old implementation, the web test fails.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

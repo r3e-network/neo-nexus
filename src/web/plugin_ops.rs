@@ -332,8 +332,29 @@ fn install_plugin_job(
             "target node changed before plugin installation"
         );
         reporter.stage("writing the package into the node workspace");
-        let installation = PluginPackageManager::install(manifest, node, node_work_dir)
-            .map_err(|error| anyhow::anyhow!("install failed: {error}"))?;
+        let installation = PluginPackageManager::install_guarded(
+            manifest,
+            node,
+            node_work_dir,
+            || {
+                // The first re-read happened before hashing and unpacking; this
+                // one runs once the new tree is staged and before it replaces
+                // the plugin directory, so a node started in that window is not
+                // written to.
+                reporter.stage("re-checking the node before publishing");
+                let current = load_install_node(state, &node.id).map_err(|error| {
+                    anyhow::anyhow!(
+                        "nothing was published: the node can no longer take a plugin package ({error})"
+                    )
+                })?;
+                anyhow::ensure!(
+                    node == &current,
+                    "nothing was published: the target node changed while the package was being unpacked"
+                );
+                Ok(())
+            },
+        )
+        .map_err(|error| anyhow::anyhow!("install failed: {error}"))?;
         reporter.stage("recording the installation");
         state.commands.upsert_plugin_installation(&installation)?;
         let message = format!(
