@@ -34,6 +34,12 @@ pub struct NodeBackup {
     /// key together prevents restore from reintroducing a profile default.
     #[serde(default)]
     pub signer_key: Option<NodeSignerKeyBackup>,
+    /// The guest agent this node had, if any.
+    #[serde(default)]
+    pub agent: Option<HermesAgentBackup>,
+    /// The procedures stored for this node's agent.
+    #[serde(default)]
+    pub skills: Vec<HermesSkillBackup>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +65,51 @@ pub struct PluginInstallationBackup {
     pub installed_files: usize,
     pub expanded_bytes: u64,
     pub installed_at_unix: u64,
+}
+
+/// The guest agent a node had, if it had one.
+///
+/// An archive that omitted it restored an instance whose copilot was
+/// silently un-enrolled, while the import summary reported the node as
+/// fully restored — a loss nothing in the file revealed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HermesAgentBackup {
+    pub enabled: bool,
+    /// The autonomous-healing grant the agent held.
+    ///
+    /// Recorded so an archive says what the workspace had, and never
+    /// restored: handing a machine the authority to restart a validator
+    /// back is a decision an operator makes on the restored workspace, not
+    /// one an archive makes for them.
+    pub autonomous_healing: bool,
+    /// The last heartbeat the source workspace recorded, and the version that
+    /// came with it.
+    ///
+    /// Carried because an archive should say what the workspace had, and never
+    /// restored: a heartbeat is a report from an agent, and the restored
+    /// workspace has heard from none.
+    pub last_heartbeat_unix: Option<i64>,
+    pub agent_version: String,
+}
+
+/// One procedure stored for a node's agent.
+///
+/// The steps travel as the JSON array the workspace stores them as, so the
+/// archive keeps the exact bytes a reviewed procedure was made of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HermesSkillBackup {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub steps: String,
+    pub origin: String,
+    pub state: String,
+    pub rationale: String,
+    pub created_at_unix: i64,
+    pub updated_at_unix: i64,
+    pub use_count: i64,
+    pub helped_count: i64,
+    pub last_used_at_unix: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

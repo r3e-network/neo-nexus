@@ -3,15 +3,22 @@ use std::{path::PathBuf, str::FromStr};
 use anyhow::{Context, Result};
 
 use crate::{
+    agents::hermes_skill::{HermesSkill, HermesSkillOrigin, HermesSkillState, HermesSkillStep},
     catalog::{PluginId, PluginState},
     plugins::PluginInstallation,
-    repository::validate_node_config,
+    repository::{validate_node_config, RestoredHermesAgent},
     roles::NodeRole,
     signing::SignerKeyRef,
     types::{validate_node_id, Network, NodeConfig, NodeStatus, NodeType, StorageEngine},
 };
 
-use super::super::schema::{NodeBackup, PluginInstallationBackup};
+use super::super::schema::{HermesSkillBackup, NodeBackup, PluginInstallationBackup};
+
+/// The agent and the procedures a node had, restored alongside it.
+pub(in crate::backup) struct RestoredNodeHermes {
+    pub(in crate::backup) agent: Option<RestoredHermesAgent>,
+    pub(in crate::backup) skills: Vec<HermesSkill>,
+}
 
 /// A node's duty and wallet binding, restored alongside it.
 ///
@@ -24,14 +31,22 @@ pub(in crate::backup) struct RestoredNodeBindings {
     pub(in crate::backup) signer_key: Option<SignerKeyRef>,
 }
 
-pub(in crate::backup) fn restored_node(
-    backup: &NodeBackup,
-) -> Result<(
-    NodeConfig,
-    Vec<PluginState>,
-    Vec<PluginInstallation>,
-    RestoredNodeBindings,
-)> {
+/// Everything one archive node restores into: the node itself, its plugin
+/// switches and installed packages, its bindings, and the agent with the
+/// procedures stored for it.
+///
+/// A struct rather than a tuple, because what a node brings back grows every
+/// time a table stops being lost, and a tuple that grows by one field breaks
+/// every caller that reads it.
+pub(in crate::backup) struct RestoredNode {
+    pub(in crate::backup) node: NodeConfig,
+    pub(in crate::backup) plugins: Vec<PluginState>,
+    pub(in crate::backup) plugin_installations: Vec<PluginInstallation>,
+    pub(in crate::backup) bindings: RestoredNodeBindings,
+    pub(in crate::backup) hermes: RestoredNodeHermes,
+}
+
+pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNode> {
     validate_node_id(&backup.id)
         .with_context(|| format!("backup node {} has an unsafe id", backup.name))?;
 
@@ -68,6 +83,8 @@ pub(in crate::backup) fn restored_node(
     };
     validate_node_config(&node)?;
 
+    let hermes = restored_hermes(backup)?;
+
     let bindings = RestoredNodeBindings {
         role: backup.role.as_deref().and_then(NodeRole::from_persist_key),
         wallet_profile_id: backup
@@ -84,7 +101,72 @@ pub(in crate::backup) fn restored_node(
             .with_context(|| format!("backup node {} has an invalid signer binding", backup.id))?,
     };
 
-    Ok((node, plugins, plugin_installations, bindings))
+    Ok(RestoredNode {
+        node,
+        plugins,
+        plugin_installations,
+        bindings,
+        hermes,
+    })
+}
+
+/// Read a node's agent and procedures out of the archive.
+///
+/// An origin or state this build does not know, steps that are not the JSON
+/// the workspace stores, or a procedure that no longer fits the shape this
+/// build accepts, all fail the import rather than restoring half of it: the
+/// restore is one transaction, and a procedure that cannot be read back is
+/// not one an agent may be offered.
+fn restored_hermes(backup: &NodeBackup) -> Result<RestoredNodeHermes> {
+    // The heartbeat and the version the archive recorded are not restored:
+    // see `RestoredHermesAgent`. They stay in the archive, which is a record
+    // of what the source workspace had.
+    let agent = backup.agent.as_ref().map(|agent| RestoredHermesAgent {
+        enabled: agent.enabled,
+        healing_grant_withheld: agent.autonomous_healing,
+    });
+    let skills = backup
+        .skills
+        .iter()
+        .map(|skill| restored_skill(&backup.id, skill))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(RestoredNodeHermes { agent, skills })
+}
+
+fn restored_skill(node_id: &str, backup: &HermesSkillBackup) -> Result<HermesSkill> {
+    let id = backup.id.trim();
+    anyhow::ensure!(
+        !id.is_empty(),
+        "backup node {node_id} has a skill with no id"
+    );
+    let steps: Vec<HermesSkillStep> = serde_json::from_str(&backup.steps).with_context(|| {
+        format!("backup node {node_id} has skill {id} whose steps cannot be read")
+    })?;
+    let origin = HermesSkillOrigin::from_str(&backup.origin).with_context(|| {
+        format!("backup node {node_id} has skill {id} with an unsupported origin")
+    })?;
+    let state = HermesSkillState::from_str(&backup.state).with_context(|| {
+        format!("backup node {node_id} has skill {id} with an unsupported state")
+    })?;
+    let skill = HermesSkill {
+        id: id.to_string(),
+        node_id: node_id.to_string(),
+        name: backup.name.trim().to_string(),
+        description: backup.description.trim().to_string(),
+        steps,
+        origin,
+        state,
+        rationale: backup.rationale.clone(),
+        created_at_unix: backup.created_at_unix,
+        updated_at_unix: backup.updated_at_unix,
+        use_count: backup.use_count,
+        helped_count: backup.helped_count,
+        last_used_at_unix: backup.last_used_at_unix,
+    };
+    skill
+        .check_shape()
+        .with_context(|| format!("backup node {node_id} has skill {id} this build cannot hold"))?;
+    Ok(skill)
 }
 
 fn restored_plugin_state(backup: &super::super::schema::PluginBackup) -> Result<PluginState> {

@@ -29,5 +29,20 @@ pub(super) fn backup_export_summary(
         neo_wallet_profile_count: backup.neo_wallet_profiles.len(),
         fast_sync_snapshot_count: backup.fast_sync_snapshots.len(),
         event_count: backup.events.len(),
+        agent_count: backup
+            .nodes
+            .iter()
+            .filter(|node| node.agent.is_some())
+            .count(),
+        healing_grant_withheld_count: backup
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.agent
+                    .as_ref()
+                    .is_some_and(|agent| agent.autonomous_healing)
+            })
+            .count(),
+        skill_count: backup.nodes.iter().map(|node| node.skills.len()).sum(),
     }
 }

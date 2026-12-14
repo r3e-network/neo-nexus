@@ -106,7 +106,7 @@ fn read_workspace(
         .collect();
 
     Ok(WorkspaceBackup {
-        schema_version: 7,
+        schema_version: 8,
         application: "NeoNexus".to_string(),
         application_version: application_version.to_string(),
         exported_at_unix,

@@ -5,7 +5,7 @@ use anyhow::Result;
 use super::{counts::BackupValidationCounts, uniqueness::insert_unique_value};
 use crate::{
     backup::{
-        restore::restored_node,
+        restore::{restored_node, RestoredNode, RestoredNodeHermes},
         schema::{NodeBackup, WorkspaceBackup},
     },
     catalog::PluginState,
@@ -18,6 +18,7 @@ pub(super) fn validate_backup_nodes(backup: &WorkspaceBackup) -> Result<BackupVa
     let mut ports = BTreeMap::new();
     let mut wallet_profiles = BTreeMap::new();
     let mut signer_keys = BTreeMap::new();
+    let mut skill_ids = BTreeSet::new();
     let mut counts = BackupValidationCounts::default();
 
     for node_backup in &backup.nodes {
@@ -27,6 +28,7 @@ pub(super) fn validate_backup_nodes(backup: &WorkspaceBackup) -> Result<BackupVa
             &mut ports,
             &mut wallet_profiles,
             &mut signer_keys,
+            &mut skill_ids,
             &mut counts,
         )?;
     }
@@ -40,11 +42,19 @@ fn validate_backup_node(
     ports: &mut BTreeMap<u16, (String, &'static str)>,
     wallet_profiles: &mut BTreeMap<String, String>,
     signer_keys: &mut BTreeMap<(String, String), String>,
+    skill_ids: &mut BTreeSet<String>,
     counts: &mut BackupValidationCounts,
 ) -> Result<()> {
     insert_unique_value(node_ids, "node id", node_backup.id.trim())?;
-    let (node, plugins, plugin_installations, bindings) = restored_node(node_backup)?;
+    let RestoredNode {
+        node,
+        plugins,
+        plugin_installations,
+        bindings,
+        hermes,
+    } = restored_node(node_backup)?;
     validate_node_plugin_inventory(&node, &plugins, &plugin_installations)?;
+    validate_node_hermes(&node, &hermes, skill_ids)?;
     validate_node_ports_are_unique(&node, ports)?;
     if let Some(wallet_id) = bindings.wallet_profile_id {
         if let Some(existing_node) = wallet_profiles.insert(wallet_id.clone(), node.name.clone()) {
@@ -67,6 +77,45 @@ fn validate_backup_node(
     }
     counts.plugin_state_count += plugins.len();
     counts.plugin_installation_count += plugin_installations.len();
+    if hermes.agent.is_some() {
+        counts.agent_count += 1;
+    }
+    if hermes
+        .agent
+        .as_ref()
+        .is_some_and(|agent| agent.healing_grant_withheld)
+    {
+        counts.healing_grant_withheld_count += 1;
+    }
+    counts.skill_count += hermes.skills.len();
+    Ok(())
+}
+
+/// What an archive's agent and procedures must satisfy before it is applied.
+///
+/// `hermes_skills.id` is the primary key of the whole table, so two nodes
+/// carrying one id would fail halfway through the restore on a constraint
+/// error naming nothing an operator can act on. The name index is per node
+/// and compared without regard to case, so a second procedure whose name
+/// differs only in case would shadow the first in the list an agent chooses
+/// from. Both are refused here, where the message can say which archive row
+/// is at fault.
+fn validate_node_hermes(
+    node: &NodeConfig,
+    hermes: &RestoredNodeHermes,
+    skill_ids: &mut BTreeSet<String>,
+) -> Result<()> {
+    let mut names = BTreeSet::new();
+    for skill in &hermes.skills {
+        insert_unique_value(skill_ids, "skill id", skill.id.trim())?;
+        if !names.insert(skill.name.trim().to_ascii_lowercase()) {
+            anyhow::bail!(
+                "backup node {} has duplicate skill name {}",
+                node.name,
+                skill.name.trim()
+            );
+        }
+    }
     Ok(())
 }
 

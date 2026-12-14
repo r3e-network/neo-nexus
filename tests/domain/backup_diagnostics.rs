@@ -5,5 +5,7 @@ mod diagnostics;
 mod duty_round_trip;
 #[path = "backup_diagnostics/export.rs"]
 mod export;
+#[path = "backup_diagnostics/hermes_round_trip.rs"]
+mod hermes_round_trip;
 #[path = "backup_diagnostics/import.rs"]
 mod import;

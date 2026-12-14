@@ -1,7 +1,10 @@
 use anyhow::Result;
 
 use crate::{
-    backup::{restore::restored_node, schema::WorkspaceBackup},
+    backup::{
+        restore::{restored_node, RestoredNode},
+        schema::WorkspaceBackup,
+    },
     repository::RestoredNodeBundle,
 };
 
@@ -10,7 +13,13 @@ pub(super) fn prepare_nodes(backup: &WorkspaceBackup) -> Result<Vec<RestoredNode
         .nodes
         .iter()
         .map(|node_backup| {
-            let (node, plugins, plugin_installations, bindings) = restored_node(node_backup)?;
+            let RestoredNode {
+                node,
+                plugins,
+                plugin_installations,
+                bindings,
+                hermes,
+            } = restored_node(node_backup)?;
             Ok(RestoredNodeBundle {
                 node,
                 plugins,
@@ -18,6 +27,8 @@ pub(super) fn prepare_nodes(backup: &WorkspaceBackup) -> Result<Vec<RestoredNode
                 role: bindings.role,
                 wallet_profile_id: bindings.wallet_profile_id,
                 signer_key: bindings.signer_key,
+                agent: hermes.agent,
+                skills: hermes.skills,
             })
         })
         .collect()

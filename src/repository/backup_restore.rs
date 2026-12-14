@@ -3,6 +3,25 @@ use rusqlite::{params, TransactionBehavior};
 use super::*;
 use crate::{roles::NodeRole, signing::SignerKeyRef};
 
+/// The agent association a restored node carries.
+///
+/// Only the switch is restored. The autonomous-healing grant is deliberately
+/// absent: a restore writes the association without it, and an operator
+/// grants it again on the restored workspace.
+///
+/// So is everything the association says it measured. A heartbeat and the
+/// version that came with it are reports from an agent this workspace has
+/// never heard from, and the instance page reads both as measurements it
+/// took: a restored row would show a last ping that never happened on this
+/// host and a version no agent here ever sent. The restored association
+/// therefore holds no heartbeat and no version, which is exactly what a
+/// freshly enrolled one holds.
+pub struct RestoredHermesAgent {
+    pub enabled: bool,
+    /// The archive recorded a grant this restore does not hand back.
+    pub healing_grant_withheld: bool,
+}
+
 pub struct RestoredNodeBundle {
     pub node: NodeConfig,
     pub plugins: Vec<PluginState>,
@@ -10,6 +29,8 @@ pub struct RestoredNodeBundle {
     pub role: Option<NodeRole>,
     pub wallet_profile_id: Option<String>,
     pub signer_key: Option<SignerKeyRef>,
+    pub agent: Option<RestoredHermesAgent>,
+    pub skills: Vec<crate::agents::hermes_skill::HermesSkill>,
 }
 
 pub struct WorkspaceBackupRestore {
@@ -39,6 +60,14 @@ pub struct WorkspaceBackupRestoreCounts {
     pub neo_wallet_profile_count: usize,
     pub fast_sync_snapshot_count: usize,
     pub event_count: usize,
+    /// Agent associations restored, so a restore that dropped them cannot
+    /// look identical to one that had none to restore.
+    pub agent_count: usize,
+    /// How many of those held an autonomous-healing grant in the archive
+    /// and were restored without it.
+    pub healing_grant_withheld_count: usize,
+    /// Stored procedures restored.
+    pub skill_count: usize,
 }
 
 impl Repository {
@@ -106,6 +135,9 @@ impl Repository {
         let mut signer_binding_count = 0;
         let mut plugin_state_count = 0;
         let mut plugin_installation_count = 0;
+        let mut agent_count = 0;
+        let mut healing_grant_withheld_count = 0;
+        let mut skill_count = 0;
 
         for bundle in &data.nodes {
             plugin_state_count += bundle.plugins.len();
@@ -120,6 +152,23 @@ impl Repository {
                 &bundle.plugin_installations,
             )?;
             Self::set_node_role_tx(&transaction, &bundle.node.id, bundle.role)?;
+            Self::restore_node_hermes_tx(
+                &transaction,
+                &bundle.node.id,
+                bundle.agent.as_ref(),
+                &bundle.skills,
+            )?;
+            if bundle.agent.is_some() {
+                agent_count += 1;
+            }
+            if bundle
+                .agent
+                .as_ref()
+                .is_some_and(|agent| agent.healing_grant_withheld)
+            {
+                healing_grant_withheld_count += 1;
+            }
+            skill_count += bundle.skills.len();
             if bundle.role.is_some() {
                 role_count += 1;
             }
@@ -162,6 +211,79 @@ impl Repository {
             neo_wallet_profile_count: data.neo_wallet_profiles.len(),
             fast_sync_snapshot_count: data.fast_sync_snapshots.len(),
             event_count,
+            agent_count,
+            healing_grant_withheld_count,
+            skill_count,
         })
+    }
+
+    /// Replace a node's agent association and stored procedures.
+    ///
+    /// Whatever the target held for this node goes first, so a restore that
+    /// carries no agent leaves none behind rather than keeping a grant the
+    /// archive does not describe. The association is written with the
+    /// healing grant off whatever the archive recorded, and with no heartbeat
+    /// and no version: the restored workspace has heard from no agent, and a
+    /// row that says otherwise is a measurement it never took. The procedures
+    /// keep the review state they were stored with: the restored workspace
+    /// holds no agent credential, so nothing can follow one until an
+    /// operator issues one.
+    fn restore_node_hermes_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        node_id: &str,
+        agent: Option<&RestoredHermesAgent>,
+        skills: &[crate::agents::hermes_skill::HermesSkill],
+    ) -> Result<()> {
+        transaction.execute(
+            "DELETE FROM node_hermes_agents WHERE node_id = ?1",
+            params![node_id],
+        )?;
+        transaction.execute(
+            "DELETE FROM hermes_skills WHERE node_id = ?1",
+            params![node_id],
+        )?;
+        if let Some(agent) = agent {
+            transaction
+                .execute(
+                    "INSERT INTO node_hermes_agents (node_id, enabled, autonomous_healing, last_heartbeat, agent_version)
+                     VALUES (?1, ?2, 0, NULL, '')",
+                    params![node_id, i32::from(agent.enabled)],
+                )
+                .with_context(|| {
+                    format!("failed to restore the agent registration of node {node_id}")
+                })?;
+        }
+        for skill in skills {
+            let steps = serde_json::to_string(&skill.steps)
+                .with_context(|| format!("failed to encode the steps of procedure {}", skill.id))?;
+            // A procedure id is the primary key of the whole table, so an id the
+            // target already holds under another node fails here. The restore is
+            // one transaction, so nothing is half-written; the context names the
+            // row an operator has to look at.
+            transaction
+                .execute(
+                    "INSERT INTO hermes_skills (id, node_id, name, description, steps, origin, state, rationale, created_at_unix, updated_at_unix, use_count, helped_count, last_used_at_unix)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                    params![
+                        &skill.id,
+                        node_id,
+                        skill.name.trim(),
+                        skill.description.trim(),
+                        steps,
+                        skill.origin.as_str(),
+                        skill.state.as_str(),
+                        &skill.rationale,
+                        skill.created_at_unix,
+                        skill.updated_at_unix,
+                        skill.use_count,
+                        skill.helped_count,
+                        skill.last_used_at_unix,
+                    ],
+                )
+                .with_context(|| {
+                    format!("failed to restore procedure {} for node {node_id}", skill.id)
+                })?;
+        }
+        Ok(())
     }
 }

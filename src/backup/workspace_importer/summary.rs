@@ -31,5 +31,8 @@ pub(in crate::backup) fn validate_backup_summary(
         neo_wallet_profile_count: backup.neo_wallet_profiles.len(),
         fast_sync_snapshot_count: backup.fast_sync_snapshots.len(),
         event_count: backup.events.len(),
+        agent_count: counts.agent_count,
+        healing_grant_withheld_count: counts.healing_grant_withheld_count,
+        skill_count: counts.skill_count,
     })
 }

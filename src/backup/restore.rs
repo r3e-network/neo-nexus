@@ -5,7 +5,7 @@ mod settings;
 mod snapshots;
 
 pub(super) use events::{restored_event, validate_event_backup};
-pub(super) use nodes::restored_node;
+pub(super) use nodes::{restored_node, RestoredNode, RestoredNodeHermes};
 pub(super) use profiles::{
     restored_neo_wallet_profile, restored_remote_server_profile, restored_runtime_catalog_profile,
     restored_runtime_signer_profile,

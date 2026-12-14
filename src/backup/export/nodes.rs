@@ -1,6 +1,7 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::{
+    agents::hermes_skill::HermesSkill,
     catalog::PluginState,
     plugins::PluginInstallation,
     repository::Repository,
@@ -8,7 +9,8 @@ use crate::{
 };
 
 use super::super::schema::{
-    NodeBackup, NodeSignerKeyBackup, PluginBackup, PluginInstallationBackup,
+    HermesAgentBackup, HermesSkillBackup, NodeBackup, NodeSignerKeyBackup, PluginBackup,
+    PluginInstallationBackup,
 };
 
 pub(in crate::backup) fn node_backup(
@@ -40,6 +42,23 @@ pub(in crate::backup) fn node_backup(
             key_id: key.key_id,
         });
 
+    // The agent and the procedures it may follow travel with the node: an
+    // archive that dropped them would restore an instance whose copilot is
+    // un-enrolled and has forgotten everything it was taught.
+    let agent = repository
+        .load_hermes_agent(&node.id)?
+        .map(|association| HermesAgentBackup {
+            enabled: association.enabled,
+            autonomous_healing: association.autonomous_healing,
+            last_heartbeat_unix: association.last_heartbeat_unix,
+            agent_version: association.agent_version,
+        });
+    let skills = repository
+        .list_hermes_skills(&node.id)?
+        .into_iter()
+        .map(skill_backup)
+        .collect::<Result<Vec<_>>>()?;
+
     let (binary_path, args) = retained_runtime
         .map(|runtime| (runtime.binary_path, runtime.args))
         .unwrap_or_else(|| (node.binary_path.clone(), node.args.clone()));
@@ -62,6 +81,8 @@ pub(in crate::backup) fn node_backup(
         plugin_installations,
         role,
         wallet_profile_id,
+        agent,
+        skills,
         signer_key,
     })
 }
@@ -85,6 +106,24 @@ fn plugin_installation_backup(installation: PluginInstallation) -> PluginInstall
         expanded_bytes: installation.expanded_bytes,
         installed_at_unix: installation.installed_at_unix,
     }
+}
+
+fn skill_backup(skill: HermesSkill) -> Result<HermesSkillBackup> {
+    Ok(HermesSkillBackup {
+        id: skill.id,
+        name: skill.name,
+        description: skill.description,
+        steps: serde_json::to_string(&skill.steps)
+            .context("failed to encode the steps of a skill")?,
+        origin: skill.origin.as_str().to_string(),
+        state: skill.state.as_str().to_string(),
+        rationale: skill.rationale,
+        created_at_unix: skill.created_at_unix,
+        updated_at_unix: skill.updated_at_unix,
+        use_count: skill.use_count,
+        helped_count: skill.helped_count,
+        last_used_at_unix: skill.last_used_at_unix,
+    })
 }
 
 fn backup_status(status: NodeStatus) -> String {

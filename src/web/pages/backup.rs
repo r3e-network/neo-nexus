@@ -85,8 +85,10 @@ fn render_body(state: &WebState, restore: Option<(&str, &FieldErrors)>) -> anyho
             "info",
             "A workspace backup captures every artifact your NeoNexus instance manages \
              — signer profiles, wallet profiles, node configurations, fast-sync snapshots, \
-             operational policies, and audit events. Export archives can be imported into \
-             another workspace to clone the entire setup.",
+             operational policies, audit events, and each node's agent registration with the \
+             procedures stored for it. Export archives can be imported into another workspace \
+             to clone the entire setup. An autonomous-healing grant is the one thing an \
+             archive records and never restores: grant it again on the restored workspace.",
         ),
         // The export button moves into the empty state when there is nothing
         // to show: an empty state whose only way forward lives somewhere else
@@ -228,6 +230,12 @@ pub(crate) fn import_confirmation_page(
             validation.fast_sync_snapshot_count,
         ),
         ("Journal entries", validation.event_count),
+        ("Agent registrations", validation.agent_count),
+        ("Agent procedures", validation.skill_count),
+        (
+            "Healing grants not restored",
+            validation.healing_grant_withheld_count,
+        ),
     ];
     let rows = counts
         .iter()
@@ -248,6 +256,7 @@ pub(crate) fn import_confirmation_page(
   <li>Plugin states and installed packages for those nodes are replaced, and each node's duty, wallet binding and signer-key binding are released and assigned again from the archive. A node this archive does not name keeps its own.</li>
   <li>Workspace settings, federation servers, runtime catalog and signer profiles, wallet profiles and fast-sync snapshot records are overwritten where the archive has one. A snapshot record loses the cached file and verification it has here, and a wallet profile a node outside the archive still holds keeps its current identity.</li>
   <li>Journal entries already here are not duplicated; the rest are appended as history and are never delivered as live alerts.</li>
+  <li>Each node's agent registration and the procedures stored for it are replaced by the archive's, with the review state they were stored with. A node this archive does not name keeps its own. An autonomous-healing grant recorded in the archive is not restored: the agent comes back without the authority to restart or stop a node until an operator grants it again here. Nor are the heartbeat and agent version the archive recorded — the restored workspace has heard from no agent, so it reports none.</li>
   <li>Alert routing is not carried by an archive, so this workspace keeps the routing it has.</li>
   <li>No copy of this workspace is taken first, and none of this can be undone.</li>
 </ul>

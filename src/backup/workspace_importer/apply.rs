@@ -52,6 +52,9 @@ pub(in crate::backup) fn import_backup(
         neo_wallet_profile_count: counts.neo_wallet_profile_count,
         fast_sync_snapshot_count: counts.fast_sync_snapshot_count,
         event_count: counts.event_count,
+        agent_count: counts.agent_count,
+        healing_grant_withheld_count: counts.healing_grant_withheld_count,
+        skill_count: counts.skill_count,
         schema_version: validation.schema_version,
         exported_at_unix: validation.exported_at_unix,
     })

@@ -129,6 +129,8 @@ fn a_restore_applies_a_wallet_identity_when_the_archive_replaces_the_node_holdin
                 role: None,
                 wallet_profile_id: Some("ops".to_string()),
                 signer_key: None,
+                agent: None,
+                skills: Vec::new(),
             }],
         ))
         .expect("the archive replaces the only node holding the profile");

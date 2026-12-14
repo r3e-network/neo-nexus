@@ -20,6 +20,13 @@ pub struct WorkspaceBackupExport {
     pub neo_wallet_profile_count: usize,
     pub fast_sync_snapshot_count: usize,
     pub event_count: usize,
+    /// Agent registrations the archive carries.
+    pub agent_count: usize,
+    /// Registrations that held an autonomous-healing grant a restore will not
+    /// hand back.
+    pub healing_grant_withheld_count: usize,
+    /// Procedures stored for those agents.
+    pub skill_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -43,6 +50,13 @@ pub struct WorkspaceBackupImport {
     pub neo_wallet_profile_count: usize,
     pub fast_sync_snapshot_count: usize,
     pub event_count: usize,
+    /// Agent registrations restored, without the autonomous-healing grant any
+    /// of them held in the archive.
+    pub agent_count: usize,
+    /// How many of those held a grant this restore did not hand back.
+    pub healing_grant_withheld_count: usize,
+    /// Stored procedures restored, with the review state they were stored with.
+    pub skill_count: usize,
     pub schema_version: u16,
     pub exported_at_unix: u64,
 }
@@ -64,4 +78,11 @@ pub struct WorkspaceBackupValidation {
     pub neo_wallet_profile_count: usize,
     pub fast_sync_snapshot_count: usize,
     pub event_count: usize,
+    /// Agent registrations the archive carries.
+    pub agent_count: usize,
+    /// Registrations that held an autonomous-healing grant a restore will not
+    /// hand back.
+    pub healing_grant_withheld_count: usize,
+    /// Procedures stored for those agents.
+    pub skill_count: usize,
 }
