@@ -166,6 +166,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A read-only node with a dormant signer binding starts again from the
+  browser and the watchdog.** `launch_node` resolved the signer
+  unconditionally, so a node that merely carried a binding demanded a
+  registered backend even when its duty never signs — and the browser and the
+  watchdog refused to start a node the CLI had always started. The launch now
+  resolves only for a signing duty, exactly as the CLI does and as
+  `prepare_node_signer_launch` and `expected_config_context` already assumed;
+  a signing duty with no key bound is still refused.
 - **`--generate-node-config` no longer destroys the file it writes over.** The
   path is one the operator names, and it may already hold a config somebody
   edited: a rerun with different ports overwrote those edits, and the write

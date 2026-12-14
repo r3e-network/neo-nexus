@@ -9,7 +9,7 @@ use crate::{
     core::{
         lifecycle::{execute_node_launch, stop_node_runtime, LaunchAction, NodeLaunchRequest},
         node::NodeConfig,
-        node_signer::{check_neo_cli_signing_runtime_root, resolve_node_signer},
+        node_signer::{check_neo_cli_signing_runtime_root, node_signer_key, resolve_node_signer},
         operations::{evaluate_launch_readiness, evaluate_restart_readiness, ConfigContextSource},
     },
     events::{EventKind, EventSeverity},
@@ -29,8 +29,19 @@ pub fn launch_node(
     node: &NodeConfig,
     action: LaunchAction,
 ) -> anyhow::Result<String> {
-    resolve_node_signer(&state.repository, &state.signer_registry, node)?;
     let role = state.repository.load_node_role(&node.id)?;
+    // Only a signing duty activates a bound profile, which is what
+    // `prepare_node_signer_launch` and `expected_config_context` both assume.
+    // Resolving unconditionally demanded a registered backend from a read-only
+    // node that merely carries a dormant binding, so the browser and the
+    // watchdog refused to start a node the CLI had always started.
+    // `node_signer_key` still refuses a signing duty that has no key bound.
+    if role.is_some_and(|role| role.requires_signer())
+        && state.repository.lab_profile(&node.id)?.is_none()
+        && node_signer_key(&state.repository, node)?.is_some()
+    {
+        resolve_node_signer(&state.repository, &state.signer_registry, node)?;
+    }
     let plugins = state.repository.list_plugin_states(&node.id)?;
     let all_nodes = state.repository.list_nodes()?;
     let work_dir = node_workspace_path(state.workspace_child_dir("nodes"), &node.id)?;

@@ -435,3 +435,70 @@ fn an_unreadable_workspace_is_not_an_empty_fleet() {
         "a workspace whose file is gone must be an error, not an empty list"
     );
 }
+
+/// A read-only node that merely carries a dormant signer binding must launch
+/// without a registered backend.
+///
+/// `launch_node` resolved the signer unconditionally, so the browser and the
+/// watchdog refused to start a node the CLI had always started — the CLI asks
+/// for a registry only when a duty actually signs, and both
+/// `prepare_node_signer_launch` and `expected_config_context` already assume
+/// the same. Two surfaces disagreeing about whether a node can start is the
+/// worst kind of inconsistency.
+#[test]
+fn a_read_only_node_with_a_dormant_binding_does_not_need_a_registered_backend() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::open(directory.path().join("workspace.db")).unwrap();
+    let binary = std::env::current_exe().unwrap();
+    let active = repository
+        .create_node(NewNode {
+            name: "active node".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: binary.clone(),
+            args: Vec::new(),
+            runtime_version: "test".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 30332,
+            p2p_port: 30333,
+            ws_port: None,
+        })
+        .unwrap();
+    repository
+        .update_node_status(&active.id, NodeStatus::Running, Some(4242))
+        .unwrap();
+    let target = repository
+        .create_node(NewNode {
+            name: "target node".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: binary,
+            args: Vec::new(),
+            runtime_version: "test".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 30332,
+            p2p_port: 31333,
+            ws_port: None,
+        })
+        .unwrap();
+    let key = crate::signing::SignerKeyRef::new("absent-backend", "absent-key").unwrap();
+    repository
+        .set_node_signer_key(&target.id, Some(&key))
+        .unwrap();
+
+    let state = EngineState {
+        repository,
+        data_dir: directory.path().to_path_buf(),
+        supervisor: Arc::new(Mutex::new(ProcessSupervisor::default())),
+        signer_registry: SignerRegistry::empty(),
+        metrics: Arc::new(crate::metrics::MetricsStore::default()),
+    };
+
+    let error = launch_node(&state, &target, LaunchAction::Start)
+        .expect_err("the port conflict still blocks the launch");
+    let message = error.to_string();
+    assert!(
+        message.contains("overlaps with active active node RPC"),
+        "the launch must be refused for its own reason, not for a backend a read-only duty never uses: {message}"
+    );
+}
