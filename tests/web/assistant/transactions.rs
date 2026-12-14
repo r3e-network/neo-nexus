@@ -181,7 +181,11 @@ fn sign_only_the_reviewed_native_call_and_keep_the_download_out_of_chat() {
     assert!(preview.contains("有效至区块 21"));
     assert_eq!(sign(&other, &preview, "0.00912", TOKEN).status(), 409);
     assert_eq!(sign(&chat, &preview, "0.00912", "bad-token").status(), 409);
-    assert_eq!(sign(&chat, &preview, "0.00912", TOKEN).status(), 409);
+    // A mistyped token must not cost the reviewed plan: the same single-use
+    // confirmation is still offered to the operator who can sign.
+    let kept = chat.page();
+    assert_eq!(hidden(&kept, "nonce"), hidden(&preview, "nonce"));
+    assert_eq!(hidden(&kept, "approval"), hidden(&preview, "approval"));
     let vote = review(
         "投票",
         "candidate=031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e",

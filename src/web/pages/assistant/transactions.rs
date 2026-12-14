@@ -342,6 +342,12 @@ fn back(node: &str) -> Response {
     Redirect::to(&format!("/assistant?node={}", html::urlencoding_lite(node))).into_response()
 }
 
+fn denied() -> Response {
+    (StatusCode::CONFLICT, Html(html::layout("AI assistant", "assistant", "",
+        r#"<h2>登录令牌验证失败</h2><p>预演没有被消耗。请返回助手重新输入令牌；超过两分钟，或节点与签名绑定发生变化后，需要重新提问。</p>
+        <a class="btn" href="/assistant">返回助手</a>"#))).into_response()
+}
+
 fn failure() -> Response {
     (StatusCode::CONFLICT, Html(html::layout("AI assistant", "assistant", "",
         r#"<p>交易请求已过期或无法验证。请返回助手重新预演。</p><a class="btn" href="/assistant">返回助手</a>"#))).into_response()
@@ -465,6 +471,13 @@ pub(crate) async fn sign(
     let Ok(key) = owner(&headers) else {
         return failure();
     };
+    // The confirmation stays single-use, but only a request that can actually
+    // sign may spend it. Taking it first turned a mistyped token into a lost
+    // preview: the operator had already reviewed the plan and was left with
+    // nothing to retry.
+    if state.auth.authenticate(peer.ip(), &token) != LoginDecision::Accepted {
+        return denied();
+    }
     let Ok(flow) = Flow::take(&state, &key, &input.nonce, &input.node, true) else {
         return failure();
     };
@@ -474,10 +487,6 @@ pub(crate) async fn sign(
     let outcome = tokio::task::spawn_blocking(move || -> Result<Delivery> {
         let quote = flow.quote.as_ref().context("缺少预演。")?;
         quote.check(&input.approval, &input.fee)?;
-        ensure!(
-            worker.auth.authenticate(peer.ip(), &token) == LoginDecision::Accepted,
-            "登录令牌验证失败。"
-        );
         flow.check(&worker)?;
         let engine = worker.engine_state();
         let repo = &engine.repository;
