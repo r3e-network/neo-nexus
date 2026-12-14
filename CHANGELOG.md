@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A configuration path that cannot be inspected is no longer called
+  missing.** Drift detection asked `Path::exists()` about the node config and
+  each neo-cli sidecar, so a permission error or a malformed path was answered
+  as an absent configuration file or a missing plugin sidecar. Absence alone
+  now produces those reports; any other metadata failure is returned as an
+  error naming the path and the reason, and reconciliation refuses before
+  touching any file.
 - **A sidecar binary path that cannot be inspected is no longer called
   missing.** The private-network launch-pack validator asked `Path::exists()`
   and `is_file()` about each committee signer's binary, which answer false
@@ -837,124 +844,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing reads and still reported success. Rebuilding a workspace elsewhere is
   legitimate — the CI acceptance job does exactly that — so the import is not
   refused; both outputs now say that the target did not exist.
-- **A failed check stays failed when its output is piped into a reader that
-  closes early.** A write failure on stdout exited 0 whatever the command had
-  concluded, so `neo-nexus --fleet-health … | head` reported success for a fleet
-  that needed attention. The exit code now belongs to the command.
-- **A busy database no longer blocks starting, stopping or restarting a node
-  from the browser.** The external-process sweep held the supervisor lock across
-  its database read on every tick; the read now happens before the lock is taken.
-- **The documented peer-health thresholds are the ones the code applies.** The
-  reference described a `min_expected_peers` setting that exists nowhere: the
-  classification is fixed at 0 / 1–2 / 3+ peers, and a reply that cannot be
-  parsed is counted as zero peers rather than reported as unknown.
-- **Parallel agent tool calls can no longer overspend an hourly budget.** Every
-  budgeted tool — restart, stop, start, smoke sweep, safety snapshot, skill
-  proposal and skill outcome report — counted this node's journal and then acted,
-  so two calls arriving together both read a count under the limit and both
-  acted: a model firing parallel tool calls spent more than the budget it was
-  held to, and the journal recorded the overspend. The count and the action are
-  now one step per node, held from before the count is read until the action has
-  finished. Nodes never wait on each other and the read-only tools never take
-  the lock.
-- **A workspace backup can no longer contradict itself.** The export reads a
-  workspace through many separate connections — six per node plus eight more
-  — so a writer could commit between two of those reads and leave an archive
-  holding a node whose wallet it does not carry, or an event naming a node it
-  does not hold. The restore is transactional, so that surfaced as a restore
-  that refuses, on the one artefact whose whole purpose is to restore. The
-  export now brackets the whole read with a `PRAGMA data_version` fence and
-  re-reads when another connection committed underneath it; after four
-  overtaken attempts it holds a read transaction, so writers wait behind the
-  read rather than racing it. Nothing blocks during the ordinary attempts:
-  the fence holds no lock, so the supervisor keeps writing exactly as before.
-- **A snapshot whose archive is already published is no longer reported as a
-  failed apply.** The manifest is written after the archive is moved into place,
-  so a failure there was raised as an error and the retry it invited was refused
-  because the first attempt had already published its entries. The apply now
-  says the archive is in place and only NeoNexus's record is missing.
-- **A snapshot's import mode is decided by the file, not by a name NeoNexus
-  wrote.** Whether an archive could be applied was read off the first of three
-  names, so the page's "a single file, not an archive" asserted a fact about
-  content nothing had read. The leading bytes of the cached file now decide, a
-  name is consulted only for an absent or unrecognised file, and the page says which.
-- **Verifying a snapshot hashes the file an apply would read.** `verify` hashed
-  `source_path`, which for a downloaded snapshot is not a file on this host, and
-  it was unreachable because caching records the digest it computed on the way
-  in. It now hashes the cached file, names it in both messages, and stays
-  available as **Re-verify**.
-- **Two overlapping snapshot operations can no longer share a path.** A staging
-  directory was named after the snapshot alone and a download's temporary file
-  after its target, so two operators reset each other's staging tree and
-  truncated each other's temporary file mid-digest. Applies are serialised in
-  the process and a download's temporary name is unique to the operation.
-- **A cached snapshot file that has been deleted is reported, not offered.** The
-  inventory still showed it verified, offered **Apply**, and then failed with a
-  message about the *source*. The row now says the cached file is gone and offers
-  nothing, and the apply names the cached file.
-- **The guest agent's status tool no longer promises numbers it does not
-  return.** Its description advertised peer count and sync status, and an agent
-  that infers them restarts a validator that is only catching up. The answer now
-  carries its own block height and names peers and sync as not measured.
-- **The JSON API no longer answers "this node has no duty, signer or agent"
-  when the database could not be read.** `/api/nodes/{id}/iac`, `/api/fleet/iac`
-  and `/api/fleet` swallowed those read failures and returned `200` with a
-  manifest a validator could be deployed from; the MCP tools turned the same
-  failures into "unbound", "not judged" and `404`. All of them now answer an
-  error, and an MCP answer carries no detail to a third-party caller.
-- **A credential confined to one instance is no longer told the host path of
-  the binary.** `get_node_config` redacted the command line for exactly that
-  reason and returned the absolute path of the binary beside it, naming the
-  console's user and install layout to the one credential designed to be handed
-  to a third-party model. A confined credential now receives the file name; a
-  session or `admin_all` token still sees where the file lives.
-- **`docs/AGENT_API.md` no longer calls the session cookie encrypted.** The
-  value is an opaque random handle with nothing in it, held server-side; the
-  sentence invited an operator to treat a copied cookie as protected.
-
-- **Reconciling every drifted configuration no longer claims a workspace it did
-  not finish.** The batch skipped any node whose workspace path, signing context
-  or on-disk comparison it could not resolve, then answered "reconciled N" as if
-  the whole fleet had been checked. Those nodes are now reported, and the pass
-  fails with the node and the reason for each one it could not look at.
-- **The restart-hold control now says what it will do, and refuses anything that
-  does not.** It flipped whatever state the server happened to be in, so a double
-  click or a stale tab undid the change under a success banner. Both buttons now
-  post their intent, a submission without one is refused, and pressing a button
-  whose state is already in place is idempotent and journals nothing.
-- **An automatic-caching round that was discarded no longer disappears.** When
-  the cache sources changed while the worker ran, its result was dropped in
-  silence and the last journal entry kept claiming a healthy cache. That round is
-  now journalled as a warning, and a pass that cannot read the source list says so.
-- **A historical recheck that can never advance says so.** A backfill whose target
-  left the local block cache fails identically on every later round and was
-  journalled as "paused, waiting to retry". Those failures are now typed, and the
-  journal tells the operator to stop the recheck and pick a new target.
-- **A block-cache append held back by the witness names the witness.** Refusing
-  to append because the two nodes do not yet agree on a height above the cached
-  tip said only that the witness had not caught up, without saying which node
-  that was or how far behind it stood. The refusal now names the witness node
-  and states the witness height, the source height and the cached height.
-
-- **A node started while a fast-sync archive is being unpacked is no longer
-  written to.** The apply checked the node was stopped before opening the
-  archive, and opening one takes minutes. The console now reloads the node
-  immediately before anything is published and refuses if it is running.
-- **The host load chart no longer draws a line across a gap in its readings.**
-  Every consecutive pair was joined, so a stalled tick was drawn as a ramp, and
-  the caption claimed the configured cadence. Each series now starts again after a
-  gap, and the caption reports the cadence, gaps and longest gap actually recorded.
-- **The public status says how old its chain-state counts are.**
-  `syncingNodes` and `nodesNeedingAttention` are read from stored verdicts, which
-  stop moving when the monitoring loop is off — so `nodesNeedingAttention: 0`
-  could mean "nobody needs attention" or "nobody is looking".
-  `/api/public/status` now carries `monitoringEnabled`, `chainStateAgeSeconds`
-  and `chainStateStale`, and a disabled monitor's description says verdicts keep
-  their last value.
-- **One missed RPC reply no longer pages anyone.** The observation loop journalled
-  `rpc-health-checked` on any change, so the first failed round produced a
-  Critical entry while the state machine still wanted three consecutive failures.
-  A failure is journalled only once it has lasted that long, and never twice.
 
 ### Removed
 
@@ -985,4 +874,5 @@ See the [feature checklist](README.md#feature-checklist) and [roadmap](README.md
 ## Older releases
 
 The full 4.4.0 entry list, and every release before it, are kept in
-[docs/CHANGELOG-archive.md](docs/CHANGELOG-archive.md).
+[docs/CHANGELOG-archive.md](docs/CHANGELOG-archive.md) and
+[docs/CHANGELOG-archive-2.md](docs/CHANGELOG-archive-2.md).

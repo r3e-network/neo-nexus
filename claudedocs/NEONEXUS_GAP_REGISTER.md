@@ -271,6 +271,17 @@ Nothing in them is open work.
   signer plan binary carries a NUL path and requires the sidecar binary check
   to say it could not be inspected and never that it is missing. Reverted, it
   fails.
+### Closed in the hundred and thirty-fifth round
+
+* **A configuration path that could not be inspected was called missing.** The
+  drift detector asked `Path::exists()` about the node config and every
+  neo-cli sidecar, so an unreadable or malformed path became a missing
+  configuration file or a missing plugin sidecar. It now reads metadata once:
+  only NotFound reports absence, and any other failure is returned with the
+  path and reason before reconciliation writes anything.
+* **One test pins it**: a unit test passes a NUL-containing config path to the
+  drift detector and requires an error naming the failed inspection and never
+  a missing configuration. Reverted, it fails.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

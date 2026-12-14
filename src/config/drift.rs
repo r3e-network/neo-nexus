@@ -113,22 +113,31 @@ impl ConfigDriftDetector {
         let rendered = ConfigGenerator::render_for_node_with_context(node, plugins, None, context)?;
         let expected_hash = sha256_hex(rendered.text.as_bytes());
 
-        if !config_path.exists() {
-            return Ok(ConfigDriftReport {
-                node_name: node.name.clone(),
-                node_type: node.node_type,
-                config_path: config_path.to_path_buf(),
-                status: ConfigDriftStatus::Missing,
-                differences: vec![ConfigDifference {
-                    category: "filesystem".to_string(),
-                    detail: format!(
-                        "configuration file does not exist at {}",
-                        config_path.display()
-                    ),
-                }],
-                expected_hash,
-                actual_hash: None,
-            });
+        match fs::metadata(config_path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ConfigDriftReport {
+                    node_name: node.name.clone(),
+                    node_type: node.node_type,
+                    config_path: config_path.to_path_buf(),
+                    status: ConfigDriftStatus::Missing,
+                    differences: vec![ConfigDifference {
+                        category: "filesystem".to_string(),
+                        detail: format!(
+                            "configuration file does not exist at {}",
+                            config_path.display()
+                        ),
+                    }],
+                    expected_hash,
+                    actual_hash: None,
+                });
+            }
+            Err(error) => {
+                anyhow::bail!(
+                    "config file {} could not be inspected ({error})",
+                    config_path.display()
+                );
+            }
         }
 
         let actual_text = fs::read_to_string(config_path)
@@ -177,26 +186,38 @@ impl ConfigDriftDetector {
                 );
                 for sidecar in &sidecars {
                     let sidecar_path = checked_sidecar_path(node_dir, &sidecar.relative_path)?;
-                    if !sidecar_path.exists() {
-                        differences.push(ConfigDifference {
-                            category: "sidecar".to_string(),
-                            detail: format!("missing plugin sidecar {}", sidecar.relative_path),
-                        });
-                    } else {
-                        let actual_sidecar =
-                            fs::read_to_string(&sidecar_path).with_context(|| {
-                                format!("failed to read plugin sidecar {}", sidecar_path.display())
-                            })?;
-                        let expected_sidecar_hash = sha256_hex(sidecar.text.as_bytes());
-                        let actual_sidecar_hash = sha256_hex(actual_sidecar.as_bytes());
-                        if actual_sidecar_hash != expected_sidecar_hash {
+                    match fs::metadata(&sidecar_path) {
+                        Ok(_) => {
+                            let actual_sidecar =
+                                fs::read_to_string(&sidecar_path).with_context(|| {
+                                    format!(
+                                        "failed to read plugin sidecar {}",
+                                        sidecar_path.display()
+                                    )
+                                })?;
+                            let expected_sidecar_hash = sha256_hex(sidecar.text.as_bytes());
+                            let actual_sidecar_hash = sha256_hex(actual_sidecar.as_bytes());
+                            if actual_sidecar_hash != expected_sidecar_hash {
+                                differences.push(ConfigDifference {
+                                    category: "sidecar".to_string(),
+                                    detail: format!(
+                                        "plugin sidecar {} differs (expected {expected_sidecar_hash}, actual {actual_sidecar_hash})",
+                                        sidecar.relative_path
+                                    ),
+                                });
+                            }
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                             differences.push(ConfigDifference {
                                 category: "sidecar".to_string(),
-                                detail: format!(
-                                    "plugin sidecar {} differs (expected {expected_sidecar_hash}, actual {actual_sidecar_hash})",
-                                    sidecar.relative_path
-                                ),
+                                detail: format!("missing plugin sidecar {}", sidecar.relative_path),
                             });
+                        }
+                        Err(error) => {
+                            anyhow::bail!(
+                                "plugin sidecar {} could not be inspected ({error})",
+                                sidecar_path.display()
+                            );
                         }
                     }
                 }

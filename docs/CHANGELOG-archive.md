@@ -49,6 +49,124 @@ limit; the newest unreleased entries stay in that file.
   security tab read a failure to resolve a validator key as "this lab member does
   not sign blocks". The tab, the banner and the health tab now say the signing
   identity could not be read and that the stored lab profile has to be fixed.
+- **A failed check stays failed when its output is piped into a reader that
+  closes early.** A write failure on stdout exited 0 whatever the command had
+  concluded, so `neo-nexus --fleet-health … | head` reported success for a fleet
+  that needed attention. The exit code now belongs to the command.
+- **A busy database no longer blocks starting, stopping or restarting a node
+  from the browser.** The external-process sweep held the supervisor lock across
+  its database read on every tick; the read now happens before the lock is taken.
+- **The documented peer-health thresholds are the ones the code applies.** The
+  reference described a `min_expected_peers` setting that exists nowhere: the
+  classification is fixed at 0 / 1–2 / 3+ peers, and a reply that cannot be
+  parsed is counted as zero peers rather than reported as unknown.
+- **Parallel agent tool calls can no longer overspend an hourly budget.** Every
+  budgeted tool — restart, stop, start, smoke sweep, safety snapshot, skill
+  proposal and skill outcome report — counted this node's journal and then acted,
+  so two calls arriving together both read a count under the limit and both
+  acted: a model firing parallel tool calls spent more than the budget it was
+  held to, and the journal recorded the overspend. The count and the action are
+  now one step per node, held from before the count is read until the action has
+  finished. Nodes never wait on each other and the read-only tools never take
+  the lock.
+- **A workspace backup can no longer contradict itself.** The export reads a
+  workspace through many separate connections — six per node plus eight more
+  — so a writer could commit between two of those reads and leave an archive
+  holding a node whose wallet it does not carry, or an event naming a node it
+  does not hold. The restore is transactional, so that surfaced as a restore
+  that refuses, on the one artefact whose whole purpose is to restore. The
+  export now brackets the whole read with a `PRAGMA data_version` fence and
+  re-reads when another connection committed underneath it; after four
+  overtaken attempts it holds a read transaction, so writers wait behind the
+  read rather than racing it. Nothing blocks during the ordinary attempts:
+  the fence holds no lock, so the supervisor keeps writing exactly as before.
+- **A snapshot whose archive is already published is no longer reported as a
+  failed apply.** The manifest is written after the archive is moved into place,
+  so a failure there was raised as an error and the retry it invited was refused
+  because the first attempt had already published its entries. The apply now
+  says the archive is in place and only NeoNexus's record is missing.
+- **A snapshot's import mode is decided by the file, not by a name NeoNexus
+  wrote.** Whether an archive could be applied was read off the first of three
+  names, so the page's "a single file, not an archive" asserted a fact about
+  content nothing had read. The leading bytes of the cached file now decide, a
+  name is consulted only for an absent or unrecognised file, and the page says which.
+- **Verifying a snapshot hashes the file an apply would read.** `verify` hashed
+  `source_path`, which for a downloaded snapshot is not a file on this host, and
+  it was unreachable because caching records the digest it computed on the way
+  in. It now hashes the cached file, names it in both messages, and stays
+  available as **Re-verify**.
+- **Two overlapping snapshot operations can no longer share a path.** A staging
+  directory was named after the snapshot alone and a download's temporary file
+  after its target, so two operators reset each other's staging tree and
+  truncated each other's temporary file mid-digest. Applies are serialised in
+  the process and a download's temporary name is unique to the operation.
+- **A cached snapshot file that has been deleted is reported, not offered.** The
+  inventory still showed it verified, offered **Apply**, and then failed with a
+  message about the *source*. The row now says the cached file is gone and offers
+  nothing, and the apply names the cached file.
+- **The guest agent's status tool no longer promises numbers it does not
+  return.** Its description advertised peer count and sync status, and an agent
+  that infers them restarts a validator that is only catching up. The answer now
+  carries its own block height and names peers and sync as not measured.
+- **The JSON API no longer answers "this node has no duty, signer or agent"
+  when the database could not be read.** `/api/nodes/{id}/iac`, `/api/fleet/iac`
+  and `/api/fleet` swallowed those read failures and returned `200` with a
+  manifest a validator could be deployed from; the MCP tools turned the same
+  failures into "unbound", "not judged" and `404`. All of them now answer an
+  error, and an MCP answer carries no detail to a third-party caller.
+- **A credential confined to one instance is no longer told the host path of
+  the binary.** `get_node_config` redacted the command line for exactly that
+  reason and returned the absolute path of the binary beside it, naming the
+  console's user and install layout to the one credential designed to be handed
+  to a third-party model. A confined credential now receives the file name; a
+  session or `admin_all` token still sees where the file lives.
+- **`docs/AGENT_API.md` no longer calls the session cookie encrypted.** The
+  value is an opaque random handle with nothing in it, held server-side; the
+  sentence invited an operator to treat a copied cookie as protected.
+
+- **Reconciling every drifted configuration no longer claims a workspace it did
+  not finish.** The batch skipped any node whose workspace path, signing context
+  or on-disk comparison it could not resolve, then answered "reconciled N" as if
+  the whole fleet had been checked. Those nodes are now reported, and the pass
+  fails with the node and the reason for each one it could not look at.
+- **The restart-hold control now says what it will do, and refuses anything that
+  does not.** It flipped whatever state the server happened to be in, so a double
+  click or a stale tab undid the change under a success banner. Both buttons now
+  post their intent, a submission without one is refused, and pressing a button
+  whose state is already in place is idempotent and journals nothing.
+- **An automatic-caching round that was discarded no longer disappears.** When
+  the cache sources changed while the worker ran, its result was dropped in
+  silence and the last journal entry kept claiming a healthy cache. That round is
+  now journalled as a warning, and a pass that cannot read the source list says so.
+- **A historical recheck that can never advance says so.** A backfill whose target
+  left the local block cache fails identically on every later round and was
+  journalled as "paused, waiting to retry". Those failures are now typed, and the
+  journal tells the operator to stop the recheck and pick a new target.
+- **A block-cache append held back by the witness names the witness.** Refusing
+  to append because the two nodes do not yet agree on a height above the cached
+  tip said only that the witness had not caught up, without saying which node
+  that was or how far behind it stood. The refusal now names the witness node
+  and states the witness height, the source height and the cached height.
+
+- **A node started while a fast-sync archive is being unpacked is no longer
+  written to.** The apply checked the node was stopped before opening the
+  archive, and opening one takes minutes. The console now reloads the node
+  immediately before anything is published and refuses if it is running.
+- **The host load chart no longer draws a line across a gap in its readings.**
+  Every consecutive pair was joined, so a stalled tick was drawn as a ramp, and
+  the caption claimed the configured cadence. Each series now starts again after a
+  gap, and the caption reports the cadence, gaps and longest gap actually recorded.
+- **The public status says how old its chain-state counts are.**
+  `syncingNodes` and `nodesNeedingAttention` are read from stored verdicts, which
+  stop moving when the monitoring loop is off — so `nodesNeedingAttention: 0`
+  could mean "nobody needs attention" or "nobody is looking".
+  `/api/public/status` now carries `monitoringEnabled`, `chainStateAgeSeconds`
+  and `chainStateStale`, and a disabled monitor's description says verdicts keep
+  their last value.
+- **One missed RPC reply no longer pages anyone.** The observation loop journalled
+  `rpc-health-checked` on any change, so the first failed round produced a
+  Critical entry while the state machine still wanted three consecutive failures.
+  A failure is journalled only once it has lasted that long, and never twice.
 - **A fast-sync archive that cannot be published leaves nothing behind.** The
   archive is moved into the node's chain data directory one entry at a time, so
   a failure part-way through left the entries that had already landed there,
@@ -509,477 +627,8 @@ limit; the newest unreleased entries stay in that file.
   for a loopback bind, and a newer package reads as installed rather than as an
   available upgrade while it is pinned, held or unscheduled.
 
-## [4.4.0] - 2026-12-13
+## Released versions
 
-### Added
-
-- **A refused snapshot manifest comes back with what you typed.** Registering a
-  fast-sync archive is nine fields — an id, a label, a network, a runtime, a
-  source path, an URL, a download file name, a size limit and a 64-character
-  digest — and a rejected save used to answer with a redirect, so one wrong
-  character in the digest cost all nine. The page now comes back with every field
-  as posted and the complaint beside the one that caused it; the fields whose
-  answer this console can be sure of are attributed one by one, and a manifest
-  the workspace refuses for a reason that belongs to no single field is quoted
-  above the form in its own words.
-- **A refused signer policy comes back with what you typed.** The key page's
-  policy boundary is twenty-nine fields wide, and it used to answer a rejected save
-  with a redirect and a flash line — leaving the operator to retype a boundary
-  they had just copied from a design document. A boundary this console cannot
-  read is now refused *before* the request is sent, and the page comes back with
-  the posted text still in the form and the sentence beside the field that
-  caused it: a rolling window with a ceiling and no length names the length, not
-  the ceiling. A refusal from the custody service itself keeps its own words and
-  is shown above the form, because it belongs to no single field. The one case
-  that still redirects is a page that cannot be drawn at all — if the service
-  stops answering between the save and the redraw, the redirect says so instead
-  of pretending the form came back.
-- **`GET /ready` — a readiness probe an orchestrator can act on.** `/healthz`
-  answers "is this process alive"; `/ready` answers "should traffic come
-  here". It is public, like `/healthz` and `/api/public/status`, and it
-  answers `503` while the workspace is blocked or cannot be judged, so a load
-  balancer or a Kubernetes service stops sending traffic to an instance that
-  cannot serve it, and starts again once the operator has cleared what was
-  blocking. Which node is blocked, and where its configuration lives, stay
-  behind the operator session and `/api/readiness`.
-- **`GET /api/jobs` — the background job list as JSON.** The pages already
-  render long installs, but a deployment pipeline waiting for a runtime to
-  land needs the list in a form it can poll. Every job carries its lane, its
-  status, the result text, and — while it runs — a progress report with the
-  stage, the completed and total counts and the percentage.
-- **A federation server can be edited again.** The route that updates a peer
-  existed from the start, but nothing on the page pointed at it — a peer could
-  be added and never changed. The list now links to an edit form that arrives
-  pre-filled, and a rejected save comes back on the same page with what you
-  typed still in place and the reason beside the field, instead of a redirect
-  to a blank form.
-- **Form fields now carry the constraints the domain already enforces.**
-  Ports, byte counts, hashes, and names are bounded in the browser as well as
-  on the server. The bounds follow what each field *means*: a field that is
-  allowed to be empty (leaving a port blank asks the workspace to pick one)
-  gets a range but is not marked required, and an amount is still typed as
-  text — `"1e6"` has to reach the custody service so that *it* can refuse it
-  in its own words, which a numeric input would silently prevent.
-- **Empty lists now say what to do next.** Nineteen pages showed a plain note
-  where nothing had been configured yet, and a list with no way forward is a
-  dead end rather than a state. Each one now carries the action that would
-  fill it.
-- **A failed form keeps what you typed.** The runtime upgrade policy form
-  returned a redirect on failure, so a single out-of-range value threw away
-  nine fields of work. It now redraws the form with the error next to the
-  field that caused it and the rest of the input intact.
-- **Long operations say they are running.** Exporting a support bundle,
-  writing a readiness report, checking integrity, and moving a backup all take
-  long enough that the page looks frozen. Each now shows a spinner when it is
-  submitted. The form still submits if the script cannot run — the marker is
-  a hint, never a gate.
-
-- **Two more regression tests for that rule, and a fixed injection case.**
-  The rule reads a literal after its escapes are resolved, so
-  `<button onchange=\"go()\">` is caught — but nothing proved it, because
-  the injection case that should have covered it was written with quotes that
-  did not survive the trip from the harness into Rust and failed to compile.
-  The harness was right to report it: a compile failure is not a rule
-  firing. The payload now uses a raw string, and two resident tests cover
-  the raw-string and the escaped-quote forms of a `format!` argument.
-- **A third CI contract rule: no inline event handlers.** The console serves
-  `script-src 'sha256-<hash of the bundled script>'` with no `'unsafe-inline'`,
-  so a browser never compiles an `onclick` or an `onchange` — the handler is
-  skipped and the control does nothing. Three of them had shipped. One guarded
-  the deletion of every log file in the workspace: the confirmation never
-  appeared and the form posted straight through. The other two left the
-  JSON-RPC toggle and the role-preset cards inert, with nothing on the page to
-  say why. The rule reads the syntax tree, so a comment that names an
-  attribute and a sentence of prose about one are not offences; only markup
-  carrying an actual event attribute is.
-- **`GET /logs/clear` — a confirmation page before the logs are cleared.**
-  Clearing the logs truncates every file in the workspace log directory, for
-  every instance. The button that started it carried its confirmation in an
-  inline handler the content security policy blocks, so the operator saw no
-  prompt at all. The confirmation is now a page of its own, reached by a GET
-  and completed by the POST that follows: it works with scripting disabled,
-  and it states what is about to be destroyed.
-- **Two CI contract rules that actually hold.** `tests/ci_policy/contract.rs`
-  now reads the syntax tree instead of the text, so a rule can no longer pass
-  because it failed to look at the code:
-  - *Platform-specific executables.* A literal handed to `Command::new` is
-    rejected unless a compile-time `#[cfg]` gate keeps it away from every
-    platform where the executable does not exist. `#[cfg(unix)]` around
-    `Command::new("sh")` is allowed; the same call without a gate is not. The
-    gate is evaluated against the CI matrix itself — ubuntu, macos and
-    windows, the last with two toolchains — and a gate that says nothing
-    about platforms, a feature flag for instance, never narrows the scope.
-  - *Documented endpoints.* Every endpoint `docs/openapi.yaml` and
-    `docs/AGENT_API.md` promise must be routed, with the method it promises.
-    The comparison reads the router's syntax tree, so a comment between the
-    path and the handler no longer hides a route, and a quoted string that is
-    not a path no longer invents one.
-- **Revoking an access key is a page, not a prompt.** The table's Revoke button
-  relied on `data-confirm`, which is behaviour of the bundled script: with
-  scripting disabled the key was revoked on the first click, with nothing in
-  between to read. `GET /settings/api-tokens/{token_id}/delete` now names the
-  key, its access key id, when it was created, when it expires, and exactly
-  which grants are about to be withdrawn, and says that every program
-  presenting the key starts receiving `401` immediately and that the key cannot
-  be reissued — the secret is stored only as a hash, so a replacement is a new
-  credential each caller has to be given.
-- **Removing a federation peer is a page, not a row button.** `Remove` posted
-  straight from the table and took the peer's stored probe history with it.
-  `GET /federation/{id}/delete` now states that the history goes too, that the
-  peer's own deployment is untouched, that readding it means entering its name
-  and base URL again, and whether the peer is currently polled. The list links
-  to it instead of posting; both pages are plain forms, so the destructive step
-  is never one click away and works with scripting disabled.
-
-### Fixed
-
-- **A runtime catalogue that was refused threw away six fields.** The catalogue
-  form carries an identifier, a label, a source, an optional signature source, an
-  optional ed25519 key and a size limit — and it sits at the bottom of a page
-  whose top half is the inventory you were reading. A rejected save answered with
-  a redirect, so a mistyped number cost everything above it. The form now comes
-  back as posted, with the reason beside the size limit when that is what is
-  wrong, and — when the refusal is a sentence about *two* controls, such as a
-  signature source without its key — the domain's own words above the form
-  rather than a field count that would name a control which is not wrong.
-- **A restore that could not read the archive threw the path away.** The restore
-  panel takes one value — the path to an archive on this host — and it answered a
-  bad one with a redirect, so an operator pasted a long path, read one sentence,
-  and pasted it again. The path now stays in the field with the reason beside it,
-  and the page says the workspace is untouched. Drawing the page again turns out
-  to be another read of the workspace; when that fails too, the redirect happens
-  and says both things rather than landing on a blank form with no explanation.
-- **A wallet that would not validate threw away all three fields.** The import
-  form carries a path, an optional id and an optional label, and the path is the
-  one that takes longest to type — and the one the failure is usually about. All
-  three now come back as typed, with the reason beside the path. A profile that
-  validated but could not be stored is a different failure: it belongs to no
-  single field, so it is quoted above the form instead.
-- **A settings save that failed said nothing on the page.** The restart budget
-  and the two interval monitors answered a rejected save with a redirect, so the
-  page came back with a flash line and an empty form — and when the failure
-  belonged to the policy as a whole rather than to one field, the message was
-  dropped entirely: the structure holding field errors was handed to the field
-  controls only, and a control recognises its own name and nothing else, so the
-  one key that belongs to no field was skipped in silence. All three forms now
-  come back with what you typed, the reason beside the field that caused it, and
-  — when no single field is at fault — the reason itself above the form. The
-  count of failing fields and that whole-form sentence are now one shared rule
-  instead of three implementations that disagreed.
-- **A failure and a success looked the same.** Every control reported its
-  outcome in a banner of one colour, so the only way to tell a failed start
-  from a successful one was to read the sentence. The severity now travels
-  with the message: a failure is rendered in red and announced assertively, a
-  success in green and announced politely. Fifty-six failure paths across the
-  console now say which they are.
-- **Long operations held a worker thread.** Exporting a support bundle,
-  writing a backup archive, clearing the logs and hashing a workspace all ran
-  straight inside an `async fn`, pinning a Tokio worker thread for the whole
-  operation — while the server serves every other request from a fixed pool of
-  those threads. They move to the blocking pool now, as the node lifecycle
-  controls already did.
-- **Creating an API key could land on a blank page.** Submitting the form with
-  no permission selected answered `400` with a bare sentence: the navigation,
-  the page and everything typed into the form were gone. The form comes back
-  with the problem stated on it and the name still in the field. The page that
-  shows the new secret is a full page too, so the copy button on it works.
-- **Disabling something looked like doing something.** Turning a plugin off, a
-  federation peer off, a signing key off or a caller off used the ordinary
-  control button. Turning them back on still uses the ordinary button, because
-  putting a capability back is not the act that can go wrong.
-- **The CI contract rules were green without looking.** The platform rule
-  only recognised raw string literals, so an ordinary
-  `Command::new("/bin/sleep")` passed the gate unnoticed; the endpoint rule
-  compared paths without their methods and matched every quoted string that
-  began with `/`, which both hid real drift and reported routes that were
-  never missing. Both rules now read the syntax tree, and each was verified
-  to fail on an injected violation and to pass on the legitimate forms.
-- **A missing CI workflow step no longer aborts the test process.**
-  `tests/ci_policy/workflow_shells.rs` turned a missing step into a `panic!`,
-  which the source-quality gate forbids and which killed the whole test
-  binary instead of failing one assertion. The step is now looked up as a
-  recoverable error, and the test fails with the step name in the message.
-- **Test ports no longer compete with the operating system.** The suites
-  hardcoded their ports at 33332, 43332, 52332 and a dozen others — inside the
-  range the operating system hands out for temporary source ports (49152 and up
-  on Windows, 32768 and up on Linux). Any unrelated outbound connection could
-  take one of those ports, and the readiness preflight then refused to start
-  the node with "RPC port 52332 is already listening" — a failure that has
-  nothing to do with the code under test, and one that struck the web suite
-  six runs out of six while a proxy held the port. Every test port now lives
-  below 32768, which is outside the ephemeral range of every platform the
-  matrix covers.
-- **A log-collection test no longer depends on a thread race.**
-  `engine_log_collection_bounds_reads_and_tolerates_missing_logs` wrote the
-  log file after the collector had started, but never woke it: the collector
-  samples first and parks for 30 seconds afterwards, so the event the test
-  waited for arrived only on the next round — and only if the write had
-  happened before the collector's first sample. Under load the collector won
-  the race and the test failed roughly one run in six. It now wakes the
-  collector explicitly, the way its sibling test does.
-- **Opening a workspace no longer fights a running server.** `Repository::open`
-  re-ran the full schema bootstrap on every call, including the write-locking
-  `journal_mode` pragma and DDL. A second handle — a CLI inspection command, or
-  a test harness — could therefore fail intermittently with `attempt to write a
-  readonly database` while the web server was writing. The schema version is now
-  recorded in `PRAGMA user_version`, and a current workspace answers one
-  read-only query and returns.
-- **The workspace journal mode is `TRUNCATE`, not WAL.** WAL removes its `-shm`
-  file when the last connection closes; with a connection per operation that
-  transition intermittently produced `SQLITE_READONLY` for the next writer on
-  Windows. The workload is a management console, so the reader/writer exclusion
-  costs nothing that matters and the attach is deterministic.
-- **Transient attach failures are retried.** `ReadOnly`, `Busy` and `Locked`
-  while opening a connection are retried with backoff instead of surfacing as a
-  failed write, and the connection is forced to attach its journal before the
-  caller starts an operation.
-- **Platform-neutral runtime fixtures.** The failed-launch, watchdog-crash and
-  restart tests now use compiled stand-in binaries instead of `sleep`, `/bin/sh`,
-  `cmd.exe` or `timeout`. The previous Windows "late crash" fixture exited
-  inside the launch settle window (`timeout` refuses redirected input), so the
-  watchdog path was never exercised and the test only passed by accident.
-- **`ci_policy` workflow parsing is line-ending agnostic.** The gate passed on
-  Linux and failed on a Windows checkout with `core.autocrlf=true` because step
-  markers were matched against LF only.
-
-### Erratum for 1c4114c
-
-Commit 1c4114c ("mount the integration suite, and stop calling plaintext
-encrypted") overstated what it did, and it left CI red.
-
-- It said 68 previously invisible tests were now running. Of those 68, 18 made
-  real assertions about the product. The other 50 asserted nothing about it:
-  they ran against a test-local `NodeManager` with a fixed PID 12345 (the real
-  `neo_nexus::node_manager::NodeManager` never existed), exercised fixtures,
-  helpers and a mock metrics server, only printed "coverage", or used asserts
-  such as `result.is_ok() || result.is_err()` that cannot fail. Those 50 are
-  gone. The 18 real ones are kept in `tests/integration/node_types.rs` or moved
-  to library unit tests.
-- It said the repository has no crypto dependency. `Cargo.toml` lists aes,
-  scrypt, p256, ed25519-dalek and sha2.
-- It failed CI's `Format` step and had 6 Clippy errors, all in code it added.
-- The binary's own `--help` still called the backup encrypted.
-
-`cargo test --test integration` now runs 17 tests, all through the public
-`neo_nexus` API with no test-local stand-ins for product code. Nine drive the
-lifecycle core shared by the web workbench and
-`--node-start`/`--node-stop`/`--node-restart` (`execute_node_launch`,
-`stop_node_runtime`) over a real SQLite workspace, with the real
-`LaunchPlanner`, `ConfigExporter` and `ProcessSupervisor` spawning a real child
-process. For each of neo-cli, neo-go, neo-rs, neox-geth and neox-rs, a start
-writes a parseable managed config at the path the launch command names, records
-`Running` with the pid of a live process and logs the launch; a stop ends that
-process, records `Stopped` with no pid and logs the stop. Restart replaces the
-process. All five run side by side under one supervisor while a node with a
-missing runtime fails alone in `Error`. The other eight check node-id and port
-validation, node-type round-trips, chain family, default storage engine,
-plugin support and config-path extensions. The runtime is a compiled stand-in
-that ignores its arguments and sleeps, so no real Neo client, sync, RPC,
-readiness check, signer duty or plugin is exercised.
-
-
-### Security
-
-- **Backup is described as what it is everywhere**: `--help` now reads "Write a
-  0600 plaintext JSON workspace export, NOT encrypted", and the documented-claims
-  gate reads the rendered `--help` and whole statements rather than single lines,
-  so reworded, wrapped or ambiguous encryption claims about the backup fail it.
-  `docs/MIGRATION-v4.3.md` no longer tells operators to run a
-  `make backup-export FORMAT=tar.gz` target that does not exist.
-- **Dependency advisory cleanup**: upgrade `rustls` to 0.23.45 (RUSTSEC-2026-0285,
-  TLS 1.3 handshake message boundary) and `anyhow` to 1.0.104 (unsound
-  `Error::downcast_mut`). Both are now absent from `cargo audit`.
-- **Dependency gate in CI**: add a RustSec advisory sweep (`cargo audit`) and a
-  `cargo deny` license/bans/sources check (`deny.toml`) to the verification
-  pipeline, and to `make verify`.
-
-### Changed
-
-- **Close the test-coverage gap in CI**: `tests/integration.rs`,
-  `tests/ui_density_metrics.rs`, and `tests/ui_operator_walkthrough.rs` now run
-  in the CI `Test` step and in `make test`/`make verify`, instead of being left
-  to smoke only.
-
-### Fixed
-
-- **UI density walkthrough**: the comfortable-mode assertion now checks the
-  node's genuine independent axes (`Process`, `Chain health`, `Height`) rather
-  than the retired fused "Status Check" column, matching `tests/web.rs`.
-- **4th parity gate**: every HTTP surface declared in `docs/AGENT_API.md`
-  (as `### METHOD /path`) must be served by the router, with path parameters
-  normalised so `{id}` and `{node_id}` match. The three earlier gates pin each
-  surface the code names to its pair; this one anchors the automation protocol
-  reference to the implementation, so a declared route the router does not
-  serve fails the build. Verified by injecting a bogus endpoint.
-
-### Docs
-
-- Mark the root `NODE_MANAGER_*`, `PHASE*`, and `BENCHMARKS_STATUS.md`
-  files as historical snapshots superseded by the custody/observation
-  refactor, pointing to `claudedocs/NEONEXUS_GAP_REGISTER.md` as the live
-  TODO/gap register.
-
-### Refactor
-
-- Split `src/web/node_form.rs` (760 lines) into `src/web/node_form.rs`
-  (the `NodeDraft` model and its constructors/queries) plus
-  `src/web/node_form/validate.rs` (the port/name/version rules that turn a
-  parsed draft into a `NewNode`). The rules are a self-contained, purely
-  internal concern and now read beside nothing else; the two modules keep
-  their behaviour under the existing 26 node-form unit tests.
-- Split `src/web/pages/nodes/iac_spec.rs` (703 lines) into
-  `src/web/pages/nodes/iac_spec.rs` (the `IacFormat` dispatch and the in-page
-  card) plus `src/web/pages/nodes/iac_spec/formats.rs` (the per-target IaC
-  string builders). The format renderers are pure functions that produce
-  Docker, K8s, CloudFormation, Terraform, CLI and JSON text; they now live
-  apart from the table that dispatches to them. Behaviour is unchanged under
-  the two existing iac_spec unit tests.
-
-
-## [v4.3.1] - 2026-09-10
-
-### Fixed
-
-- **Node lifecycle event audit**: manual node launch failures in web/CLI paths are now recorded as `RuntimeLaunchedFailed` events, ensuring the Event Journal captures when an operator or automation initiates a Start that cannot complete due to workspace locks, binary mismatches, or port conflicts.
-
-## [4.3.0] - 2026-09-10
-
-This release expands the web workbench to reach actions that were previously
-CLI/API-only, adds API token authentication for CI/automation, and resolves
-findings from an Ultra CodeReview pass.
-
-### Added
-
-- **API token authentication for CI/automation** (P1-5): SHA-256-hashed bearer
-  tokens with a `TokenPermission` enum, a two-layer `require_session` +
-  `require_permission` middleware, and an `AuthIdentity` that distinguishes
-  `Session` from `Token` callers, so automation can authenticate without a
-  browser session while inheriting least-privilege permission scoping.
-- **Prometheus metrics independent authentication route** (P0-1):
-  `/api/metrics-prometheus` is now reachable with the `ReadFleet` permission
-  rather than only a browser session, so an external scraper no longer has to
-  authenticate as a browser does.
-- **Web wallet profile import** (P0-2): `POST /wallets/import` with SHA-256
-  validation and path-traversal protection.
-- **Web wallet profile delete** (P2-3): `POST /wallets/{id}/delete`, recording a
-  `NeoWalletProfileDeleted` event.
-- **Web snapshot lifecycle events** (P1-1): save/verify/download/cache handlers
-  now record `SnapshotSaved`, `SnapshotVerified`, `SnapshotDownloaded`, and
-  `SnapshotCached` events.
-- **Web plugin package installation** (P1-2): multipart upload processed on a
-  background job with a 2GiB cap and SHA-256 verification, journaling a
-  `PluginInstalled` event.
-- **Web runtime smoke test trigger** (P1-3): `POST /nodes/{id}/smoke-test`
-  records a `RuntimeSmokeTested` event.
-- **Web log clear functionality** (P1-4): operators can clear a node's logs from
-  the browser.
-- **Runtime upgrade policy edit form** (P1-7): `POST /settings/runtime-upgrade`
-  edits the policy from Settings, recording a `RuntimeUpgradePolicyUpdated`
-  event.
-- **`workspace_root` environment variable configuration** (P1-6): the workspace
-  directory can now be set from the environment.
-- **`ConfigApplied` and `NeoWalletProfileUsed` event producers** (P2-7).
-- **Scheduled runtime upgrade execution** in the supervision engine: `LoopState::probe_runtime_upgrade()` periodically evaluates fleet-wide upgrade opportunities via `RuntimePackageManager::plan_catalog_fleet_upgrades()`, applies updates within configurable intervals and maintenance windows, automatically stopping running nodes before installation and restarting them post-upgrade. Policy configuration (`enabled`, `interval_minutes`, `max_nodes_per_run`, `maintenance_window`) takes effect without restarts; events are journaled to the Event Journal.
-
-- **Web UI for Snapshot Apply**: POST handler `/snapshots/{snapshot_id}/apply/{node_id}` that verifies snapshot readiness, validates compatibility (network type, node type), calls `FastSyncSnapshotManager::apply_to_node()` to apply snapshots to compatible nodes, and returns flash-message feedback. Snapshots page now shows Apply buttons for verified, cached snapshots alongside compatible nodes.
-
-- **Web UI for Backup Export**: POST handler `/backup/export` that triggers workspace backup exports using `WorkspaceBackupExporter`, displays a new `/backup` page with export status indicators and stat tiles (nodes, signer profiles, snapshots, events count), and records `BackupExported` audit events with artifact summary messages.
-
-- **Private network magic override security fix**: Cross-replay prevention mechanism combining node identity binding, one-time token consumption, and monotonic generation counters with TTL enforcement. Magic override tokens are rejected when attempted on wrong nodes (`WrongNode`), expired (`Expired`), or replayed (`AlreadyConsumed`). Integrated into config export path to validate tokens before applying magic number changes.
-
-- **60 unit tests for private_network module** covering scripts, verifier, exporter, validation support (wallets, sidecars), committee parsing, reports rendering, and signers endpoint handling — replacing placeholder assertions with behavioral coverage.
-
-- **4 unit tests for supervision runtime upgrade scheduling** (`test_probe_runtime_upgrade_disabled_by_default`, `test_probe_runtime_upgrade_respects_interval`, `test_probe_runtime_upgrade_respects_maintenance_window`, `test_probe_runtime_upgrade_returns_early_without_catalog_config`) verifying policy gating logic without network dependencies.
-
-### Changed
-
-- **Runtime upgrade settings surface** changed from read-only facts to an
-  editable form, paired with the `POST /settings/runtime-upgrade` handler.
-
-### Fixed
-
-- **Ultra CodeReview**: `apply_snapshot` now derives the workspace path from
-  `data_dir` instead of the hardcoded `"workspaces"` directory.
-- **Ultra CodeReview**: the plugin upload body limit uses `DefaultBodyLimit::max`
-  as a 2GiB DoS safety net.
-- **Ultra CodeReview**: failed runtime smoke-test events are raised to
-  `Critical` severity for operator visibility.
-
-## [4.2.0] — 2026-09-08
-
-**Note:** This release was initially planned and documented; implementation completed in v4.1.x development cycle.
-
-### Added
-
-- Compact single-line inventory and fleet `node_row` anatomy (40pt slots)
-  after geometry proof: status dot, name, type/net badges, RPC port, status pill.
-- Headless operator walkthrough suite (`tests/ui_operator_walkthrough.rs`):
-  Comfortable↔Compact chrome invariance, primary surface paint, density reload.
-- Compact inventory page-fit unit gate and denser `list_row_frame` vertical
-  margins for ≤40pt slots.
-- Runtime Install `loading_callout` when package install/download work is in
-  progress; disable Install/Download while busy.
-
-### Changed
-
-- `DensityMetrics::COMPACT` list heights: inventory/fleet **40 / 40** (was 44/56);
-  journal empty slots remain **52**; chrome remains density-invariant **60 / 28 / 212**.
-- Residual view spacing tokenised to `theme::XS` / `theme::SM` on several surfaces.
-
-## [4.1.0] — 2026-09-06
-
-### Added
-
-- A named signer registry that can load `local-wallet`, loopback-HTTPS
-  `local-signer`, and HTTPS `neo-os-service` profiles concurrently. Console,
-  public-relay, and default internal-signing routes are selected independently;
-  key identity is backend-qualified, selection never relies on URL guessing,
-  and runtime failure never falls back across profiles.
-- A process-local encrypted NEP-6 wallet signer for Neo N3/P-256. It pins and
-  revalidates wallet identity, reads the passphrase only from a protected file,
-  strictly parses the complete unsigned transaction, enables transaction
-  signing by default, refuses consensus without durable anti-equivocation,
-  keeps raw signing explicit and default-off, and is never exposed through the
-  public relay or remote administration surfaces. The decrypted scalar is
-  zeroizing but remains cached until the profile's last clone drops.
-- The Rust signer-service integration split into configuration, secret-file,
-  authentication, transport, admin/signing clients, and wire-model modules.
-  It supports protected admin token files, distinct least-privilege internal
-  signing identities, canonical Ed25519 workload assertions, mandatory
-  authenticated TLS, and transparent relay of caller proofs and exact body
-  bytes. Unix permissions and Windows owner/DACL validation fail closed.
-- A dedicated Security / Signer workspace for key inventory, policy, caller and
-  audit operations, with confirmation pages for destructive or credential-
-  rotating actions. Key import and private-key/passphrase inputs remain outside
-  the web boundary.
-- A searchable Events surface and a redesigned operations-console information
-  architecture: Overview, Fleet, Operations, Network, Assets, Security, and
-  Workspace.
-- Hash-pinned Content Security Policy and global no-store, anti-framing,
-  anti-sniffing, referrer, permissions, COOP/CORP, and conditional HSTS headers.
-- Main-branch build provenance through GitHub artifact attestations, alongside
-  the existing explicitly pinned Ed25519 publisher-verification path.
-
-### Changed
-
-- Node Start, Stop, Restart, watchdog recovery, CLI control, and browser control
-  now share a CAS-backed lifecycle protocol. Restart first proves and quiesces
-  the recorded process; stop intent is durable before termination; PID identity,
-  exit confirmation, and concurrent edits/deletes fail closed.
-- Backup-restored runtime commands are quarantined until an operator explicitly
-  rebinds a trusted local binary. Release ZIPs enforce entry, size, duplicate,
-  path, and streaming digest limits; webhook redirects are disabled.
-- Browser authentication accepts strong protected token files only in service
-  mode, rate-limits login attempts, enforces exact-origin writes, scrubs control-
-  plane secrets from child processes, and emits Secure cookies for HTTPS origins.
-- The public federation API now exposes aggregate counts only; node identity,
-  version, health, host, and process inventories require an operator session.
-- Forms, tables, focus behavior, skip navigation, filter controls, labels, live
-  regions, and mobile navigation were reworked for keyboard and screen-reader
-  use. Background jobs no longer force a focus-destroying page refresh.
-
-## [4.0.0] and earlier
-
-The 4.0.0, 3.1.0 and 3.0.0 entries moved verbatim to
-[docs/CHANGELOG-archive-legacy.md](CHANGELOG-archive-legacy.md), so this file
-stays inside the maintenance-file line limit the source-quality gate enforces.
+The 4.4.0 and earlier release entries moved verbatim to
+[docs/CHANGELOG-archive-2.md](CHANGELOG-archive-2.md), whose 4.0.0 and earlier
+entries are in [docs/CHANGELOG-archive-legacy.md](CHANGELOG-archive-legacy.md).

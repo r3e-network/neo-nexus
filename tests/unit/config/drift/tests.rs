@@ -207,3 +207,14 @@ fn reconciliation_avoids_overwriting_existing_backup_file() {
         "# edit 2\n[Storage]\nEngine = 'Memory'\n"
     );
 }
+
+/// A config path the host refuses to inspect is not a missing configuration.
+#[test]
+fn an_uninspectable_config_path_is_not_reported_as_missing() {
+    let node = sample_test_node();
+    let error = ConfigDriftDetector::check(&node, std::path::Path::new("config\0.toml"))
+        .expect_err("a path that cannot be inspected must be refused");
+    let text = error.to_string();
+    assert!(text.contains("could not be inspected"), "{text}");
+    assert!(!text.contains("does not exist"), "{text}");
+}
