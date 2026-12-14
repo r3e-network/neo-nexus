@@ -14,17 +14,24 @@ pub(in crate::private_network) fn add_file_check(
     label: impl Into<String>,
     path: &Path,
 ) {
-    add_check(
-        checks,
-        category,
-        label,
-        if path.is_file() {
-            LaunchPackValidationStatus::Pass
-        } else {
-            LaunchPackValidationStatus::Fail
-        },
-        path.display().to_string(),
-    );
+    let (status, message) = match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {
+            (LaunchPackValidationStatus::Pass, path.display().to_string())
+        }
+        Ok(_) => (
+            LaunchPackValidationStatus::Fail,
+            format!("{} is not a regular file", path.display()),
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
+            LaunchPackValidationStatus::Fail,
+            format!("{} does not exist", path.display()),
+        ),
+        Err(error) => (
+            LaunchPackValidationStatus::Fail,
+            format!("{} could not be inspected ({error})", path.display()),
+        ),
+    };
+    add_check(checks, category, label, status, message);
 }
 
 pub(in crate::private_network) fn add_dir_check(
@@ -33,17 +40,24 @@ pub(in crate::private_network) fn add_dir_check(
     label: impl Into<String>,
     path: &Path,
 ) {
-    add_check(
-        checks,
-        category,
-        label,
-        if path.is_dir() {
-            LaunchPackValidationStatus::Pass
-        } else {
-            LaunchPackValidationStatus::Fail
-        },
-        path.display().to_string(),
-    );
+    let (status, message) = match fs::metadata(path) {
+        Ok(metadata) if metadata.is_dir() => {
+            (LaunchPackValidationStatus::Pass, path.display().to_string())
+        }
+        Ok(_) => (
+            LaunchPackValidationStatus::Fail,
+            format!("{} is not a directory", path.display()),
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
+            LaunchPackValidationStatus::Fail,
+            format!("{} does not exist", path.display()),
+        ),
+        Err(error) => (
+            LaunchPackValidationStatus::Fail,
+            format!("{} could not be inspected ({error})", path.display()),
+        ),
+    };
+    add_check(checks, category, label, status, message);
 }
 
 pub(in crate::private_network) fn add_check(

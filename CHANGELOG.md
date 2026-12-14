@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A failed launch-pack file or directory check now says what it found.**
+  Validation checks for node configs, scripts, sidecar wallets and the wallet
+  provisioning documents answered a failure with the bare path, whether the
+  path was absent, was a directory where a file belonged or could not be read.
+  File and directory checks now distinguish an absent path, the wrong kind and
+  a failed inspection with the reason; passing checks keep the path they
+  printed.
 - **A preflight binary path that cannot be inspected is no longer called
   missing.** The runtime preflight asked `Path::exists()` about a binary that
   did not resolve, so a permission error or a malformed path was reported as

@@ -280,3 +280,58 @@ fn a_sidecar_binary_path_that_cannot_be_inspected_is_not_called_missing() {
         binary_check.message
     );
 }
+
+/// A wallet path of the wrong kind or one that cannot be inspected says which.
+/// Both checks used to answer with the bare path, whatever the filesystem said.
+#[test]
+fn a_signer_wallet_path_failure_says_what_was_found() {
+    let fixture = fixture::build_ready_launch_pack();
+    let manifest_path = fixture.export.manifest_path.clone();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+
+    manifest["committee"]["signers"][0]["wallet_path"] =
+        serde_json::Value::String("wallets".to_string());
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    let wrong_kind = PrivateNetworkLaunchPackVerifier::validate(&manifest_path).unwrap();
+    let check = wrong_kind
+        .checks
+        .iter()
+        .find(|check| check.category == "signer-wallet")
+        .expect("the signer wallet check ran");
+    assert_eq!(check.status, LaunchPackValidationStatus::Fail);
+    assert!(
+        check.message.contains("is not a regular file"),
+        "a directory must not read like a file: {}",
+        check.message
+    );
+
+    manifest["committee"]["signers"][0]["wallet_path"] =
+        serde_json::Value::String("wallets/bad\0.wallet.json".to_string());
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    let uninspectable = PrivateNetworkLaunchPackVerifier::validate(&manifest_path).unwrap();
+    let check = uninspectable
+        .checks
+        .iter()
+        .find(|check| check.category == "signer-wallet")
+        .expect("the signer wallet check ran");
+    assert_eq!(check.status, LaunchPackValidationStatus::Fail);
+    assert!(
+        check.message.contains("could not be inspected"),
+        "a failed inspection must say so: {}",
+        check.message
+    );
+    assert!(
+        !check.message.contains("does not exist"),
+        "a failed inspection must not be reported as absent: {}",
+        check.message
+    );
+}
