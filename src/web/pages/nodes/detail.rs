@@ -680,10 +680,10 @@ fn render_detail(
     );
     let tab5 =
         super::detail_tabs::render_tab_security(state, node, signer.as_ref(), new_token, origin);
-    let plugins = state
-        .workspace
-        .list_plugin_states(&node.id)
-        .unwrap_or_default();
+    // The config tab renders these as the plugin state — generated config,
+    // drift and the toggle panel all read them — so an empty fallback would
+    // describe a node whose plugins are all off. Fail like the reads above.
+    let plugins = state.workspace.list_plugin_states(&node.id)?;
     let tab6 = super::detail_tabs::render_tab_config(state, node, &plugins);
     let tab7 = super::detail_tabs::render_tab_tags(node, role);
     let tab8 = super::detail_tabs::render_tab_iac(node, role, signer.as_ref(), &assoc);

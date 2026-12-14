@@ -13761,6 +13761,79 @@ fn an_unreadable_node_setting_is_refused_by_the_editor_instead_of_rendering_defa
         "the edit form did not come back: {restored}"
     );
 }
+/// A read that failed is not a reading that says none. On the instance page the
+/// console history fell back to an empty list and disappeared — hiding who ran
+/// the last commands, the operator or the agent — and the plugin state fell
+/// back to an empty list, so the generated config, the drift check and the
+/// plugin panel described a node with every plugin off. Each now says it could
+/// not be read.
+#[test]
+fn an_unreadable_instance_read_is_not_rendered_as_no_data() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "detail-reads", 27352);
+    let page_url = format!("{base}/nodes/{node_id}");
+    let db = rusqlite::Connection::open(&server.db_path).expect("sqlite");
+
+    // A console command event whose severity cannot be decoded.
+    db.execute(
+        "INSERT INTO runtime_events (occurred_at_unix, node_id, node_name, kind, severity, message) VALUES (1, ?1, 'detail-reads', 'rpc-console-command', 'info', 'getblockcount')",
+        rusqlite::params![node_id],
+    )
+    .expect("record a console command");
+    db.execute(
+        "UPDATE runtime_events SET severity = 'unreadable' WHERE node_id = ?1 AND kind = 'rpc-console-command'",
+        rusqlite::params![node_id],
+    )
+    .expect("corrupt the console command");
+    let page = get_page(&http, &session, &page_url)
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("The recorded console commands could not be read"),
+        "an unreadable console history was hidden as no commands: {page}"
+    );
+    db.execute(
+        "DELETE FROM runtime_events WHERE node_id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("remove the corrupted console command");
+
+    // A plugin row this build cannot decode: the page refuses like the other
+    // stored facts it renders rather than describing a node with no plugins.
+    db.execute(
+        "INSERT INTO plugin_states (node_id, plugin_id, enabled) VALUES (?1, 'NotARealPlugin', 1)",
+        rusqlite::params![node_id],
+    )
+    .expect("corrupt the plugin state");
+    let response = get_page(&http, &session, &format!("{base}/nodes/{node_id}"));
+    assert_eq!(
+        response.status(),
+        303,
+        "an unreadable plugin state rendered an instance page"
+    );
+    let location = response.header("location").expect("redirect to the fleet");
+    let flash = neo_nexus::web::html::percent_decode(location);
+    assert!(
+        flash.contains("Node error") && flash.contains("failed to load plugin state"),
+        "the refusal did not name the plugin read: {flash}"
+    );
+    db.execute(
+        "DELETE FROM plugin_states WHERE node_id = ?1 AND plugin_id = 'NotARealPlugin'",
+        rusqlite::params![node_id],
+    )
+    .expect("restore the plugin state");
+
+    let restored = get_page(&http, &session, &page_url)
+        .into_string()
+        .expect("html");
+    assert!(
+        restored.contains("data-tab-target=\"tab-storage\""),
+        "the instance page did not come back: {restored}"
+    );
+}
 /// A read that failed is journalled without a node, so the agent's node-scoped
 /// journal tool never returned it. An agent that cannot tell "nothing to
 /// report" from "nobody is looking" reads a stopped monitor as a quiet fleet

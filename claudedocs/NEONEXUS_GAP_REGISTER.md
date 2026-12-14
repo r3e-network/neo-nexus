@@ -137,6 +137,24 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the hundred and second round
+
+* **The instance page hid a console history it could not read.** The config
+  tab's console history fell back to an empty list when its read failed, so the
+  panel naming who ran the last commands — the operator or the agent — simply
+  vanished and looked like no command had ever run. It now says the history
+  could not be read.
+* **The instance page described a node with every plugin off when the plugin
+  state could not be read.** The plugin state fell back to an empty list, and
+  the generated config preview, the drift check and the inline plugin toggles
+  all read it — so a failed read stated a node with no plugins enabled. The
+  page now fails like it already did for the duty, the signer lease and the
+  guest agent.
+* **One test pins both**: a console command whose stored severity cannot be
+  decoded makes the config tab say the history could not be read, and a plugin
+  row this build cannot decode makes the instance page redirect with the failed
+  read named instead of rendering. Reverted one at a time, each assertion fails.
+
 ### Closed in the hundred and first round
 
 * **The edit form rendered stored settings it could not read as none, and then

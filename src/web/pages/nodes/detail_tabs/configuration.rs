@@ -418,13 +418,21 @@ pub fn render_tab_networking(
     );
     let network_control = render_network_control_panel(node, facts.lab_magic.is_some());
     let live_chain = render_live_chain_section(node, live_probe);
-    let console_history = state
-        .workspace
-        .list_events(
-            RuntimeEventFilter::of_kind(EventKind::RpcConsoleCommand, 8).for_node(&node.id),
-        )
-        .unwrap_or_default();
-    let rpc_panel = render_rpc_console(node, rpc_console, &console_history);
+    // The history says who ran console commands — the operator or the agent.
+    // Hiding it on a failed read looks the same as no command ever having
+    // run, so the panel says it could not be read instead.
+    let (console_history, console_history_error) = match state.workspace.list_events(
+        RuntimeEventFilter::of_kind(EventKind::RpcConsoleCommand, 8).for_node(&node.id),
+    ) {
+        Ok(history) => (history, None),
+        Err(error) => (Vec::new(), Some(error.to_string())),
+    };
+    let rpc_panel = render_rpc_console(
+        node,
+        rpc_console,
+        &console_history,
+        console_history_error.as_deref(),
+    );
     let allow_transactions =
         node.node_type.family() == ChainFamily::NeoN3 && facts.lab_magic.is_none();
     let cli_panel = render_cli_commands_card(state.workspace.db_path(), node, allow_transactions);
@@ -733,6 +741,7 @@ fn render_rpc_console(
     node: &NodeConfig,
     rpc_console: Option<&RpcConsoleResult>,
     history: &[RuntimeEvent],
+    history_error: Option<&str>,
 ) -> String {
     let enc_id = html::urlencoding_lite(&node.id);
     let methods = match node.node_type.family() {
@@ -785,7 +794,12 @@ fn render_rpc_console(
         },
         None => String::new(),
     };
-    let history_html = if history.is_empty() {
+    let history_html = if let Some(error) = history_error {
+        html::notice(
+            "warn",
+            &format!("The recorded console commands could not be read: {error}"),
+        )
+    } else if history.is_empty() {
         String::new()
     } else {
         let rows = history

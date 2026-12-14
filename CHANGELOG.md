@@ -216,6 +216,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The instance page no longer hides a console history or plugin state it
+  could not read.** The console history fell back to an empty list when its
+  read failed, so the panel that names who ran the last commands — the operator
+  or the agent — simply vanished, looking like no command had ever run; it now
+  says the history could not be read. The plugin state fell back to an empty
+  list too, and the generated config, the drift check and the plugin toggles
+  described a node with every plugin off; the page now fails like it already
+  did for the duty, the signer lease and the guest agent.
 - **The node editor no longer renders stored settings it could not read as
   none.** The duty, plugin state, signer lease and guest agent the edit form
   shows each fell back to an empty value when its read failed: every plugin
