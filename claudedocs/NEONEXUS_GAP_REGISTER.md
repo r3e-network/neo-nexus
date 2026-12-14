@@ -207,6 +207,23 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the seventieth round
+
+* **The log tool handed to an agent advertised an unbounded `lines` argument
+  and clamped it in silence.** `get_node_logs` declared `"lines": { "type":
+  "integer", "default": 50 }` with no bounds, while the dispatcher clamped
+  the value to 1..=500. A client validating against the catalogue would send a
+  thousand lines, be handed five hundred, and read them as the whole tail — the
+  same silent narrowing the empty-window sentence in this tool was written to
+  prevent. Its sibling `get_runtime_events` has always declared 1..=100 and
+  refused anything outside it with `-32602`; the log tool now does the same, and
+  both the bound and the 64 KiB window come from named constants so the
+  catalogue and the dispatcher cannot drift.
+* **One test pins it**: the catalogue carries the bound, both ends of the range
+  still answer, and 0, 501, -1, a string and a fraction are refused without any
+  log output in the reply. Reverted to the clamp, it fails on the declared
+  minimum.
+
 ### Closed in the sixty-ninth round
 
 * **A smoke sweep ran the node's binary for an agent whose operator had paused
