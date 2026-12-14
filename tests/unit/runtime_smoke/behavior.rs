@@ -161,3 +161,33 @@ fn runtime_smoke_redacts_sensitive_attempt_evidence() -> Result<()> {
     assert!(json.contains("<redacted>"));
     Ok(())
 }
+
+/// A wrapper whose runtime argument cannot be inspected must not stand in for it.
+#[test]
+fn runtime_smoke_does_not_verify_the_wrapper_when_the_runtime_argument_cannot_be_inspected(
+) -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let script = fake_binary_path(temp_dir.path(), "neo-node");
+    write_fake_binary(
+        &script,
+        FakeBehavior::PrintAndExit("neo-rs neo-node version 0.1.0", 0),
+    )?;
+    let (binary, _) = fake_runtime_command(&script);
+    let args = vec!["neo-node\0.exe".to_string()];
+
+    let report = smoke_runtime_command(NodeType::NeoRs, &binary, &args, Duration::from_secs(1));
+
+    assert_eq!(
+        report.binary_evidence.status,
+        RuntimeSmokeBinaryEvidenceStatus::Unavailable
+    );
+    assert!(
+        report
+            .binary_evidence
+            .message
+            .contains("could not be inspected"),
+        "the wrapper must not stand in for an unreadable runtime: {}",
+        report.binary_evidence.message
+    );
+    Ok(())
+}

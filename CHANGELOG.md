@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A wrapper runtime no longer stands in for a wrapped path that cannot be
+  inspected.** The smoke test looked for the wrapped runtime with
+  `Path::is_file()`, so a malformed or unreadable argument was skipped and the
+  wrapper executable was hashed and reported as the verified runtime binary. A
+  failed inspection is now remembered, a later readable argument still wins,
+  and with none the evidence is unavailable and names the path that could not
+  be inspected.
 - **A failed launch-pack file or directory check now says what it found.**
   Validation checks for node configs, scripts, sidecar wallets and the wallet
   provisioning documents answered a failure with the bare path, whether the

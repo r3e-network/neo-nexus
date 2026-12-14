@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use crate::snapshots::sha256_file;
 
@@ -8,7 +11,23 @@ pub(super) fn runtime_binary_evidence(
     command_path: &Path,
     node_args: &[String],
 ) -> RuntimeSmokeBinaryEvidence {
-    let runtime_path = runtime_target_path(command_path, node_args);
+    let runtime_path = match runtime_target_path(command_path, node_args) {
+        Ok(runtime_path) => runtime_path,
+        Err((runtime_path, error)) => {
+            let message = format!(
+                "Runtime binary path {} could not be inspected ({error})",
+                runtime_path.display()
+            );
+            return RuntimeSmokeBinaryEvidence {
+                command_path: command_path.to_path_buf(),
+                runtime_path,
+                sha256: None,
+                bytes: None,
+                status: RuntimeSmokeBinaryEvidenceStatus::Unavailable,
+                message,
+            };
+        }
+    };
     match sha256_file(&runtime_path) {
         Ok((sha256, bytes)) => RuntimeSmokeBinaryEvidence {
             command_path: command_path.to_path_buf(),
@@ -29,21 +48,37 @@ pub(super) fn runtime_binary_evidence(
     }
 }
 
-fn runtime_target_path(command_path: &Path, node_args: &[String]) -> PathBuf {
+fn runtime_target_path(
+    command_path: &Path,
+    node_args: &[String],
+) -> Result<PathBuf, (PathBuf, std::io::Error)> {
     if is_runtime_wrapper(command_path) {
-        if let Some(target) = wrapped_runtime_target(node_args) {
-            return target;
+        if let Some(target) = wrapped_runtime_target(node_args)? {
+            return Ok(target);
         }
     }
-    command_path.to_path_buf()
+    Ok(command_path.to_path_buf())
 }
 
-fn wrapped_runtime_target(node_args: &[String]) -> Option<PathBuf> {
-    node_args
-        .iter()
-        .filter(|arg| !is_wrapper_control_arg(arg))
-        .map(PathBuf::from)
-        .find(|path| path.is_file())
+fn wrapped_runtime_target(
+    node_args: &[String],
+) -> Result<Option<PathBuf>, (PathBuf, std::io::Error)> {
+    let mut inspection_failure = None;
+    for arg in node_args.iter().filter(|arg| !is_wrapper_control_arg(arg)) {
+        let path = PathBuf::from(arg);
+        match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => return Ok(Some(path)),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                inspection_failure.get_or_insert((path, error));
+            }
+        }
+    }
+    match inspection_failure {
+        Some(failure) => Err(failure),
+        None => Ok(None),
+    }
 }
 
 fn is_wrapper_control_arg(arg: &str) -> bool {
