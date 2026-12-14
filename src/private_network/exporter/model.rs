@@ -36,7 +36,11 @@ pub struct PrivateNetworkDeploymentRequest {
     /// The persisted lab magic when exporting an existing workspace lab.
     /// `None` uses the deterministic template identity for a planned deployment.
     pub network_magic: Option<u32>,
+    /// Existing lab wallets per node id, so an export keeps each signing
+    /// node's wallet context in the configs it renders.
+    pub wallets: BTreeMap<String, crate::config::ServiceWallet>,
     pub output_dir: PathBuf,
+
     pub node_root_dir: PathBuf,
 }
 

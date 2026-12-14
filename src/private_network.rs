@@ -10,7 +10,7 @@ use url::Url;
 
 use crate::{
     catalog::PluginState,
-    config::{ConfigExporter, RuntimeConfigProfile},
+    config::{ConfigExporter, GenerationContext, RuntimeConfigProfile},
     launch::LaunchPlanner,
     roles::{NodeRole, PrivateNetworkPlan, PrivateNetworkTemplate},
     snapshots::{normalize_sha256, sha256_bytes, sha256_file},

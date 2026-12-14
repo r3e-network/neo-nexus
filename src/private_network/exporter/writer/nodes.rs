@@ -37,11 +37,17 @@ pub(super) fn write_node_configs(
             committee_public_keys: context.committee_public_keys.clone(),
             consensus_enabled: planned.role == NodeRole::Consensus,
         };
-        let config_export = ConfigExporter::write_node_config_to_path_with_profile(
+        let mut node_context = GenerationContext::for_role(planned.role);
+        node_context.lab_profile = Some(profile.clone());
+        if let Some(wallet) = request.wallets.get(&node.id) {
+            node_context = node_context.with_wallet(wallet.clone());
+        }
+        let config_export = ConfigExporter::write_node_config_to_path_with_context(
             &config_path,
             node,
             plugins,
             Some(&profile),
+            &node_context,
         )?;
         let (config_sha256, _) = sha256_file(&config_path).with_context(|| {
             format!(

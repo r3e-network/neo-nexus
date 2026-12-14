@@ -67,6 +67,7 @@ pub(super) fn build_ready_launch_pack_with_endpoint(endpoint: &str) -> LaunchPac
         )
         .unwrap(),
         network_magic: None,
+        wallets: BTreeMap::new(),
         output_dir: temp_dir.path().join("private-networks"),
         node_root_dir: temp_dir.path().join("nodes"),
     };

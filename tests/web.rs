@@ -1747,7 +1747,7 @@ fn exporting_a_lab_launch_pack_uses_the_persisted_network_magic_and_journals_it(
     let base = &server.base_url;
     let session = signed_in(&http, base);
     let endpoint = format!("{base}/private-network");
-    let (magic, _, member_name) = single_validator_lab(&server, &http, &session);
+    let (magic, member_id, member_name) = single_validator_lab(&server, &http, &session);
 
     let exported = post_form_as(
         &http,
@@ -1788,6 +1788,28 @@ fn exporting_a_lab_launch_pack_uses_the_persisted_network_magic_and_journals_it(
     );
 
     let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo
+        .list_nodes()
+        .expect("nodes")
+        .into_iter()
+        .find(|node| node.id == member_id)
+        .expect("lab member");
+    let work_dir = server.state.workspace_child_dir("nodes").join(&node.id);
+    let config_path = neo_nexus::config::ConfigExporter::managed_target_path(&work_dir, &node);
+    let config: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(&config_path).expect("lab config"))
+            .expect("lab config yaml");
+    assert_eq!(
+        config["ApplicationConfiguration"]["Consensus"]["Enabled"].as_bool(),
+        Some(true),
+        "the exported config must keep the validator duty enabled"
+    );
+    assert!(
+        config["ApplicationConfiguration"]["Consensus"]["UnlockWallet"]["Path"]
+            .as_str()
+            .is_some_and(|path| path.contains("lab-wallet.json")),
+        "the exported config must keep the validator wallet context"
+    );
     let events = repo.list_recent_events(50).expect("events");
     assert!(events
         .iter()

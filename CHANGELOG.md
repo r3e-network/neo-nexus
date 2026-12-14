@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A console lab launch-pack export keeps each validator's duty and wallet
+  context.** The exporter rendered node configs from the routing profile alone,
+  so a neo-go validator exported from the Private labs page lost its Consensus
+  service section and lab wallet path. The request now carries each node's
+  local lab wallet, and the exporter renders configs with the planned role and
+  that wallet, keeping the signing configuration intact alongside the launch
+  pack.
 - **A private lab can export its launch pack, using the identity the lab was
   created with.** `PrivateNetworkDeploymentExporter::write` had no production
   caller, the lab template was not persisted, and the exporter derived the

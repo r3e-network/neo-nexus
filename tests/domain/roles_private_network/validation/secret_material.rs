@@ -53,6 +53,7 @@ fn launch_pack_validator_rejects_wallet_provisioning_secret_material() {
         )
         .unwrap(),
         network_magic: None,
+        wallets: BTreeMap::new(),
         output_dir: temp_dir.path().join("private-networks"),
         node_root_dir: temp_dir.path().join("nodes"),
     };
@@ -177,6 +178,7 @@ fn launch_pack_validator_rejects_a_private_key_filed_under_an_ordinary_name() {
         )
         .unwrap(),
         network_magic: None,
+        wallets: BTreeMap::new(),
         output_dir: temp_dir.path().join("private-networks"),
         node_root_dir: temp_dir.path().join("nodes"),
     };

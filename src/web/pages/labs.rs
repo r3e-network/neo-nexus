@@ -381,6 +381,15 @@ fn export_lab_launch_pack(state: &WebState, magic: u32) -> Result<String> {
         "private lab has no committee public keys"
     );
     let committee = CommitteeRoster::from_public_keys(&committee_keys.join(","))?;
+    let node_root_dir = state.workspace_child_dir("nodes");
+    let mut wallets = BTreeMap::new();
+    for (node, profile, has_wallet) in &members {
+        if profile.consensus_enabled && *has_wallet {
+            let work_dir = crate::types::node_workspace_path(&node_root_dir, &node.id)?;
+            let (wallet, _, _) = repo.lab_wallet(node, &work_dir)?;
+            wallets.insert(node.id.clone(), wallet);
+        }
+    }
     let export = PrivateNetworkDeploymentExporter::write(PrivateNetworkDeploymentRequest {
         plan: PrivateNetworkPlan {
             template,
@@ -391,8 +400,9 @@ fn export_lab_launch_pack(state: &WebState, magic: u32) -> Result<String> {
         plugin_states: state.workspace.list_all_plugin_states()?,
         committee,
         network_magic: Some(magic),
+        wallets,
         output_dir: state.workspace_child_dir("private-networks"),
-        node_root_dir: state.workspace_child_dir("nodes"),
+        node_root_dir,
     })?;
     let _ = repo.record_event(crate::events::NewRuntimeEvent {
         node_id: None,
