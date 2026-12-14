@@ -207,6 +207,22 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the seventy-fourth round
+
+* **A name collision told the agent to do something nothing can do.**
+  `propose_skill` answered a taken name with "ask the operator to reject the
+  one that exists", but `save_hermes_skill` refuses a name held by any stored
+  procedure whatever its state, a rejected one stays on record, and nothing
+  deletes a procedure — so the advice could never be followed, and an agent
+  retrying the same name would be told to ask for it again on every attempt.
+  The refusal now says what is true: a stored procedure keeps its name for as
+  long as it is on record, so rejecting the one that exists does not free it,
+  and the proposal needs another name.
+* **One test pins it**: a proposal is rejected by an operator, and the same
+  name proposed again is still refused — with the stored spelling named, no
+  advice to reject, and the statement that the name stays taken. Reverted to
+  the old sentence, it fails on the advice.
+
 ### Closed in the seventy-third round
 
 * **An operator could not write a procedure, only review the ones the agent

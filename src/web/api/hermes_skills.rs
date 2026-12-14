@@ -369,10 +369,13 @@ fn propose(state: &WebState, node: &NodeConfig, req: &McpRequest, confined: bool
                 json!({ "skill": skill, "state": HermesSkillState::Proposed }),
             )
         }
+        // Rejecting the stored one does not free the name: a rejected
+        // procedure stays on record and nothing deletes one, so advising that
+        // sent an agent round a loop it could not finish.
         Ok(HermesSkillSave::NameTaken { existing }) => invalid(
             req.id.as_ref(),
             &format!(
-                "This node already has a skill named \"{existing}\". Rename the proposal, or ask the operator to reject the one that exists."
+                "This node already has a skill named \"{existing}\". A stored procedure keeps its name for as long as it is on record, so rejecting the one that exists does not free it: give this proposal another name."
             ),
         ),
         Err(error) => write_failed(req.id.as_ref(), "this node's skill list", &error),

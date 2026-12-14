@@ -11435,6 +11435,88 @@ fn a_stored_skill_whose_argument_no_longer_fits_is_refused_at_review() {
     );
 }
 
+/// A rejected proposal keeps its name, and nothing deletes a procedure, so a
+/// name is never free again. The refusal used to tell the agent to ask the
+/// operator to reject the one that exists — advice that cannot be followed
+/// even once, and that would have an agent ask for the same thing on every
+/// retry.
+#[test]
+fn a_name_a_rejected_procedure_holds_is_not_freed_by_rejecting_it() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+
+    let propose = |id: u32, name: &str| {
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": {
+                "name": "propose_skill",
+                "arguments": {
+                    "name": name,
+                    "description": "Read the node twice",
+                    "steps": [{ "tool": "get_node_status" }],
+                },
+            },
+        })
+        .to_string()
+    };
+
+    let (status, first) = mcp_call(&http, base, &node_a, &secret, &propose(1, "Read twice"));
+    assert_eq!(status, 200, "{first}");
+    let stored = repository.list_hermes_skills(&node_a).expect("skills");
+    assert_eq!(stored.len(), 1, "{first}");
+
+    // The operator rejects it, which is exactly what the old refusal told
+    // the agent to ask for.
+    let session = signed_in(&http, base);
+    let review = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_a}/hermes/skills/{}/state", stored[0].id),
+        "state=rejected",
+    );
+    assert_eq!(review.status(), 303);
+    assert_eq!(
+        repository
+            .load_hermes_skill(&node_a, &stored[0].id)
+            .expect("load")
+            .expect("skill")
+            .state,
+        neo_nexus::agents::hermes_skill::HermesSkillState::Rejected
+    );
+
+    let (status, refused) = mcp_call(&http, base, &node_a, &secret, &propose(2, "read twice"));
+    assert_eq!(status, 200, "{refused}");
+    assert!(
+        refused.contains("Read twice"),
+        "the refusal has to name the stored spelling: {refused}"
+    );
+    assert!(
+        !refused.contains("ask the operator to reject"),
+        "a rejected procedure keeps its name, so this advice cannot be followed: {refused}"
+    );
+    assert!(
+        refused.contains("keeps its name"),
+        "the refusal has to say the name stays taken: {refused}"
+    );
+    assert_eq!(
+        repository
+            .list_hermes_skills(&node_a)
+            .expect("skills")
+            .len(),
+        1,
+        "the refused proposal must not be written"
+    );
+}
+
 /// The skill model has always carried an operator origin and the panel has
 /// always rendered one, but nothing could write it: an operator who already
 /// knew the procedure they wanted had no way to record it. A procedure an
