@@ -9,4 +9,7 @@ pub(in crate::backup) struct BackupValidationCounts {
     pub(in crate::backup) healing_grant_withheld_count: usize,
     /// Stored procedures the archive carries.
     pub(in crate::backup) skill_count: usize,
+    /// Of those, how many the archive holds enabled and this build cannot
+    /// run, so a restore will land them proposed.
+    pub(in crate::backup) skill_demoted_count: usize,
 }

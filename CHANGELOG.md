@@ -199,6 +199,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one node that differ only in case — is refused before anything is written,
   rather than failing inside the restore on a constraint error that names
   nothing an operator can act on.
+- **A restored procedure this build cannot run is no longer switched on.**
+  Every path that writes a procedure checks it against the tool catalogue —
+  the agent's own proposal, the form an operator writes with, and the review
+  that switches one on — and a restore checked none of them, so an archive
+  written by another build could hand this workspace a procedure that was
+  switched on and named a tool that no longer exists. It lands `proposed`
+  instead, which is where a procedure this build cannot run belongs, and the
+  validation summary, the import summary, the CLI text and the restore
+  confirmation page all report how many were restored that way.
 - **A plugin package record whose files are gone no longer reads as
   installed.** The record is written once, at install time, and nothing
   re-checked it, so a directory removed by hand left a row saying `installed`

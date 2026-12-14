@@ -29,6 +29,7 @@ pub(super) fn prepare_nodes(backup: &WorkspaceBackup) -> Result<Vec<RestoredNode
                 signer_key: bindings.signer_key,
                 agent: hermes.agent,
                 skills: hermes.skills,
+                demoted_skill_count: hermes.demoted_skill_count,
             })
         })
         .collect()

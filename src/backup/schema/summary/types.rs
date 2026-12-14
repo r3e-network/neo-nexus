@@ -57,6 +57,9 @@ pub struct WorkspaceBackupImport {
     pub healing_grant_withheld_count: usize,
     /// Stored procedures restored, with the review state they were stored with.
     pub skill_count: usize,
+    /// Of those, how many the archive held enabled and this build cannot run,
+    /// and which are therefore restored proposed rather than switched on.
+    pub skill_demoted_count: usize,
     pub schema_version: u16,
     pub exported_at_unix: u64,
 }
@@ -85,4 +88,7 @@ pub struct WorkspaceBackupValidation {
     pub healing_grant_withheld_count: usize,
     /// Procedures stored for those agents.
     pub skill_count: usize,
+    /// Of those, how many the archive holds enabled and this build cannot
+    /// run, so a restore will land them proposed.
+    pub skill_demoted_count: usize,
 }

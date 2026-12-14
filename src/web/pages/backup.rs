@@ -233,6 +233,10 @@ pub(crate) fn import_confirmation_page(
         ("Agent registrations", validation.agent_count),
         ("Agent procedures", validation.skill_count),
         (
+            "Procedures this build cannot run",
+            validation.skill_demoted_count,
+        ),
+        (
             "Healing grants not restored",
             validation.healing_grant_withheld_count,
         ),
@@ -256,7 +260,7 @@ pub(crate) fn import_confirmation_page(
   <li>Plugin states and installed packages for those nodes are replaced, and each node's duty, wallet binding and signer-key binding are released and assigned again from the archive. A node this archive does not name keeps its own.</li>
   <li>Workspace settings, federation servers, runtime catalog and signer profiles, wallet profiles and fast-sync snapshot records are overwritten where the archive has one. A snapshot record loses the cached file and verification it has here, and a wallet profile a node outside the archive still holds keeps its current identity.</li>
   <li>Journal entries already here are not duplicated; the rest are appended as history and are never delivered as live alerts.</li>
-  <li>Each node's agent registration and the procedures stored for it are replaced by the archive's, with the review state they were stored with. A node this archive does not name keeps its own. An autonomous-healing grant recorded in the archive is not restored: the agent comes back without the authority to restart or stop a node until an operator grants it again here. Nor are the heartbeat and agent version the archive recorded — the restored workspace has heard from no agent, so it reports none.</li>
+  <li>Each node's agent registration and the procedures stored for it are replaced by the archive's, with the review state they were stored with. A procedure the archive holds switched on that names a tool this build does not offer is restored proposed instead, so nothing an agent cannot run is ever switched on here. A node this archive does not name keeps its own. An autonomous-healing grant recorded in the archive is not restored: the agent comes back without the authority to restart or stop a node until an operator grants it again here. Nor are the heartbeat and agent version the archive recorded — the restored workspace has heard from no agent, so it reports none.</li>
   <li>Alert routing is not carried by an archive, so this workspace keeps the routing it has.</li>
   <li>No copy of this workspace is taken first, and none of this can be undone.</li>
 </ul>

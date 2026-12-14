@@ -27,6 +27,10 @@ impl WorkspaceBackupValidation {
             format!("agent-associations: {}", self.agent_count),
             format!("agent-procedures: {}", self.skill_count),
             format!(
+                "agent-procedures-this-build-cannot-run: {}",
+                self.skill_demoted_count
+            ),
+            format!(
                 "healing-grants-recorded: {}",
                 self.healing_grant_withheld_count
             ),

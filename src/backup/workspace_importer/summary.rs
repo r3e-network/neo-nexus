@@ -34,5 +34,6 @@ pub(in crate::backup) fn validate_backup_summary(
         agent_count: counts.agent_count,
         healing_grant_withheld_count: counts.healing_grant_withheld_count,
         skill_count: counts.skill_count,
+        skill_demoted_count: counts.skill_demoted_count,
     })
 }

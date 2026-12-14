@@ -207,6 +207,24 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the seventy-sixth round
+
+* **A restore could switch on a procedure this build cannot run.** Every
+  path that writes a procedure checks its steps against the tool catalogue —
+  `propose_skill`, the form an operator writes with, and the review that
+  switches one on — and the restore checked none of them, only the shape. An
+  archive written by a build that offered a tool this one does not could
+  therefore hand the workspace a procedure that was switched on and whose
+  step could never run, and the failure would surface at execution instead
+  of at review, which is exactly what the enable-path re-check exists to
+  prevent. Such a procedure is now restored `proposed`, and the validation
+  summary, the import summary, the CLI text and the confirmation page report
+  how many were.
+* **One test pins it**: an archive holding two enabled procedures, one of
+  which names a tool this build does not offer, restores that one proposed
+  and the other switched on, and both summaries count the demotion. Reverted
+  to a restore that keeps the archived state, it fails on the count.
+
 ### Closed in the seventy-fifth round
 
 * **An archive dropped the agent and the procedures it was taken with.**

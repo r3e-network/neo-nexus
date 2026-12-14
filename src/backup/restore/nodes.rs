@@ -18,6 +18,9 @@ use super::super::schema::{HermesSkillBackup, NodeBackup, PluginInstallationBack
 pub(in crate::backup) struct RestoredNodeHermes {
     pub(in crate::backup) agent: Option<RestoredHermesAgent>,
     pub(in crate::backup) skills: Vec<HermesSkill>,
+    /// Procedures the archive held enabled that this build cannot run, and
+    /// that are therefore restored proposed.
+    pub(in crate::backup) demoted_skill_count: usize,
 }
 
 /// A node's duty and wallet binding, restored alongside it.
@@ -125,12 +128,26 @@ fn restored_hermes(backup: &NodeBackup) -> Result<RestoredNodeHermes> {
         enabled: agent.enabled,
         healing_grant_withheld: agent.autonomous_healing,
     });
-    let skills = backup
-        .skills
-        .iter()
-        .map(|skill| restored_skill(&backup.id, skill))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(RestoredNodeHermes { agent, skills })
+    // The same catalogue the enable path checks against, so a procedure an
+    // operator could not switch on here is not restored switched on.
+    let catalogue = crate::web::api::hermes_tools::catalogue(true);
+    let mut demoted_skill_count = 0;
+    let mut skills = Vec::with_capacity(backup.skills.len());
+    for stored in &backup.skills {
+        let mut skill = restored_skill(&backup.id, stored)?;
+        if skill.state == HermesSkillState::Enabled
+            && crate::web::api::hermes_skills::validate_steps(&catalogue, &skill.steps).is_err()
+        {
+            skill.state = HermesSkillState::Proposed;
+            demoted_skill_count += 1;
+        }
+        skills.push(skill);
+    }
+    Ok(RestoredNodeHermes {
+        agent,
+        skills,
+        demoted_skill_count,
+    })
 }
 
 fn restored_skill(node_id: &str, backup: &HermesSkillBackup) -> Result<HermesSkill> {

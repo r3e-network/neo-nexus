@@ -387,7 +387,7 @@ pub async fn handle_backup_import(
             }
             let imported = state_for_task.commands.import_backup(&path)?;
             let message = format!(
-                "workspace backup imported — {} nodes created, {} updated, {} duties, {} signer bindings, {} events, {} agent registrations, {} agent procedures ({} healing grants not restored)",
+                "workspace backup imported — {} nodes created, {} updated, {} duties, {} signer bindings, {} events, {} agent registrations, {} agent procedures ({} healing grants not restored, {} procedures restored proposed because this build cannot run them)",
                 imported.created_nodes,
                 imported.updated_nodes,
                 imported.role_count,
@@ -396,6 +396,7 @@ pub async fn handle_backup_import(
                 imported.agent_count,
                 imported.skill_count,
                 imported.healing_grant_withheld_count,
+                imported.skill_demoted_count,
             );
             // `--import-backup` mutated the workspace with no audit entry at all,
             // which made the one operation most worth recording invisible.

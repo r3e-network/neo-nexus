@@ -88,6 +88,7 @@ fn validate_backup_node(
         counts.healing_grant_withheld_count += 1;
     }
     counts.skill_count += hermes.skills.len();
+    counts.skill_demoted_count += hermes.demoted_skill_count;
     Ok(())
 }
 

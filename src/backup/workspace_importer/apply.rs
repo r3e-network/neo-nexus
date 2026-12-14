@@ -55,6 +55,7 @@ pub(in crate::backup) fn import_backup(
         agent_count: counts.agent_count,
         healing_grant_withheld_count: counts.healing_grant_withheld_count,
         skill_count: counts.skill_count,
+        skill_demoted_count: counts.skill_demoted_count,
         schema_version: validation.schema_version,
         exported_at_unix: validation.exported_at_unix,
     })

@@ -41,6 +41,10 @@ impl WorkspaceBackupImport {
             format!("agent-associations: {}", self.agent_count),
             format!("agent-procedures: {}", self.skill_count),
             format!(
+                "agent-procedures-restored-proposed: {}",
+                self.skill_demoted_count
+            ),
+            format!(
                 "healing-grants-withheld: {}",
                 self.healing_grant_withheld_count
             ),

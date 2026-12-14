@@ -374,3 +374,83 @@ fn an_archive_whose_procedures_collide_is_refused_before_anything_is_written() {
         "a refused archive must not have written a single node"
     );
 }
+
+/// A procedure an operator reviewed against another build can name a tool
+/// this build does not offer. Every path that writes one checks the
+/// catalogue — the agent own proposal, the form an operator writes with, and
+/// the review that switches one on — and a restore checked none of them, so
+/// an archive could hand this workspace a procedure that was switched on and
+/// could not run. It lands proposed instead, which is where a procedure this
+/// build cannot run belongs, and the count says so.
+#[test]
+fn an_enabled_procedure_this_build_cannot_run_is_restored_proposed() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = Repository::open(temp.path().join("source.db")).unwrap();
+    let node_id = node_on(&source, "copilot-01", 0);
+    save_procedure(
+        &source,
+        &a_procedure(
+            &node_id,
+            "skill-restart",
+            "Restart when stuck",
+            HermesSkillState::Enabled,
+        ),
+    );
+    save_procedure(
+        &source,
+        &a_procedure(
+            &node_id,
+            "skill-probe",
+            "Probe the peers",
+            HermesSkillState::Enabled,
+        ),
+    );
+
+    let mut backup = WorkspaceBackupExporter::snapshot(&source, "4.4.0", 1_800_000_009).unwrap();
+    // The archive was written by a build that offered a tool this one does not.
+    let node = backup
+        .nodes
+        .iter_mut()
+        .find(|node| node.id == node_id)
+        .unwrap();
+    let stored = node
+        .skills
+        .iter_mut()
+        .find(|skill| skill.id == "skill-restart")
+        .unwrap();
+    stored.steps = serde_json::to_string(&vec![HermesSkillStep {
+        tool: "purge_chain_data".to_string(),
+        arguments: serde_json::json!({}),
+        note: String::new(),
+    }])
+    .unwrap();
+
+    let validation = WorkspaceBackupImporter::validate(&backup).unwrap();
+    assert_eq!(validation.skill_count, 2);
+    assert_eq!(validation.skill_demoted_count, 1);
+
+    let target = Repository::open(temp.path().join("target.db")).unwrap();
+    let imported = WorkspaceBackupImporter::import(&target, &backup).unwrap();
+    assert_eq!(imported.skill_count, 2);
+    assert_eq!(imported.skill_demoted_count, 1);
+
+    let procedures = target.list_hermes_skills(&node_id).unwrap();
+    let demoted = procedures
+        .iter()
+        .find(|skill| skill.id == "skill-restart")
+        .unwrap();
+    assert_eq!(
+        demoted.state,
+        HermesSkillState::Proposed,
+        "a procedure this build cannot run must not be restored switched on"
+    );
+    let kept = procedures
+        .iter()
+        .find(|skill| skill.id == "skill-probe")
+        .unwrap();
+    assert_eq!(
+        kept.state,
+        HermesSkillState::Enabled,
+        "a procedure this build can run keeps the review it was stored with"
+    );
+}

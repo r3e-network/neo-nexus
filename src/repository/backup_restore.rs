@@ -31,6 +31,9 @@ pub struct RestoredNodeBundle {
     pub signer_key: Option<SignerKeyRef>,
     pub agent: Option<RestoredHermesAgent>,
     pub skills: Vec<crate::agents::hermes_skill::HermesSkill>,
+    /// Procedures the archive held enabled that this build cannot run, and
+    /// that are therefore restored proposed.
+    pub demoted_skill_count: usize,
 }
 
 pub struct WorkspaceBackupRestore {
@@ -68,6 +71,9 @@ pub struct WorkspaceBackupRestoreCounts {
     pub healing_grant_withheld_count: usize,
     /// Stored procedures restored.
     pub skill_count: usize,
+    /// Of those, how many the archive held enabled and this build cannot run,
+    /// and which are therefore restored proposed.
+    pub skill_demoted_count: usize,
 }
 
 impl Repository {
@@ -138,6 +144,7 @@ impl Repository {
         let mut agent_count = 0;
         let mut healing_grant_withheld_count = 0;
         let mut skill_count = 0;
+        let mut skill_demoted_count = 0;
 
         for bundle in &data.nodes {
             plugin_state_count += bundle.plugins.len();
@@ -169,6 +176,7 @@ impl Repository {
                 healing_grant_withheld_count += 1;
             }
             skill_count += bundle.skills.len();
+            skill_demoted_count += bundle.demoted_skill_count;
             if bundle.role.is_some() {
                 role_count += 1;
             }
@@ -214,6 +222,7 @@ impl Repository {
             agent_count,
             healing_grant_withheld_count,
             skill_count,
+            skill_demoted_count,
         })
     }
 

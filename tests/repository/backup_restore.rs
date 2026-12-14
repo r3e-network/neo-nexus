@@ -131,6 +131,7 @@ fn a_restore_applies_a_wallet_identity_when_the_archive_replaces_the_node_holdin
                 signer_key: None,
                 agent: None,
                 skills: Vec::new(),
+                demoted_skill_count: 0,
             }],
         ))
         .expect("the archive replaces the only node holding the profile");
