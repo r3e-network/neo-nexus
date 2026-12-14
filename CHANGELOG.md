@@ -234,6 +234,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A runtime record whose path is a directory or unreadable no longer reads as
+  missing on disk.** The runtimes table, its tiles and the removal confirmation
+  all asked `binary_path.is_file()`, which answers false both for an absent path
+  and for one that exists as a directory or whose metadata cannot be read — so a
+  directory at the recorded path was counted as gone and the page invited an
+  operator to remove a record over a package that might still be there. A
+  `RuntimeBinaryState` now separates present, missing, wrong kind and unreadable;
+  the badge, tile counts and confirmation page say which one they found.
+
 - **A plugin install whose record cannot be saved no longer leaves files no
   record names — or replaces the package it was meant to supersede.** The
   browser job published the new tree and then wrote the installation row, so a

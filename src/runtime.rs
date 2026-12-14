@@ -24,8 +24,8 @@ pub use self::package::{
 };
 pub use self::policy::{validate_runtime_upgrade_policy, RuntimeUpgradePolicy};
 pub use self::types::{
-    RuntimeDownload, RuntimeDownloadRequest, RuntimeInstallation, RuntimePackageManifest,
-    RuntimePackageVerification, RuntimePlatform, RuntimeSignerProfile,
+    RuntimeBinaryState, RuntimeDownload, RuntimeDownloadRequest, RuntimeInstallation,
+    RuntimePackageManifest, RuntimePackageVerification, RuntimePlatform, RuntimeSignerProfile,
 };
 pub use self::validation::{
     validate_download_request, validate_https_redirect, validate_runtime_manifest,

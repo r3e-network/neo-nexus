@@ -11075,6 +11075,69 @@ fn a_runtime_record_whose_binary_is_gone_is_reported_as_missing() {
     );
 }
 
+/// A runtime record whose path is a directory is not reported as missing on
+/// disk.
+///
+/// `is_file()` returned false for an absent path and for a path of the wrong
+/// kind alike, so the table, the tile count and the removal page all called a
+/// directory at the recorded path a binary the host no longer had.
+#[test]
+fn a_runtime_record_whose_path_is_not_a_file_is_not_reported_as_missing() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let directory = server.db_path.with_file_name("binary-shaped-directory");
+    std::fs::create_dir(&directory).expect("create directory");
+    repo.upsert_runtime_installation(&neo_nexus::runtime::RuntimeInstallation {
+        package_id: "directory-rs".to_string(),
+        label: "neo-rs 0.9.3".to_string(),
+        version: "0.9.3".to_string(),
+        node_type: NodeType::NeoRs,
+        platform: neo_nexus::runtime::RuntimePlatform::current(),
+        binary_path: directory,
+        sha256: neo_nexus::snapshots::sha256_bytes(b"directory"),
+        signature_verified: false,
+        signer_public_key: None,
+        bytes: 9,
+        installed_at_unix: 1_760_000_000,
+    })
+    .expect("installation");
+
+    let page = get_page(&http, &session, &format!("{base}/runtimes"))
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("path is a directory"),
+        "the row must say what the recorded path actually is"
+    );
+    assert!(
+        !page.contains("missing on disk"),
+        "a directory at the recorded path must not read as a missing binary"
+    );
+    assert!(
+        page.contains("could not be confirmed on disk"),
+        "the page must say the record was not confirmed instead of calling it gone"
+    );
+
+    let confirm = get_page(
+        &http,
+        &session,
+        &format!("{base}/runtimes/installations/directory-rs/delete"),
+    )
+    .into_string()
+    .expect("html");
+    assert!(
+        confirm.contains("path is a directory rather than a regular file"),
+        "the removal page must say why the binary is not a usable package"
+    );
+    assert!(
+        !confirm.contains("not on disk any more"),
+        "the removal page must not say the binary is gone"
+    );
+}
+
 /// Truncating one node's log goes through a page, not a scripted prompt.
 ///
 /// The button posted straight to the truncation with `data-confirm`, which is

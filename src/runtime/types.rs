@@ -95,3 +95,75 @@ pub struct RuntimeInstallation {
     pub bytes: u64,
     pub installed_at_unix: u64,
 }
+
+/// What the binary a runtime record names says about itself right now.
+///
+/// `is_file()` folds three different answers into `false`: the path is not
+/// there, the path is there but is not a regular file, and the check failed to
+/// read it. The table, the tiles and the removal page all used that one answer,
+/// so a directory that took the binary's name or a path the host cannot inspect
+/// read as "missing on disk" and invited the operator to remove the record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuntimeBinaryState {
+    /// A regular file is at the recorded path.
+    Present,
+    /// Nothing exists at the recorded path.
+    Missing,
+    /// Something exists there, but it is not a regular file.
+    NotRegularFile {
+        /// `true` when the path is a directory.
+        directory: bool,
+    },
+    /// Reading the path's metadata failed for another reason.
+    Unreadable {
+        /// The error the check received.
+        error: String,
+    },
+}
+
+impl RuntimeBinaryState {
+    /// Whether the recorded binary is there as a regular file.
+    pub fn is_present(&self) -> bool {
+        matches!(self, Self::Present)
+    }
+
+    /// Whether the recorded path is simply absent.
+    pub fn is_missing(&self) -> bool {
+        matches!(self, Self::Missing)
+    }
+
+    /// What a badge can say about the binary without claiming more than the
+    /// check established.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Present => "on disk".to_string(),
+            Self::Missing => "missing on disk".to_string(),
+            Self::NotRegularFile { directory: true } => "path is a directory".to_string(),
+            Self::NotRegularFile { directory: false } => "path is not a regular file".to_string(),
+            Self::Unreadable { error } => format!("path could not be read ({error})"),
+        }
+    }
+}
+
+fn classify_runtime_binary(metadata: std::io::Result<std::fs::Metadata>) -> RuntimeBinaryState {
+    match metadata {
+        Ok(metadata) if metadata.is_file() => RuntimeBinaryState::Present,
+        Ok(metadata) if metadata.is_dir() => RuntimeBinaryState::NotRegularFile { directory: true },
+        Ok(_) => RuntimeBinaryState::NotRegularFile { directory: false },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => RuntimeBinaryState::Missing,
+        Err(error) => RuntimeBinaryState::Unreadable {
+            error: error.to_string(),
+        },
+    }
+}
+
+impl RuntimeInstallation {
+    /// What the binary this record names says about itself now.
+    pub fn binary_state(&self) -> RuntimeBinaryState {
+        classify_runtime_binary(std::fs::metadata(&self.binary_path))
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/runtime/types.rs"]
+mod tests;

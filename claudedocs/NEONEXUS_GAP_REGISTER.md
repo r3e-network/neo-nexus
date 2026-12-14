@@ -177,6 +177,22 @@ open work.
   `plugin_installations`, uploads a second version and requires the job detail
   to name the failed record and the restored package while the file on disk is
   still version one. Reverted to the old implementation, the web test fails.
+### Closed in the hundred and twenty-eighth round
+
+* **A runtime record called a directory or unreadable path missing on disk.**
+  The table badge, the two tile counts and the removal confirmation used
+  `binary_path.is_file()`, which is false for an absent path and equally for a
+  path of the wrong kind or a failed metadata read. `RuntimeBinaryState` and
+  `RuntimeInstallation::binary_state` now separate present, missing, not a
+  regular file (directory or other) and unreadable; the badge names the state,
+  only present binaries count as installed, and the page adds a notice for
+  records it could not confirm instead of calling them gone. The removal page
+  says which case it found before the record is dropped.
+* **Two tests pin it**: a unit test checks all four states including an injected
+  permission error, and a web test records a runtime whose path is a directory
+  and requires the page to say `path is a directory` and never missing on disk,
+  and the confirmation page to explain the wrong kind. Reverted, the web test
+  fails.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

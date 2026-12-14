@@ -14,7 +14,10 @@ use serde::Deserialize;
 
 use crate::core::{
     operations::format_bytes,
-    runtime::{RuntimeCatalogProfile, RuntimeInstallation, RuntimePackageManager, RuntimePlatform},
+    runtime::{
+        RuntimeBinaryState, RuntimeCatalogProfile, RuntimeInstallation, RuntimePackageManager,
+        RuntimePlatform,
+    },
 };
 
 use super::super::{
@@ -214,16 +217,33 @@ pub async fn delete_installation_form(
                   recorded version switch points at this package will also refuse to start until \
                   the release is registered again. This cannot be undone from the console; \
                   installing the release again recreates the record.";
-    let disk = if installation.binary_path.is_file() {
-        html::note(
+    let disk = match installation.binary_state() {
+        RuntimeBinaryState::Present => html::note(
             "The recorded binary is present on disk, and removing the record leaves it there.",
-        )
-    } else {
-        html::notice(
+        ),
+        RuntimeBinaryState::Missing => html::notice(
             "warn",
             "The recorded binary is not on disk any more, so this record describes a package this \
              host no longer has.",
-        )
+        ),
+        RuntimeBinaryState::NotRegularFile { directory: true } => html::notice(
+            "warn",
+            "The recorded binary path is a directory rather than a regular file, so this record \
+             does not describe a package this host can run. Removing the record leaves that path \
+             where it is.",
+        ),
+        RuntimeBinaryState::NotRegularFile { directory: false } => html::notice(
+            "warn",
+            "The recorded binary path is not a regular file, so this record does not describe a \
+             package this host can run. Removing the record leaves that path where it is.",
+        ),
+        RuntimeBinaryState::Unreadable { error } => html::notice(
+            "warn",
+            &format!(
+                "The recorded binary could not be inspected ({error}), so this page cannot say \
+                 whether it is still on disk. Removing the record leaves whatever is at that path."
+            ),
+        ),
     };
     // Removing the record can do more than drop a registration: a node whose
     // current version switch points at this package can no longer resolve it,
@@ -566,15 +586,18 @@ fn render_body(
     // tiles and the table report the second, because "Installed AMIs 2" over a
     // binary that was deleted by hand tells the operator something this host
     // does not agree with.
-    let present = installations
+    let states: Vec<RuntimeBinaryState> = installations
         .iter()
-        .filter(|installation| installation.binary_path.is_file())
-        .count();
-    let missing = installations.len() - present;
+        .map(RuntimeInstallation::binary_state)
+        .collect();
+    let present = states.iter().filter(|state| state.is_present()).count();
+    let missing = states.iter().filter(|state| state.is_missing()).count();
+    let unconfirmed = installations.len() - present - missing;
     let present_bytes: u64 = installations
         .iter()
-        .filter(|installation| installation.binary_path.is_file())
-        .map(|installation| installation.bytes)
+        .zip(&states)
+        .filter(|(_, state)| state.is_present())
+        .map(|(installation, _)| installation.bytes)
         .sum();
     // The runtime lane serialises fetch and install together, so one running
     // job means every install/download control on this page must wait.
@@ -621,7 +644,7 @@ fn render_body(
         callout = callout,
         jobs = job_panel(state),
         installations = installation_table(&installations),
-        missing = missing_notice(missing),
+        missing = missing_notice(missing, unconfirmed),
         profiles = profile_table(&profiles),
         catalog_form = catalog_form(refused),
         staged = catalogue_section(state, params, &profiles, busy_job.is_some()),
@@ -871,6 +894,7 @@ fn installation_table(installations: &[RuntimeInstallation]) -> String {
     let rows = installations
         .iter()
         .map(|installation| {
+            let state = installation.binary_state();
             let remove = format!(
                 r#"<a class="btn small danger" href="/runtimes/installations/{}/delete">Remove</a>"#,
                 html::urlencoding_lite(&installation.package_id),
@@ -883,7 +907,7 @@ fn installation_table(installations: &[RuntimeInstallation]) -> String {
                 html::cell(&installation.binary_path.display().to_string()),
                 html::cell(&short_hash(&installation.sha256)),
                 html::raw_cell(&verification_badge(installation.signature_verified)),
-                html::raw_cell(&disk_badge(installation.binary_path.is_file())),
+                html::raw_cell(&disk_badge(&state)),
                 html::cell(&format_bytes(installation.bytes)),
                 html::raw_cell(&time::time_cell(Some(installation.installed_at_unix))),
                 html::raw_cell(&remove),
@@ -913,28 +937,44 @@ fn installation_table(installations: &[RuntimeInstallation]) -> String {
 /// The record is written once, at install time, and nothing re-checks it. A
 /// directory removed by hand leaves a row that reads as an installed runtime
 /// over a package this host no longer has.
-fn disk_badge(present: bool) -> String {
-    let (class, label) = if present {
-        ("badge running", "on disk")
+fn disk_badge(state: &RuntimeBinaryState) -> String {
+    let class = if state.is_present() {
+        "badge running"
     } else {
-        ("badge error", "missing on disk")
+        "badge error"
     };
-    format!(r#"<span class="{class}">{label}</span>"#)
+    format!(
+        r#"<span class="{class}">{}</span>"#,
+        html::escape(&state.label())
+    )
 }
 
-/// Records whose binary is gone are stated rather than counted as installed.
-fn missing_notice(missing: usize) -> String {
-    if missing == 0 {
-        return String::new();
+/// Records whose binary is gone or could not be confirmed are stated rather
+/// than counted as installed.
+fn missing_notice(missing: usize, unconfirmed: usize) -> String {
+    let mut notices = Vec::new();
+    if missing > 0 {
+        notices.push(html::notice(
+            "warn",
+            &format!(
+                "{missing} recorded installation(s) no longer have their binary at the path \
+                 recorded for them. The counts above count what is on disk; remove the record \
+                 when the package is gone for good."
+            ),
+        ));
     }
-    html::notice(
-        "warn",
-        &format!(
-            "{missing} recorded installation(s) no longer have their binary at the path recorded \
-             for them. The counts above count what is on disk; remove the record when the package \
-             is gone for good."
-        ),
-    )
+    if unconfirmed > 0 {
+        notices.push(html::notice(
+            "warn",
+            &format!(
+                "{unconfirmed} recorded installation(s) could not be confirmed on disk: the \
+                 recorded path is not a regular file or could not be inspected. The counts above \
+                 include only binaries confirmed on disk, and removing a record leaves that path \
+                 untouched."
+            ),
+        ));
+    }
+    notices.concat()
 }
 
 fn profile_table(profiles: &[RuntimeCatalogProfile]) -> String {
