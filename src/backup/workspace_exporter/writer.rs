@@ -22,7 +22,7 @@ pub(super) fn write_backup_file(
     let text = serde_json::to_string_pretty(backup).context("failed to render workspace backup")?;
     fs::create_dir_all(output_dir)
         .with_context(|| format!("failed to create backup directory {}", output_dir.display()))?;
-    let path = next_backup_path(output_dir, exported_at_unix);
+    let path = next_backup_path(output_dir, exported_at_unix)?;
     let temp_path = output_dir.join(format!(
         "neonexus-backup-{exported_at_unix}-{}.tmp",
         Uuid::new_v4().simple()
@@ -54,18 +54,32 @@ pub(super) fn write_backup_file(
     })
 }
 
-fn next_backup_path(output_dir: &Path, exported_at_unix: u64) -> PathBuf {
+fn next_backup_path(output_dir: &Path, exported_at_unix: u64) -> Result<PathBuf> {
     let primary = output_dir.join(format!("neonexus-backup-{exported_at_unix}.json"));
-    if !primary.exists() {
-        return primary;
+    if !backup_name_is_taken(&primary)? {
+        return Ok(primary);
     }
     let mut seq = 1u64;
     loop {
         let candidate = output_dir.join(format!("neonexus-backup-{exported_at_unix}-{seq}.json"));
-        if !candidate.exists() {
-            return candidate;
+        if !backup_name_is_taken(&candidate)? {
+            return Ok(candidate);
         }
         seq += 1;
+    }
+}
+
+/// Whether a backup file name in the output directory is already occupied.
+///
+/// Only NotFound means the name is free. Any other stat failure is returned
+/// rather than read as an empty slot, which could hand out a name already
+/// taken by a backup this run never saw.
+fn backup_name_is_taken(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error)
+            .with_context(|| format!("backup path {} could not be inspected", path.display())),
     }
 }
 
@@ -113,3 +127,7 @@ fn create_restricted_temp_file(path: &Path) -> Result<File> {
         .open(path)
         .with_context(|| format!("failed to create temporary backup {}", path.display()))
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/backup/workspace_exporter/writer.rs"]
+mod tests;

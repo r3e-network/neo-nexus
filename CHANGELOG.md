@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A workspace backup name that cannot be inspected is no longer handed out as
+  free.** The workspace exporter asked `Path::exists()` about the candidate
+  backup file for the base name and each sequence number, so a metadata failure
+  other than absence — and a dangling link — read as an empty slot. Only
+  NotFound now counts as a free name; any present entry, link included, is
+  occupied, and any other failure stops the export naming the path and reason.
 - **A support bundle name that cannot be inspected is no longer handed out as
   free.** The bundle exporter asked `Path::exists()` about each candidate
   directory and archive, which reports false both for a failed stat and for a

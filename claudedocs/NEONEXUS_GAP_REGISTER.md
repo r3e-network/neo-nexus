@@ -384,6 +384,19 @@ Nothing in them is open work.
   output directory and requires an error naming the path and reason, then checks
   an occupied name still shifts to the next sequence. Reverted, the first case
   returns the base name.
+### Closed in the hundred and forty-fourth round
+
+* **A workspace backup name whose occupancy could not be checked was treated as
+  free.** `next_backup_path` asked `Path::exists()` about the candidate backup
+  file for the base name and every sequence number, so a metadata failure other
+  than NotFound, or a dangling link, read as an empty slot and the export could
+  write over a name already in use. It now reads `symlink_metadata` once per
+  candidate: any entry counts as taken, NotFound as free, and any other failure
+  stops the export with the path and reason.
+* **One test pins it**: a unit test calls the allocator with an uninspectable
+  output directory and requires an error naming the path and reason, then checks
+  an occupied name still shifts to the next sequence. Reverted, the first case
+  returns the base name.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web
