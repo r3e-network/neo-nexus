@@ -574,6 +574,46 @@ fourteen are closed above and two were refuted when the source was read again;
 the last open item, the inert neo-go toggle, was closed in the thirty-ninth
 round.
 
+**Read this section as a record of the audit as it was written, not as a list
+of open work.** The entries below are kept verbatim, in the present tense they
+were written in. Many have been closed since. The ones listed here were re-read
+against the source in the forty-sixth round and no longer hold; anything else
+in this section has to be re-verified against the source before it is acted on.
+
+Re-verified in the forty-sixth round, no longer true:
+
+* **G1** — the four hardcoded alarms and their tiles are gone. The Alerts page
+  renders provider, pending, delivered, failed and skipped counts
+  (`src/web/pages/alerts.rs:144-159`) and carries a note saying what replaced
+  the alarm table (`:160-166`).
+* **G2** — the node Monitoring tab reads this node's real process sample and
+  the measured head latency, and prints "not measured" when there is none
+  (`src/web/pages/nodes/detail_tabs/monitoring.rs:42-59`).
+* **G3** — the Health page chart is drawn from `state.metrics().history()`
+  (`src/web/pages/monitor.rs:193`) rather than from a literal path.
+* **G4** — one long-lived `MetricsStore` per server state
+  (`src/web/state.rs:67`, `:127`, `:226`); the page reads `state.metrics()`
+  (`src/web/pages/metrics_page.rs:50`) instead of building a throwaway
+  collector.
+* **G14** — routing reads the event kind and the node: `AlertRoutingPolicy`
+  carries `kinds` and `node_ids` (`src/alerts/policy.rs:18-29`) and
+  `should_route_alert` applies both (`src/alerts/routing.rs:24-41`). The
+  preview is reachable from the browser (`src/web/control/settings.rs:546`).
+* **G15** — the documented series are emitted, with more beside them:
+  `neonexus_node_running`, `neonexus_node_health`,
+  `neonexus_node_block_height`, `neonexus_node_header_height`,
+  `neonexus_node_peers_connected`, `neonexus_node_rpc_latency_seconds`,
+  `neonexus_node_head_lag_blocks`,
+  `neonexus_node_seconds_since_height_changed`,
+  `neonexus_node_seconds_since_head_block` and
+  `neonexus_node_sampled_at_unix`
+  (`src/metrics/prometheus/families/chain.rs:79-215`).
+* **G26** — the console can export and import: `POST /backup` and
+  `POST /backup/import` are both registered (`src/web/router.rs:298-302`).
+* **G36** — every `EventKind` variant now has to have a construction site or
+  be listed as reserved, and the test fails in both directions
+  (`tests/unit/events/construction/tests.rs:233-284`).
+
 ---
 
 ## Root causes
