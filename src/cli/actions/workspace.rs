@@ -98,7 +98,26 @@ pub(in crate::cli::actions) fn workspace_diagnostics(db_path: &Path) -> Result<F
     // node in the workspace signs.
     let registry = crate::core::node_signer::signer_registry_for_any(&repository, &nodes)?;
     let contexts = ConfigContextSource::new(&repository, registry.as_ref());
-    Ok(evaluate_fleet(&nodes, &plugin_states, &contexts))
+    // The console and the API evaluate the fleet with the recorded duties and
+    // the nodes root. Without either, a neo-cli node holding a signing duty
+    // whose plugins load beside a shared binary read as ready here and as
+    // blocked there - two answers to one question, from the two surfaces an
+    // operator is most likely to compare.
+    let roles: BTreeMap<_, _> = repository
+        .list_node_roles()
+        .with_context(|| format!("failed to load node duties from {}", db_path.display()))?
+        .into_iter()
+        .collect();
+    let nodes_root = db_path
+        .parent()
+        .map_or_else(|| PathBuf::from("nodes"), |parent| parent.join("nodes"));
+    Ok(evaluate_fleet_with_roles(
+        &nodes,
+        &plugin_states,
+        &roles,
+        &nodes_root,
+        &contexts,
+    ))
 }
 
 fn workspace_integrity_report(db_path: PathBuf) -> Result<WorkspaceIntegrityReport> {

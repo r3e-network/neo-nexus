@@ -252,3 +252,45 @@ fn support_bundle_reports_an_unreadable_log_instead_of_failing() -> Result<()> {
     assert!(readme.contains("log-unreadable: 1"), "{readme}");
     Ok(())
 }
+
+/// The readiness section of a bundle is what gets handed to someone else, so
+/// it has to carry the same duty-driven findings the console shows. Without
+/// them a neo-cli signing node whose plugins load beside a shared binary is
+/// described as ready in the one artifact the recipient is most likely to read.
+#[test]
+fn support_bundle_readiness_carries_the_signing_runtime_root_finding() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let binary_path = temp_dir.path().join("shared-runtime").join("neo-cli");
+    std::fs::create_dir_all(binary_path.parent().unwrap())?;
+    std::fs::write(&binary_path, b"#!/usr/bin/env sh")?;
+    let repository = Repository::open(&db_path)?;
+    let node = repository.create_node(NewNode {
+        name: "neo-cli signer".to_string(),
+        node_type: NodeType::NeoCli,
+        network: Network::Testnet,
+        binary_path,
+        args: Vec::new(),
+        runtime_version: "v3.8.0".to_string(),
+        storage_engine: StorageEngine::LevelDb,
+        rpc_port: 10352,
+        p2p_port: 10353,
+        ws_port: None,
+    })?;
+    repository.set_node_role(&node.id, Some(crate::roles::NodeRole::Consensus))?;
+
+    let export = WorkspaceSupportBundleExporter::write_at(
+        &repository,
+        &db_path,
+        temp_dir.path().join("support"),
+        "test-version",
+        1_800_000_000,
+    )?;
+
+    let readiness = std::fs::read_to_string(export.bundle_dir.join("readiness.json"))?;
+    assert!(
+        readiness.contains("Signing runtime root"),
+        "the bundle readiness omits the signing runtime root finding: {readiness}"
+    );
+    Ok(())
+}

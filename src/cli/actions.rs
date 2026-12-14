@@ -12,7 +12,7 @@ use crate::core::{
     distribution::{ReleasePackageVerifier, ReleasePackager},
     node::{validate_node_ports, Network, NodeConfig, NodeStatus, NodeType, StorageEngine},
     operations::{
-        evaluate_fleet, event_export_filter, preview_alert_route, probe_rpc_endpoint,
+        evaluate_fleet_with_roles, event_export_filter, preview_alert_route, probe_rpc_endpoint,
         AlertPreviewReport, AlertProvider, ConfigContextSource, EventJournalReporter, EventKind,
         EventSeverity, FleetDiagnostics, MetricsCollector, MetricsSnapshot, RpcHealthReport,
         RpcHealthStatus, RuntimeEvent, RuntimeEventFilter, DEFAULT_EVENT_EXPORT_LIMIT,

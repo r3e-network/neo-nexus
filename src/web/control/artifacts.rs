@@ -60,8 +60,21 @@ pub async fn export_readiness_report(State(state): State<WebState>) -> Response 
                 &engine.repository,
                 Some(&engine.signer_registry),
             );
-            let diagnostics =
-                crate::core::operations::evaluate_fleet(&nodes, &plugin_states, &contexts);
+            // Same answer as the console: an exported report that omits the
+            // duty-driven signing checks disagrees with the page the operator
+            // just read.
+            let roles: std::collections::BTreeMap<_, _> = state_for_task
+                .workspace
+                .list_node_roles()?
+                .into_iter()
+                .collect();
+            let diagnostics = crate::core::operations::evaluate_fleet_with_roles(
+                &nodes,
+                &plugin_states,
+                &roles,
+                &state_for_task.workspace_child_dir("nodes"),
+                &contexts,
+            );
             let output = state_for_task
                 .workspace_child_dir("export")
                 .join("readiness");

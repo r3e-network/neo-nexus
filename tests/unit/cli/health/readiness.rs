@@ -127,3 +127,53 @@ fn workspace_readiness_json_cli_reports_managed_config_bypass_warning() -> Resul
         .is_some_and(|detail| detail.contains("will not inject")));
     Ok(())
 }
+
+/// The CLI answered readiness without the recorded duties, so a neo-cli node
+/// holding a signing duty whose plugins load beside a shared binary read as
+/// ready here while the console called the very same node blocked.
+#[test]
+fn workspace_readiness_reports_a_signing_node_whose_runtime_root_is_shared() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let binary_path = temp_dir.path().join("shared-runtime").join("neo-cli");
+    write_fake_executable(&binary_path)?;
+    let repository = Repository::open(&db_path)?;
+    let created = repository.create_node(NewNode {
+        name: "neo-cli signer".to_string(),
+        node_type: NodeType::NeoCli,
+        network: Network::Testnet,
+        binary_path,
+        args: Vec::new(),
+        runtime_version: "v3.8.0".to_string(),
+        storage_engine: StorageEngine::LevelDb,
+        rpc_port: 10342,
+        p2p_port: 10343,
+        ws_port: Some(10344),
+    })?;
+    repository.set_node_role(&created.id, Some(crate::roles::NodeRole::Consensus))?;
+    drop(repository);
+
+    let db_arg = db_path.display().to_string();
+    let action = action_from_args(["neo-nexus", "--workspace-readiness-json", &db_arg])?;
+    let CliAction::PrintWithExitCode { text, exit_code } = action else {
+        anyhow::bail!("expected JSON readiness action");
+    };
+
+    assert_eq!(exit_code, 1);
+    let value: serde_json::Value = serde_json::from_str(&text)?;
+    assert_eq!(value["status"], "blocked");
+    let titles = value["findings"]
+        .as_array()
+        .map(|findings| {
+            findings
+                .iter()
+                .filter_map(|finding| finding["title"].as_str())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    assert!(
+        titles.contains(&"Signing runtime root"),
+        "the readiness report omits the signing runtime root finding: {text}"
+    );
+    Ok(())
+}

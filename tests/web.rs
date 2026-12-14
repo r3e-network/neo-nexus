@@ -11174,3 +11174,69 @@ fn parallel_agent_actions_cannot_overspend_their_budget() {
         "every call past the limit must be journalled as a refusal"
     );
 }
+
+/// The exported readiness report answers the same question the Operations page
+/// does. A neo-cli node holding a signing duty whose plugins load beside a
+/// shared binary is blocked on the page, so the file an operator hands to
+/// someone else has to say so too.
+#[test]
+fn the_exported_readiness_report_carries_the_signing_runtime_root_finding() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+
+    let binary = server.state.data_dir.join("shared-runtime").join("neo-cli");
+    std::fs::create_dir_all(binary.parent().expect("runtime parent")).expect("runtime dir");
+    std::fs::write(&binary, b"stub runtime").expect("write runtime");
+
+    let repository = Repository::open(&server.db_path).expect("reopen workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "neo-cli signer".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: binary,
+            args: Vec::new(),
+            runtime_version: "v3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 31332,
+            p2p_port: 31333,
+            ws_port: None,
+        })
+        .expect("node creation");
+    repository
+        .set_node_role(&node.id, Some(NodeRole::Consensus))
+        .expect("assign the duty");
+    drop(repository);
+
+    let exported = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/operations/readiness-report"),
+        "",
+    );
+    assert_eq!(
+        exported.status(),
+        303,
+        "the export answers with its outcome"
+    );
+
+    let dir = server.state.data_dir.join("export").join("readiness");
+    let mut reports = Vec::new();
+    for entry in std::fs::read_dir(&dir).expect("readiness export directory") {
+        let path = entry.expect("export entry").path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
+            reports.push(std::fs::read_to_string(&path).expect("readiness report"));
+        }
+    }
+    assert_eq!(reports.len(), 1, "one readiness report was written");
+    assert!(
+        reports[0].contains("Signing runtime root"),
+        "the exported report omits the signing runtime root finding: {}",
+        reports[0]
+    );
+}

@@ -1,9 +1,12 @@
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result};
 
 use crate::{
-    diagnostics::{evaluate_fleet, ConfigContextSource, FleetDiagnostics},
+    diagnostics::{evaluate_fleet_with_roles, ConfigContextSource, FleetDiagnostics},
     event_journal_report::{event_export_filter, EventJournalReport, DEFAULT_EVENT_EXPORT_LIMIT},
     metrics::{MetricsCollector, MetricsSnapshot},
     readiness_report::WorkspaceReadinessReport,
@@ -48,7 +51,20 @@ impl SupportBundleContext {
         // exist.
         let registry = crate::core::node_signer::signer_registry_for_any(repository, &nodes)?;
         let contexts = ConfigContextSource::new(repository, registry.as_ref());
-        let diagnostics = evaluate_fleet(&nodes, &plugin_states, &contexts);
+        // The readiness section of a bundle is what an operator hands to
+        // someone else, so it has to carry the same findings the console
+        // shows: a neo-cli node holding a signing duty whose plugins load
+        // beside a shared binary is blocked, not ready.
+        let roles: BTreeMap<_, _> = repository
+            .list_node_roles()
+            .with_context(|| format!("failed to load node duties from {}", database.display()))?
+            .into_iter()
+            .collect();
+        let nodes_root = database
+            .parent()
+            .map_or_else(|| PathBuf::from("nodes"), |parent| parent.join("nodes"));
+        let diagnostics =
+            evaluate_fleet_with_roles(&nodes, &plugin_states, &roles, &nodes_root, &contexts);
         let readiness_report = WorkspaceReadinessReport::from_diagnostics(
             database,
             &diagnostics,
