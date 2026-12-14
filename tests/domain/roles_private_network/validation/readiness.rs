@@ -244,3 +244,39 @@ fn private_network_warns_without_reclassifying_remote_http_as_a_backend() {
         loopback_validation.to_cli_text()
     );
 }
+
+/// A sidecar path the host cannot inspect is not a sidecar that is missing.
+/// The validator used to ask `Path::exists()`, which folds permission and
+/// malformed-path errors into `false` and printed `sidecar binary missing`.
+#[test]
+fn a_sidecar_binary_path_that_cannot_be_inspected_is_not_called_missing() {
+    let fixture = fixture::build_ready_launch_pack();
+    let manifest_path = fixture.export.manifest_path.clone();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    manifest["committee"]["signers"][0]["signer_command_plan"]["binary"] =
+        serde_json::Value::String("signer-bin/neo\0-signer".to_string());
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+
+    let validation = PrivateNetworkLaunchPackVerifier::validate(&manifest_path).unwrap();
+    let binary_check = validation
+        .checks
+        .iter()
+        .find(|check| check.category == "signer-sidecar-binary")
+        .expect("the sidecar binary check ran");
+    assert_eq!(binary_check.status, LaunchPackValidationStatus::Fail);
+    assert!(
+        binary_check.message.contains("could not be inspected"),
+        "a path that cannot be inspected must say so: {}",
+        binary_check.message
+    );
+    assert!(
+        !binary_check.message.contains("sidecar binary missing"),
+        "an inspecting failure must not be reported as missing: {}",
+        binary_check.message
+    );
+}

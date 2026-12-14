@@ -234,6 +234,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A sidecar binary path that cannot be inspected is no longer called
+  missing.** The private-network launch-pack validator asked `Path::exists()`
+  and `is_file()` about each committee signer's binary, which answer false
+  both for an absent path and for a path whose metadata cannot be read or is
+  malformed, so an inspection failure printed `sidecar binary missing`. It now
+  reads the metadata once, keeps the missing message for absence alone,
+  reports a directory as not a file, names the reason when inspection fails,
+  and decides executable permissions from the same metadata.
 - **A plugin, runtime or snapshot source that cannot be inspected is no longer
   called missing.** The plugin and runtime package checks and snapshot source
   and cached-file checks asked `canonicalize()`, and every failure was reported

@@ -259,6 +259,18 @@ Nothing in them is open work.
   install, runtime verify, snapshot source verify, cached snapshot verify and
   snapshot apply and require the refusal to name the failed inspection and
   never call the path missing. Reverted, each fails.
+### Closed in the hundred and thirty-fourth round
+
+* **A sidecar binary that cannot be inspected was called missing.** The
+  private-network launch-pack validator asked `Path::exists()` and `is_file()`
+  about each committee signer's binary, folding an unreadable or malformed
+  path into a missing sidecar. `executable_file_status` now reads the metadata
+  once and separates absence, a path that is not a file, a failed inspection
+  with its reason and executable permissions from that same metadata.
+* **One test pins it**: a domain test rewrites a ready pack's manifest so the
+  signer plan binary carries a NUL path and requires the sidecar binary check
+  to say it could not be inspected and never that it is missing. Reverted, it
+  fails.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web
