@@ -91,7 +91,7 @@ fn support_log_diagnosis(node: &NodeConfig, log_dir: &Path) -> SupportBundleLogD
         node_name: node.name.clone(),
         node_type: node.node_type.to_string(),
         log_path: log_path.display().to_string(),
-        exists: snapshot.exists,
+        exists: Some(snapshot.exists),
         bytes: snapshot.bytes,
         truncated: snapshot.truncated,
         line_numbers_are_file_positions: snapshot.numbers_are_file_positions(),
@@ -120,7 +120,7 @@ fn unreadable_log_diagnosis(
         node_name: node.name.clone(),
         node_type: node.node_type.to_string(),
         log_path: log_path.display().to_string(),
-        exists: log_path.exists(),
+        exists: log_path_exists(log_path),
         bytes: 0,
         truncated: false,
         line_numbers_are_file_positions: false,
@@ -134,3 +134,19 @@ fn unreadable_log_diagnosis(
         read_error: Some(reason),
     }
 }
+
+/// Whether the log path can be reported as present or absent.
+///
+/// Only a successful metadata read or NotFound answers the question; any
+/// other failure returns None instead of reporting a log as absent.
+fn log_path_exists(log_path: &Path) -> Option<bool> {
+    match std::fs::metadata(log_path) {
+        Ok(_) => Some(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/support_bundle/logs.rs"]
+mod tests;

@@ -21,7 +21,10 @@ pub struct SupportBundleLogDiagnosis {
     pub node_name: String,
     pub node_type: String,
     pub log_path: String,
-    pub exists: bool,
+    /// Whether the log file was there when the entry was built. `None` means
+    /// the filesystem could not be inspected, so neither presence nor absence
+    /// is claimed.
+    pub exists: Option<bool>,
     pub bytes: u64,
     pub truncated: bool,
     pub line_numbers_are_file_positions: bool,

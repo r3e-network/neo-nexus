@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A support bundle log entry no longer calls an uninspectable log absent.**
+  The unreadable-log entry asked `Path::exists()`, which answers false for a
+  metadata failure as well as for a missing path. The diagnosis now reports
+  `exists` as `null` when the filesystem cannot be inspected, `true` or `false`
+  only when the path was actually checked, and the readable case keeps its
+  confirmed answer.
 - **A release binary that cannot be inspected after canonicalization is no
   longer called a non-file.** `resolve_binary_path` asked `is_file()` on the
   resolved binary, folding a metadata failure and a removal race into the same

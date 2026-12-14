@@ -531,6 +531,17 @@ Nothing in them is open work.
   regular file to the classifier and requires the inspection error, the
   not-found wording and a successful path. Reverted, the permission failure says
   it is not a file.
+### Closed in the hundred and fifty-fifth round
+
+* **A support bundle log entry whose path could not be inspected was reported
+  as absent.** The unreadable-log entry asked `Path::exists()`, which answers
+  false for a metadata failure as well as for a missing path. The diagnosis
+  field is now `Option<bool>`: `Some(true)` for a path that was seen,
+  `Some(false)` for NotFound, and `None` when the filesystem cannot be
+  inspected, so the JSON reports `null` instead of claiming the log is gone.
+* **One test pins it**: a unit test checks a real log, a missing log and a path
+  with an embedded NUL and requires `Some(true)`, `Some(false)` and `None`.
+  Reverted to `exists()`, the NUL case returns `Some(false)`.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web
