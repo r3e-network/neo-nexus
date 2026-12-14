@@ -368,12 +368,21 @@ pub async fn execute_node_rpc(
     } else {
         input.params_json.clone()
     };
-    let Some(node) = state
-        .workspace
-        .list_nodes()
-        .ok()
-        .and_then(|nodes| nodes.into_iter().find(|n| n.id == id))
-    else {
+    // A fleet that could not be read is not a missing node: the read error is
+    // named so the operator knows the node was never looked up, not absent.
+    let node = match state.workspace.list_nodes() {
+        Ok(nodes) => nodes.into_iter().find(|n| n.id == id),
+        Err(error) => {
+            return Redirect::to(
+                &html::Flash::danger(format!(
+                    "RPC console failed: the fleet could not be read: {error}"
+                ))
+                .redirect("/nodes"),
+            )
+            .into_response();
+        }
+    };
+    let Some(node) = node else {
         return Redirect::to(
             &html::Flash::danger(format!("node {id} was not found")).redirect("/nodes"),
         )

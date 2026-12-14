@@ -14,9 +14,16 @@ use crate::{
 /// health history, so the operator reads that before agreeing rather than
 /// discovering it afterwards.
 pub async fn delete_form(State(state): State<WebState>, Path(id): Path<String>) -> Response {
+    // A confirmation page built from a fleet that could not be read would tell
+    // the operator the node is gone. Name the read failure instead.
     let node = match state.workspace.list_nodes() {
         Ok(nodes) => nodes.into_iter().find(|node| node.id == id),
-        Err(_) => None,
+        Err(error) => {
+            let flash = html::Flash::danger(format!(
+                "delete failed: the fleet could not be read, so nothing was deleted: {error}"
+            ));
+            return Redirect::to(&flash.redirect("/nodes")).into_response();
+        }
     };
     let Some(node) = node else {
         return Redirect::to("/nodes").into_response();

@@ -216,6 +216,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The RPC console and the delete confirmation no longer call a node missing
+  when the fleet could not be read.** The console looked the node up through a
+  fleet read whose failure it folded into "no node", and told the operator the
+  node was not found instead of naming the read error. The delete confirmation
+  did the same, dropping a failed read into a bare redirect to the fleet with
+  no explanation. Both now refuse the request and name the failed fleet read;
+  the node is left untouched.
 - **A delete refused because the fleet could not be read no longer says the
   node was not found.** The handler looked the node up through a fleet read
   that failed, folded the error into "no node", and flashed that the node was

@@ -137,6 +137,18 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the hundred and fifth round
+
+* **The RPC console and the delete confirmation reported a failed fleet read as
+  a missing node.** Both looked the node up through a fleet read whose failure
+  they folded into "no such node", so the console flashed that the node was not
+  found and the confirmation silently sent the operator back to the fleet. Both
+  now name the failed fleet read and leave the node untouched.
+* **Two tests pin it**: a node whose stored port cannot be decoded makes the
+  console redirect carry the failed fleet read and not "was not found", and the
+  delete confirmation redirect carries the same reason; both succeed again once
+  the port is restored. Reverted, each fails on the old answer.
+
 ### Closed in the hundred and fourth round
 
 * **A delete refused because the fleet could not be read said the node was not

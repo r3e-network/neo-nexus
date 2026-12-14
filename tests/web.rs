@@ -14076,3 +14076,92 @@ fn an_agent_can_ask_whether_the_monitoring_it_reads_still_works() {
         );
     }
 }
+
+/// A fleet read that failed is not a node that is missing, neither for the RPC
+/// console nor for the delete confirmation. Both used to read the failure as a
+/// node that was not there.
+#[test]
+fn an_rpc_console_whose_fleet_read_failed_does_not_say_the_node_was_not_found() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "rpc-read", 27371);
+    let db = rusqlite::Connection::open(&server.db_path).expect("sqlite");
+    db.execute(
+        "UPDATE nodes SET rpc_port = 'unreadable' WHERE id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("corrupt the node");
+
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/rpc"),
+        "method=getversion&params_json=[]",
+    );
+    assert_eq!(refused.status(), 303);
+    let location = refused.header("location").expect("flash redirect");
+    let flash = neo_nexus::web::html::percent_decode(location);
+    assert!(
+        flash.contains("the fleet could not be read"),
+        "a failed fleet read was answered as a missing node: {flash}"
+    );
+    assert!(
+        !flash.contains("was not found"),
+        "a failed fleet read was reported as a missing node: {flash}"
+    );
+
+    db.execute(
+        "UPDATE nodes SET rpc_port = 27371 WHERE id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("restore the node");
+    let answered = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/rpc"),
+        "method=getversion&params_json=[]",
+    );
+    assert_eq!(answered.status(), 200);
+}
+
+#[test]
+fn a_delete_confirmation_whose_fleet_read_failed_does_not_say_the_node_is_gone() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "delete-form-read", 27372);
+    let db = rusqlite::Connection::open(&server.db_path).expect("sqlite");
+    db.execute(
+        "UPDATE nodes SET rpc_port = 'unreadable' WHERE id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("corrupt the node");
+
+    let refused = into_response(
+        http.get(&format!("{base}/nodes/{node_id}/delete"))
+            .set("cookie", &session)
+            .call(),
+    );
+    assert_eq!(refused.status(), 303);
+    let location = refused.header("location").expect("flash redirect");
+    let flash = neo_nexus::web::html::percent_decode(location);
+    assert!(
+        flash.contains("the fleet could not be read"),
+        "a failed fleet read was answered as a missing node: {flash}"
+    );
+
+    db.execute(
+        "UPDATE nodes SET rpc_port = 27372 WHERE id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("restore the node");
+    let confirm = into_response(
+        http.get(&format!("{base}/nodes/{node_id}/delete"))
+            .set("cookie", &session)
+            .call(),
+    );
+    assert_eq!(confirm.status(), 200);
+}
