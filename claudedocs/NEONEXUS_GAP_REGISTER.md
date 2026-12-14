@@ -137,6 +137,17 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the hundred and fourth round
+
+* **A delete refused because the fleet could not be read said the node was not
+  found.** The handler looked the node up through a fleet read whose failure
+  it folded into a missing node, so the flash told the operator the node was
+  gone when it was there and nothing had been deleted. The failed read is now
+  named and the node is left untouched.
+* **One test pins it**: a node whose stored port cannot be decoded makes the
+  delete redirect carry the failed fleet read, not "was not found", and the
+  node remains in the workspace; reverted, it fails on the old sentence.
+
 ### Closed in the hundred and third round
 
 * **The journal filter silently offered no kinds or no nodes when it could not

@@ -54,11 +54,19 @@ pub async fn delete_form(State(state): State<WebState>, Path(id): Path<String>) 
 
 pub async fn delete(State(state): State<WebState>, Path(id): Path<String>) -> Response {
     crate::web::control::blocking(move || {
-        let node = state
-            .workspace
-            .list_nodes()
-            .ok()
-            .and_then(|nodes| nodes.into_iter().find(|node| node.id == id));
+        // A fleet that could not be read is not a node that does not exist.
+        // The sweep used to read the failure as "no such node", so the refusal
+        // told the operator the node was gone when it was there and untouched.
+        let nodes = match state.workspace.list_nodes() {
+            Ok(nodes) => nodes,
+            Err(error) => {
+                let flash = html::Flash::danger(format!(
+                    "delete failed: the fleet could not be read, so nothing was deleted: {error}"
+                ));
+                return Redirect::to(&flash.redirect("/nodes")).into_response();
+            }
+        };
+        let node = nodes.into_iter().find(|node| node.id == id);
         let name = node
             .as_ref()
             .map(|node| node.name.clone())

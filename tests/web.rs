@@ -13926,6 +13926,55 @@ fn an_unreadable_journal_node_list_is_not_rendered_as_no_nodes() {
         "the journal filters did not come back: {restored}"
     );
 }
+/// Deleting a node reads the fleet first. A fleet read that failed became "no
+/// node", so the refusal told the operator the node was not found — when the
+/// node was there and nothing had been deleted.
+#[test]
+fn a_delete_whose_fleet_read_failed_does_not_say_the_node_was_not_found() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "delete-read", 27370);
+    let db = rusqlite::Connection::open(&server.db_path).expect("sqlite");
+    db.execute(
+        "UPDATE nodes SET rpc_port = 'unreadable' WHERE id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("corrupt the node");
+
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/delete"),
+        "",
+    );
+    assert_eq!(refused.status(), 303);
+    let location = refused.header("location").expect("flash redirect");
+    let flash = neo_nexus::web::html::percent_decode(location);
+    assert!(
+        flash.contains("the fleet could not be read"),
+        "a failed fleet read was answered as a missing node: {flash}"
+    );
+    assert!(
+        !flash.contains("was not found"),
+        "a failed fleet read was reported as a missing node: {flash}"
+    );
+
+    db.execute(
+        "UPDATE nodes SET rpc_port = 27370 WHERE id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("restore the node");
+    let stored = Repository::open(&server.db_path)
+        .expect("workspace")
+        .list_nodes()
+        .expect("nodes");
+    assert!(
+        stored.iter().any(|node| node.id == node_id),
+        "a refused delete removed the node"
+    );
+}
 /// A read that failed is journalled without a node, so the agent's node-scoped
 /// journal tool never returned it. An agent that cannot tell "nothing to
 /// report" from "nobody is looking" reads a stopped monitor as a quiet fleet

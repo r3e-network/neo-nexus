@@ -216,6 +216,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A delete refused because the fleet could not be read no longer says the
+  node was not found.** The handler looked the node up through a fleet read
+  that failed, folded the error into "no node", and flashed that the node was
+  not found — when the node was there, nothing had been deleted, and the
+  operator could not tell a failed read from a stale bookmark. It now reports
+  the failed read and leaves the node untouched.
 - **The journal filter no longer drops the kinds or nodes it could not read.**
   The kind list is built from the events that have occurred and the node list
   from the fleet; a failed read of either fell back to an empty list, so the
