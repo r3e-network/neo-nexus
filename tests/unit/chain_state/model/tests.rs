@@ -80,3 +80,19 @@ fn a_key_can_be_looked_up_in_the_candidate_vote() {
     assert_eq!(snapshot.candidate_standing("03aa").unwrap().votes, 5_000);
     assert!(snapshot.candidate_standing("039999").is_none());
 }
+
+/// A reply this cannot read is not a zero: the probes that count peers and
+/// pool depth refuse it instead of reporting an isolated or idle node.
+#[test]
+fn a_reply_that_states_no_quantity_is_not_a_zero() {
+    use super::reply_quantity;
+    assert_eq!(reply_quantity(&serde_json::json!(14)), Some(14));
+    assert_eq!(reply_quantity(&serde_json::json!("14")), Some(14));
+    assert_eq!(reply_quantity(&serde_json::json!("0x1f")), Some(31));
+    assert_eq!(reply_quantity(&serde_json::json!("0x0")), Some(0));
+    assert_eq!(reply_quantity(&serde_json::json!("ff")), Some(255));
+    assert_eq!(reply_quantity(&serde_json::json!("not a number")), None);
+    assert_eq!(reply_quantity(&serde_json::json!(-1)), None);
+    assert_eq!(reply_quantity(&serde_json::json!(null)), None);
+    assert_eq!(reply_quantity(&serde_json::json!({"count": 3})), None);
+}

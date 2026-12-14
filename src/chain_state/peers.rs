@@ -2,6 +2,11 @@
 //!
 //! Evaluates whether a node is actively connected to the peer-to-peer network
 //! or dangerously isolated (0 peers / network partition).
+//!
+//! **A reply that cannot be read is not a zero.** Counting an unparseable
+//! answer as no peers classifies a node nobody could read as isolated, which
+//! is the one verdict an operator acts on immediately. The probe therefore
+//! fails with the shape it could not read instead of inventing a count.
 
 use std::time::Duration;
 
@@ -11,7 +16,7 @@ use serde_json::{json, Value};
 use crate::types::ChainFamily;
 
 use super::{
-    model::ChainQueryError,
+    model::{reply_quantity, ChainQueryError},
     rpc::{agent, call},
 };
 
@@ -75,6 +80,44 @@ impl PeerTelemetry {
     }
 }
 
+/// What a `getpeers` reply states about connectivity.
+///
+/// `None` from [`peer_list`] means the reply carries no connected list at all,
+/// which says nothing about the peer count — an empty list is a real zero and
+/// is returned as one.
+struct PeerList {
+    connected: u64,
+    unconnected: Option<u64>,
+    bad: Option<u64>,
+    sample: Vec<PeerEndpoint>,
+}
+
+fn peer_list(value: &Value) -> Option<PeerList> {
+    let connected = value.get("connected").and_then(Value::as_array)?;
+    let unconnected = value.get("unconnected").and_then(Value::as_array);
+    let bad = value.get("bad").and_then(Value::as_array);
+    let sample = connected
+        .iter()
+        .take(8)
+        .filter_map(|item| {
+            let address = item.get("address").and_then(Value::as_str)?;
+            Some(PeerEndpoint {
+                address: address.to_string(),
+                port: item
+                    .get("port")
+                    .and_then(Value::as_u64)
+                    .and_then(|p| u16::try_from(p).ok()),
+            })
+        })
+        .collect();
+    Some(PeerList {
+        connected: connected.len() as u64,
+        unconnected: unconnected.map(|arr| arr.len() as u64),
+        bad: bad.map(|arr| arr.len() as u64),
+        sample,
+    })
+}
+
 /// Probes a node's P2P connectivity status and peer counts.
 pub fn peer_telemetry(
     endpoint: &str,
@@ -93,48 +136,25 @@ fn probe_neo_n3_peers(
     endpoint: &str,
 ) -> Result<PeerTelemetry, ChainQueryError> {
     if let Ok(peers_val) = call(agent, endpoint, "getpeers", json!([])) {
-        let connected_array = peers_val.get("connected").and_then(Value::as_array);
-        let unconnected_array = peers_val.get("unconnected").and_then(Value::as_array);
-        let bad_array = peers_val.get("bad").and_then(Value::as_array);
-
-        let connected_count = connected_array.map_or(0, |arr| arr.len() as u64);
-        let unconnected_count = unconnected_array.map(|arr| arr.len() as u64);
-        let bad_count = bad_array.map(|arr| arr.len() as u64);
-
-        let mut sample_peers = Vec::new();
-        if let Some(arr) = connected_array {
-            for item in arr.iter().take(8) {
-                if let Some(addr) = item.get("address").and_then(Value::as_str) {
-                    let port = item
-                        .get("port")
-                        .and_then(Value::as_u64)
-                        .and_then(|p| u16::try_from(p).ok());
-                    sample_peers.push(PeerEndpoint {
-                        address: addr.to_string(),
-                        port,
-                    });
-                }
-            }
+        if let Some(list) = peer_list(&peers_val) {
+            return Ok(PeerTelemetry {
+                endpoint: endpoint.to_string(),
+                family: ChainFamily::NeoN3,
+                connected_count: list.connected,
+                unconnected_count: list.unconnected,
+                bad_count: list.bad,
+                connectivity: classify_connectivity(list.connected),
+                sample_peers: list.sample,
+            });
         }
-
-        let connectivity = classify_connectivity(connected_count);
-        return Ok(PeerTelemetry {
-            endpoint: endpoint.to_string(),
-            family: ChainFamily::NeoN3,
-            connected_count,
-            unconnected_count,
-            bad_count,
-            connectivity,
-            sample_peers,
-        });
     }
 
-    // Fallback: call getconnectioncount
+    // A reply without a connected list says nothing about the peer count, so
+    // ask for the count rather than reporting isolation.
     let count_val = call(agent, endpoint, "getconnectioncount", json!([]))?;
-    let connected_count = count_val
-        .as_u64()
-        .or_else(|| count_val.as_str().and_then(|s| s.parse::<u64>().ok()))
-        .unwrap_or(0);
+    let connected_count = reply_quantity(&count_val).ok_or_else(|| {
+        ChainQueryError::Unexpected("getconnectioncount answered without a peer count".to_string())
+    })?;
 
     let connectivity = classify_connectivity(connected_count);
     Ok(PeerTelemetry {
@@ -150,11 +170,9 @@ fn probe_neo_n3_peers(
 
 fn probe_neox_peers(agent: &ureq::Agent, endpoint: &str) -> Result<PeerTelemetry, ChainQueryError> {
     let count_val = call(agent, endpoint, "net_peerCount", json!([]))?;
-    let connected_count = match &count_val {
-        Value::String(hex_str) => parse_hex_u64(hex_str).unwrap_or(0),
-        Value::Number(num) => num.as_u64().unwrap_or(0),
-        _ => 0,
-    };
+    let connected_count = reply_quantity(&count_val).ok_or_else(|| {
+        ChainQueryError::Unexpected("net_peerCount answered without a peer count".to_string())
+    })?;
 
     let connectivity = classify_connectivity(connected_count);
     Ok(PeerTelemetry {
@@ -174,11 +192,6 @@ fn classify_connectivity(connected_count: u64) -> PeerConnectivity {
         1..=2 => PeerConnectivity::Sparse,
         _ => PeerConnectivity::Healthy,
     }
-}
-
-fn parse_hex_u64(value: &str) -> Option<u64> {
-    let clean = value.strip_prefix("0x").unwrap_or(value);
-    u64::from_str_radix(clean, 16).ok()
 }
 
 #[cfg(test)]

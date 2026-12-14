@@ -1,6 +1,30 @@
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::roles::ChainRole;
+
+/// The quantity a reply states, or `None` when it states none.
+///
+/// Neo N3 answers with a JSON number or a decimal string, Neo X with a hex
+/// string. A reply this cannot read is not a zero: counting it as one turns a
+/// node nobody could read into an isolated or idle one, which is the one
+/// conclusion an operator acts on immediately.
+pub(crate) fn reply_quantity(value: &Value) -> Option<u64> {
+    match value {
+        Value::Number(number) => number.as_u64(),
+        Value::String(text) => text
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .or_else(|| parse_hex_u64(text)),
+        _ => None,
+    }
+}
+
+fn parse_hex_u64(value: &str) -> Option<u64> {
+    let clean = value.strip_prefix("0x").unwrap_or(value);
+    u64::from_str_radix(clean, 16).ok()
+}
 
 /// Why a chain query could not be answered. Kept separate from a *negative*
 /// answer: "the node is unreachable" and "your key is not designated" call for

@@ -52,3 +52,22 @@ fn congested_mempool_telemetry_cli_text() {
     assert!(text.contains("mempool-telemetry: congested"));
     assert!(text.contains("total-transactions: 3500"));
 }
+
+/// A reply that carries neither list states nothing about the pool, and an
+/// empty list is a real zero.
+#[test]
+fn a_reply_that_states_no_pool_size_is_not_an_empty_pool() {
+    assert!(detailed_pool(&serde_json::json!({"height": 5})).is_none());
+    assert!(detailed_pool(&serde_json::json!([])).is_none());
+    assert!(listed_pool(&serde_json::json!({"verified": []})).is_none());
+    assert_eq!(listed_pool(&serde_json::json!(["a", "b"])), Some(2));
+    assert_eq!(listed_pool(&serde_json::json!([])), Some(0));
+    assert_eq!(
+        detailed_pool(&serde_json::json!({"verified": ["a"], "unverified": ["b", "c"]})),
+        Some((3, Some(1), Some(2)))
+    );
+    assert_eq!(
+        detailed_pool(&serde_json::json!({"verified": []})),
+        Some((0, Some(0), None))
+    );
+}

@@ -615,7 +615,8 @@ Still open from the same audits:
 * `neonexus_node_health` carries no verdict age, so a scraper cannot tell a
   fresh verdict from one frozen while monitoring was off.
 * `chain_state` peer and mempool telemetry count an unparseable reply as zero,
-  which classifies a single-node private network as `isolated`.
+  which classifies a single-node private network as `isolated` — closed in the
+  forty-ninth round.
 * The supervision loop treats a failed database read as an empty fleet and as
   "not held" — closed in the forty-seventh round.
 * The reference chain head is not age-limited, so a stopped node's last height
@@ -678,6 +679,26 @@ place the two new tests fail.
   did.
 * **Two tests pin the repair**: a reinstalled package is bindable and the node
   launches again, and a recovery plan still may not re-bind the same slot.
+
+### Closed in the forty-ninth round
+
+The telemetry item the forty-sixth round's metrics audit left open, read in the
+source first.
+
+* **An unreadable peer or mempool reply was a zero.** `probe_neo_n3_peers` took
+  `connected_array.map_or(0, ..)` and `unwrap_or(0)` on the count call,
+  `probe_neox_peers` turned every unparseable `net_peerCount` into `0`, and the
+  mempool probes did the same for `getrawmempool` and `txpool_status` — so a node
+  that answered in a shape this build does not understand read as `isolated` or
+  idle, and the CLI exited non-zero on it. Every one of those paths now fails
+  with the shape it could not read (`src/chain_state/peers.rs`,
+  `src/chain_state/mempool.rs`), a `getpeers` reply without a connected list
+  falls through to the count call instead of reporting isolation, and an empty
+  list is still a real zero. `reply_quantity` in `src/chain_state/model.rs` is
+  the one place that decides whether a reply states a number.
+* **Three tests pin it**: a reply that states no quantity is not a zero, a
+  `getpeers` reply without a connected list states nothing, and a mempool reply
+  carrying neither list states nothing.
 
 ### Found in the thirty-fourth round, now fully closed
 

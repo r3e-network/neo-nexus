@@ -839,8 +839,8 @@ cargo run -- --peer-health-json 127.0.0.1:8545 neo-x
 
 These thresholds are fixed in this build — there is no `min_expected_peers`
 setting to change them, so a three-node private network reads `sparse` on every
-member — and a reply this build cannot parse is counted as zero peers rather
-than reported as unknown.
+member. A reply this build cannot parse fails the command instead of counting as
+zero peers: an unreadable node is not an isolated one.
 
 ---
 
@@ -869,6 +869,9 @@ cargo run -- --mempool-status-json 127.0.0.1:8545 neo-x
 - `normal`: Total count $< 500$ transactions.
 - `elevated`: Total count between $500$ and $2,000$ transactions.
 - `congested`: Total count $> 2,000$ transactions.
+
+A reply that carries no transaction list, or a count this build cannot parse,
+fails the command rather than reporting an empty pool.
 
 ---
 

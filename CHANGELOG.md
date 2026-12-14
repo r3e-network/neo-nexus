@@ -166,6 +166,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A peer or mempool reply that cannot be read is no longer counted as zero.**
+  A `getpeers` answer without a connected list, an unparseable
+  `getconnectioncount`, `net_peerCount`, `eth_getBlockTransactionCountByNumber`
+  or `txpool_status`, and a `getrawmempool` that answers with neither a list nor
+  a detailed object all became "0 peers" or "0 transactions" — which classified
+  a node nobody could read as `isolated` or idle, the one verdict an operator acts
+  on immediately. The probes now fail with the shape they could not read, and an
+  empty list is still a real zero. `--peer-health`, `--mempool-status`, the node
+  page and the two agent tools report the failure instead of the number.
 - **A node whose runtime was reinstalled can be bound again instead of being
   stranded.** Reinstalling a release after removing its record puts a different
   file at the same path, so the stamp the node's version history points at stops

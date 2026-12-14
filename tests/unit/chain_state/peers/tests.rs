@@ -17,13 +17,31 @@ fn classify_connectivity_thresholds() {
     assert_eq!(classify_connectivity(50), PeerConnectivity::Healthy);
 }
 
+/// A reply that carries no connected list states nothing about connectivity,
+/// and an empty list is a real zero. Collapsing the two is how a node nobody
+/// could read ends up classified as isolated.
 #[test]
-fn parse_hex_quantities() {
-    assert_eq!(parse_hex_u64("0x0"), Some(0));
-    assert_eq!(parse_hex_u64("0x10"), Some(16));
-    assert_eq!(parse_hex_u64("0x1f"), Some(31));
-    assert_eq!(parse_hex_u64("ff"), Some(255));
-    assert_eq!(parse_hex_u64("invalid"), None);
+fn a_getpeers_reply_without_a_connected_list_states_nothing() {
+    assert!(peer_list(&serde_json::json!({"unconnected": [], "bad": []})).is_none());
+    assert!(peer_list(&serde_json::json!([])).is_none());
+    assert_eq!(
+        peer_list(&serde_json::json!({"connected": []}))
+            .unwrap()
+            .connected,
+        0
+    );
+    let list = peer_list(&serde_json::json!({
+        "connected": [{"address": "10.0.0.1", "port": 10333}, {"port": 10334}],
+        "unconnected": [],
+        "bad": []
+    }))
+    .unwrap();
+    assert_eq!(list.connected, 2);
+    assert_eq!(list.unconnected, Some(0));
+    assert_eq!(list.bad, Some(0));
+    assert_eq!(list.sample.len(), 1);
+    assert_eq!(list.sample[0].address, "10.0.0.1");
+    assert_eq!(list.sample[0].port, Some(10333));
 }
 
 #[test]

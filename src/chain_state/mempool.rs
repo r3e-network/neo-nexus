@@ -2,6 +2,10 @@
 //!
 //! Evaluates whether a node's transaction pool is healthy, processing normally,
 //! or facing unverified transaction backlogs / spam congestion.
+//!
+//! **A reply that cannot be read is not an empty pool.** Counting an unparseable
+//! answer as zero transactions reports a node nobody could read as idle, so the
+//! probe fails with the shape it could not read instead of inventing a count.
 
 use std::time::Duration;
 
@@ -11,7 +15,7 @@ use serde_json::{json, Value};
 use crate::types::ChainFamily;
 
 use super::{
-    model::ChainQueryError,
+    model::{reply_quantity, ChainQueryError},
     rpc::{agent, call},
 };
 
@@ -61,6 +65,32 @@ impl MempoolTelemetry {
     }
 }
 
+/// The counts a detailed `getrawmempool [true]` reply states: total, verified
+/// and unverified.
+///
+/// `None` when the reply is not an object carrying at least one of the two
+/// lists, because a reply with neither says nothing about the pool.
+fn detailed_pool(value: &Value) -> Option<(u64, Option<u64>, Option<u64>)> {
+    let object = value.as_object()?;
+    let verified = object.get("verified").and_then(Value::as_array);
+    let unverified = object.get("unverified").and_then(Value::as_array);
+    if verified.is_none() && unverified.is_none() {
+        return None;
+    }
+    let verified_count = verified.map(|arr| arr.len() as u64);
+    let unverified_count = unverified.map(|arr| arr.len() as u64);
+    Some((
+        verified_count.unwrap_or(0) + unverified_count.unwrap_or(0),
+        verified_count,
+        unverified_count,
+    ))
+}
+
+/// The size of a plain transaction list, or `None` when the reply is not one.
+fn listed_pool(value: &Value) -> Option<u64> {
+    value.as_array().map(|arr| arr.len() as u64)
+}
+
 /// Probes a node's transaction pool depth and congestion level.
 pub fn mempool_telemetry(
     endpoint: &str,
@@ -80,43 +110,33 @@ fn probe_neo_n3_mempool(
 ) -> Result<MempoolTelemetry, ChainQueryError> {
     // Try detailed query first: getrawmempool [true]
     if let Ok(res) = call(agent, endpoint, "getrawmempool", json!([true])) {
-        if let Some(obj) = res.as_object() {
-            let verified_count = obj
-                .get("verified")
-                .and_then(Value::as_array)
-                .map(|a| a.len() as u64);
-            let unverified_count = obj
-                .get("unverified")
-                .and_then(Value::as_array)
-                .map(|a| a.len() as u64);
-            let total_count = verified_count.unwrap_or(0) + unverified_count.unwrap_or(0);
-            let congestion = classify_congestion(total_count);
+        if let Some((total_count, verified_count, unverified_count)) = detailed_pool(&res) {
             return Ok(MempoolTelemetry {
                 endpoint: endpoint.to_string(),
                 family: ChainFamily::NeoN3,
                 total_count,
                 verified_count,
                 unverified_count,
-                congestion,
+                congestion: classify_congestion(total_count),
             });
         }
-        if let Some(arr) = res.as_array() {
-            let total_count = arr.len() as u64;
-            let congestion = classify_congestion(total_count);
+        if let Some(total_count) = listed_pool(&res) {
             return Ok(MempoolTelemetry {
                 endpoint: endpoint.to_string(),
                 family: ChainFamily::NeoN3,
                 total_count,
                 verified_count: None,
                 unverified_count: None,
-                congestion,
+                congestion: classify_congestion(total_count),
             });
         }
     }
 
     // Fallback: getrawmempool []
     let res = call(agent, endpoint, "getrawmempool", json!([]))?;
-    let total_count = res.as_array().map_or(0, |a| a.len() as u64);
+    let total_count = listed_pool(&res).ok_or_else(|| {
+        ChainQueryError::Unexpected("getrawmempool answered without a transaction list".to_string())
+    })?;
     let congestion = classify_congestion(total_count);
     Ok(MempoolTelemetry {
         endpoint: endpoint.to_string(),
@@ -139,25 +159,20 @@ fn probe_neox_mempool(
         "eth_getBlockTransactionCountByNumber",
         json!(["pending"]),
     ) {
-        match &res {
-            Value::String(hex) => parse_hex_u64(hex).unwrap_or(0),
-            Value::Number(num) => num.as_u64().unwrap_or(0),
-            _ => 0,
-        }
+        reply_quantity(&res).ok_or_else(|| {
+            ChainQueryError::Unexpected(
+                "eth_getBlockTransactionCountByNumber answered without a count".to_string(),
+            )
+        })?
     } else {
         // Fallback: txpool_status
         let res = call(agent, endpoint, "txpool_status", json!([]))?;
-        let pending = res
-            .get("pending")
-            .and_then(Value::as_str)
-            .and_then(parse_hex_u64)
-            .unwrap_or(0);
-        let queued = res
-            .get("queued")
-            .and_then(Value::as_str)
-            .and_then(parse_hex_u64)
-            .unwrap_or(0);
-        pending + queued
+        let field = |name: &str| {
+            res.get(name).and_then(reply_quantity).ok_or_else(|| {
+                ChainQueryError::Unexpected(format!("txpool_status answered without {name}"))
+            })
+        };
+        field("pending")? + field("queued")?
     };
 
     let congestion = classify_congestion(total_count);
@@ -179,11 +194,6 @@ fn classify_congestion(total_count: u64) -> MempoolCongestion {
     } else {
         MempoolCongestion::Normal
     }
-}
-
-fn parse_hex_u64(value: &str) -> Option<u64> {
-    let clean = value.strip_prefix("0x").unwrap_or(value);
-    u64::from_str_radix(clean, 16).ok()
 }
 
 #[cfg(test)]
