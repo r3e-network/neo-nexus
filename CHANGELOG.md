@@ -234,6 +234,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The security tab no longer presents an unreadable lab profile as an**
+  **ordinary node.** `render_tab_security` matched the stored record with
+  `if let Ok(Some(profile))`, so a lab membership that failed to parse or read
+  fell through to the public posture, which states "No duty assigned" and
+  offers signer and wallet binding controls — the opposite of a lab member,
+  where external wallets and signer bindings are disabled. The read failure
+  now renders the tab's own "could not be read" panel and keeps the Hermes
+  card.
 - **A plugin install whose rollback failed no longer hides where the old**
   **package went.** Replacing a plugin directory moves the existing one aside,
   publishes the new one, and puts the old one back if the publish fails — but

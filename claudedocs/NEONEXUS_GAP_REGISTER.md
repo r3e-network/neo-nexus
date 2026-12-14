@@ -143,6 +143,19 @@ seventy-seventh through ninetieth rounds, so this file stays inside the
 maintenance-file line limit the source-quality gate enforces. Nothing in them is
 open work.
 
+### Closed in the hundred and fifteenth round
+
+* **The security tab rendered an unreadable lab profile as an ordinary node.**
+  `render_tab_security` matched the stored record with `if let Ok(Some(..))`:
+  a lab membership whose JSON no longer parses fell through to the public
+  posture, which reads as "No duty assigned", "no NEP-6 wallet bound" and
+  offers signer and wallet binding controls — the opposite of a lab member,
+  where external wallets and signer bindings are disabled. The failure now
+  renders the tab's "could not be read" panel naming the private lab profile.
+* **One test pins it**: a validator lab member whose stored profile is
+  rewritten to invalid JSON. Reverted, the page still answers 200 with the
+  ordinary posture and the test fails.
+
 ### Closed in the hundred and fourteenth round
 
 * **The observation pass's batch size and probe timeout were not editable.**

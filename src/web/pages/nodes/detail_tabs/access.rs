@@ -22,7 +22,24 @@ pub fn render_tab_security(
     origin: Option<&str>,
 ) -> String {
     let repository = state.engine_state().repository;
-    if let Ok(Some(profile)) = repository.lab_profile(&node.id) {
+    // A lab profile that could not be read is not a node outside the lab: the
+    // fall-through below renders the ordinary posture — no duty, no bound
+    // wallet — while a lab member disables external wallets and signer
+    // bindings. The read failure is shown instead.
+    let lab_profile = match repository.lab_profile(&node.id) {
+        Ok(profile) => profile,
+        Err(error) => {
+            return unreadable(
+                state,
+                node,
+                "the private lab profile",
+                &error,
+                new_token,
+                origin,
+            )
+        }
+    };
+    if let Some(profile) = lab_profile {
         let key = repository.lab_validator_key(&node.id);
         let identity = match key {
             Ok(Some(key)) => format!("Validator public key <code>{}</code>. The encrypted test wallet and its unlock password are local to this node. Keep them off public networks.", html::escape(&key)),

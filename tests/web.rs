@@ -14519,3 +14519,45 @@ fn the_observation_budget_is_editable_on_the_settings_page() {
         "a refused save must change nothing"
     );
 }
+
+/// A lab profile that no longer parses is not a node outside the lab: the
+/// security tab used to skip the private lab panel and render the ordinary
+/// posture — no duty, no bound wallet — instead of saying the membership could
+/// not be read.
+#[test]
+fn an_unparseable_lab_profile_is_not_shown_as_an_ordinary_node() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let (_magic, member_id, _) = single_validator_lab(&server, &http, &session);
+
+    let db = rusqlite::Connection::open(&server.db_path).expect("workspace database");
+    db.execute(
+        "UPDATE lab_members SET profile = 'not-json' WHERE node_id = ?1",
+        rusqlite::params![member_id],
+    )
+    .expect("the stored profile is rewritten");
+    drop(db);
+
+    let response = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{member_id}?tab=tab-security"),
+    );
+    let status = response.status();
+    let location = response.header("location").unwrap_or_default().to_string();
+    let page = response.into_string().unwrap_or_default();
+    assert_eq!(
+        status, 200,
+        "status {status}, location {location}, body {page}"
+    );
+    assert!(
+        page.contains("the private lab profile could not be read"),
+        "the tab must say the lab membership could not be read: {page}"
+    );
+    assert!(
+        !page.contains("No duty assigned"),
+        "an unreadable lab membership was reported as an ordinary unbound node: {page}"
+    );
+}
