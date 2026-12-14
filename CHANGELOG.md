@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A log read that fails is no longer treated as an empty collection round.**
+  The collector discarded the result of `read_range` with `.ok()`, so a
+  permission refusal or I/O failure became "nothing new" with no warning. The
+  range read now carries the log path in its error, and only a NotFound in the
+  chain is still read as the file having vanished; any other failure reaches
+  the collector's per-node warning.
 - **A log whose metadata cannot be read is no longer treated as missing by
   the log collector.** `collect_single_node_logs` asked
   `fs::metadata(log_path).ok()`, so a permission refusal or I/O error read as

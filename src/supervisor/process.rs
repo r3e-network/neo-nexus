@@ -273,7 +273,13 @@ impl ProcessSupervisor {
             if is_baseline || file_size < byte_offset {
                 // Baseline or truncation fallback: read tail up to BASELINE_READ_WINDOW (64K)
                 let window = BASELINE_READ_WINDOW.min(max_chunk).min(file_size as usize);
-                Self::read_range(log_path, read_start, window, file_size, remaining_lines).ok()
+                optional_log_read(Self::read_range(
+                    log_path,
+                    read_start,
+                    window,
+                    file_size,
+                    remaining_lines,
+                ))?
             } else if file_size == byte_offset {
                 // UpToDate: nothing new since last read
                 None
@@ -281,7 +287,13 @@ impl ProcessSupervisor {
                 // Incremental: read bounded chunk from offset toward end
                 let pending = usize::try_from(file_size - byte_offset).unwrap_or(max_chunk);
                 let chunk_len = pending.min(max_chunk);
-                Self::read_range(log_path, byte_offset, chunk_len, file_size, remaining_lines).ok()
+                optional_log_read(Self::read_range(
+                    log_path,
+                    byte_offset,
+                    chunk_len,
+                    file_size,
+                    remaining_lines,
+                ))?
             }
         } else {
             // File doesn't exist yet or disappeared
@@ -399,11 +411,15 @@ impl ProcessSupervisor {
         use std::fs::File;
         use std::io::{Read, Seek, SeekFrom};
 
-        let mut file = File::open(path)?;
-        file.seek(SeekFrom::Start(start))?;
+        let mut file =
+            File::open(path).with_context(|| format!("failed to open log {}", path.display()))?;
+        file.seek(SeekFrom::Start(start))
+            .with_context(|| format!("failed to seek log {}", path.display()))?;
 
         let mut buffer = vec![0u8; length];
-        let mut bytes_read = file.read(&mut buffer)?;
+        let mut bytes_read = file
+            .read(&mut buffer)
+            .with_context(|| format!("failed to read log {}", path.display()))?;
         if bytes_read == 0 {
             return Ok((0, String::new()));
         }
@@ -511,6 +527,29 @@ fn log_file_size(
             Err(error).with_context(|| format!("failed to inspect log {}", log_path.display()))
         }
     }
+}
+
+/// Treat a read that lost the file as absence, and keep other read failures.
+///
+/// A log rotated or removed between the size read and opening the range is not
+/// an error; a permission refusal or I/O failure is, and must reach the
+/// collector warning rather than looking like an empty round.
+fn optional_log_read(
+    result: anyhow::Result<(usize, String)>,
+) -> anyhow::Result<Option<(usize, String)>> {
+    match result {
+        Ok(read) => Ok(Some(read)),
+        Err(error) if error_chain_is_not_found(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn error_chain_is_not_found(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    })
 }
 
 #[cfg(test)]

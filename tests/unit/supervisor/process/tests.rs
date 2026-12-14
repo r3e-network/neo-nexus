@@ -131,3 +131,23 @@ fn a_log_that_cannot_be_inspected_is_not_treated_as_absent() {
     assert!(text.contains("failed to inspect log"), "{text}");
     assert!(text.contains("access denied"), "{text}");
 }
+
+#[test]
+fn a_log_read_that_cannot_be_inspected_is_not_treated_as_an_empty_round() {
+    let missing = super::optional_log_read(Err(anyhow::Error::new(std::io::Error::from(
+        std::io::ErrorKind::NotFound,
+    ))))
+    .expect("a vanished log is absence");
+    assert!(missing.is_none());
+
+    let denied = super::optional_log_read(Err(anyhow::Error::new(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "access denied",
+    ))));
+    let error = denied.expect_err("a read failure must reach the collector");
+    let text = format!("{error:#}");
+    assert!(text.contains("access denied"), "{text}");
+
+    let read = super::optional_log_read(Ok((3, "abc".to_string()))).expect("a real read");
+    assert_eq!(read, Some((3, "abc".to_string())));
+}
