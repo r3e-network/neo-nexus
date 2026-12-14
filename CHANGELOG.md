@@ -234,6 +234,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A publish target that changed while a file set was staged is inspected
+  again instead of tested with `Path::exists()`.** `publish_one` asked
+  `exists()` before moving an existing file aside, so a symbolic link planted
+  after the preflight check — including a dangling one — read as nothing there
+  and was replaced, and a metadata failure could publish over a name nobody
+  inspected. The publish step now classifies the destination with
+  `symlink_metadata`: a regular file is moved aside, absence proceeds, a link
+  or other non-file is refused as not a regular file, and any other failure
+  stops the publish naming the path and reason.
 - **A snapshot import no longer treats a dangling link at its target or
   temporary name as free.** The archive entry writer checked both names with
   `Path::exists()`, so a dangling link read as nothing there: the target link

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use super::{publish_file_set, publish_staged, staged_path, StagedPath};
+use super::{publish_file_set, publish_staged, publish_target_is_file, staged_path, StagedPath};
 
 #[test]
 fn a_set_is_published_whole_and_replaces_the_previous_one() -> Result<()> {
@@ -134,6 +134,61 @@ fn a_name_held_by_a_dangling_link_is_refused_before_anything_is_written() -> Res
         "the link must still be there"
     );
     assert!(leftovers(output)?.is_empty());
+    Ok(())
+}
+
+/// A link planted after the preflight check is still not a free name: the
+/// publish step inspects each destination again before setting anything aside.
+#[test]
+fn a_staged_publish_refuses_a_name_held_by_a_link_planted_after_staging() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let output = dir.path();
+    let file = staged_path(output, "report.json");
+    std::fs::write(&file.temp, b"{}")?;
+    if link_symlink(&output.join("never-written.json"), &file.published).is_err() {
+        return Ok(());
+    }
+
+    let error = publish_staged(std::slice::from_ref(&file))
+        .expect_err("a dangling link at a published name must be refused");
+    let chain = format!("{error:#}");
+    assert!(
+        chain.contains("not a regular file"),
+        "the refusal says what it refused: {chain}"
+    );
+    assert!(
+        std::fs::symlink_metadata(&file.published)?
+            .file_type()
+            .is_symlink(),
+        "the link must still be there"
+    );
+    assert!(leftovers(output)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn an_uninspectable_published_name_is_not_read_as_free() -> Result<()> {
+    let free = publish_target_is_file(
+        Path::new("out/report.json"),
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+    )?;
+    assert!(!free);
+
+    let error = publish_target_is_file(
+        Path::new("out/report.json"),
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "access denied",
+        )),
+    )
+    .err()
+    .map(|error| format!("{error:#}"))
+    .unwrap_or_default();
+    assert!(
+        error.contains("failed to inspect"),
+        "unexpected error: {error}"
+    );
+    assert!(error.contains("access denied"), "unexpected error: {error}");
     Ok(())
 }
 

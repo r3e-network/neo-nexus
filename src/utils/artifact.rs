@@ -57,20 +57,35 @@ pub fn staged_path(output_dir: &Path, file_name: &str) -> StagedPath {
 /// put it back.
 pub fn ensure_replaceable<'a>(staged: impl IntoIterator<Item = &'a StagedPath>) -> Result<()> {
     for file in staged {
-        match fs::symlink_metadata(&file.published) {
-            Ok(metadata) => anyhow::ensure!(
-                metadata.is_file(),
-                "refusing to replace {}: it exists and is not a regular file",
-                file.published.display()
-            ),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(anyhow::Error::new(error)
-                    .context(format!("failed to inspect {}", file.published.display())));
-            }
-        }
+        publish_target_is_file(&file.published, fs::symlink_metadata(&file.published))?;
     }
     Ok(())
+}
+
+/// Whether a published name already holds a regular file.
+///
+/// Only NotFound means the name is free. A link or anything else that is not a
+/// regular file is refused, and a metadata failure is returned rather than read
+/// as absence — including when the check runs again after the set was staged.
+fn publish_target_is_file(
+    published: &Path,
+    metadata: std::io::Result<fs::Metadata>,
+) -> Result<bool> {
+    match metadata {
+        Ok(metadata) => {
+            anyhow::ensure!(
+                metadata.is_file(),
+                "refusing to replace {}: it exists and is not a regular file",
+                published.display()
+            );
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => {
+            Err(anyhow::Error::new(error)
+                .context(format!("failed to inspect {}", published.display())))
+        }
+    }
 }
 
 /// Remove whatever is still waiting under a temporary name.
@@ -127,7 +142,7 @@ fn publish_one(
     replaced: &mut Vec<(PathBuf, PathBuf)>,
     published: &mut Vec<PathBuf>,
 ) -> Result<()> {
-    if file.published.exists() {
+    if publish_target_is_file(&file.published, fs::symlink_metadata(&file.published))? {
         let set_aside = set_aside_path(&file.published);
         fs::rename(&file.published, &set_aside).with_context(|| {
             format!(

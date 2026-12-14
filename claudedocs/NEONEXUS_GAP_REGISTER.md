@@ -439,6 +439,20 @@ Nothing in them is open work.
   temporary name and require refusal in the first case and a regular file at
   the target with the link destination untouched in the second; a third passes
   a PermissionDenied metadata to the classifier. Reverted, all three fail.
+### Closed in the hundred and forty-eighth round
+
+* **A publish destination was checked with `Path::exists()` at publish time.**
+  `publish_one` asked `exists()` before moving an existing file aside, so a
+  symbolic link planted after `ensure_replaceable` — including a dangling one —
+  read as nothing there and was replaced, and a metadata failure could publish
+  over a name no preflight inspected. A shared classifier now reads
+  `symlink_metadata` again at publish time: a regular file is moved aside,
+  NotFound proceeds, a link or other non-file is refused as not a regular file,
+  and any other failure stops the publish with the path and reason.
+* **One test pins it**: a test stages a file, plants a dangling link at the
+  published name and requires `publish_staged` to refuse while keeping the link,
+  and another passes NotFound and PermissionDenied metadata to the classifier.
+  Reverted to `exists()`, both fail.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web
