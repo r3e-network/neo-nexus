@@ -267,7 +267,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         }));
         tools.push(json!({
             "name": "take_snapshot",
-            "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted from this node's journal, so an operator's own exports count too.",
+            "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
         }));
     }
@@ -291,6 +291,15 @@ pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
     }))
     .into_response()
 }
+
+/// The lock key a whole-workspace export takes.
+///
+/// Every other budgeted tool holds this node's lock, because its budget is
+/// this node's journal. An export writes the whole workspace and is counted
+/// across it, so two instances exporting together must not each read a count
+/// under the limit and both act — they take this one key instead. It cannot
+/// collide with a node id: those are generated and carry a `node-` prefix.
+const WORKSPACE_ACTION_KEY: &str = "workspace";
 
 /// The tools that count this node's journal before they act.
 ///
@@ -331,7 +340,14 @@ pub(super) async fn call(
     // the check and the action are held as one step for this node. A refusal
     // is journalled inside the same step, so the next caller sees it.
     let _action_guard = if BUDGETED_TOOLS.contains(&tool_name) {
-        Some(state.agent_action_guard(&node.id).await)
+        // A whole-workspace export is budgeted across the workspace, so it
+        // takes the workspace lock rather than this node's.
+        let key = if tool_name == "take_snapshot" {
+            WORKSPACE_ACTION_KEY
+        } else {
+            node.id.as_str()
+        };
+        Some(state.agent_action_guard(key).await)
     } else {
         None
     };
@@ -1049,14 +1065,7 @@ pub(super) async fn call(
             // every node's configuration, API-token digests and signer
             // bindings — takes no arguments and needs no confirmation, so a
             // retry loop on an operator credential could fill the disk.
-            if let Some(tripped) = check_action_budget(
-                state,
-                node,
-                req.id.as_ref(),
-                SNAPSHOT_KINDS,
-                SNAPSHOT_LIMIT,
-                "workspace exports",
-            ) {
+            if let Some(tripped) = check_workspace_export_budget(state, node, req.id.as_ref()) {
                 return tripped;
             }
             let backup_dir = state.workspace_child_dir("export").join("backup");
@@ -1101,7 +1110,12 @@ pub(super) async fn call(
                 "jsonrpc": "2.0",
                 "id": req.id,
                 "result": {
-                    "content": [{ "type": "text", "text": msg }]
+                    "content": [{ "type": "text", "text": msg }],
+                    // A failed export used to come back as an ordinary
+                    // result, so a model reading the text as success went
+                    // on to the irreversible step the snapshot was taken
+                    // for. Every sibling tool sets this.
+                    "isError": !is_ok
                 }
             }))
             .into_response()
@@ -1643,10 +1657,9 @@ pub(crate) const LIFECYCLE_LIMIT: usize = 5;
 const SMOKE_KINDS: &[EventKind] = &[EventKind::RuntimeSmokeTested];
 const SMOKE_LIMIT: usize = 10;
 
-/// Whole-workspace exports, and how many one node's journal may carry in an
-/// hour. Counted from the journal, so an operator's own `/backup` export
+/// How many whole-workspace exports the journal may carry in an hour,
+/// counted across the workspace so an operator's own `/backup` export
 /// counts against the same budget the agent's tool is held to.
-const SNAPSHOT_KINDS: &[EventKind] = &[EventKind::BackupExported];
 const SNAPSHOT_LIMIT: usize = 3;
 
 /// What the lifecycle breaker says about this node right now.
@@ -1716,9 +1729,84 @@ pub(super) fn check_action_budget(
     limit: usize,
     what: &str,
 ) -> Option<Response> {
-    let recent = match count_recent_actions(state, node, kinds) {
+    budget_refusal(
+        state,
+        node,
+        id,
+        count_recent_actions(state, node, kinds),
+        limit,
+        what,
+        "this node",
+    )
+}
+
+/// The refusal once the workspace has taken `SNAPSHOT_LIMIT` exports in an
+/// hour, whoever took them.
+fn check_workspace_export_budget(
+    state: &WebState,
+    node: &NodeConfig,
+    id: Option<&Value>,
+) -> Option<Response> {
+    budget_refusal(
+        state,
+        node,
+        id,
+        count_recent_workspace_exports(state),
+        SNAPSHOT_LIMIT,
+        "workspace exports",
+        "the workspace",
+    )
+}
+
+/// How many whole-workspace exports the journal holds in the last hour.
+///
+/// An export is a workspace action, so it is counted across the workspace
+/// rather than per instance. The console's own `/backup` export is
+/// journalled with no node at all, so a per-node count never saw it — the
+/// tool description promised an operator's export counted against the same
+/// budget and the code did the opposite — and a fleet of N instances could
+/// take 3N plaintext archives of every node's configuration, API-token
+/// digests and signer bindings in an hour.
+///
+/// Read by kind, so a busy journal cannot push the exports out of the
+/// window this count looks at.
+fn count_recent_workspace_exports(state: &WebState) -> anyhow::Result<usize> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let events =
+        state
+            .workspace
+            .list_events(crate::core::operations::RuntimeEventFilter::of_kind(
+                EventKind::BackupExported,
+                2000,
+            ))?;
+    Ok(events
+        .into_iter()
+        .filter(|e| now.saturating_sub(e.occurred_at_unix) < 3600)
+        .count())
+}
+
+/// The refusal both budgets answer with, once a count reaches its limit.
+fn budget_refusal(
+    state: &WebState,
+    node: &NodeConfig,
+    id: Option<&Value>,
+    recent: anyhow::Result<usize>,
+    limit: usize,
+    what: &str,
+    scope: &str,
+) -> Option<Response> {
+    let recent = match recent {
         Ok(recent) => recent,
-        Err(err) => return Some(read_failed(id, "this node's action history", &err)),
+        Err(err) => {
+            return Some(read_failed(
+                id,
+                &format!("the action history of {scope}"),
+                &err,
+            ))
+        }
     };
     if recent < limit {
         return None;
@@ -1739,7 +1827,7 @@ pub(super) fn check_action_budget(
             "error": {
                 "code": -32000,
                 "message": format!(
-                    "Circuit breaker active: {recent}/{limit} {what} recorded for this node in the last hour. Operator investigation is required before this tool will act again."
+                    "Circuit breaker active: {recent}/{limit} {what} recorded for {scope} in the last hour. Operator investigation is required before this tool will act again."
                 )
             }
         }))

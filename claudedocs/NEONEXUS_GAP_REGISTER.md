@@ -207,6 +207,24 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the eightieth round
+
+* **A failed safety snapshot was answered as a snapshot that exists.** The
+  `take_snapshot` result carried no `isError`, so a model reading the text
+  as success went on to the irreversible step the snapshot was taken for.
+  Every sibling tool already set it.
+* **The export budget counted one node journal while the tool promised the
+  workspace.** The console journals its own `/backup` export with no node,
+  so an operator export never counted, and a fleet of N instances could
+  take 3N plaintext archives of the whole workspace in an hour. The count
+  is now workspace-wide, read by kind so a busy journal cannot push the
+  exports out of the window, and the export takes the workspace lock
+  rather than one node.
+* **Two tests pin it**: a failed export answers `isError: true`, and three
+  exports — two from the console, one from another instance — refuse a
+  fourth. Reverted, one fails on the missing flag and the other on an
+  archive that was written anyway.
+
 ### Closed in the seventy-ninth round
 
 * **An agent lifecycle action was counted twice by its own breaker.** The

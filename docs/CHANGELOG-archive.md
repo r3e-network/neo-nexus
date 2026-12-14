@@ -4,6 +4,171 @@ Released versions, moved out of [CHANGELOG.md](../CHANGELOG.md) so that file
 stays within the maintenance-file size limit. CHANGELOG.md keeps each release's
 highlights and upgrade notes.
 
+## Unreleased — earlier fixes
+
+These entries were written for the unreleased line and moved here verbatim
+so [CHANGELOG.md](../CHANGELOG.md) stays within the maintenance-file size
+limit; the newest unreleased entries stay in that file.
+
+- **Two chain measurements that were computed are now exported.** The age of a
+  node's own head block and the moment its newest sample was taken were read from
+  the node, carried into the Prometheus row and then dropped at the exposition, so
+  a scraper could not tell a three-day-old head block from a current one.
+  `neonexus_node_seconds_since_head_block` and `neonexus_node_sampled_at_unix` are
+  published; the second is absolute because the exposition has no clock of its own.
+- **Every exported metric is documented, and the build enforces both ways.** The
+  page named eight chain families and nothing about the fifteen workspace, host,
+  process and missing-process ones the same endpoint publishes. A test now fails
+  when the exposition publishes a family the page never names.
+- **The OpenAPI description no longer implies the signer relay authenticates
+  anything.** `security: []` there means no workbench credential, not no
+  authentication: the relay forwards the caller's own bearer or workload proof.
+  A `Signer Relay` tag says so, and the MCP path lists its `202`/`400`/`403`.
+- **A refused agent action is journalled as itself, and spends none of the budget
+  that refused it.** The refusal borrowed `node-start-failed`, which the breaker
+  counts, so the journal stated a start had failed when nothing was attempted and
+  every retry appended another Critical alert. It is now `agent-action-refused`
+  at Warning, and the node page's breaker badge reads the same rule.
+- **The generated Hermes snippet states the scope the router actually applies.**
+  It claimed the token is refused outside `/api/nodes/{id}/`, which holds only for
+  a token carrying nothing else — one that also holds a fleet-wide read grant is
+  not confined. The snippet now says which case it describes.
+- **The binary probe no longer claims an RPC check it never makes.** The agent
+  tool, four buttons and `docs/web.md` all promised the node's RPC socket; the
+  handler runs `--version`/`--help` probes only. The agent's log tool also stops
+  reporting a window with no complete line as a node that wrote nothing.
+- **No download URL may carry a credential.** Snapshot downloads, runtime
+  packages, their signature URLs, both redirect validators and the catalogue
+  source accepted `https://user:token@host/…`, which every other URL surface
+  refuses. A presigned query string is still accepted — that is how a snapshot is
+  published.
+- **The launch-pack secret boundary sees a key by its shape.** It decided by
+  whether redaction would change the string, so a WIF or a raw hex key pasted
+  into `wallet_path` passed. It now applies the same shape test the NEP-6
+  boundary uses; a field whose name says it is a digest is exempt.
+- **A downloaded log says what it is, and no longer truncates in silence.** The
+  download was the page's 200-line window with nothing said about it. It now
+  writes the whole read window unless the operator narrowed it, and opens with a
+  header naming the node, path, window, filters and how many matching lines it
+  holds. The search pattern is named rather than echoed: it may be the secret
+  being checked for.
+- **`--node-status` dates the RPC verdict it publishes.** The row is a stored
+  probe, not one the command ran, and neither variant printed when it was taken,
+  so a three-day-old "healthy" read exactly like a fresh one. The text report
+  says the probe is stored and how long ago it was taken; the JSON carries
+  `checked_at_unix`.
+- **The node editor asks the same two gates `/roles` asks before it writes a
+  duty.** `set_node_role` checks neither `role_availability` nor
+  `node_launch_support`, so a forged or stale form could persist a duty the
+  launch path refuses, and persist it again on every unrelated edit because the
+  duty rides a hidden input. A duty the node already holds is not re-gated, so
+  an unsupported one stays editable in every other field.
+- **`/wallets` no longer calls a wallet that is signing unused.** "In use" read
+  `last_used_at_unix`, a column nothing wrote, so a leased wallet was filtered
+  out by the usage filter and by a search for "used", and a filter that matched
+  nothing claimed the workspace had never validated a wallet while the tiles
+  above it counted three. The filter now answers from the workspace's leases — a
+  wallet is in use while a node holds it — and says so when the leases cannot be
+  read; an empty result says the filter matched nothing. Binding a profile to a
+  node stamps `last_used_at_unix`, which had no production writer at all.
+- **A support bundle is written even when one node's log cannot be read.** One
+  unreadable log failed the whole export, so the operator who needed the rest of
+  the workspace got nothing. That node is now an entry with status `unreadable`,
+  the reason and no findings; it is counted separately, and the bundle's status
+  cannot read `ok` over evidence it never saw.
+- **The log collector's line allowance is no longer capped by a byte constant.**
+  `MAX_LINE_LENGTH` — 64 KiB of one line — was applied as a line count, which
+  capped nothing because the global budget is smaller. The allowance is bounded
+  by the global line budget alone, and a test pins it.
+- **The unused fleet summary is gone.** `DashboardSummary` had no reader in the
+  console, the CLI, the API or the agent tools, and its only query read plugin
+  state once per node. The module, its `WorkspaceQueries` wrapper and its test
+  are removed.
+
+- **The host-health table is scoped to the node its banner names.** The node was
+  injected as a search string — a substring match — and any typed search widened
+  the table back to the whole host. The scope is now an exact node id that survives
+  every other filter, and a node that cannot be resolved says so.
+- **The alerts page no longer promises a chain-health watch that is switched
+  off.** It stated that chain health is evaluated for every node, while the
+  observation loop returns before evaluating anything when the RPC health monitor
+  is disabled. The notice now follows the stored policy and says what stops.
+- **A comparison no longer counts heights it never examined as disagreement.**
+  The heading divided the matching heights by the whole range, so "3 of 10 agree"
+  was printed for a run that had checked three heights and found all three in
+  agreement. The denominator is the examined count, and what was skipped is said.
+- **Federation separates a peer nobody has polled from a stale one.** "Not
+  current" included a server with no probe at all, and the filter labelled
+  "Status" filtered the enabled switch. There is now a "Never probed" tile, and
+  the filter is named for what it filters.
+- **The alerts queue note no longer covers a tile it does not describe.** It said
+  the counts cover the latest N delivery attempts, printed under five tiles of
+  which Pending is the whole outbox.
+
+- **A page that could not read the fleet no longer renders an empty, healthy
+  one.** `/monitor`, `/nodes`, `/operations`, `/alerts`, the activity tab, the
+  runtime panel, the dBFT section, the log size readout and the API-key and
+  federation delete forms each turned a read failure into an empty result and
+  drew the same "nothing to report" an empty fleet would. Each now names what
+  could not be read, and a delete form that cannot confirm the row exists
+  revokes nothing.
+- **Provisioning a guest-agent token reads before it writes.** A failed read of
+  the node list or the association was swallowed and the handler redirected as
+  though it had succeeded, so a token could be minted or revoked against state
+  nobody had read. A read failure now returns before either, and a disabled
+  agent is re-enabled with the healing grant it already held rather than
+  re-registered from scratch.
+- **A confined credential cannot name another instance by a short name.**
+  Messages were redacted only for peer names of four characters or more, so a
+  three-character instance name reached a credential documented never to see
+  one.
+- **Diagnosis says when a check did not run.** A cache-conflict or identity read
+  that failed was reported as no conflict and no identity, which reads as a
+  clean result; both now carry a flag saying the check was not completed.
+
+- **A workspace import from the console is reviewed before it writes.** The
+  button posted straight to the restore behind a `data-confirm`, which is
+  behaviour of the bundled script: with scripting disabled the first click
+  replaced the workspace with nothing to read, and the sentence it showed named
+  four kinds of row while a restore writes twelve. The first request now answers
+  with a page that lists what the archive holds, what it would overwrite and what
+  it would leave alone; only a request carrying `confirm=yes` writes.
+- **The console refuses an import over a workspace with a node running.** The
+  CLI has always refused it and the safety notes say so, but the console's
+  handler did not check — so the same archive could be applied from a browser
+  over live nodes, rewriting the binary path, arguments and ports of processes
+  the supervisor is running and releasing the signer lease a running node holds.
+  The refusal runs before the review page too, so the page never offers a button
+  the import will refuse, and a node list that cannot be read is not a fleet with
+  nothing running.
+- **A restore that changes a wallet's identity no longer fails outright.** A
+  wallet profile's upsert will not change its digest, address and path while any
+  node holds it: its `WHERE` matches no row, the statement reports zero changes and
+  the call errors — which inside the restore's single transaction takes the whole
+  restore with it. The restore wrote the profiles before it released the leases
+  those nodes held, so an archive that changed the identity of a wallet its own
+  nodes held was refused even though it was about to replace exactly those nodes.
+  Leases are released first now. A profile held by a node the archive does not
+  replace is still protected and the restore still fails, but the refusal now names
+  the profile and the node holding it instead of saying only "release the bound
+  wallet profile".
+- **Restoring a workspace's own backup no longer duplicates its journal.** An
+  archive carries the redacted message, so an entry whose stored text mentioned a
+  secret never matched itself on the way back in and came back as a second row
+  holding a message the workspace never had. An entry already present is now
+  recognised by what it would have exported as.
+- **A support bundle no longer leaves an orphan archive behind.** The `.zip` was
+  published before the bundle directory was renamed into place, so a failure in
+  the digest or the rename left a published archive describing a bundle that was
+  never published — and the name chooser skips any name that exists, so it was
+  never reused and never cleaned. The directory is published first and the archive
+  second, and a failure removes both.
+- **Replacing a cached snapshot archive no longer destroys the verified file.**
+  The move deleted the target before renaming onto it, so a failed move left
+  neither the verified archive it was replacing nor the new one at its published
+  name. `fs::rename` already replaces an existing file atomically on both
+  platforms, so nothing is deleted first, and a move that fails takes the staged
+  download with it.
 ## [4.4.0] - 2026-12-13
 
 ### Added

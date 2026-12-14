@@ -12693,3 +12693,134 @@ fn an_agent_lifecycle_action_spends_one_unit_of_the_breaker() {
         "the fourth action of five was refused: {body}"
     );
 }
+/// The tool description promised a budget shared with the operator own
+/// exports, and the code counted one node journal — where the console export,
+/// journalled with no node at all, never appears. A fleet of N instances
+/// could therefore take 3N plaintext archives of the whole workspace in an
+/// hour, and the model was told the opposite.
+#[test]
+fn the_snapshot_budget_counts_the_whole_workspace_including_the_console() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "export-budget".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32811,
+            p2p_port: 32812,
+            ws_port: None,
+        })
+        .expect("create node");
+    let other = repository
+        .create_node(NewNode {
+            name: "export-budget-other".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32821,
+            p2p_port: 32822,
+            ws_port: None,
+        })
+        .expect("create second node");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node.id,
+        ))
+        .expect("enrol the agent");
+    let (_admin, admin_secret) = repository
+        .create_api_token("wide-agent", vec![TokenPermission::AdminAll], None)
+        .expect("admin token");
+
+    // Two exports the console itself took, and one another instance took.
+    for (index, node_id) in [(0, None), (1, None), (2, Some(other.id.clone()))] {
+        repository
+            .record_event(neo_nexus::events::NewRuntimeEvent {
+                node_id,
+                node_name: None,
+                kind: neo_nexus::events::EventKind::BackupExported,
+                severity: neo_nexus::events::EventSeverity::Info,
+                message: format!("workspace backup exported #{index}"),
+            })
+            .expect("record an export");
+    }
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node.id,
+        &admin_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"take_snapshot"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("Circuit breaker active"),
+        "exports taken elsewhere must count against the same budget: {body}"
+    );
+    assert!(body.contains("3/3"), "{body}");
+}
+
+/// A failed export came back as an ordinary tool result, so a model that
+/// reads the text as success went on to the irreversible step the snapshot
+/// was taken for. Every sibling tool sets `isError`.
+#[test]
+fn a_failed_safety_snapshot_is_answered_as_a_failure() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "snapshot-failure".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32831,
+            p2p_port: 32832,
+            ws_port: None,
+        })
+        .expect("create node");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node.id,
+        ))
+        .expect("enrol the agent");
+    let (_admin, admin_secret) = repository
+        .create_api_token("wide-agent", vec![TokenPermission::AdminAll], None)
+        .expect("admin token");
+
+    // A file where the export directory belongs: the archive cannot be
+    // written, which is what a failed export looks like from here.
+    let export_dir = server.state.data_dir.join("export");
+    std::fs::create_dir_all(&export_dir).expect("export directory");
+    std::fs::write(export_dir.join("backup"), b"not a directory")
+        .expect("a file where the directory belongs");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node.id,
+        &admin_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"take_snapshot"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("envelope");
+    assert_eq!(
+        envelope["result"]["isError"],
+        serde_json::Value::Bool(true),
+        "a failed export must not read as a snapshot that exists: {body}"
+    );
+    assert!(body.contains("Failed to create safety snapshot"), "{body}");
+}
