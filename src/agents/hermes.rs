@@ -138,6 +138,12 @@ mcp_servers:
 # - stop_node (graceful stop; releases ports)
 # - smoke_test_node (bounded --version/--help probes on the installed binary, at
 #   most 10 per hour; the running instance and its RPC are not tested)
+# Managing its own skills (no grant needed):
+# - list_skills, propose_skill, record_skill_outcome
+# A skill is a stored procedure: an ordered list of tool calls this agent can
+# already make. It grants nothing, and a proposal does nothing until an
+# operator enables it on the instance page.
+#
 # The three lifecycle tools share a budget of 5 actions per hour, counted from
 # this node's journal, so an operator's own restarts count towards it as well.
 #

@@ -613,6 +613,27 @@ Nous Hermes AI Copilot Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for au
   at most 3 per hour counted from this node's journal — so an operator's own
   `/backup` export spends the same budget. A failed export is journalled as
   `agent-action-failed`.
+- **Skill tools** (node-scoped, no grant needed):
+  - `list_skills`: this node's stored procedures and their review state
+  - `propose_skill`: write a procedure down — `name`, `description`,
+    `steps` (`[{tool, arguments?, note?}]`, 1 to 8) and optional `rationale`.
+    At most 5 proposals per hour, counted from this node's journal
+  - `record_skill_outcome`: report using an enabled skill and whether it
+    helped. At most 20 per hour
+  - **A skill grants nothing.** It is an ordered list of calls to tools this
+    credential already has, so the autonomous-healing grant, a restart hold,
+    the hourly budgets and instance confinement still apply to each step when
+    it runs. A proposal is inert until an operator enables it on the instance
+    page; an agent can only ever write `proposed`
+  - Every step must name a tool from the caller's own `tools/list` answer and
+    pass only keys that tool's `inputSchema` accepts, and a skill may not
+    contain the skill tools themselves. The same check runs again when an
+    operator enables one, so a tool removed in a later build surfaces at
+    review rather than at execution
+  - Journal kinds: `agent-skill-proposed`, `agent-skill-enabled`,
+    `agent-skill-disabled`, `agent-skill-rejected`, `agent-skill-used`.
+    `use_count` and `helped_count` are what the agent reported, and are only
+    counted while the skill is enabled
 
 ---
 

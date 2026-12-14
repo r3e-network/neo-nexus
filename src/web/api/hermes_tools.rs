@@ -19,12 +19,13 @@ use crate::web::WebState;
 
 use super::hermes_mcp::McpRequest;
 
-/// `tools/list`: the catalogue, with the argument schema for each tool.
+/// The tool catalogue for one credential scope.
 ///
-/// A credential confined to one instance is not offered the tools that reach
-/// outside it, so the answer depends on `confined` rather than on the caller
-/// filtering it out afterwards.
-pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
+/// One list answers two questions that must not drift apart: what this
+/// credential may call, and what a stored skill is allowed to name. A step
+/// naming a tool the catalogue no longer offers is a procedure that cannot
+/// run, so skill validation reads this and nothing else.
+pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
     let tools = json!([
         {
             "name":"get_alert_status",
@@ -259,6 +260,19 @@ pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
             "inputSchema": { "type": "object", "properties": {} }
         }));
     }
+    // The skill tools are node-scoped: they read and write this instance's
+    // own procedure list, so a confined credential is still offered them.
+    tools.extend(super::hermes_skills::definitions());
+    tools
+}
+
+/// `tools/list`: the catalogue, with the argument schema for each tool.
+///
+/// A credential confined to one instance is not offered the tools that reach
+/// outside it, so the answer depends on `confined` rather than on the caller
+/// filtering it out afterwards.
+pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
+    let tools = catalogue(confined);
     Json(json!({
         "jsonrpc": "2.0",
         "id": req.id,
@@ -1447,6 +1461,9 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "list_skills" | "propose_skill" | "record_skill_outcome" => {
+            super::hermes_skills::call(state, node, req, confined, tool_name)
+        }
         other => Json(json!({
             "jsonrpc": "2.0",
             "id": req.id,
@@ -1463,7 +1480,7 @@ pub(super) async fn call(
 /// unbound because the database could not be read acts on something nobody
 /// observed, and the detail of the failure is kept out of the answer because
 /// the caller may be a third-party model.
-fn read_failed(id: Option<&Value>, subject: &str, err: &anyhow::Error) -> Response {
+pub(super) fn read_failed(id: Option<&Value>, subject: &str, err: &anyhow::Error) -> Response {
     log::error!("Hermes tool could not read {subject}: {err:#}");
     Json(json!({
         "jsonrpc": "2.0",
@@ -1606,7 +1623,7 @@ fn count_recent_actions(
 /// filter that produced it, and a model retrying against the refusal appended
 /// another one: a routable Critical alert on every retry, and a budget that
 /// could never recover on its own.
-fn check_action_budget(
+pub(super) fn check_action_budget(
     state: &WebState,
     node: &NodeConfig,
     id: Option<&Value>,

@@ -827,6 +827,7 @@ pub(crate) fn hermes_agent_card(
                 <div><span class="badge stopped">⚪ Agent state unknown</span></div>
             </div>
             {note}
+            {skills}
         </div>"#,
                 note = html::notice(
                     "warn",
@@ -834,6 +835,7 @@ pub(crate) fn hermes_agent_card(
                         "The agent association for this instance could not be read ({error}), so this card cannot say whether a guest agent is enrolled, what it last reported, or whether autonomous healing is granted. Nothing was issued or revoked."
                     ),
                 ),
+                skills = crate::web::pages::nodes::hermes_skills::hermes_skills_card(state, node),
             );
         }
     };
@@ -1004,6 +1006,7 @@ pub(crate) fn hermes_agent_card(
                 <summary style="cursor: pointer; font-weight: 500;">🧪 View MCP test curl command</summary>
                 <pre style="margin-top: 8px; overflow-x: auto;"><code>{curl_example}</code></pre>
             </details>
+            {skills}
         </div>"#,
         status_badge = status_badge,
         healing_badge = healing_badge,
@@ -1015,6 +1018,7 @@ pub(crate) fn hermes_agent_card(
         encoded_id = encoded_id,
         config_snippet = html::escape(&config_snippet),
         curl_example = html::escape(&curl_example),
+        skills = crate::web::pages::nodes::hermes_skills::hermes_skills_card(state, node),
     )
 }
 

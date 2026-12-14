@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A guest agent can propose reusable procedures, and an operator decides
+  which ones it may follow.** The agent had a tool surface and nowhere to keep
+  anything it learned: every diagnosis was rebuilt from scratch, and "let the
+  agent improve itself" had no place to land. A skill is a stored procedure — an
+  ordered list of calls to tools the agent already has — that the agent writes
+  down with `propose_skill`, an operator enables on the instance page, and the
+  agent reports on with `record_skill_outcome`. It grants nothing: each step is
+  an ordinary tool call, so the autonomous-healing grant, a restart hold, the
+  hourly budgets and instance confinement still apply when a step runs, and an
+  agent can only ever write `proposed`. Every step must name a tool from the
+  caller's own `tools/list` answer and pass only keys that tool's schema
+  accepts — one catalogue now answers both questions, so a procedure cannot name
+  something the agent was never handed — and the check runs again when an
+  operator enables one, so a tool removed in a later build surfaces at review
+  rather than at execution. Names are unique per node regardless of case,
+  proposals and outcome reports carry their own hourly budgets counted from the
+  journal, and `use_count`/`helped_count` only move while a skill is enabled.
+  Five journal kinds record the life of one: `agent-skill-proposed`,
+  `agent-skill-enabled`, `agent-skill-disabled`, `agent-skill-rejected` and
+  `agent-skill-used`. Workspace schema 23 adds the `hermes_skills` table.
 - **Register and unregister the signing account as a governance candidate.**
   Neo N3 governance was readable but not actionable from the workbench: the
   console showed candidates, the committee and the next validators, and could

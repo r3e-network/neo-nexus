@@ -491,6 +491,33 @@ Still open from the same audit:
   carrying them is a separate decision, because the cached path is host-specific
   and the webhook URL is a secret the archive would have to hold in plaintext.
 
+### Closed in the forty-third round
+
+The gap the objective named and the repository did not have: there was no
+skill mechanism at all. A search for `skill` across `src/` returned nothing,
+so an agent that had learned a procedure had nowhere to put it.
+
+* **A guest agent can now write down a reusable procedure, and an operator
+  decides whether it may follow it.** `propose_skill` stores an ordered list
+  of calls to tools the agent already has, in the `proposed` state, where
+  nothing can run it; the instance page enables, disables or rejects it, and
+  each decision is journalled.
+* **A skill grants nothing, and that is enforced rather than documented.** A
+  step is an ordinary tool call, so the autonomous-healing grant, a restart
+  hold, the hourly budgets and instance confinement apply when it runs. A
+  step must name a tool from the caller's own `tools/list` answer and pass
+  only keys that tool's schema accepts, and the same check runs again at the
+  moment an operator enables the skill.
+* **The catalogue is one list for two questions.** `tools/list` and skill
+  validation read the same `catalogue(confined)`, so a procedure cannot name a
+  tool the agent was never handed and the two cannot drift apart.
+* **Reported use is not confused with approved use.** `use_count` and
+  `helped_count` only move while a skill is enabled, proposals and outcome
+  reports carry their own hourly budgets counted from the journal, and a name
+  is unique per node regardless of case so a second procedure cannot shadow
+  the first.
+
+Still open, unchanged by this round: the three backup-restore items above.
 ### Found in the thirty-fourth round, now fully closed
 
 Four read-only audits of the capability surfaces. Ranked by operator harm;

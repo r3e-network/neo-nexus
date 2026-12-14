@@ -10,6 +10,7 @@ mod binding;
 mod delete;
 mod detail;
 mod detail_tabs;
+mod hermes_skills;
 mod iac_spec;
 mod list;
 
@@ -18,6 +19,7 @@ pub(crate) use binding::{plan_signer_binding, plan_wallet_binding};
 pub use binding::{save_signer_binding, save_wallet_binding, SignerBindingForm, WalletBindingForm};
 pub use delete::{delete, delete_form};
 pub use detail::{execute_node_rpc, node_detail, provision_hermes_token, toggle_hermes_healing};
+pub use hermes_skills::set_hermes_skill_state;
 pub(crate) use iac_spec::sanitize_k8s_slug;
 pub use iac_spec::{
     generate_fleet_cloudformation, generate_fleet_cloudformation_with_roles,

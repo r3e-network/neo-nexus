@@ -16,6 +16,7 @@ use super::{fleet::Fleet, WebState};
 
 pub(crate) mod diagnosis;
 pub mod hermes_mcp;
+pub(crate) mod hermes_skills;
 pub(crate) mod hermes_tools;
 pub mod iac;
 pub mod jobs;

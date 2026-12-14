@@ -10844,3 +10844,152 @@ fn an_import_is_refused_while_a_node_is_running() {
         "the running node must be left as it was"
     );
 }
+
+/// A skill is a procedure an agent writes down for itself. The split is the
+/// point: writing is the agent's, switching on is the operator's. A proposal
+/// that ran would be an authority granted by the thing that benefits from it.
+#[test]
+fn a_proposed_skill_is_inert_until_an_operator_enables_it() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"propose_skill","arguments":{"name":"Read twice","description":"Read the node twice before deciding anything","rationale":"Two reads in a row catch a node that flaps","steps":[{"tool":"get_node_status"},{"tool":"diagnose_node"}]}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+
+    let stored = repository.list_hermes_skills(&node_a).expect("skills");
+    assert_eq!(stored.len(), 1, "{body}");
+    let skill = stored[0].clone();
+    assert_eq!(
+        skill.state,
+        neo_nexus::agents::hermes_skill::HermesSkillState::Proposed
+    );
+    assert_eq!(
+        skill.origin,
+        neo_nexus::agents::hermes_skill::HermesSkillOrigin::Agent
+    );
+    assert_eq!(skill.steps.len(), 2);
+
+    let outcome_call = |id: u32| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"record_skill_outcome","arguments":{{"skill_id":"{}","helped":true}}}}}}"#,
+            skill.id
+        )
+    };
+
+    let (status, refused) = mcp_call(&http, base, &node_a, &secret, &outcome_call(2));
+    assert_eq!(status, 200, "{refused}");
+    assert!(
+        refused.contains("only an enabled skill counts as used"),
+        "a proposal nobody approved must not count as used: {refused}"
+    );
+    assert_eq!(
+        repository
+            .load_hermes_skill(&node_a, &skill.id)
+            .expect("load")
+            .expect("skill")
+            .use_count,
+        0
+    );
+
+    let session = signed_in(&http, base);
+    let review = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_a}/hermes/skills/{}/state", skill.id),
+        "state=enabled",
+    );
+    assert_eq!(review.status(), 303);
+    assert_eq!(
+        repository
+            .load_hermes_skill(&node_a, &skill.id)
+            .expect("load")
+            .expect("skill")
+            .state,
+        neo_nexus::agents::hermes_skill::HermesSkillState::Enabled
+    );
+    assert!(
+        repository
+            .list_all_events()
+            .expect("events")
+            .iter()
+            .any(|event| event.kind == neo_nexus::events::EventKind::AgentSkillEnabled),
+        "the review must be journalled"
+    );
+
+    let (status, counted) = mcp_call(&http, base, &node_a, &secret, &outcome_call(3));
+    assert_eq!(status, 200, "{counted}");
+    let after = repository
+        .load_hermes_skill(&node_a, &skill.id)
+        .expect("load")
+        .expect("skill");
+    assert_eq!(after.use_count, 1);
+    assert_eq!(after.helped_count, 1);
+}
+
+/// A skill names tools, so it is checked against the same catalogue the tools
+/// are offered from. Without that a proposal could smuggle a step the agent
+/// was never handed, or a key a tool would refuse, into something an operator
+/// reads as a plain procedure.
+#[test]
+fn a_skill_step_cannot_name_a_tool_this_credential_may_not_call() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+
+    for (label, arguments, expected) in [
+        (
+            "a workspace-wide tool",
+            r#"{"name":"Export first","description":"Take a backup","steps":[{"tool":"take_snapshot"}]}"#,
+            "which is not a tool this credential may call",
+        ),
+        (
+            "a tool that does not exist",
+            r#"{"name":"Invented","description":"Call something nobody offers","steps":[{"tool":"launch_everything"}]}"#,
+            "which is not a tool this credential may call",
+        ),
+        (
+            "a tool that manages skills",
+            r#"{"name":"Recurse","description":"Propose again","steps":[{"tool":"propose_skill"}]}"#,
+            "which manages skills rather than the node",
+        ),
+        (
+            "a key the tool does not accept",
+            r#"{"name":"Bad args","description":"Pass a key nobody takes","steps":[{"tool":"get_node_status","arguments":{"limit":5}}]}"#,
+            "which that tool does not accept",
+        ),
+    ] {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"propose_skill","arguments":{arguments}}}}}"#
+        );
+        let (status, answer) = mcp_call(&http, base, &node_a, &secret, &body);
+        assert_eq!(status, 200, "{label}: {answer}");
+        assert!(answer.contains(expected), "{label}: {answer}");
+    }
+
+    assert!(
+        repository
+            .list_hermes_skills(&node_a)
+            .expect("skills")
+            .is_empty(),
+        "a refused proposal must not be written"
+    );
+}
