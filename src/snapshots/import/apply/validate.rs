@@ -61,12 +61,17 @@ pub(super) fn verified_cached_snapshot(
     // *source*. Here the file that matters is the cached copy the apply reads,
     // and telling an operator their source is missing when the cache was
     // deleted sends them to re-download an archive they already have.
-    let cached_path = cached_path.canonicalize().with_context(|| {
-        format!(
+    let cached_path = match cached_path.canonicalize() {
+        Ok(cached_path) => cached_path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => anyhow::bail!(
             "the cached snapshot file {} is no longer on disk; cache the snapshot again before applying it",
             cached_path.display()
-        )
-    })?;
+        ),
+        Err(error) => anyhow::bail!(
+            "the cached snapshot file {} could not be inspected ({error}); fix that path before applying it",
+            cached_path.display()
+        ),
+    };
     if !cached_path.is_file() {
         anyhow::bail!(
             "the cached snapshot file {} is not a file; cache the snapshot again before applying it",

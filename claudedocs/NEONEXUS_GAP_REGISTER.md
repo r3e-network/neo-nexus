@@ -247,6 +247,18 @@ Nothing in them is open work.
   and four release tests pass a directory as the sidecar manifest, the archive,
   the checksum and the detached signature and require each message to name the
   wrong kind and never call the path missing. Reverted, each fails.
+### Closed in the hundred and thirty-third round
+
+* **A plugin, runtime or snapshot source that cannot be inspected was called
+  missing.** `verified_plugin_source`, the runtime and snapshot
+  `verified_source_path` helpers and both cached-snapshot checks asked
+  `canonicalize()` and folded every error into not found or no longer on disk.
+  Only NotFound keeps that wording now; any other failure says the path could
+  not be inspected and carries the reason.
+* **Five tests pin it**: domain tests pass a NUL-containing path to plugin
+  install, runtime verify, snapshot source verify, cached snapshot verify and
+  snapshot apply and require the refusal to name the failed inspection and
+  never call the path missing. Reverted, each fails.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

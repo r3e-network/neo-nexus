@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::snapshots::normalize_sha256;
 
@@ -27,9 +27,16 @@ pub fn validate_plugin_package_manifest(manifest: &PluginPackageManifest) -> Res
 }
 
 pub(super) fn verified_plugin_source(path: &Path) -> Result<PathBuf> {
-    let canonical = path
-        .canonicalize()
-        .with_context(|| format!("plugin package source {} was not found", path.display()))?;
+    let canonical = match path.canonicalize() {
+        Ok(canonical) => canonical,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            anyhow::bail!("plugin package source {} was not found", path.display())
+        }
+        Err(error) => anyhow::bail!(
+            "plugin package source {} could not be inspected ({error})",
+            path.display()
+        ),
+    };
     if !canonical.is_file() {
         anyhow::bail!(
             "plugin package source {} is not a file",

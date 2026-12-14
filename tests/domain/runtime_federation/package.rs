@@ -179,3 +179,25 @@ fn runtime_manifest_rejects_partial_signature_configuration() {
 
     assert!(error.to_string().contains("provided together"));
 }
+
+#[test]
+fn runtime_package_source_that_cannot_be_inspected_is_not_called_missing() {
+    let manifest = RuntimePackageManifest {
+        id: "neo-rs-v1".to_string(),
+        label: "neo-rs v1".to_string(),
+        node_type: NodeType::NeoRs,
+        version: "v1.0.0".to_string(),
+        platform: RuntimePlatform::current(),
+        source_path: std::path::PathBuf::from("neo-node\0source"),
+        executable_name: "neo-node".to_string(),
+        expected_sha256: "a".repeat(64),
+        signature_path: None,
+        ed25519_public_key: None,
+    };
+
+    let error = RuntimePackageManager::verify(&manifest)
+        .expect_err("a path with a NUL cannot be inspected");
+    let message = error.to_string();
+    assert!(message.contains("could not be inspected"), "{message}");
+    assert!(!message.contains("was not found"), "{message}");
+}

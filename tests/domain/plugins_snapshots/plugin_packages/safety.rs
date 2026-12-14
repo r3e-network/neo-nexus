@@ -483,3 +483,30 @@ fn a_failed_install_commit_puts_the_previous_plugin_package_back() {
         "a rolled-back install should not leave the backup behind"
     );
 }
+
+#[test]
+fn plugin_package_source_that_cannot_be_inspected_is_not_called_missing() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let repo = Repository::open(temp_dir.path().join("neonexus.db")).unwrap();
+    let node_id = create_node(&repo, "neo-cli", NodeType::NeoCli);
+    let node = repo
+        .list_nodes()
+        .unwrap()
+        .into_iter()
+        .find(|node| node.id == node_id)
+        .unwrap();
+    let error = PluginPackageManager::install(
+        &PluginPackageManifest {
+            plugin_id: PluginId::RpcServer,
+            label: "JSON-RPC API".to_string(),
+            source_path: std::path::PathBuf::from("rpc-server\0.zip"),
+            expected_sha256: "a".repeat(64),
+        },
+        &node,
+        temp_dir.path().join("nodes").join(&node.id),
+    )
+    .unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("could not be inspected"), "{message}");
+    assert!(!message.contains("was not found"), "{message}");
+}

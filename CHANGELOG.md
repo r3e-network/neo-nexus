@@ -234,6 +234,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A plugin, runtime or snapshot source that cannot be inspected is no longer
+  called missing.** The plugin and runtime package checks and snapshot source
+  and cached-file checks asked `canonicalize()`, and every failure was reported
+  as the path not being found or no longer being on disk — including a path the
+  host refused to inspect and one that was never well-formed. A failure other
+  than absence now says the path could not be inspected and carries the reason,
+  while a genuinely absent path keeps its existing message.
+
 - **A release package path or backup location of the wrong kind is no longer
   called missing.** The release verifier, sidecar manifest lookup and backup
   discovery asked `is_file()` or `is_dir()`, which answer false both for an
@@ -919,24 +927,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tip said only that the witness had not caught up, without saying which node
   that was or how far behind it stood. The refusal now names the witness node
   and states the witness height, the source height and the cached height.
-
-- **A stored federation probe is no longer presented as a peer's state now.** A
-  peer that was switched off, whose URL changed, that the monitor no longer polls
-  or that aged out was still badged healthy and counted. A record now carries why
-  it is not current (`Disabled`, `Monitor off`, `Old URL`, `Stale`).
-- **A peer with one node up out of twenty is no longer probed healthy.** The
-  remote verdict asked only whether *one* node was running. A peer is healthy
-  only when every node it publishes is running, none is catching up and none is
-  in error; the message names how many are syncing.
-- **A confirmed `Stop lab` is checked against the members the review page
-  listed.** The second post stopped whatever the lab happened to contain when
-  the click arrived, so a stale tab could take out a lab that had gained or lost
-  a member. The review page pins the members it showed and the confirmation
-  refuses if the lab no longer matches them.
-- **An unreadable stored lab profile is no longer reported as a non-signer.** The
-  security tab read a failure to resolve a validator key as "this lab member does
-  not sign blocks". The tab, the banner and the health tab now say the signing
-  identity could not be read and that the stored lab profile has to be fixed.
 
 - **A node started while a fast-sync archive is being unpacked is no longer
   written to.** The apply checked the node was stopped before opening the

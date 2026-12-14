@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use super::FastSyncSnapshotManager;
 use crate::snapshots::{
@@ -19,12 +19,19 @@ impl FastSyncSnapshotManager {
     pub fn verify(snapshot: &FastSyncSnapshot) -> Result<SnapshotVerification> {
         let path = match snapshot.cached_path.as_deref() {
             Some(cached) => {
-                let canonical = cached.canonicalize().with_context(|| {
-                    format!(
-                        "the cached snapshot file {} is no longer on disk",
+                let canonical = match cached.canonicalize() {
+                    Ok(canonical) => canonical,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        anyhow::bail!(
+                            "the cached snapshot file {} is no longer on disk",
+                            cached.display()
+                        )
+                    }
+                    Err(error) => anyhow::bail!(
+                        "the cached snapshot file {} could not be inspected ({error})",
                         cached.display()
-                    )
-                })?;
+                    ),
+                };
                 if !canonical.is_file() {
                     anyhow::bail!(
                         "the cached snapshot file {} is not a file",
