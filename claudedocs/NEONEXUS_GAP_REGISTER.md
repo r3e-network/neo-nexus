@@ -137,6 +137,20 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the hundred and third round
+
+* **The journal filter silently offered no kinds or no nodes when it could not
+  read them.** The kind list is built from the events that have occurred and
+  the node list from the fleet; each fell back to an empty list on a failed
+  read, so the filter rendered with only "All kinds" or "All nodes" while the
+  journal kept showing entries — the one thing the kind list comment says must
+  not happen, because an operator who picks a kind and gets nothing cannot
+  tell a quiet workspace from a broken filter. Both reads are now answered or
+  the page reports that the journal could not be loaded.
+* **Two tests pin it**: an event whose stored severity cannot be decoded makes
+  the kind filter refuse the page, and a node whose stored port cannot be
+  decoded makes the node filter do the same; both fail on the old fallback.
+
 ### Closed in the hundred and second round
 
 * **The instance page hid a console history it could not read.** The config

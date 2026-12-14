@@ -216,6 +216,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The journal filter no longer drops the kinds or nodes it could not read.**
+  The kind list is built from the events that have occurred and the node list
+  from the fleet; a failed read of either fell back to an empty list, so the
+  filter silently offered only "All kinds" or "All nodes" while the journal
+  kept showing entries. An operator could not tell a quiet workspace from a
+  broken filter. Both reads are now answered, and a failure reports that the
+  journal could not be loaded instead of rendering the filter without them.
 - **The instance page no longer hides a console history or plugin state it
   could not read.** The console history fell back to an empty list when its
   read failed, so the panel that names who ran the last commands — the operator

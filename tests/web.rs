@@ -13834,6 +13834,98 @@ fn an_unreadable_instance_read_is_not_rendered_as_no_data() {
         "the instance page did not come back: {restored}"
     );
 }
+/// The journal filter lists only the kinds that have occurred, so an operator
+/// who picks one and gets nothing knows the filter is real. A failed read of
+/// that list fell back to an empty one, silently offering only "All kinds" —
+/// indistinguishable from a workspace where nothing happened.
+#[test]
+fn an_unreadable_journal_kind_list_is_not_rendered_as_no_kinds() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let db = rusqlite::Connection::open(&server.db_path).expect("sqlite");
+    let filtered = format!("{base}/events?kind=node-updated");
+
+    // An event the unfiltered kind list must read, with a severity that cannot
+    // be decoded. The kind-filtered journal query never touches it.
+    db.execute(
+        "INSERT INTO runtime_events (occurred_at_unix, node_id, node_name, kind, severity, message) VALUES (1, NULL, NULL, 'node-created', 'info', 'node created')",
+        [],
+    )
+    .expect("record an event");
+    db.execute(
+        "UPDATE runtime_events SET severity = 'unreadable' WHERE kind = 'node-created' AND node_id IS NULL",
+        [],
+    )
+    .expect("corrupt the event");
+    let page = get_page(&http, &session, &filtered)
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("failed to load event journal"),
+        "an unreadable kind list was rendered as a filter with no kinds: {page}"
+    );
+    assert!(
+        !page.contains("<select name=\"kind\">"),
+        "a filter was rendered without the kinds it could not read: {page}"
+    );
+    db.execute(
+        "DELETE FROM runtime_events WHERE kind = 'node-created' AND node_id IS NULL",
+        [],
+    )
+    .expect("remove the corrupted event");
+
+    let restored = get_page(&http, &session, &filtered)
+        .into_string()
+        .expect("html");
+    assert!(
+        restored.contains("<select name=\"kind\">"),
+        "the journal filters did not come back: {restored}"
+    );
+}
+/// The node filter is built from the fleet. A failed fleet read fell back to an
+/// empty list, so the filter offered only "All nodes" beside a journal that
+/// kept showing entries for nodes that exist.
+#[test]
+fn an_unreadable_journal_node_list_is_not_rendered_as_no_nodes() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let db = rusqlite::Connection::open(&server.db_path).expect("sqlite");
+    let filtered = format!("{base}/events?kind=node-updated");
+
+    let node_id = create_node(&server.db_path, "events-filter", 27360);
+    db.execute(
+        "UPDATE nodes SET rpc_port = 'unreadable' WHERE id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("corrupt the node");
+    let page = get_page(&http, &session, &filtered)
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("failed to load event journal"),
+        "an unreadable fleet was rendered as no nodes to filter by: {page}"
+    );
+    assert!(
+        !page.contains("<select name=\"node\">"),
+        "a filter was rendered without the nodes it could not read: {page}"
+    );
+    db.execute(
+        "UPDATE nodes SET rpc_port = 27360 WHERE id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("restore the node");
+    let restored = get_page(&http, &session, &filtered)
+        .into_string()
+        .expect("html");
+    assert!(
+        restored.contains("<select name=\"node\">"),
+        "the journal filters did not come back: {restored}"
+    );
+}
 /// A read that failed is journalled without a node, so the agent's node-scoped
 /// journal tool never returned it. An agent that cannot tell "nothing to
 /// report" from "nobody is looking" reads a stopped monitor as a quiet fleet

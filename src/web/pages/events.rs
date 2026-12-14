@@ -110,7 +110,7 @@ fn render(state: &WebState, params: &EventsQuery) -> anyhow::Result<String> {
             ("Shown", events.len().to_string()),
             ("Scope", scope),
         ]),
-        filters = filter_form(state, params, limit),
+        filters = filter_form(state, params, limit)?,
         journal = journal(&events),
     ))
 }
@@ -163,7 +163,7 @@ fn parse_kind(raw: &str) -> anyhow::Result<Option<EventKind>> {
     EventKind::from_str(raw).map(Some)
 }
 
-fn filter_form(state: &WebState, params: &EventsQuery, limit: usize) -> String {
+fn filter_form(state: &WebState, params: &EventsQuery, limit: usize) -> anyhow::Result<String> {
     let severities = [
         ("", "All severities"),
         ("info", "Info"),
@@ -191,10 +191,12 @@ fn filter_form(state: &WebState, params: &EventsQuery, limit: usize) -> String {
     // all 93 would list 51 that no code path constructs, and an operator who
     // picks one and gets nothing cannot tell "it never happened" from "that
     // filter is broken".
+    // A read that failed is not "no kind has occurred": an operator who cannot
+    // see the kinds that happened cannot tell a quiet workspace from a broken
+    // filter. The read is answered or the page says it failed.
     let mut present: Vec<EventKind> = state
         .workspace
-        .list_events(RuntimeEventFilter::new(None, "", 500))
-        .unwrap_or_default()
+        .list_events(RuntimeEventFilter::new(None, "", 500))?
         .into_iter()
         .map(|event| event.kind)
         .collect();
@@ -215,25 +217,18 @@ fn filter_form(state: &WebState, params: &EventsQuery, limit: usize) -> String {
         .collect::<String>();
 
     let nodes = std::iter::once(String::from(r#"<option value="">All nodes</option>"#))
-        .chain(
-            state
-                .workspace
-                .list_nodes()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|node| {
-                    let selected = if node.id == params.node.trim() {
-                        " selected"
-                    } else {
-                        ""
-                    };
-                    format!(
-                        r#"<option value="{id}"{selected}>{name}</option>"#,
-                        id = html::escape(&node.id),
-                        name = html::escape(&node.name),
-                    )
-                }),
-        )
+        .chain(state.workspace.list_nodes()?.into_iter().map(|node| {
+            let selected = if node.id == params.node.trim() {
+                " selected"
+            } else {
+                ""
+            };
+            format!(
+                r#"<option value="{id}"{selected}>{name}</option>"#,
+                id = html::escape(&node.id),
+                name = html::escape(&node.name),
+            )
+        }))
         .collect::<String>();
 
     let export = format!(
@@ -251,7 +246,7 @@ fn filter_form(state: &WebState, params: &EventsQuery, limit: usize) -> String {
         node = html::escape(params.node.trim()),
     );
 
-    format!(
+    Ok(format!(
         r#"<form class="filters" method="get" action="/events">
 <label class="field"><span>Severity</span><select name="severity">{severities}</select></label>
 <label class="field"><span>Kind</span><select name="kind">{kinds}</select></label>
@@ -262,7 +257,7 @@ fn filter_form(state: &WebState, params: &EventsQuery, limit: usize) -> String {
 </form>
 <div style="margin: -6px 0 14px;">{export}</div>"#,
         query = html::escape(params.search()),
-    )
+    ))
 }
 
 fn journal(events: &[RuntimeEvent]) -> String {
