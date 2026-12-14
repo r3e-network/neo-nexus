@@ -600,6 +600,21 @@ Nothing in them is open work.
 * **One test pins it**: a unit test checks a missing binary, a directory, a
   path with an embedded NUL and a real binary and requires four distinct
   answers. Reverted to the is_file fold, the directory says not installed.
+### Closed in the hundred and sixty-first round
+
+* **A console-installed plugin recorded a `source_path` that was deleted as
+  soon as the job finished.** The upload job always removed its temporary
+  archive, while the installation record and installed manifest stored that
+  path, so every record pointed at a file that no longer existed. A successful
+  install now keeps the archive in `plugin-uploads`; failures still clean it
+  up, a replacement removes the previous managed archive, and removing a
+  package removes the archive its record named. Only files directly inside the
+  current workspace upload directory are removed, so CLI paths and records
+  restored from another host are left untouched.
+* **Two tests pin it**: web integration tests require a successful install's
+  recorded `source_path` to hold the uploaded bytes inside the upload
+  directory, and require removing the package to delete that managed archive.
+  Reverted, both fail.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

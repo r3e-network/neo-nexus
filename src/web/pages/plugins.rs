@@ -306,6 +306,12 @@ pub async fn remove_package(
             )
         }
     };
+    let managed_source = state
+        .workspace
+        .list_plugin_installations(&node.id)
+        .ok()
+        .and_then(|rows| rows.into_iter().find(|row| row.plugin_id == plugin_id))
+        .map(|row| row.source_path);
     let removal = match PluginPackageManager::remove(&node, plugin_id, &work_dir) {
         Ok(removal) => removal,
         Err(error) => {
@@ -328,6 +334,9 @@ pub async fn remove_package(
         .delete_plugin_installation(&node.id, &plugin_id.to_string())
     {
         Ok(_) => {
+            if let Some(source) = managed_source {
+                plugin_ops::remove_managed_upload(&state, &source);
+            }
             let _ = state.commands.record_event(NewRuntimeEvent {
                 node_id: Some(node.id.clone()),
                 node_name: Some(node.name.clone()),

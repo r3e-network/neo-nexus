@@ -6112,6 +6112,32 @@ fn plugin_package_upload_installs_and_journals_via_a_background_job() {
         installed,
         "the background job should persist a plugin installation row"
     );
+    let installation = repository
+        .list_plugin_installations(&node_id)
+        .expect("installations")
+        .into_iter()
+        .find(|row| row.plugin_id == PluginId::RpcServer)
+        .expect("installation record");
+    assert!(
+        installation.source_path.is_file(),
+        "the recorded package path must still name the uploaded archive: {}",
+        installation.source_path.display()
+    );
+    assert_eq!(
+        std::fs::read(&installation.source_path).expect("retained archive"),
+        package,
+        "the retained archive must still hold the uploaded bytes"
+    );
+    let uploads = server
+        .state
+        .workspace_child_dir("plugin-uploads")
+        .canonicalize()
+        .expect("upload dir");
+    assert_eq!(
+        installation.source_path.parent(),
+        Some(uploads.as_path()),
+        "the retained archive must live in the workspace upload directory"
+    );
 
     let journalled = wait_until(Duration::from_secs(10), || {
         repository
@@ -11278,12 +11304,17 @@ fn a_plugin_package_is_removed_only_when_it_is_out_of_the_launch_configuration()
     std::fs::create_dir_all(&sibling_dir).expect("mkdir sibling");
     std::fs::write(package_dir.join("RpcServer.dll"), b"assembly").expect("write assembly");
     std::fs::write(sibling_dir.join("RestServer.dll"), b"other").expect("write sibling");
+    let upload_dir = server.state.workspace_child_dir("plugin-uploads");
+    std::fs::create_dir_all(&upload_dir).expect("mkdir uploads");
+    let uploaded_archive = upload_dir.join("plugin-test-package.zip");
+    std::fs::write(&uploaded_archive, b"archive").expect("write archive");
+    let uploaded_archive = uploaded_archive.canonicalize().expect("canonical archive");
     repo.upsert_plugin_installation(&neo_nexus::plugins::PluginInstallation {
         node_id: node.id.clone(),
         plugin_id: neo_nexus::catalog::PluginId::RpcServer,
         installed_path: package_dir.clone(),
         manifest_path: package_dir.join(".neonexus").join("manifest.json"),
-        source_path: PathBuf::from("rpc-server.zip"),
+        source_path: uploaded_archive.clone(),
         sha256: "ab".repeat(32),
         package_bytes: 8,
         installed_files: 1,
@@ -11326,6 +11357,10 @@ fn a_plugin_package_is_removed_only_when_it_is_out_of_the_launch_configuration()
         "{location}"
     );
     assert!(!package_dir.exists(), "the package directory must be gone");
+    assert!(
+        !uploaded_archive.exists(),
+        "the managed upload archive must be removed with its record"
+    );
     assert!(
         sibling_dir.join("RestServer.dll").is_file(),
         "another package in the same tree must survive"

@@ -359,12 +359,27 @@ fn install_plugin_job(
                 // the previous one is put back instead of leaving files no
                 // record names.
                 reporter.stage("recording the installation");
+                let previous_source = state
+                    .workspace
+                    .list_plugin_installations(&node.id)
+                    .ok()
+                    .and_then(|rows| {
+                        rows.into_iter()
+                            .find(|row| row.plugin_id == installation.plugin_id)
+                    })
+                    .map(|row| row.source_path);
                 state
                     .commands
                     .upsert_plugin_installation(installation)
                     .map_err(|error| {
                         anyhow::anyhow!("the installation record could not be saved: {error}")
-                    })
+                    })?;
+                if let Some(previous_source) = previous_source {
+                    if previous_source != installation.source_path {
+                        remove_managed_upload(state, &previous_source);
+                    }
+                }
+                Ok(())
             },
         )
         .map_err(|error| anyhow::anyhow!("install failed: {error}"))?;
@@ -383,8 +398,26 @@ fn install_plugin_job(
         });
         Ok(message)
     })();
-    let _ = fs::remove_file(temp_path);
+    if outcome.is_err() {
+        let _ = fs::remove_file(temp_path);
+    }
     outcome.map_err(|error| error.to_string())
+}
+
+/// Remove an uploaded package archive once no record names it anymore.
+///
+/// A successful install keeps the archive so the recorded `source_path`
+/// names a file that exists; only files directly inside this workspace's
+/// upload directory are removed, leaving paths installed by CLI or restored
+/// from another host untouched.
+pub(super) fn remove_managed_upload(state: &WebState, source_path: &Path) {
+    let Ok(upload_dir) = state.workspace_child_dir(UPLOAD_DIR).canonicalize() else {
+        return;
+    };
+    if source_path.parent() != Some(upload_dir.as_path()) {
+        return;
+    }
+    let _ = fs::remove_file(source_path);
 }
 
 /// Send the browser back to the plugins page for the node it was working on,

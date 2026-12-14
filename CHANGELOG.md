@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A console-installed plugin no longer records an upload path that is
+  deleted after the job.** The background installer removed the uploaded
+  archive on success while the installation record and installed manifest kept
+  naming it as `source_path`. A successful install keeps the archive in the
+  workspace `plugin-uploads` directory; a failed one still cleans up, and a
+  replaced or removed package removes its managed upload archive.
 - **A runtime binary that cannot be inspected is no longer called not
   installed.** `make_executable` on Windows asked `Path::is_file()`, which
   reported a directory and a failed metadata read as a binary that was not
