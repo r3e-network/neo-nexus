@@ -230,3 +230,43 @@ fn a_backup_path_that_cannot_be_inspected_is_not_assumed_free() {
     assert!(text.contains("could not be inspected"), "{text}");
     assert!(text.contains("inspectable"), "{text}");
 }
+
+/// A config file whose backup metadata cannot be read stops the reconcile
+/// instead of being overwritten without a copy.
+#[test]
+fn a_config_backup_that_cannot_be_inspected_stops_the_reconcile() -> Result<()> {
+    let missing = config_backup_is_present(
+        std::path::Path::new("nodes/a/config.toml"),
+        true,
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+    )?;
+    assert!(!missing);
+
+    let skipped = config_backup_is_present(
+        std::path::Path::new("nodes/a/config.toml"),
+        false,
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "access denied",
+        )),
+    )?;
+    assert!(!skipped);
+
+    let error = config_backup_is_present(
+        std::path::Path::new("nodes/a/config.toml"),
+        true,
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "access denied",
+        )),
+    )
+    .err()
+    .map(|error| format!("{error:#}"))
+    .unwrap_or_default();
+    assert!(
+        error.contains("could not be inspected for backup"),
+        "unexpected error: {error}"
+    );
+    assert!(error.contains("access denied"), "unexpected error: {error}");
+    Ok(())
+}

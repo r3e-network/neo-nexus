@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A configuration reconciliation no longer overwrites a drifted config
+  without a backup when the file cannot be inspected.** The backup branch
+  asked `Path::exists()` about the config before saving the copy, so a metadata
+  failure that was not absence skipped the backup and let the atomic write
+  proceed. Only NotFound now means there is nothing to copy; an existing file
+  is backed up, and any other metadata failure stops the reconcile naming the
+  path and reason.
 - **A publish target that changed while a file set was staged is inspected
   again instead of tested with `Path::exists()`.** `publish_one` asked
   `exists()` before moving an existing file aside, so a symbolic link planted

@@ -353,7 +353,7 @@ impl ConfigReconciler {
         }
 
         let mut backup_path = None;
-        if create_backup && config_path.exists() {
+        if config_backup_is_present(config_path, create_backup, fs::metadata(config_path))? {
             let timestamp = current_unix_time();
             let base_name = config_path
                 .file_name()
@@ -401,6 +401,32 @@ impl ConfigReconciler {
             bytes_written,
             post_check_status: post_check.status,
         })
+    }
+}
+
+/// Whether the config file reconciliation is about to replace exists and
+/// should be backed up first.
+///
+/// Only NotFound means there is nothing to copy. Any other metadata failure
+/// is returned rather than letting the reconcile overwrite the file without a
+/// backup.
+fn config_backup_is_present(
+    config_path: &Path,
+    create_backup: bool,
+    metadata: std::io::Result<std::fs::Metadata>,
+) -> Result<bool> {
+    if !create_backup {
+        return Ok(false);
+    }
+    match metadata {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "config file {} could not be inspected for backup",
+                config_path.display()
+            )
+        }),
     }
 }
 

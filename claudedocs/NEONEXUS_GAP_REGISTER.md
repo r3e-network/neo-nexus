@@ -453,6 +453,19 @@ Nothing in them is open work.
   published name and requires `publish_staged` to refuse while keeping the link,
   and another passes NotFound and PermissionDenied metadata to the classifier.
   Reverted to `exists()`, both fail.
+### Closed in the hundred and forty-ninth round
+
+* **A configuration reconciliation could skip the pre-overwrite backup when
+  the config could not be inspected.** The backup branch asked
+  `Path::exists()` about the config, so a metadata failure other than absence
+  read as nothing to copy and the reconcile replaced the file without saving
+  it. A helper now inspects the file with `fs::metadata`: an existing file is
+  backed up, NotFound means there is nothing to copy, and any other failure
+  stops the reconcile with the path and reason.
+* **One test pins it**: a unit test passes NotFound, PermissionDenied with
+  backups disabled, and PermissionDenied with backups enabled to the helper and
+  requires the skip, the skip and the error naming the path and reason.
+  Reverted, the last case returns false.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web
