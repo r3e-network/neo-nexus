@@ -1,0 +1,89 @@
+use std::path::Path;
+
+use anyhow::Result;
+
+use super::{publish_file_set, publish_staged, staged_path, StagedPath};
+
+#[test]
+fn a_set_is_published_whole_and_replaces_the_previous_one() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let output = dir.path();
+
+    let first = publish_file_set(output, &[("report.txt", b"one"), ("report.json", b"{}")])?;
+    assert_eq!(first[0], output.join("report.txt"));
+    assert_eq!(first[1], output.join("report.json"));
+
+    let second = publish_file_set(
+        output,
+        &[("report.txt", b"two"), ("report.json", b"{\"n\":2}")],
+    )?;
+    assert_eq!(std::fs::read(&second[0])?, b"two".to_vec());
+    assert_eq!(std::fs::read_to_string(&second[1])?, "{\"n\":2}");
+    assert!(leftovers(output)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_name_held_by_something_that_is_not_a_file_is_refused_before_anything_is_written() -> Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let output = dir.path();
+    std::fs::create_dir(output.join("report.json"))?;
+
+    let error = publish_file_set(output, &[("report.txt", b"text"), ("report.json", b"{}")])
+        .expect_err("a published name held by a directory must be refused");
+    assert!(
+        error.to_string().contains("not a regular file"),
+        "the refusal says what it refused: {error}"
+    );
+    assert!(!output.join("report.txt").exists());
+    assert!(leftovers(output)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_publish_that_fails_part_way_puts_the_previous_set_back() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let output = dir.path();
+    std::fs::write(output.join("report.txt"), b"previous text")?;
+
+    // The second file cannot take its name: its directory does not exist.
+    let staged = [
+        staged_path(output, "report.txt"),
+        StagedPath {
+            temp: output.join("second.tmp"),
+            published: output.join("missing").join("report.json"),
+        },
+    ];
+    std::fs::write(&staged[0].temp, b"new text")?;
+    std::fs::write(&staged[1].temp, b"new json")?;
+
+    let error = publish_staged(&staged).expect_err("a name that cannot be taken must fail");
+    let chain = format!("{error:#}");
+    assert!(
+        chain.contains("failed to publish"),
+        "the failure names the file it could not publish: {chain}"
+    );
+    assert!(
+        chain.contains("nothing was published"),
+        "the failure says what the rollback did: {chain}"
+    );
+    assert_eq!(
+        std::fs::read(output.join("report.txt"))?,
+        b"previous text".to_vec()
+    );
+    assert!(leftovers(output)?.is_empty());
+    Ok(())
+}
+
+fn leftovers(dir: &Path) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".tmp") || name.ends_with(".previous") {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}

@@ -83,3 +83,45 @@ fn readiness_report_writes_text_and_json_evidence() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn an_export_that_cannot_finish_leaves_no_half_written_report() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let output = temp_dir.path().join("readiness");
+    std::fs::create_dir_all(&output)?;
+    // Something that is not a regular file holds the JSON name, so this
+    // export cannot finish.
+    std::fs::create_dir(output.join("workspace-readiness-1800000000.json"))?;
+    let diagnostics = FleetDiagnostics {
+        score: 100,
+        ready_nodes: 0,
+        warning_count: 0,
+        critical_count: 0,
+        nodes: Vec::new(),
+    };
+
+    let error = WorkspaceReadinessReporter::write_at(
+        &output,
+        temp_dir.path().join("neonexus.db"),
+        &diagnostics,
+        "test-version",
+        1_800_000_000,
+    )
+    .expect_err("a JSON name held by a directory must fail the export");
+
+    // The text half is not published on its own, and nothing is left staged.
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(&output)? {
+        names.push(entry?.file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    assert_eq!(
+        names,
+        vec!["workspace-readiness-1800000000.json".to_string()]
+    );
+    assert!(
+        error.to_string().contains("not a regular file"),
+        "the refusal says what it refused: {error}"
+    );
+    Ok(())
+}

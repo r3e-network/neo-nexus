@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use super::super::{VALIDATION_REPORT_JSON_FILE, VALIDATION_REPORT_TEXT_FILE};
 use super::checks::LaunchPackValidationCheck;
+use crate::utils::artifact::publish_file_set;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PrivateNetworkLaunchPackValidation {
@@ -62,24 +63,18 @@ impl PrivateNetworkLaunchPackValidation {
                 self.root_path.display()
             )
         })?;
+        // Both halves are rendered before either is published, so a report
+        // that cannot be written completely is not written at all.
         let text = self.to_cli_text();
-        let text_path = self.root_path.join(VALIDATION_REPORT_TEXT_FILE);
-        fs::write(&text_path, text.as_bytes()).with_context(|| {
-            format!(
-                "failed to write launch pack validation report {}",
-                text_path.display()
-            )
-        })?;
-
         let json = serde_json::to_string_pretty(self)
             .context("failed to render launch pack validation JSON report")?;
-        let json_path = self.root_path.join(VALIDATION_REPORT_JSON_FILE);
-        fs::write(&json_path, json.as_bytes()).with_context(|| {
-            format!(
-                "failed to write launch pack validation report {}",
-                json_path.display()
-            )
-        })?;
+        let [text_path, json_path] = publish_file_set(
+            &self.root_path,
+            &[
+                (VALIDATION_REPORT_TEXT_FILE, text.as_bytes()),
+                (VALIDATION_REPORT_JSON_FILE, json.as_bytes()),
+            ],
+        )?;
 
         Ok(PrivateNetworkLaunchPackValidationReport {
             text_path,
