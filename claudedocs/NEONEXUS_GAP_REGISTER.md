@@ -207,6 +207,26 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the fifty-fifth round
+
+* **A plugin package record read as installed over files the host no longer
+  has.** The record is written once, at install time, and nothing re-checked
+  it, so a directory removed by hand left a row saying `installed` over files
+  this host no longer has — the same gap the runtime table closed with its own
+  on-disk column. `PluginInstallation::is_on_disk` checks the directory and
+  the manifest the record names, and both the Plugins page and the node
+  configuration tab say `record only — files missing` when they are not there.
+  A unit test covers the predicate and an integration test covers the page in
+  both states; both fail without the check.
+
+### Closed in the fifty-fourth round
+
+* **`--import-backup` mutated a workspace with no audit entry.** The console
+  has written `BackupImported` since the import was first wired there, so an
+  operator asking what replaced their fleet got an answer only if the restore
+  had been done from a browser. Both CLI forms now record the same entry,
+  carrying the counts the import reported.
+
 ### Closed in the fifty-third round
 
 * **A read-only node with a dormant signer binding could not start from the
