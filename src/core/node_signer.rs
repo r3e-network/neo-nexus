@@ -672,14 +672,30 @@ pub fn check_neo_cli_signing_runtime_root(
         .join("Plugins")
         .join(plugin)
         .join(format!("{plugin}.dll"));
-    match std::fs::symlink_metadata(&assembly) {
+    plugin_assembly_problem(&assembly, std::fs::symlink_metadata(&assembly))
+}
+
+/// What is wrong with a required neo-cli plugin assembly, if anything.
+///
+/// Absence is the only stat failure that says the assembly is not installed; a
+/// permission refusal or malformed path is reported as an inspection failure
+/// with its reason, so an operator does not reinstall a file already there.
+fn plugin_assembly_problem(
+    assembly: &Path,
+    metadata: std::io::Result<std::fs::Metadata>,
+) -> Option<String> {
+    match metadata {
         Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => None,
         Ok(_) => Some(format!(
             "required neo-cli plugin assembly {} must be a regular non-symlink file",
             assembly.display()
         )),
-        Err(_) => Some(format!(
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(format!(
             "required neo-cli plugin assembly {} is not installed",
+            assembly.display()
+        )),
+        Err(error) => Some(format!(
+            "required neo-cli plugin assembly {} could not be inspected ({error})",
             assembly.display()
         )),
     }
@@ -719,17 +735,10 @@ fn ensure_neo_cli_runtime_root(
             .join("Plugins")
             .join(plugin)
             .join(format!("{plugin}.dll"));
-        let metadata = std::fs::symlink_metadata(&assembly).with_context(|| {
-            format!(
-                "required neo-cli plugin assembly {} is not installed",
-                assembly.display()
-            )
-        })?;
-        if !metadata.is_file() || metadata.file_type().is_symlink() {
-            anyhow::bail!(
-                "required neo-cli plugin assembly {} must be a regular non-symlink file",
-                assembly.display()
-            );
+        if let Some(problem) =
+            plugin_assembly_problem(&assembly, std::fs::symlink_metadata(&assembly))
+        {
+            anyhow::bail!("{problem}");
         }
     }
     Ok(())

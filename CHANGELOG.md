@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A neo-cli plugin assembly that cannot be inspected is no longer called not
+  installed.** The signing-runtime root check matched `symlink_metadata` with
+  `Err(_)`, so a permission refusal or a malformed path produced the same
+  message as an assembly that is not there — both in the read-only check and
+  when preparing a launch. Only absence now says the assembly is not installed;
+  any other stat failure says it could not be inspected and names the reason,
+  while a directory or link keeps its regular-file message.
 - **A NeoFS service path that cannot be inspected is no longer called missing
   or not regular.** Loading a NeoFS deployment checked its config, wallet and
   program with `symlink_metadata(...).is_ok_and(...)`, so a path the OS refused

@@ -331,6 +331,19 @@ Nothing in them is open work.
   names a binary with an escaped NUL, then a missing path, then a directory,
   and requires the three distinct messages. Reverted, the NUL case reports
   missing or not regular.
+### Closed in the hundred and fortieth round
+
+* **A neo-cli plugin assembly whose stat failed was reported as not
+  installed.** `check_neo_cli_signing_runtime_root` matched the metadata with
+  `Err(_)` and `ensure_neo_cli_runtime_root` wrapped every error with the same
+  context, so a permission refusal or malformed path read as a missing plugin.
+  A shared classifier now keeps the installed wording for NotFound alone,
+  reports a non-file or link as before, and names the reason for any other
+  stat failure in both the check and the launch preparation.
+* **One test pins it**: a unit test passes a PermissionDenied stat and a
+  NotFound stat to the classifier and requires the inspected wording with its
+  reason in the first case and the installed wording in the second. Reverted,
+  the first case says not installed.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

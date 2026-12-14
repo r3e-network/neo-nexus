@@ -280,3 +280,24 @@ fn a_read_only_duty_resolves_an_inert_expected_context() {
     assert!(context.wallet.is_none());
     assert!(context.consensus_signer.is_none());
 }
+
+/// A plugin assembly stat that failed for any reason other than absence is
+/// not reported as not installed.
+#[test]
+fn a_plugin_assembly_stat_failure_is_not_called_missing() {
+    let assembly = std::path::Path::new(
+        "/opt/neo-cli/Plugins/Neo.Plugins.RpcServer/Neo.Plugins.RpcServer.dll",
+    );
+    let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "access denied");
+    let problem = plugin_assembly_problem(assembly, Err(denied))
+        .expect("a failed inspection must be reported");
+    assert!(problem.contains("could not be inspected"), "{problem}");
+    assert!(problem.contains("access denied"), "{problem}");
+    assert!(!problem.contains("not installed"), "{problem}");
+
+    let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "not found");
+    let problem = plugin_assembly_problem(assembly, Err(missing))
+        .expect("an absent assembly must be reported");
+    assert!(problem.contains("is not installed"), "{problem}");
+    assert!(!problem.contains("could not be inspected"), "{problem}");
+}
