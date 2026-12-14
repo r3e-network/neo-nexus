@@ -234,6 +234,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An archive of nodes with RPC disabled no longer fails its own validator.**
+  A node records port `0` when RPC is switched off, and two such nodes both
+  carry it. The backup validator inserted every RPC port into its uniqueness
+  map, so the second node failed with `duplicate backup node port 0`: a
+  workspace with two RPC-disabled nodes could neither check nor restore the
+  archive it had just exported. Zero ports are now skipped, as the node editor
+  and the network update path already do; a zero P2P or WebSocket port is
+  still refused by the per-node config check.
+
 - **A shutdown that cannot read a node row no longer reports a clean stop.**
   `shutdown_owned` stopped the process this workbench owned and then read the
   node row to settle it to `Stopped`; when that read failed the error was

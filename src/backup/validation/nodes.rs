@@ -181,5 +181,11 @@ fn backup_node_ports(node: &NodeConfig) -> Vec<(&'static str, u16)> {
     if let Some(port) = node.ws_port {
         ports.push(("WS", port));
     }
+    // Zero is the sentinel a node stores when RPC is disabled, not a port it
+    // binds. Two nodes with RPC off both carry zero and do not collide;
+    // treating it as a port rejected the archive the workspace itself had
+    // just written. A zero P2P or WebSocket port is still refused by
+    // `validate_node_config` before this list is read.
+    ports.retain(|(_, port)| *port != 0);
     ports
 }
