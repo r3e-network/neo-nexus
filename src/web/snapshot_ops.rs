@@ -268,6 +268,30 @@ fn redraw(state: &WebState, draft: &SnapshotDraft, field: &'static str, message:
     }
 }
 
+/// Forget a registered snapshot.
+///
+/// The inventory row is the only thing removed: the source archive and any
+/// cached copy stay on disk, because the workspace does not own files a
+/// manifest only named. A failed delete leaves the row in place and reports
+/// the database error rather than a snapshot that was not there.
+pub async fn remove_snapshot(
+    State(state): State<WebState>,
+    Path(snapshot_id): Path<String>,
+) -> Response {
+    let outcome = (|| -> anyhow::Result<String> {
+        let snapshot = load_snapshot(&state, &snapshot_id)?;
+        let removed = state.commands.delete_fast_sync_snapshot(&snapshot.id)?;
+        anyhow::ensure!(removed, "snapshot {} was not found", snapshot.id);
+        let message = format!(
+            "snapshot '{}' removed from the workspace; its files stay on disk",
+            snapshot.label
+        );
+        record(&state, EventKind::SnapshotRemoved, message.clone());
+        Ok(message)
+    })();
+    respond(outcome)
+}
+
 /// Resolve a snapshot by id, or say plainly that it is not registered.
 fn load_snapshot(state: &WebState, snapshot_id: &str) -> anyhow::Result<FastSyncSnapshot> {
     state

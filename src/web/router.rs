@@ -288,6 +288,12 @@ pub fn build_router(state: WebState) -> Router {
             "/snapshots/{snapshot_id}/apply/{node_id}",
             get(pages::snapshots::apply_confirmation).post(control::apply_snapshot),
         )
+        // Forgetting a registered snapshot removes only the inventory record;
+        // the page says so before the POST follows, like every other removal.
+        .route(
+            "/snapshots/{snapshot_id}/remove",
+            get(pages::snapshots::remove_confirmation).post(snapshot_ops::remove_snapshot),
+        )
         .route("/wallets", get(pages::wallets::wallets))
         .route("/wallets/import", post(wallet_ops::import_wallet_profile))
         .route("/wallets/validate", post(wallet_ops::validate_wallet_file))

@@ -62,6 +62,7 @@ define_event_kinds! {
     SnapshotDownloaded => "snapshot-downloaded",
     SnapshotCached => "snapshot-cached",
     SnapshotApplied => "snapshot-applied",
+    SnapshotRemoved => "snapshot-removed",
     BlockCacheAdvanced => "block-cache-advanced",
     BlockCacheReplayed => "block-cache-replayed",
     ReplicaVerified => "replica-verified",

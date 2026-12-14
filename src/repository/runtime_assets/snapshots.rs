@@ -111,4 +111,14 @@ impl Repository {
         ensure_affected_rows(changed, "fast sync snapshot", id)?;
         Ok(())
     }
+
+    /// Forget a registered snapshot. The record is what is removed: the
+    /// source archive and any cached copy stay on disk, because the workspace
+    /// does not own files a manifest only named.
+    pub fn delete_fast_sync_snapshot(&self, id: &str) -> Result<bool> {
+        let connection = self.connection()?;
+        let changed =
+            connection.execute("DELETE FROM fast_sync_snapshots WHERE id = ?1", params![id])?;
+        Ok(changed > 0)
+    }
 }

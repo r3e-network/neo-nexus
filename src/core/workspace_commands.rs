@@ -333,6 +333,10 @@ impl WorkspaceCommands {
             .mark_fast_sync_snapshot_verified(id, verification)
     }
 
+    pub fn delete_fast_sync_snapshot(&self, id: &str) -> Result<bool> {
+        self.repository.delete_fast_sync_snapshot(id)
+    }
+
     pub fn mark_runtime_catalog_profile_loaded(
         &self,
         id: &str,

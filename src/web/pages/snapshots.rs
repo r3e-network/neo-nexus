@@ -446,7 +446,12 @@ fn snapshot_table(snapshots: &[FastSyncSnapshot], nodes: &[NodeConfig]) -> Strin
                         }),
                 ),
                 html::cell(&snapshot.bytes.map_or("—".to_string(), format_bytes)),
-                html::raw_cell(&format!("{}{}", lifecycle_actions(snapshot), apply_actions)),
+                html::raw_cell(&format!(
+                    "{}{}{}",
+                    lifecycle_actions(snapshot),
+                    apply_actions,
+                    remove_link(snapshot)
+                )),
             ])
         })
         .collect::<Vec<_>>();
@@ -519,6 +524,19 @@ fn lifecycle_button(snapshot_id: &str, action: &str, label: &str) -> String {
             <button type='submit' class='btn btn-sm'>{label}</button>
         </form>",
         html::urlencoding_lite(snapshot_id),
+    )
+}
+
+/// The way to forget a snapshot the workspace no longer wants.
+///
+/// A registered manifest whose source is gone, or whose digest was entered
+/// wrong, stayed in the inventory for the life of the database: there was no
+/// control to remove it. The link opens a confirmation page rather than
+/// acting on the click.
+fn remove_link(snapshot: &FastSyncSnapshot) -> String {
+    format!(
+        "<div class='actions'><a class='btn btn-sm' href='/snapshots/{}/remove'>Remove</a></div>",
+        html::urlencoding_lite(&snapshot.id)
     )
 }
 
@@ -671,6 +689,61 @@ pub async fn apply_confirmation(
         directory = html::escape(&data_dir.display().to_string()),
         there = html::escape(&there),
         control = control,
+    ))
+}
+
+/// The page a snapshot removal is confirmed on.
+///
+/// Removing the record is not deleting an archive: the source file and any
+/// cached copy stay on disk, because the workspace does not own files a
+/// manifest only named. Saying that on the page is the difference between an
+/// operator freeing a stale inventory row and believing they erased tens of
+/// gigabytes.
+pub async fn remove_confirmation(
+    State(state): State<WebState>,
+    Path(snapshot_id): Path<String>,
+) -> Response {
+    let page = |body: String| {
+        Html(html::layout(
+            "Remove snapshot",
+            "snapshots",
+            html::Flash::default(),
+            &body,
+        ))
+        .into_response()
+    };
+    let snapshot = match state.workspace.list_fast_sync_snapshots() {
+        Ok(snapshots) => snapshots.into_iter().find(|s| s.id == snapshot_id),
+        Err(error) => return page(html::note(&format!("failed to load snapshots: {error}"))),
+    };
+    let Some(snapshot) = snapshot else {
+        return page(html::note(&format!("snapshot {snapshot_id} was not found")));
+    };
+    let action = format!("/snapshots/{}/remove", html::urlencoding_lite(&snapshot.id));
+    let cached = snapshot.cached_path.as_ref().map_or_else(
+        || "No cached copy is recorded for it.".to_string(),
+        |path| format!("Its cached copy at {} stays on disk.", path.display()),
+    );
+    let source = if snapshot.source_path.as_os_str().is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Its source path {} is untouched.",
+            snapshot.source_path.display()
+        )
+    };
+    page(format!(
+        r#"<h2>Remove snapshot {label}?</h2>
+<p class="muted">This forgets the workspace record of the snapshot. It removes nothing from disk, and a node's chain data is not changed.</p>
+<p>{cached}{source}</p>
+<form method="post" action="{action}">
+<button class="danger" type="submit">Remove snapshot</button>
+<a class="btn" href="/snapshots">Cancel</a>
+</form>"#,
+        label = html::escape(&snapshot.label),
+        cached = html::escape(&cached),
+        source = html::escape(&source),
+        action = action,
     ))
 }
 

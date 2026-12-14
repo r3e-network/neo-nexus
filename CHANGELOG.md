@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A registered snapshot can be forgotten.** A fast-sync snapshot manifest
+  entered with the wrong digest, or pointing at a source that is gone, stayed in
+  the inventory for the life of the database: there was no way to remove it.
+  Every row now links to a confirmation page that says what is removed (the
+  workspace record) and what is not (the source archive, any cached copy, a
+  node's chain data), and the POST that follows forgets the record and journals
+  `snapshot-removed`. Removing a record that is already gone is answered as not
+  found rather than as a success.
 - **An agent can read the workspace's own journal.** Every entry a monitor
   writes about a read the whole workspace shares — a read that failed, the
   recovery that followed, a policy change — carries no node, so the

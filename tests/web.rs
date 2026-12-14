@@ -14165,3 +14165,128 @@ fn a_delete_confirmation_whose_fleet_read_failed_does_not_say_the_node_is_gone()
     );
     assert_eq!(confirm.status(), 200);
 }
+
+/// A registered snapshot can be forgotten from the inventory page. The record
+/// goes, nothing on disk does, and the removal is journalled.
+#[test]
+fn a_registered_snapshot_can_be_removed_from_the_workspace() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let source_dir = tempfile::tempdir().expect("temp snapshot source");
+    let source_path = source_dir.path().join("chain.acc");
+    std::fs::write(&source_path, "fast sync snapshot payload").expect("write snapshot source");
+    let (sha256, _bytes) =
+        neo_nexus::snapshots::sha256_file(&source_path).expect("hash snapshot source");
+    let save = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/save"),
+        &format!(
+            "id=removable-snap&label=Removable+Snapshot&network=testnet&node_type=neo-rs\
+             &source_path={}&source_url=&download_file_name=&download_max_bytes=&expected_sha256={}",
+            html::urlencoding_lite(&source_path.display().to_string()),
+            sha256,
+        ),
+    );
+    assert_eq!(save.status(), 303);
+    let cached = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/removable-snap/cache"),
+        "",
+    );
+    assert_eq!(cached.status(), 303);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let snapshot = repository
+        .list_fast_sync_snapshots()
+        .expect("snapshots")
+        .into_iter()
+        .find(|snapshot| snapshot.id == "removable-snap")
+        .expect("registered snapshot");
+    let cached_path = snapshot.cached_path.clone().expect("cached copy");
+
+    let list = get_page(&http, &session, &format!("{base}/snapshots"));
+    assert_eq!(list.status(), 200);
+    let list_body = list.into_string().expect("inventory html");
+    assert!(
+        list_body.contains("/snapshots/removable-snap/remove"),
+        "the inventory offers no way to remove a registered snapshot"
+    );
+
+    let confirm = get_page(
+        &http,
+        &session,
+        &format!("{base}/snapshots/removable-snap/remove"),
+    );
+    assert_eq!(confirm.status(), 200);
+    let confirm_body = confirm.into_string().expect("confirmation html");
+    assert!(
+        confirm_body.contains("removes nothing from disk"),
+        "the confirmation does not say what stays: {confirm_body}"
+    );
+    assert!(
+        confirm_body.contains("stays on disk"),
+        "the confirmation does not name the cached copy: {confirm_body}"
+    );
+    assert!(
+        confirm_body.contains(r#"action="/snapshots/removable-snap/remove""#),
+        "the confirmation does not post to the removal route: {confirm_body}"
+    );
+
+    let removed = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/removable-snap/remove"),
+        "",
+    );
+    assert_eq!(removed.status(), 303);
+    let location = removed.header("location").expect("flash redirect");
+    let flash = neo_nexus::web::html::percent_decode(location);
+    assert!(
+        flash.contains("removed from the workspace"),
+        "the removal was not confirmed: {flash}"
+    );
+
+    let after = Repository::open(&server.db_path).expect("workspace");
+    assert!(
+        after
+            .list_fast_sync_snapshots()
+            .expect("snapshots")
+            .is_empty(),
+        "the snapshot record is still in the inventory"
+    );
+    assert!(
+        source_path.is_file(),
+        "removing the record removed the source archive"
+    );
+    assert!(
+        cached_path.is_file(),
+        "removing the record removed the cached copy"
+    );
+    let kinds: Vec<String> = after
+        .list_events(RuntimeEventFilter::new(None, "", 200))
+        .expect("events")
+        .into_iter()
+        .map(|event| event.kind.to_string())
+        .collect();
+    assert!(
+        kinds.iter().any(|kind| kind == "snapshot-removed"),
+        "the removal was not journalled: {kinds:?}"
+    );
+
+    let again = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/removable-snap/remove"),
+        "",
+    );
+    assert_eq!(again.status(), 303);
+    let again_flash =
+        neo_nexus::web::html::percent_decode(again.header("location").expect("flash redirect"));
+    assert!(
+        again_flash.contains("was not found"),
+        "a second removal did not say the snapshot was gone: {again_flash}"
+    );
+}

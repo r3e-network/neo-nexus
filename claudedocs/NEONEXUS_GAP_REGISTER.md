@@ -106,6 +106,9 @@ while an install job for that node is in flight.
   source is gone — stays in the inventory for the life of the database. The
   apply path now says what it will do before it does it, but there is still no
   way to forget a snapshot.
+  Closed in the hundred and sixth round: each row now links to a confirmation
+  page that forgets the record, says the files stay on disk, and journals
+  `snapshot-removed`.
 * **`/api/fleet` reports a sizing `flavor` that no host was measured for.**
   The field is a per-duty reference string ("8 vCPU · 32 GB RAM · 1 Gbps"), and
   `docs/openapi/schemas.yaml` describes it as a sizing profile summary for the
@@ -136,6 +139,20 @@ Those entries are kept verbatim in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md), so this
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
+
+### Closed in the hundred and sixth round
+
+* **A registered snapshot could not be removed from the workspace.** The
+  deferred inventory record now has a control: `/snapshots` links each row to a
+  confirmation page that says only the workspace record is removed — the source
+  archive, any cached copy and a node's chain data stay — and the POST that
+  follows deletes the row and journals `snapshot-removed`. A second removal is
+  answered as not found instead of a success.
+* **Two tests pin it**: the repository forgets the record without touching the
+  source or cached files and reports a repeated delete as false; over HTTP the
+  inventory link, the confirmation wording, the removal, the journal entry,
+  the surviving files and the repeated-removal refusal are checked. Reverted,
+  the web test fails because the inventory offers no way to remove a row.
 
 ### Closed in the hundred and fifth round
 
