@@ -43,6 +43,7 @@ use std::{
 /// Continue reviewing committed changes even after scheduling is disabled.
 pub(super) fn worker(state: EngineState, stop: Arc<AtomicBool>) {
     let mut advisor = UpgradeAdvisor::default();
+    let mut probe_state = Probe::default();
     while !stop.load(Ordering::Relaxed) {
         let at = now();
         match state.repository.pending_upgrades() {
@@ -75,7 +76,7 @@ pub(super) fn worker(state: EngineState, stop: Arc<AtomicBool>) {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        probe(&state, &stop);
+        probe_state.pass(&state, &stop);
         std::thread::park_timeout(Duration::from_secs(1));
     }
 }
@@ -83,14 +84,74 @@ pub(super) fn worker(state: EngineState, stop: Arc<AtomicBool>) {
 #[cfg(test)]
 impl super::state::LoopState {
     pub(super) fn probe_runtime_upgrade(&mut self, state: &EngineState) {
-        probe(state, &AtomicBool::new(false));
+        Probe::default().pass(state, &AtomicBool::new(false));
     }
 }
-fn probe(state: &EngineState, stop: &AtomicBool) {
-    let Ok(policy) = state.repository.load_runtime_upgrade_policy() else {
-        log::warn!("Cannot load runtime upgrade policy");
-        return;
-    };
+/// What the probe remembers between passes, so one failing read is
+/// reported once rather than on every second of the loop.
+#[derive(Default)]
+pub(super) struct Probe {
+    /// Whether the last pass could not read the upgrade policy.
+    policy_read_failing: bool,
+}
+
+impl Probe {
+    /// One pass: read the policy, and run the upgrade when it is due.
+    pub(super) fn pass(&mut self, state: &EngineState, stop: &AtomicBool) {
+        let policy = match state.repository.load_runtime_upgrade_policy() {
+            Ok(policy) => {
+                if self.policy_read_failing {
+                    self.policy_read_failing = false;
+                    log::info!(
+                        "neo-nexus: the runtime upgrade policy could be read again; the schedule resumes"
+                    );
+                    if let Err(write_error) = state.repository.record_read_recovered(
+                        EventKind::RuntimeUpgradePolicyUnreadable,
+                        "The runtime upgrade policy could be read again, so the automatic upgrade \
+                         schedule resumes: the policy the workspace holds decides when the next \
+                         pass runs.",
+                    ) {
+                        log::error!(
+                            "neo-nexus: could not journal that the runtime upgrade policy is readable again: {write_error}"
+                        );
+                    }
+                }
+                policy
+            }
+            Err(error) => {
+                // Nothing below runs without this read: no schedule is
+                // evaluated and no upgrade pass starts, while the Settings
+                // page keeps showing the schedule the workspace holds.
+                if !self.policy_read_failing {
+                    self.policy_read_failing = true;
+                    log::warn!(
+                        "neo-nexus: could not read the runtime upgrade policy, running no upgrade pass: {error}"
+                    );
+                    let message = crate::redaction::redact_multiline(&format!(
+                        "The runtime upgrade policy could not be read, so this pass evaluated no \
+                         schedule and ran no automatic upgrade: the schedule the Settings page shows \
+                         is not being applied. {error}"
+                    ));
+                    if let Err(write_error) = state.repository.record_event(NewRuntimeEvent {
+                        node_id: None,
+                        node_name: None,
+                        kind: EventKind::RuntimeUpgradePolicyUnreadable,
+                        severity: EventSeverity::Warning,
+                        message,
+                    }) {
+                        log::error!(
+                            "neo-nexus: could not journal that the runtime upgrade policy is unreadable: {write_error}"
+                        );
+                    }
+                }
+                return;
+            }
+        };
+        probe_due(state, policy, stop);
+    }
+}
+
+fn probe_due(state: &EngineState, policy: RuntimeUpgradePolicy, stop: &AtomicBool) {
     if !policy.is_due(now()) {
         return;
     }

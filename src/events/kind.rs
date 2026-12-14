@@ -94,6 +94,12 @@ define_event_kinds! {
     RuntimeFleetUpgradeRun => "runtime-fleet-upgrade-run",
     RuntimeUpgradePolicyUpdated => "runtime-upgrade-policy-updated",
     RuntimeUpgradePolicyRun => "runtime-upgrade-policy-run",
+    // The automatic upgrade probe could not read its policy, so this pass
+    // evaluated no schedule and ran no upgrade. A kind of its own for the
+    // reason the unreadable restart policy has one: nothing else in the
+    // journal distinguishes "the schedule was not due" from "the workspace
+    // did not answer", and the Settings page keeps showing the schedule.
+    RuntimeUpgradePolicyUnreadable => "runtime-upgrade-policy-unreadable",
     RuntimeCatalogProfileUpdated => "runtime-catalog-profile-updated",
     NeoWalletProfileImported => "neo-wallet-profile-imported",
     NeoWalletProfileUsed => "neo-wallet-profile-used",

@@ -137,6 +137,25 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the ninety-eighth round
+
+* **The automatic upgrade probe stopped without saying so.** Its pass hangs
+  off one read of the upgrade policy: no schedule is evaluated and no upgrade
+  runs, while the Settings page keeps showing the schedule the workspace
+  holds. A failed read wrote a log line once a second for as long as the read
+  stayed broken, and nothing in the journal — so an operator could not tell a
+  schedule that was not due from one that was not being evaluated.
+* **One entry per outage, and one when it ends.** The probe now remembers
+  whether the last pass could read the policy, writes one
+  `runtime-upgrade-policy-unreadable` entry naming what did not run, and one
+  information entry of the same kind when the read works again. The log line
+  that repeated every second is gone with it. `get_monitoring_health` answers
+  this read as well.
+* **One test pins it**: a workspace whose policy cannot be decoded leaves
+  exactly one failure entry across two passes, no upgrade run entry, one
+  recovery entry, and a second failure entry after the read breaks again.
+  Reverted, it fails with `left: 0, right: 1`.
+
 ### Closed in the ninety-seventh round
 
 * **The identity monitor stopped without saying so.** Its scheduling pass

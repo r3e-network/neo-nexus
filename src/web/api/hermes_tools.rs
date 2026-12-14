@@ -1767,6 +1767,11 @@ pub(super) async fn call(
                         repository.identity_targets().is_ok(),
                     ),
                     (
+                        "the runtime upgrade policy",
+                        EventKind::RuntimeUpgradePolicyUnreadable,
+                        workspace.load_runtime_upgrade_policy().is_ok(),
+                    ),
+                    (
                         "the registered NeoFS services",
                         EventKind::NeoFsMonitorsUnreadable,
                         repository.neofs_monitors().is_ok(),

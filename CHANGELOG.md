@@ -207,6 +207,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The automatic upgrade probe now says when it cannot read its policy.**
+  The whole pass hangs off one read of the upgrade policy: no schedule is
+  evaluated and no upgrade runs, while the Settings page keeps showing the
+  schedule the workspace holds. A failed read wrote one log line a second, for
+  as long as the read stayed broken, and nothing in the journal — so an
+  operator could not tell a schedule that was not due from one that was not
+  being evaluated. The probe now writes one `runtime-upgrade-policy-unreadable`
+  entry per outage, and one information entry when the read works again.
+  `get_monitoring_health` answers this read too.
 - **A round that could not read the watched nodes now says it scheduled no
   identity check.** The identity monitor hangs its whole scheduling pass off one
   read of the watched nodes: no node is scheduled, none is pruned, and the

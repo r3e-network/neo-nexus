@@ -286,3 +286,109 @@ fn test_probe_runtime_upgrade_returns_early_without_catalog_config() {
     // Should return early due to no catalog profile config
     loop_state.probe_runtime_upgrade(&state);
 }
+
+/// The whole pass hangs off one read of the upgrade policy. When that read
+/// fails the probe evaluates no schedule and runs no upgrade, and it used to
+/// say so only in a log line — once a second, for as long as the read stayed
+/// broken — while the Settings page kept showing the schedule.
+#[test]
+fn an_unreadable_upgrade_policy_runs_no_pass_and_says_so_once() {
+    use crate::supervision::upgrade::Probe;
+
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("workspace.db");
+    let repository = Repository::open(&db_path).unwrap();
+    // A stored policy this build cannot decode: the write lands, the read
+    // back does not. The row has to exist first, so the policy is saved once.
+    let policy = RuntimeUpgradePolicy::disabled();
+    repository.save_runtime_upgrade_policy(&policy).unwrap();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let unreadable = "UPDATE workspace_settings SET value = 'invalid'
+                      WHERE key = 'runtime_upgrade.require_signed_catalog'";
+
+    let state = EngineState {
+        repository,
+        data_dir: directory.path().to_path_buf(),
+        supervisor: Arc::new(Mutex::new(ProcessSupervisor::default())),
+        signer_registry: SignerRegistry::empty(),
+        metrics: Arc::new(crate::metrics::MetricsStore::default()),
+    };
+
+    let failures = || {
+        state
+            .repository
+            .list_events(
+                RuntimeEventFilter::of_kind(EventKind::RuntimeUpgradePolicyUnreadable, 20)
+                    .at_severity(crate::events::EventSeverity::Warning),
+            )
+            .unwrap()
+    };
+    let recoveries = || {
+        state
+            .repository
+            .list_events(
+                RuntimeEventFilter::of_kind(EventKind::RuntimeUpgradePolicyUnreadable, 20)
+                    .at_severity(crate::events::EventSeverity::Info),
+            )
+            .unwrap()
+    };
+
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let mut probe = Probe::default();
+    probe.pass(&state, &stop);
+    assert_eq!(failures().len(), 0, "a readable policy says nothing");
+
+    db.execute(unreadable, []).unwrap();
+    probe.pass(&state, &stop);
+    probe.pass(&state, &stop);
+
+    let events = failures();
+    assert_eq!(
+        events.len(),
+        1,
+        "an outage must say so once, not once a second: {events:?}"
+    );
+    assert!(
+        events[0].message.contains("ran no automatic upgrade"),
+        "the entry must say what did not run: {}",
+        events[0].message
+    );
+    assert!(
+        state
+            .repository
+            .list_events(RuntimeEventFilter::of_kind(
+                EventKind::RuntimeUpgradePolicyRun,
+                20
+            ))
+            .unwrap()
+            .is_empty(),
+        "a pass that could not read its policy must not run an upgrade"
+    );
+
+    // The read recovers, and the journal says the outage ended.
+    state
+        .repository
+        .save_runtime_upgrade_policy(&policy)
+        .unwrap();
+    probe.pass(&state, &stop);
+    assert_eq!(failures().len(), 1, "a recovered read is not a new failure");
+    let recovered = recoveries();
+    assert_eq!(
+        recovered.len(),
+        1,
+        "a recovered read must be journalled once: {recovered:?}"
+    );
+    assert!(
+        recovered[0].message.contains("schedule resumes"),
+        "the entry must say what resumes: {}",
+        recovered[0].message
+    );
+
+    db.execute(unreadable, []).unwrap();
+    probe.pass(&state, &stop);
+    assert_eq!(
+        failures().len(),
+        2,
+        "a failure after a recovery is a new failure"
+    );
+}
