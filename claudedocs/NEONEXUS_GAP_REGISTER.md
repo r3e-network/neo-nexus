@@ -610,6 +610,19 @@ Re-verified in the forty-sixth round, no longer true:
   (`src/metrics/prometheus/families/chain.rs:79-215`).
 * **G26** — the console can export and import: `POST /backup` and
   `POST /backup/import` are both registered (`src/web/router.rs:298-302`).
+* **G29** — federation servers can be created, edited and deleted from the
+  console: `/federation/new`, `/federation/{id}`, `/federation/{id}/edit` and
+  `/federation/{id}/delete` are registered (`src/web/router.rs:200-207`) and
+  reach the repository (`src/web/pages/federation.rs:562`, `:582`, `:736`).
+* **G30** — the console produces the artefacts an incident needs:
+  `POST /operations/support-bundle`, `/operations/readiness-report`,
+  `/operations/integrity-check` and `/operations/release-verify`
+  (`src/web/router.rs:158-171`), `POST /nodes/{id}/config/reconcile` and
+  `POST /config/reconcile-all` (`:174-175`, `:220-221`), drift on the
+  configuration page (`src/web/pages/config.rs:92`) and as an agent tool
+  (`src/web/api/hermes_tools.rs:1187`), `POST /events/export`
+  (`src/web/pages/events.rs:334`) and `POST /wallets/validate`
+  (`src/web/router.rs:289`).
 * **G36** — every `EventKind` variant now has to have a construction site or
   be listed as reserved, and the test fails in both directions
   (`tests/unit/events/construction/tests.rs:233-284`).
