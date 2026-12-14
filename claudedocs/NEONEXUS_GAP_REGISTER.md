@@ -700,6 +700,23 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the fifty-second round
+
+* **`--generate-node-config` overwrote and deleted without a copy.**
+  `ConfigExporter::write_node_config_to_path` committed over whatever was at
+  the path the operator named, and `remove_stale_sidecars` deleted every plugin
+  config a bare render does not produce. `--reconcile-node-config` has always
+  backed up the file it rewrites, so the headless generator was the one path
+  that could lose an operator's edits silently.
+  `write_node_config_to_path_backing_up` now copies the primary file, every
+  sidecar it replaces and every sidecar it deletes, before anything is staged;
+  the stale list is computed once and shared with the deletion, so the copy is
+  never of a different file from the one removed. `unique_backup_path` is
+  shared with the reconciler and its suffix says which command took the copy.
+* **Two tests pin it**: regenerating over an edited config leaves a copy
+  holding what was there, and a sidecar the write deletes is backed up first.
+  Both fail against the old generator.
+
 ### Closed in the fifty-first round
 
 The last open item from the forty-sixth round's metrics and observation

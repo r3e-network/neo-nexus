@@ -166,6 +166,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`--generate-node-config` no longer destroys the file it writes over.** The
+  path is one the operator names, and it may already hold a config somebody
+  edited: a rerun with different ports overwrote those edits, and the write
+  removed any plugin sidecar a bare render does not produce, with no copy left
+  behind. `--reconcile-node-config` has always saved one. The generator now does
+  too — for the primary file, every sidecar it replaces and every sidecar it
+  deletes, named `<file>.generate-bak.<timestamp>` — and both the text and JSON
+  reports list what it saved. A first generation has nothing to lose and reports
+  `backup: none` rather than littering a directory with empty copies.
 - **A reading too old to judge a node is no longer the reference head for its
   chain.** `reference_heads` grouped every node whose history carried a
   height, whatever its age, and elected the highest — so a node whose sampling

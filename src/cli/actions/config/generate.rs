@@ -10,6 +10,9 @@ pub(in crate::cli) struct GeneratedNodeConfigReport {
     pub(in crate::cli) format: ConfigFormat,
     pub(in crate::cli) path: PathBuf,
     pub(in crate::cli) bytes_written: usize,
+    /// Copies taken of the files this run replaced or removed. Empty on a
+    /// first generation, which is the ordinary case.
+    pub(in crate::cli) backup_paths: Vec<PathBuf>,
     pub(in crate::cli) validation: ConfigValidationReport,
 }
 
@@ -35,6 +38,13 @@ impl GeneratedNodeConfigReport {
             format!("bytes-written: {}", self.bytes_written),
             format!("validation: {}", self.validation.summary()),
         ];
+        if self.backup_paths.is_empty() {
+            lines.push("backup: none".to_string());
+        } else {
+            for backup in &self.backup_paths {
+                lines.push(format!("backup: {}", backup.display()));
+            }
+        }
 
         let mut finding_count = 0;
         for severity in [
@@ -95,8 +105,17 @@ fn generate_node_config(args: &[String], option: &str) -> Result<GeneratedNodeCo
         );
     }
 
-    let export = ConfigExporter::write_node_config_to_path(&output_path, &node, &[])
-        .with_context(|| format!("failed to generate {} config", node.node_type))?;
+    // The path is one the operator named, and it may already hold a config
+    // somebody edited: a rerun with different ports used to overwrite those
+    // edits and delete any plugin sidecar a bare render does not produce,
+    // leaving no copy. `--reconcile-node-config` has always saved one.
+    let (export, backup_paths) = ConfigExporter::write_node_config_to_path_backing_up(
+        &output_path,
+        &node,
+        &[],
+        "generate-bak",
+    )
+    .with_context(|| format!("failed to generate {} config", node.node_type))?;
     let text = fs::read_to_string(&export.path)
         .with_context(|| format!("failed to read generated config {}", export.path.display()))?;
     let format = ConfigFormat::for_node_type(spec.node_type);
@@ -111,6 +130,7 @@ fn generate_node_config(args: &[String], option: &str) -> Result<GeneratedNodeCo
         format,
         path: export.path,
         bytes_written: export.bytes_written,
+        backup_paths,
         validation,
     })
 }

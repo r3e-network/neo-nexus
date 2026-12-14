@@ -338,7 +338,8 @@ impl ConfigReconciler {
                 .file_name()
                 .map(|name| name.to_string_lossy().to_string())
                 .unwrap_or_else(|| "config".to_string());
-            let target_backup = unique_backup_path(config_path, &base_name, timestamp)?;
+            let target_backup =
+                unique_backup_path(config_path, &base_name, "drift-bak", timestamp)?;
             let data = fs::read(config_path).context("failed to read config for backup")?;
             StagedWrite::new(&target_backup, &data, true)?.commit()?;
             backup_path = Some(target_backup);
@@ -382,19 +383,30 @@ impl ConfigReconciler {
     }
 }
 
-fn unique_backup_path(config_path: &Path, base_name: &str, timestamp: u64) -> Result<PathBuf> {
-    let first = config_path.with_file_name(format!("{base_name}.drift-bak.{timestamp}"));
+/// A backup name beside `config_path` that no file already occupies.
+///
+/// `suffix` says who took the copy, so an operator looking at a directory of
+/// `.drift-bak.` and `.generate-bak.` files can tell which command produced
+/// which. Shared with the headless generator, which makes the same promise
+/// for the files it replaces.
+pub(crate) fn unique_backup_path(
+    config_path: &Path,
+    base_name: &str,
+    suffix: &str,
+    timestamp: u64,
+) -> Result<PathBuf> {
+    let first = config_path.with_file_name(format!("{base_name}.{suffix}.{timestamp}"));
     if !first.exists() {
         return Ok(first);
     }
     for seq in 1..=1_000 {
         let candidate =
-            config_path.with_file_name(format!("{base_name}.drift-bak.{timestamp}.{seq}"));
+            config_path.with_file_name(format!("{base_name}.{suffix}.{timestamp}.{seq}"));
         if !candidate.exists() {
             return Ok(candidate);
         }
     }
-    anyhow::bail!("could not allocate a unique drift backup file after 1000 attempts");
+    anyhow::bail!("could not allocate a unique {suffix} backup file after 1000 attempts");
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -402,7 +414,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn current_unix_time() -> u64 {
+pub(crate) fn current_unix_time() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs())

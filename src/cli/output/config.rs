@@ -28,6 +28,9 @@ struct GeneratedNodeConfigJson<'a> {
     format: ConfigFormat,
     path: String,
     bytes_written: usize,
+    /// Copies taken of the files this run replaced or removed, empty on a
+    /// first generation.
+    backup_paths: Vec<String>,
     validation: GeneratedNodeConfigValidationJson<'a>,
 }
 
@@ -64,6 +67,11 @@ pub(in crate::cli) fn generated_node_config_json_text(
             format: generation.format,
             path: generation.path.display().to_string(),
             bytes_written: generation.bytes_written,
+            backup_paths: generation
+                .backup_paths
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect(),
             validation: GeneratedNodeConfigValidationJson {
                 status: generation.validation.status_label(),
                 success: generation.validation.is_success(),
