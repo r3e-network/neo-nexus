@@ -12,7 +12,8 @@ use crate::{
         lifecycle::LaunchAction,
         operations::{EventKind, EventSeverity, NewRuntimeEvent},
     },
-    runtime_smoke, supervision,
+    runtime_smoke::{self, RuntimeSmokeStatus},
+    supervision,
     types::NodeConfig,
 };
 
@@ -80,34 +81,39 @@ pub async fn smoke_test_node(State(state): State<WebState>, Path(id): Path<Strin
 
     let message = format!(
         "runtime smoke test {} — {}",
-        if report.status.is_success() {
-            "passed"
-        } else {
-            "failed"
-        },
+        report.status.label(),
         report.message
     );
 
-    // Record event with severity matching status
     let _ = state.commands.record_event(NewRuntimeEvent {
         node_id: Some(id.clone()),
         node_name: Some(node.name.clone()),
         kind: EventKind::RuntimeSmokeTested,
-        severity: if report.status.is_success() {
-            EventSeverity::Info
-        } else {
-            EventSeverity::Critical // ⚠️ Failed smoke tests indicate potential binary corruption
-        },
+        severity: smoke_severity(report.status),
         message: message.clone(),
     });
 
-    // A failed smoke test is a failure of the runtime, not a neutral outcome.
-    let flash = if report.status.is_success() {
-        html::Flash::ok(message)
-    } else {
-        html::Flash::danger(message)
+    let flash = match report.status {
+        RuntimeSmokeStatus::Passed => html::Flash::ok(message),
+        RuntimeSmokeStatus::Review => html::Flash::warning(message),
+        _ => html::Flash::danger(message),
     };
     back_to_node(&id, &flash)
+}
+
+/// The severity a smoke outcome is journalled at.
+///
+/// `Review` is not a pass: the probe exited cleanly, but nothing in its output
+/// identified the runtime, so the package has to be looked at. This page used
+/// to journal it at Info beside a banner that said "passed", while the assistant
+/// surface journalled the same outcome at Warning — one probe, two answers.
+fn smoke_severity(status: RuntimeSmokeStatus) -> EventSeverity {
+    match status {
+        RuntimeSmokeStatus::Passed => EventSeverity::Info,
+        RuntimeSmokeStatus::Review => EventSeverity::Warning,
+        // A failed smoke test is a failure of the runtime, not a neutral outcome.
+        _ => EventSeverity::Critical,
+    }
 }
 
 pub(crate) fn control_redirect(state: &WebState, id: &str, action: LaunchAction) -> Response {
@@ -194,6 +200,7 @@ pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): Raw
     }
 
     let mut successes = 0;
+    let mut reviews = 0;
     let mut failures = 0;
     for id in &node_ids {
         let node = match nodes_by_id.get(id).cloned() {
@@ -239,21 +246,40 @@ pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): Raw
                             node_id: Some(id.clone()),
                             node_name: Some(node_name),
                             kind: EventKind::RuntimeSmokeTested,
-                            severity: if report.status.is_success() {
-                                EventSeverity::Info
-                            } else {
-                                EventSeverity::Critical
-                            },
-                            message: format!("Batch smoke test: {}", report.message),
+                            severity: smoke_severity(report.status),
+                            message: format!(
+                                "Batch smoke test: {} — {}",
+                                report.status.label(),
+                                report.message
+                            ),
                         });
-                        if report.status.is_success() {
-                            Ok(report.message)
-                        } else {
-                            Err(anyhow::anyhow!("{}", report.message))
+                        // A sweep that answered without identifying the
+                        // runtime is neither a success nor a failure, and
+                        // counting it as either hides it in the tally.
+                        match report.status {
+                            RuntimeSmokeStatus::Passed => successes += 1,
+                            RuntimeSmokeStatus::Review => {
+                                reviews += 1;
+                                log::warn!(
+                                    "Batch smoke test for {id} needs review: {}",
+                                    report.message
+                                );
+                            }
+                            _ => {
+                                failures += 1;
+                                log::warn!(
+                                    "Batch action {action_slug} failed for {id}: {}",
+                                    report.message
+                                );
+                            }
                         }
                     }
-                    Err(e) => Err(e),
+                    Err(error) => {
+                        failures += 1;
+                        log::warn!("Batch action {action_slug} failed for {id}: {error}");
+                    }
                 }
+                continue;
             }
             _ => unreachable!(),
         };
@@ -265,16 +291,26 @@ pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): Raw
             }
         }
     }
+    // Only a smoke sweep can produce a review, so the clause stays out of the
+    // line for every other action.
+    let review_clause = if reviews > 0 {
+        format!(", {reviews} need review")
+    } else {
+        String::new()
+    };
     let msg = format!(
-        "Batch action '{action_slug}' executed on {} instances: {successes} succeeded, {failures} failed",
+        "Batch action '{action_slug}' executed on {} instances: {successes} succeeded{review_clause}, {failures} failed",
         node_ids.len()
     );
     // A batch that failed on any instance is a batch that partly failed, and
-    // that has to read differently from one that worked.
-    let flash = if failures == 0 {
-        html::Flash::ok(msg)
-    } else {
+    // that has to read differently from one that worked. A batch that only
+    // needs review reads differently from both.
+    let flash = if failures > 0 {
         html::Flash::danger(msg)
+    } else if reviews > 0 {
+        html::Flash::warning(msg)
+    } else {
+        html::Flash::ok(msg)
     };
     Redirect::to(&flash.redirect("/nodes")).into_response()
 }

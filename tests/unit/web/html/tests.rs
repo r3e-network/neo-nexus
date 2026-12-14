@@ -234,6 +234,33 @@ fn flash_severity_survives_the_redirect_round_trip() {
     assert_eq!(html::flash(Some(query)).kind, html::FlashKind::Ok);
 }
 
+/// A control that completed but whose outcome needs a look is neither a
+/// success nor a failure. A banner that can only say "ok" or "danger" forces
+/// one of the two lies, and a runtime probe that answered without identifying
+/// the runtime is exactly that case.
+#[test]
+fn a_review_is_neither_rendered_nor_carried_as_a_success() {
+    let review = html::flash_banner(&html::Flash::warning(
+        "runtime smoke test review — probe answered but did not identify the runtime",
+    ));
+
+    assert!(review.contains(r#"class="flash warning""#), "{review}");
+    assert!(!review.contains("danger"), "{review}");
+    // A review does not interrupt the way a failure does, but it must not
+    // read in the success colour either.
+    assert!(review.contains(r#"role="status""#), "{review}");
+    assert!(review.contains(r#"aria-live="polite""#), "{review}");
+
+    let target = html::Flash::warning("needs a look").redirect("/nodes");
+    assert!(target.contains("flash_kind=warning"), "{target}");
+    let query = target
+        .split_once('?')
+        .expect("the redirect carries a query")
+        .1;
+    assert_eq!(html::flash(Some(query)).kind, html::FlashKind::Warning);
+    assert_ne!(html::flash(Some(query)).kind, html::FlashKind::Danger);
+}
+
 /// A path that already carries a query keeps it; the banner joins with `&`.
 #[test]
 fn flash_redirect_keeps_the_query_a_path_already_carries() {

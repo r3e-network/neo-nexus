@@ -5310,29 +5310,92 @@ fn smoke_test_triggers_and_records_runtime_smoke_tested_event() {
         location.starts_with(&format!("/nodes/{}?flash=", node.id)),
         "should redirect back to node detail: {location}"
     );
+    // This probe exits 0 but prints nothing that names neo-go, so it is a
+    // review and not a pass. The banner used to say "passed" and read in the
+    // success colour, which is the one thing this outcome is not.
     assert!(
-        location.contains("runtime")
-            && (location.contains("passed") || location.contains("failed")),
-        "flash message should describe result: {location}"
+        location.contains("runtime%20smoke%20test%20review")
+            && location.contains("flash_kind=warning"),
+        "a probe that answered without identifying the runtime is not a pass: {location}"
     );
 
     // Verify RuntimeSmokeTested event was recorded in the journal, and that a
-    // passing probe (exit 0) is journalled at Info — low-noise for a healthy
-    // binary.
+    // probe which answered without identifying the runtime is journalled at
+    // Warning — the assistant surface already did this, the node page did not.
     let events = repository
         .list_events(RuntimeEventFilter::new(None, "", 200))
         .expect("events");
 
-    let success_event = events.iter().find(|event| {
+    let review_event = events.iter().find(|event| {
         event.kind.to_string() == "runtime-smoke-tested"
             && event.node_id.as_deref() == Some(node.id.as_str())
     });
-    let success_event =
-        success_event.expect("RuntimeSmokeTested event should be recorded in journal");
+    let review_event =
+        review_event.expect("RuntimeSmokeTested event should be recorded in journal");
     assert_eq!(
-        success_event.severity,
+        review_event.severity,
+        EventSeverity::Warning,
+        "a probe that answered without identifying the runtime is journalled at Warning"
+    );
+
+    // A probe that exits 0 *and* names the runtime is a pass, and only that is
+    // journalled at Info with no severity marker on the banner.
+    let (identity_binary, identity_args) = if cfg!(windows) {
+        (
+            PathBuf::from(r"C:\Windows\System32\cmd.exe"),
+            vec!["/c".to_string(), "echo neo-go".to_string()],
+        )
+    } else {
+        (
+            PathBuf::from("/bin/sh"),
+            vec!["-c".to_string(), "echo neo-go".to_string()],
+        )
+    };
+    let passing_node = repository
+        .create_node(NewNode {
+            name: "smoke-test-passing-node".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: identity_binary,
+            args: identity_args,
+            runtime_version: "test".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 26452,
+            p2p_port: 26453,
+            ws_port: None,
+        })
+        .expect("passing node creation");
+
+    let passing_response = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/smoke-test", passing_node.id),
+        "",
+    );
+    assert_eq!(passing_response.status(), 303);
+    let passing_location = passing_response
+        .header("location")
+        .expect("redirect back to node");
+    assert!(
+        passing_location.contains("runtime%20smoke%20test%20passed")
+            && !passing_location.contains("flash_kind"),
+        "a probe that named the runtime is a pass and carries no severity marker: {passing_location}"
+    );
+
+    let events = repository
+        .list_events(RuntimeEventFilter::new(None, "", 200))
+        .expect("events");
+    let passing_event = events
+        .iter()
+        .find(|event| {
+            event.kind.to_string() == "runtime-smoke-tested"
+                && event.node_id.as_deref() == Some(passing_node.id.as_str())
+        })
+        .expect("a passing smoke test records a RuntimeSmokeTested event");
+    assert_eq!(
+        passing_event.severity,
         EventSeverity::Info,
-        "a passing smoke test should be journalled at Info severity"
+        "a probe that named the runtime is journalled at Info"
     );
 
     // A failing smoke test signals a possibly corrupt binary, so it must surface
@@ -5382,6 +5445,82 @@ fn smoke_test_triggers_and_records_runtime_smoke_tested_event() {
         failure_event.severity,
         EventSeverity::Critical,
         "a failed smoke test should be journalled at Critical severity"
+    );
+}
+
+/// A batch smoke sweep that answered without identifying a runtime is not a
+/// sweep that succeeded. Counting a review as a success hid it in the tally
+/// and left the banner in the success colour.
+#[test]
+fn a_batch_smoke_sweep_counts_a_review_separately_from_a_success() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("open workspace");
+
+    let (shell, review_args, pass_args) = if cfg!(windows) {
+        (
+            PathBuf::from(r"C:\Windows\System32\cmd.exe"),
+            vec!["/c".to_string(), "exit 0".to_string()],
+            vec!["/c".to_string(), "echo neo-go".to_string()],
+        )
+    } else {
+        (
+            PathBuf::from("/bin/sh"),
+            vec!["-c".to_string(), "exit 0".to_string()],
+            vec!["-c".to_string(), "echo neo-go".to_string()],
+        )
+    };
+
+    let review_node = repository
+        .create_node(NewNode {
+            name: "sweep-review".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: shell.clone(),
+            args: review_args,
+            runtime_version: "test".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 26462,
+            p2p_port: 26463,
+            ws_port: None,
+        })
+        .expect("review node creation");
+    let pass_node = repository
+        .create_node(NewNode {
+            name: "sweep-pass".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: shell,
+            args: pass_args,
+            runtime_version: "test".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 26472,
+            p2p_port: 26473,
+            ws_port: None,
+        })
+        .expect("pass node creation");
+
+    let endpoint = format!("{base}/nodes/batch-action");
+    let sweep = post_form_as(
+        &http,
+        &session,
+        &endpoint,
+        &format!(
+            "action=smoke&node_ids={}&node_ids={}",
+            review_node.id, pass_node.id
+        ),
+    );
+    assert_eq!(sweep.status(), 303);
+    let location = sweep.header("location").expect("redirect back to nodes");
+    assert!(
+        location.contains("1%20succeeded") && location.contains("1%20need%20review"),
+        "a review must not be counted as a success: {location}"
+    );
+    assert!(
+        location.contains("flash_kind=warning"),
+        "a sweep that only needs review must not read as a success: {location}"
     );
 }
 

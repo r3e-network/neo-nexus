@@ -208,10 +208,11 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .notice.warn { border-left-color: var(--amber); background: rgba(251, 191, 36, 0.05); }
 .notice.danger { border-left-color: var(--red); background: rgba(244, 63, 94, 0.05); }
 
-/* A flash is the outcome of the last control. Success reads in jade; failure
-   reads in red, so the two are distinguishable at a glance rather than by
-   reading the sentence. */
+/* A flash is the outcome of the last control. Success reads in jade, a review
+   in amber and failure in red, so the three are distinguishable at a glance
+   rather than by reading the sentence. */
 .flash { border-left-color: var(--jade); background: rgba(59, 209, 132, 0.06); }
+.flash.warning { border-left-color: var(--amber); background: rgba(251, 191, 36, 0.06); }
 .flash.danger { border-left-color: var(--red); background: rgba(244, 63, 94, 0.07); }
 .flash.danger strong { color: var(--red); }
 

@@ -48,6 +48,9 @@ pub enum FlashKind {
     /// The operation did what it was asked to do.
     #[default]
     Ok,
+    /// The operation completed, but the outcome is not a plain success and
+    /// the banner says what needs a look.
+    Warning,
     /// The operation did not complete, and the banner says why.
     Danger,
 }
@@ -81,6 +84,14 @@ impl Flash {
         }
     }
 
+    /// The operation completed, but its outcome needs a look.
+    pub fn warning(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            kind: FlashKind::Warning,
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.message.trim().is_empty()
     }
@@ -88,8 +99,10 @@ impl Flash {
     /// The query-string fragment that carries this banner.
     pub fn query(&self) -> String {
         let mut query = format!("flash={}", urlencoding_lite(&self.message));
-        if self.kind == FlashKind::Danger {
-            query.push_str("&flash_kind=danger");
+        match self.kind {
+            FlashKind::Ok => {}
+            FlashKind::Warning => query.push_str("&flash_kind=warning"),
+            FlashKind::Danger => query.push_str("&flash_kind=danger"),
         }
         query
     }
@@ -145,6 +158,12 @@ pub fn flash_banner(flash: &Flash) -> String {
         match flash.kind {
             FlashKind::Ok => format!(
                 r#"<div class="flash" role="status" aria-live="polite">{}</div>"#,
+                escape(&flash.message)
+            ),
+            // A review is not a failure, so it must not interrupt; it is not
+            // a success either, so it must not read in the success colour.
+            FlashKind::Warning => format!(
+                r#"<div class="flash warning" role="status" aria-live="polite">{}</div>"#,
                 escape(&flash.message)
             ),
             FlashKind::Danger => format!(
@@ -216,6 +235,7 @@ pub fn flash(query: Option<&str>) -> Flash {
     let message = query_value(query, "flash").unwrap_or_default();
     let kind = match query_value(query, "flash_kind").as_deref() {
         Some("danger") | Some("error") => FlashKind::Danger,
+        Some("warning") | Some("warn") => FlashKind::Warning,
         _ => FlashKind::Ok,
     };
     Flash { message, kind }
