@@ -808,3 +808,101 @@ fn an_unreadable_duty_table_stops_the_validator_verdicts_and_says_so_once() {
         "a failure after a recovery is a new failure"
     );
 }
+
+/// The scheduling pass hangs off one read of the watched nodes. When that
+/// read fails no identity check is scheduled and none is pruned, and it used
+/// to say so only in the log — so the retained membership results kept
+/// answering the identity questions an agent asks as if they were current.
+#[test]
+fn an_unreadable_identity_target_list_stops_the_checks_and_says_so_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let _node = running_node(&state, "n3-1", NodeType::NeoGo, 1, 10333);
+    let nodes = state.nodes().unwrap();
+    let now = 1_770_000_000;
+
+    // A workspace whose watch table this build cannot read: the table is
+    // gone, which is what a schema written by another build looks like from
+    // here. Dropping it disturbs nothing else — the journal and its alert
+    // trigger read the settings table, not this one.
+    let unreadable_watch = "DROP TABLE identity_watches";
+    let readable = "CREATE TABLE identity_watches (
+            node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+            duty TEXT NOT NULL, fingerprint TEXT NOT NULL,
+            PRIMARY KEY(node_id,duty,fingerprint))";
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+
+    let journalled = |state: &EngineState| {
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::IdentityTargetsUnreadable)
+            .filter(|event| event.severity == crate::events::EventSeverity::Warning)
+            .collect::<Vec<_>>()
+    };
+    let recovered = |state: &EngineState| {
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::IdentityTargetsUnreadable)
+            .filter(|event| event.severity == crate::events::EventSeverity::Info)
+            .collect::<Vec<_>>()
+    };
+
+    let mut observation = ObservationState::default();
+    observation.consistency.tick(&state, &nodes, now, None);
+    assert_eq!(
+        journalled(&state).len(),
+        0,
+        "a readable target list says nothing"
+    );
+
+    db.execute(unreadable_watch, []).unwrap();
+    observation.consistency.tick(&state, &nodes, now, None);
+    observation.consistency.tick(&state, &nodes, now, None);
+
+    let events = journalled(&state);
+    assert_eq!(
+        events.len(),
+        1,
+        "an outage must say so once, not once an interval: {events:?}"
+    );
+    assert_eq!(events[0].severity, crate::events::EventSeverity::Warning);
+    assert!(
+        events[0].message.contains("scheduled no identity check"),
+        "the entry must say what did not run: {}",
+        events[0].message
+    );
+
+    // The read recovers, and the journal says the outage ended.
+    db.execute(readable, []).unwrap();
+    observation.consistency.tick(&state, &nodes, now, None);
+    assert_eq!(
+        journalled(&state).len(),
+        1,
+        "a recovered read is not a new failure"
+    );
+    let recoveries = recovered(&state);
+    assert_eq!(
+        recoveries.len(),
+        1,
+        "a recovered read must be journalled once: {recoveries:?}"
+    );
+    assert!(
+        recoveries[0].message.contains("identity checks resume"),
+        "the entry must say what resumes: {}",
+        recoveries[0].message
+    );
+
+    db.execute(unreadable_watch, []).unwrap();
+    observation.consistency.tick(&state, &nodes, now, None);
+    assert_eq!(
+        journalled(&state).len(),
+        2,
+        "a failure after a recovery is a new failure"
+    );
+}

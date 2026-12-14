@@ -1762,6 +1762,11 @@ pub(super) async fn call(
                         workspace.list_node_roles().is_ok(),
                     ),
                     (
+                        "the N3 identity targets",
+                        EventKind::IdentityTargetsUnreadable,
+                        repository.identity_targets().is_ok(),
+                    ),
+                    (
                         "the registered NeoFS services",
                         EventKind::NeoFsMonitorsUnreadable,
                         repository.neofs_monitors().is_ok(),

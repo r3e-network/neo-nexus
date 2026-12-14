@@ -115,6 +115,12 @@ define_event_kinds! {
     // distinguishes "no validator had anything to report" from "the
     // workspace did not answer", and the last verdicts stay on show.
     NodeRolesUnreadable => "node-roles-unreadable",
+    // The N3 identity targets could not be read, so this round scheduled
+    // no identity check and pruned none. A kind of its own for the reason
+    // the others have one: nothing else in the journal distinguishes "no
+    // node needed checking" from "the workspace did not answer", and the
+    // retained membership results keep answering as if they were current.
+    IdentityTargetsUnreadable => "identity-targets-unreadable",
     RouteResponseMismatch => "route-response-mismatch",
     RouteResponseMatched => "route-response-matched",
     ConsensusHealthChanged => "consensus-health-changed",

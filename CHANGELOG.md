@@ -207,6 +207,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A round that could not read the watched nodes now says it scheduled no
+  identity check.** The identity monitor hangs its whole scheduling pass off one
+  read of the watched nodes: no node is scheduled, none is pruned, and the
+  retained membership results keep answering the identity questions an agent
+  asks as if they were current. A failed read returned with a log line and
+  nothing else. The round now writes one `identity-targets-unreadable` entry per
+  outage naming what did not run, and one information entry when the read works
+  again. `get_monitoring_health` answers this read too.
 - **A monitor that recovers now says so.** Every read whose failure is
   journalled — the watchdog restart policy, the RPC health monitor policy, the
   stored node health, the recorded node duties, the registered NeoFS services,

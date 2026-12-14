@@ -137,6 +137,25 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the ninety-seventh round
+
+* **The identity monitor stopped without saying so.** Its scheduling pass
+  hangs off one read of the watched nodes, and a failed read returned after a
+  log line: no node was scheduled, none was pruned, and the retained
+  membership results kept answering the agent's identity questions as if they
+  were current. Nothing in the journal distinguished that from a fleet with
+  nothing to check.
+* **One entry per outage, and one when it ends.** The pass now writes one
+  `identity-targets-unreadable` entry naming what did not run, and one
+  information entry of the same kind when the read works again.
+  `get_monitoring_health` answers this read as well, which the existing web
+  test enforces: it walks every kind whose label ends in `-unreadable` and
+  fails if the tool does not answer it.
+* **One test pins it**: a workspace whose watch table cannot be read leaves
+  exactly one failure entry across two scheduling passes, no second entry for
+  the same outage, one recovery entry, and a second failure entry after the
+  read breaks again. Reverted, it fails with `left: 0, right: 1`.
+
 ### Closed in the ninety-sixth round
 
 * **An outage that ended read exactly like one still running.** Seven reads
