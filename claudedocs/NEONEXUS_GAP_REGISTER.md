@@ -207,6 +207,17 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the eighty-third round
+
+* **A refusal an operator's decision made left nothing behind.** The agent's
+  rate-limit refusal journalled `agent-action-refused`, but a restart hold and
+  a withdrawn autonomous-healing grant answered the model and wrote no entry
+  at all — so an agent that spent the night pushing against an operator's
+  decision left a journal that read as a quiet node. Both refusals now journal
+  the tool that was refused and the reason, under the same kind the breaker
+  uses, with the hold reason redacted as the answer redacts it.
+* **One test pins it**: three tools refused by a hold and one by a withdrawn
+  grant each leave an entry naming the tool. Reverted, the journal holds none.
 ### Closed in the eighty-second round
 
 * **A restart policy nobody could read was the built-in default.** The

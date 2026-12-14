@@ -178,6 +178,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An agent action an operator's decision refuses is journalled.** The rate
+  limit already wrote `agent-action-refused`; a restart hold and a withdrawn
+  autonomous-healing grant answered the model and wrote nothing, so an agent
+  pushing against an operator's decision all night left a journal that read as
+  a quiet node. Both now record the refused tool and the reason under the kind
+  the breaker already uses, with the hold reason redacted exactly as the
+  answer redacts it.
 - **A restart policy nobody could read is not the built-in default.** The
   supervision loop read the watchdog policy once at startup and fell back to
   `default_restart_policy()` on a failed read — and that default has automatic

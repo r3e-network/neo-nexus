@@ -8333,6 +8333,75 @@ fn a_held_node_is_not_restarted_by_its_agent_and_the_journal_stays_node_scoped()
     );
 }
 
+/// A refusal an operator's own decision made is a fact the journal has to
+/// carry. The rate limit already wrote one; the restart hold and the missing
+/// healing grant did not, so an agent could push against an operator's
+/// decision all night and leave a quiet journal behind.
+#[test]
+fn an_agent_action_refused_by_an_operator_decision_is_journalled() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+
+    let mut assoc = neo_nexus::agents::HermesAgentAssociation::enrolled(&node_a);
+    assoc.autonomous_healing = true;
+    repository
+        .save_hermes_agent(&assoc)
+        .expect("save association");
+    repository
+        .hold_node_restarts(&node_a, "operator is editing the config", 1_700_000_000)
+        .expect("hold restarts");
+
+    for tool in ["restart_node", "start_node", "stop_node"] {
+        let (status, body) = mcp_call(
+            &http,
+            base,
+            &node_a,
+            &secret,
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{tool}"}}}}"#
+            ),
+        );
+        assert_eq!(status, 200, "{tool}: {body}");
+        assert!(
+            body.contains("holding automatic restarts"),
+            "{tool} ignored the operator's hold: {body}"
+        );
+    }
+
+    // The grant withdrawn: the same surface answers 403 instead.
+    assoc.autonomous_healing = false;
+    repository
+        .save_hermes_agent(&assoc)
+        .expect("withdraw the healing grant");
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"smoke_test_node"}}"#,
+    );
+    assert_eq!(status, 403, "{body}");
+
+    let refusals: Vec<String> = repository
+        .list_events(RuntimeEventFilter::of_kind(
+            neo_nexus::events::EventKind::AgentActionRefused,
+            100,
+        ))
+        .expect("events")
+        .into_iter()
+        .filter(|event| event.node_id.as_deref() == Some(node_a.as_str()))
+        .map(|event| event.message)
+        .collect();
+    for tool in ["restart_node", "start_node", "stop_node", "smoke_test_node"] {
+        assert!(
+            refusals.iter().any(|message| message.contains(tool)),
+            "no journal entry names the refused {tool}: {refusals:?}"
+        );
+    }
+}
+
 /// A credential confined to one instance is the one handed to a third-party
 /// model. The host path of a binary and of the managed config names the
 /// console's user and install layout, so the confined answers carry file names.

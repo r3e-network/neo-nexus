@@ -840,10 +840,16 @@ pub(super) async fn call(
             }
         }
         "restart_node" => {
-            if let Some(refused) = require_autonomous_healing(req.id.as_ref(), association) {
+            if let Some(refused) = require_autonomous_healing(
+                state,
+                node,
+                "restart_node",
+                req.id.as_ref(),
+                association,
+            ) {
                 return refused;
             }
-            if let Some(held) = check_restart_hold(state, node, req.id.as_ref()) {
+            if let Some(held) = check_restart_hold(state, node, "restart_node", req.id.as_ref()) {
                 return held;
             }
             if let Some(tripped) = check_action_budget(
@@ -913,10 +919,12 @@ pub(super) async fn call(
             .into_response()
         }
         "stop_node" => {
-            if let Some(refused) = require_autonomous_healing(req.id.as_ref(), association) {
+            if let Some(refused) =
+                require_autonomous_healing(state, node, "stop_node", req.id.as_ref(), association)
+            {
                 return refused;
             }
-            if let Some(held) = check_restart_hold(state, node, req.id.as_ref()) {
+            if let Some(held) = check_restart_hold(state, node, "stop_node", req.id.as_ref()) {
                 return held;
             }
             if let Some(tripped) = check_action_budget(
@@ -986,10 +994,12 @@ pub(super) async fn call(
             .into_response()
         }
         "start_node" => {
-            if let Some(refused) = require_autonomous_healing(req.id.as_ref(), association) {
+            if let Some(refused) =
+                require_autonomous_healing(state, node, "start_node", req.id.as_ref(), association)
+            {
                 return refused;
             }
-            if let Some(held) = check_restart_hold(state, node, req.id.as_ref()) {
+            if let Some(held) = check_restart_hold(state, node, "start_node", req.id.as_ref()) {
                 return held;
             }
             if let Some(tripped) = check_action_budget(
@@ -1126,7 +1136,13 @@ pub(super) async fn call(
             // that need the autonomous-healing grant, so the endpoint has to
             // hold it to that: an operator who paused healing to work on the
             // node has not consented to the agent running its binary.
-            if let Some(refused) = require_autonomous_healing(req.id.as_ref(), association) {
+            if let Some(refused) = require_autonomous_healing(
+                state,
+                node,
+                "smoke_test_node",
+                req.id.as_ref(),
+                association,
+            ) {
                 return refused;
             }
             if let Some(tripped) = check_action_budget(
@@ -1616,13 +1632,31 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
     })
 }
 
+/// The autonomous-healing grant, and the audit entry its absence leaves.
+///
+/// A refusal that writes nothing is invisible. The rate limit already
+/// journalled its refusals, so an operator reading the journal saw an agent
+/// stopped by the breaker and nothing at all about an agent that spent the
+/// night pushing against a healing grant the operator had withdrawn.
 fn require_autonomous_healing(
+    state: &WebState,
+    node: &NodeConfig,
+    tool: &str,
     id: Option<&Value>,
     association: Option<&HermesAgentAssociation>,
 ) -> Option<Response> {
     if association.is_some_and(|assoc| assoc.autonomous_healing) {
         return None;
     }
+    let _ = state.commands.record_event(NewRuntimeEvent {
+        node_id: Some(node.id.clone()),
+        node_name: Some(node.name.clone()),
+        kind: EventKind::AgentActionRefused,
+        severity: EventSeverity::Warning,
+        message: format!(
+            "Hermes Agent {tool} refused: autonomous self-healing is disabled for this node instance"
+        ),
+    });
     Some(
         (
             StatusCode::FORBIDDEN,
@@ -1844,7 +1878,12 @@ fn budget_refusal(
 /// surface did not enforce. Stopping a held node is the worst of the three:
 /// the watchdog will not bring it back, so the node stays down until a person
 /// notices.
-fn check_restart_hold(state: &WebState, node: &NodeConfig, id: Option<&Value>) -> Option<Response> {
+fn check_restart_hold(
+    state: &WebState,
+    node: &NodeConfig,
+    tool: &str,
+    id: Option<&Value>,
+) -> Option<Response> {
     match state.workspace.node_restart_hold(&node.id) {
         Ok(None) => None,
         Ok(Some((until, reason))) => {
@@ -1854,6 +1893,19 @@ fn check_restart_hold(state: &WebState, node: &NodeConfig, id: Option<&Value>) -
             } else {
                 format!(": {reason}")
             };
+            // The hold is the operator's own decision, so the attempt belongs
+            // in the journal beside it: an agent that keeps trying to restart a
+            // node someone is editing is a fact an operator has to be able to
+            // see, and the answer to the model is not evidence of it.
+            let _ = state.commands.record_event(NewRuntimeEvent {
+                node_id: Some(node.id.clone()),
+                node_name: Some(node.name.clone()),
+                kind: EventKind::AgentActionRefused,
+                severity: EventSeverity::Warning,
+                message: format!(
+                    "Hermes Agent {tool} refused: an operator is holding automatic restarts of this node, placed at unix {until}{because}"
+                ),
+            });
             Some(
                 Json(json!({
                     "jsonrpc": "2.0",
