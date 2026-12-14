@@ -192,3 +192,35 @@ fn backup_import_into_an_existing_workspace_does_not_claim_to_have_created_it() 
     assert_eq!(value["import"]["created_nodes"], 1);
     Ok(())
 }
+
+/// `--import-backup` mutated a workspace with no audit entry at all, while the
+/// console has recorded `BackupImported` since the import was first wired
+/// there. The one operation most worth recording was invisible from the CLI:
+/// an operator asking what replaced their fleet got an answer only if the
+/// restore had been done from a browser.
+#[test]
+fn backup_import_records_the_import_in_the_workspace_journal() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let source = Repository::open(temp_dir.path().join("source.db"))?;
+    source.create_node(neo_rs_backup_node("journal neo-rs", 13332, 13333, 13334))?;
+    let export = WorkspaceBackupExporter::write(&source, temp_dir.path().join("backups"), "test")?;
+    drop(source);
+
+    let target_path = temp_dir.path().join("journal-target.db");
+    let target_arg = target_path.display().to_string();
+    let backup_arg = export.path.display().to_string();
+    action_from_args(["neo-nexus", "--import-backup", &target_arg, &backup_arg])?;
+
+    let target = Repository::open(&target_path)?;
+    let events = target.list_events(crate::events::RuntimeEventFilter::default())?;
+    let recorded = events
+        .iter()
+        .find(|event| event.kind == crate::events::EventKind::BackupImported)
+        .ok_or_else(|| anyhow::anyhow!("no BackupImported entry in {events:?}"))?;
+    assert!(
+        recorded.message.contains("1 nodes created"),
+        "the entry must say what the import did: {}",
+        recorded.message
+    );
+    Ok(())
+}

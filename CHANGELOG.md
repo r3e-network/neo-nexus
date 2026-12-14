@@ -166,6 +166,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`--import-backup` records the import in the workspace journal.** The
+  console has written a `BackupImported` entry since the import was first
+  wired there; the CLI mutated a workspace with no audit entry at all, so an
+  operator asking what replaced their fleet got an answer only if the restore
+  had been done from a browser. Both `--import-backup` and
+  `--import-backup-json` now record the same entry, carrying the counts the
+  import reported.
 - **A read-only node with a dormant signer binding starts again from the
   browser and the watchdog.** `launch_node` resolved the signer
   unconditionally, so a node that merely carried a binding demanded a

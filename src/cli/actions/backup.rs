@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::core::operations::NewRuntimeEvent;
+
 pub(in crate::cli::actions) fn validate_backup_text(args: &[String]) -> Result<String> {
     require_arg_count(args, 3, "--validate-backup")?;
     let validation = WorkspaceBackupImporter::validate_path(PathBuf::from(&args[2]))?;
@@ -72,5 +74,24 @@ fn import_backup(args: &[String], option: &str) -> Result<(PathBuf, WorkspaceBac
         .with_context(|| format!("failed to open workspace database {}", db_path.display()))?;
     WorkspaceBackupImporter::ensure_no_active_nodes(&repository, &db_path.display().to_string())?;
     let import = WorkspaceBackupImporter::import_path(&repository, backup_path)?;
+    // The console has recorded this since the import was first wired there.
+    // `--import-backup` mutated a workspace with no audit entry at all, which
+    // made the one operation most worth recording invisible from the CLI: an
+    // operator asking what replaced their fleet got an answer only if the
+    // restore had been done from a browser.
+    let _ = repository.record_event(NewRuntimeEvent {
+        node_id: None,
+        node_name: None,
+        kind: EventKind::BackupImported,
+        severity: EventSeverity::Warning,
+        message: format!(
+            "workspace backup imported — {} nodes created, {} updated, {} duties, {} signer bindings, {} events",
+            import.created_nodes,
+            import.updated_nodes,
+            import.role_count,
+            import.signer_binding_count,
+            import.event_count
+        ),
+    });
     Ok((db_path, import, created_database))
 }
