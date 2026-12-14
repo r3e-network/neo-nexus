@@ -18,6 +18,7 @@ use super::state::EngineState;
 pub(super) fn reconcile_startup(state: &EngineState) {
     let mut settled = Vec::new();
     let mut recycled = Vec::new();
+    let mut unsettled = Vec::new();
     let nodes = match state.nodes() {
         Ok(nodes) => nodes,
         Err(error) => {
@@ -38,37 +39,71 @@ pub(super) fn reconcile_startup(state: &EngineState) {
                 // A controller can die after claiming a restart but before it
                 // changes the still-live old process. Preserve that process and
                 // settle the transient lease back to Running.
-                let _ = state.repository.transition_node_status(
+                let outcome = state.repository.transition_node_status(
                     &node.id,
                     NodeStatus::Starting,
                     node.pid,
                     NodeStatus::Running,
                     node.pid,
                 );
+                if let Err(error) = outcome {
+                    log::warn!(
+                        "neo-nexus: could not settle the starting lease of {}: {error}",
+                        node.name
+                    );
+                    unsettled.push(format!("{} ({error})", node.name));
+                }
             }
             continue;
         }
-        let _ = state.repository.transition_node_status(
+        let outcome = state.repository.transition_node_status(
             &node.id,
             node.status,
             node.pid,
             NodeStatus::Stopped,
             None,
         );
-        match verdict {
-            RecordedProcess::Reused => recycled.push(node.name),
-            _ => settled.push(node.name),
+        match outcome {
+            Ok(true) => match verdict {
+                RecordedProcess::Reused => recycled.push(node.name),
+                _ => settled.push(node.name),
+            },
+            // Another controller already moved this row on. Nothing was
+            // recovered here, so nothing here is claimed.
+            Ok(false) => {}
+            // A settle that could not be written is not a recovery: the row
+            // still records what the dead process left behind, and counting it
+            // would tell an operator the workspace had been put right when it
+            // had not been touched.
+            Err(error) => {
+                log::warn!(
+                    "neo-nexus: could not settle the stale runtime state of {}: {error}",
+                    node.name
+                );
+                unsettled.push(format!("{} ({error})", node.name));
+            }
         }
     }
     let total = settled.len() + recycled.len();
-    if total == 0 {
+    if total == 0 && unsettled.is_empty() {
         return;
     }
-    let mut message = format!("Recovered {total} stale runtime state records");
+    let mut message = if total == 0 {
+        "No stale runtime state records were recovered".to_string()
+    } else {
+        format!("Recovered {total} stale runtime state records")
+    };
     if !recycled.is_empty() {
         message.push_str(&format!(
             "; {} pid(s) now belong to another program",
             recycled.len()
+        ));
+    }
+    if !unsettled.is_empty() {
+        message.push_str(&format!(
+            "; {} could not be settled and still records what the previous process left behind: {}",
+            unsettled.len(),
+            unsettled.join(", ")
         ));
     }
     let _ = state.repository.record_event(NewRuntimeEvent {

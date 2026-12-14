@@ -2726,6 +2726,91 @@ fn an_unmanaged_node_is_settled_once_its_process_disappears() {
     assert!(settled, "a stale Running row was never settled");
 }
 
+/// A settle that could not be written is not a recovery. The startup sweep
+/// counted every row it classified, so a workspace whose writes were failing
+/// was told it had recovered state it had never touched, while the row kept
+/// claiming to run with nothing behind it.
+#[test]
+fn a_stale_row_that_cannot_be_settled_is_not_reported_as_recovered() {
+    let mut server = spawn_server();
+    let repository = Repository::open(&server.db_path).expect("open workspace");
+    let (binary, args) = crashing_command();
+    let node = repository
+        .create_node(NewNode {
+            name: "stale-witness".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: binary,
+            args,
+            runtime_version: "test".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 26832,
+            p2p_port: 26833,
+            ws_port: None,
+        })
+        .expect("node creation");
+
+    // A pid that cannot exist: the row claims Running, nothing backs it.
+    repository
+        .update_node_status(
+            &node.id,
+            neo_nexus::types::NodeStatus::Running,
+            Some(4_000_000),
+        )
+        .expect("seed status");
+
+    // Every settle to stopped is refused, which is what a workspace that cannot
+    // be written looks like from here.
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute_batch(
+            "CREATE TRIGGER block_startup_settle BEFORE UPDATE ON nodes
+             WHEN NEW.status = 'stopped'
+             BEGIN SELECT RAISE(ABORT, 'settle refused by test'); END;",
+        )
+        .expect("refuse settles");
+
+    server._engine = Some(
+        neo_nexus::supervision::Engine::start(server.state.engine_state())
+            .expect("supervision engine starts"),
+    );
+
+    let messages: Vec<String> = repository
+        .list_events(RuntimeEventFilter::of_kind(
+            neo_nexus::events::EventKind::RuntimeRecovered,
+            20,
+        ))
+        .expect("events")
+        .into_iter()
+        .map(|event| event.message)
+        .collect();
+
+    assert!(
+        messages.iter().any(|message| {
+            message.contains("could not be settled") && message.contains("stale-witness")
+        }),
+        "the journal never said the row could not be settled: {messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.starts_with("Recovered 1")),
+        "a settle that never landed was counted as a recovery: {messages:?}"
+    );
+
+    let stored = repository
+        .list_nodes()
+        .expect("nodes")
+        .into_iter()
+        .find(|stored| stored.id == node.id)
+        .expect("node");
+    assert_eq!(
+        stored.status,
+        neo_nexus::types::NodeStatus::Running,
+        "the row must still record what the previous process left behind"
+    );
+}
+
 /// The install endpoint is a host-mutating action, so it cannot be reachable
 /// without a session, and a bad request must fail visibly rather than quietly.
 #[test]

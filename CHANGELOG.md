@@ -178,6 +178,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A stale runtime row that could not be settled is not reported as
+  recovered.** The startup sweep counted every row it classified and wrote
+  `Recovered N stale runtime state records` whatever the write did, so a
+  workspace whose writes were failing was told it had put right state it had
+  never touched, while the row kept claiming to run with nothing behind it. A
+  failed settle and a row another controller had already moved on are now both
+  left out of the count, and the entry names what could not be settled.
 - **An agent action an operator's decision refuses is journalled.** The rate
   limit already wrote `agent-action-refused`; a restart hold and a withdrawn
   autonomous-healing grant answered the model and wrote nothing, so an agent
