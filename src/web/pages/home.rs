@@ -235,13 +235,17 @@ fn quiet_queue(views: &[NodeChainView], now: u64) -> String {
         );
     }
     let judged = views.iter().filter(|view| view.health.is_some()).count();
-    let newest = views
+    // The oldest verdict, not the newest. The newest says when the fleet last
+    // looked at *something*, which is not what an empty queue is claiming: one
+    // node judged a second ago hid a node nobody had judged for hours, while
+    // the summary tiles on the same page already read "oldest verdict 3h old".
+    let oldest = views
         .iter()
         .filter_map(|view| view.health.as_ref())
         .map(|health| health.evaluated_at_unix)
-        .max();
-    let checked = match newest {
-        Some(at) => format!("last judged {}", time::relative(at, now)),
+        .min();
+    let checked = match oldest {
+        Some(at) => format!("oldest verdict {}", time::relative(at, now)),
         None => "nothing has been judged yet".to_string(),
     };
     format!(

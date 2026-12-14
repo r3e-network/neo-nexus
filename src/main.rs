@@ -27,8 +27,10 @@ fn main() {
                 {
                     // The reader closed the pipe (for example `neo-nexus --help |
                     // head`); exit quietly like a standard CLI tool rather than
-                    // panicking on the broken pipe.
-                    std::process::exit(0);
+                    // panicking on the broken pipe. The exit code still belongs to
+                    // the command: a check that failed and lost its output must not
+                    // become a success because nobody was left to read it.
+                    std::process::exit(output.exit_code());
                 }
                 if output.should_exit_process() {
                     std::process::exit(output.exit_code());

@@ -166,6 +166,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An empty attention queue no longer contradicts the tiles above it.** The
+  queue's header read "last judged 3s ago" from the *newest* verdict while the
+  summary tiles on the same page read "oldest verdict 3h old", so one node
+  judged a second ago hid a node nobody had judged for hours — on the one
+  screen whose whole job is to say that nothing needs doing. It now names the
+  oldest verdict.
+- **A workspace export is owner-only on Windows too.** The archive is plaintext
+  JSON — node inventory, wallet profile records and event text — and on Windows
+  it inherited the export directory's ACL, which under a default user profile
+  lets other local accounts read it. It is now created with the same owner-only
+  protection the workspace gives a config that holds a wallet unlock password,
+  before anything is written, and the documentation gate measures that rather
+  than asserting it.
+- **`--import-backup` says when it created the workspace it imported into.**
+  Opening a database creates it, so a mistyped path imported into a workspace
+  nothing reads and still reported success. Rebuilding a workspace elsewhere is
+  legitimate — the CI acceptance job does exactly that — so the import is not
+  refused; both outputs now say that the target did not exist.
+- **A failed check stays failed when its output is piped into a reader that
+  closes early.** A write failure on stdout exited 0 whatever the command had
+  concluded, so `neo-nexus --fleet-health … | head` reported success for a fleet
+  that needed attention. The exit code now belongs to the command.
+- **A busy database no longer blocks starting, stopping or restarting a node
+  from the browser.** The external-process sweep held the supervisor lock across
+  its database read on every tick; the read now happens before the lock is taken.
+- **The documented peer-health thresholds are the ones the code applies.** The
+  reference described a `min_expected_peers` setting that exists nowhere: the
+  classification is fixed at 0 / 1–2 / 3+ peers, and a reply that cannot be
+  parsed is counted as zero peers rather than reported as unknown.
 - **Parallel agent tool calls can no longer overspend an hourly budget.** Every
   budgeted tool — restart, stop, start, smoke sweep, safety snapshot, skill
   proposal and skill outcome report — counted this node's journal and then acted,

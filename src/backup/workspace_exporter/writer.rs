@@ -81,9 +81,31 @@ fn create_restricted_temp_file(path: &Path) -> Result<File> {
         .with_context(|| format!("failed to create temporary backup {}", path.display()))
 }
 
-/// Windows inherits the containing directory's ACL, which the operator chooses
-/// when they pick an export directory; there is no mode to set here.
-#[cfg(not(unix))]
+/// Windows has no mode to set, so a file created here inherits the export
+/// directory's ACL — and under a default user profile that lets other local
+/// accounts read it. The archive is plaintext: node inventory, wallet profile
+/// records and event text. It gets the same owner-only protection the workspace
+/// gives a config that holds a wallet unlock password, before anything is
+/// written to it.
+#[cfg(windows)]
+fn create_restricted_temp_file(path: &Path) -> Result<File> {
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .with_context(|| format!("failed to create temporary backup {}", path.display()))?;
+    crate::secret_file::protect_secret(path).with_context(|| {
+        format!(
+            "failed to restrict backup permissions for {}",
+            path.display()
+        )
+    })?;
+    Ok(file)
+}
+
+/// A platform with neither a mode nor an ACL model this build knows how to
+/// restrict: the file inherits whatever the directory grants.
+#[cfg(not(any(unix, windows)))]
 fn create_restricted_temp_file(path: &Path) -> Result<File> {
     OpenOptions::new()
         .write(true)

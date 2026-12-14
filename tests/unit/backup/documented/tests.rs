@@ -235,6 +235,13 @@ fn measure_export() -> Result<MeasuredExport> {
         "the exporter names its output after its real container: {file_name}"
     );
 
+    // The documentation calls this export owner-only, and on Windows that is a
+    // claim about an ACL rather than a mode. Read it back through the same
+    // fail-closed reader the workspace uses for credential files, so the claim
+    // is measured on this platform rather than asserted about it.
+    crate::secret_file::read_secret(&path, u64::from(u32::MAX), "workspace backup")
+        .context("the exported backup must be readable only by its owner")?;
+
     let bytes = fs::read(&path).context("read the exported backup bytes")?;
     if let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&bytes) {
         assert!(

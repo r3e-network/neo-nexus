@@ -833,9 +833,14 @@ cargo run -- --peer-health-json 127.0.0.1:8545 neo-x
 ```
 
 **Peer Health Status Classification (`connectivity`)**:
-- `healthy`: Connected peers at or above `min_expected_peers`.
-- `sparse`: Connected peers $> 0$ but below threshold (under-peered warning).
+- `healthy`: Connected peers $= 3$ or more.
+- `sparse`: Connected peers $1$ or $2$ (under-peered warning).
 - `isolated`: Connected peers $= 0$ (critical network isolation alert).
+
+These thresholds are fixed in this build — there is no `min_expected_peers`
+setting to change them, so a three-node private network reads `sparse` on every
+member — and a reply this build cannot parse is counted as zero peers rather
+than reported as unknown.
 
 ---
 

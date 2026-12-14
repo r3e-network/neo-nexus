@@ -10994,6 +10994,55 @@ fn a_skill_step_cannot_name_a_tool_this_credential_may_not_call() {
     );
 }
 
+/// The empty queue has to name the oldest verdict, not the newest.
+///
+/// "last judged 3s ago" was printed from the newest verdict while the summary
+/// tiles on the same page read "oldest verdict 3h old". One node judged a second
+/// ago hid a node nobody had judged for hours, on the one screen whose whole job
+/// is to say that nothing needs doing.
+#[test]
+fn the_quiet_queue_reports_the_oldest_verdict_not_the_newest() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let fresh = create_node(&server.db_path, "fresh-verdict", 27101);
+    let stale = create_node(&server.db_path, "stale-verdict", 27102);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    for (node_id, evaluated_at_unix) in [(fresh, now), (stale, now - 3 * 3600)] {
+        repository
+            .save_node_health(&neo_nexus::observe::NodeHealth {
+                node_id,
+                state: neo_nexus::observe::HealthState::Healthy,
+                since_unix: evaluated_at_unix,
+                evaluated_at_unix,
+                reason: "seeded for this test".to_string(),
+                scope: None,
+                cause: None,
+                next: neo_nexus::observe::NextStep::External {
+                    text: "nothing to do".to_string(),
+                },
+            })
+            .expect("seed a verdict");
+    }
+
+    let home = get_page(&http, &session, &format!("{base}/"))
+        .into_string()
+        .expect("home page");
+    assert!(
+        !home.contains("last judged"),
+        "the queue must not report the newest verdict: {home}"
+    );
+    assert!(
+        home.contains("oldest verdict"),
+        "the queue must name the oldest verdict: {home}"
+    );
+}
+
 /// Two calls arriving together must not both spend the last unit of a budget.
 ///
 /// Every budgeted tool counted the journal of this node and then acted, so

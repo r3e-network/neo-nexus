@@ -28,6 +28,8 @@ struct BackupImportJsonReport<'a> {
     schema_version: u32,
     status: &'static str,
     target_database: String,
+    /// Whether the target path did not exist and this import created it.
+    created_database: bool,
     import: &'a WorkspaceBackupImport,
 }
 
@@ -52,11 +54,13 @@ pub(in crate::cli) fn backup_export_json_text(export: &WorkspaceBackupExport) ->
 pub(in crate::cli) fn backup_import_json_text(
     db_path: &Path,
     import: &WorkspaceBackupImport,
+    created_database: bool,
 ) -> Result<String> {
     json_text(&BackupImportJsonReport {
         schema_version: 1,
         status: "ok",
         target_database: db_path.display().to_string(),
+        created_database,
         import,
     })
 }

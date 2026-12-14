@@ -14,15 +14,26 @@ use super::state::{EngineState, LoopState};
 
 impl LoopState {
     pub(super) fn watch_external_processes(&mut self, state: &EngineState) {
-        let supervisor = state.supervisor();
-        let candidates: Vec<NodeConfig> = state
+        // The database read happens before the process lock is taken. This runs
+        // on every tick, and holding the supervisor lock across a SQLite read
+        // would put every start, stop and restart from the browser behind that
+        // read for as long as the database is busy.
+        let running: Vec<NodeConfig> = state
             .nodes()
             .into_iter()
             .filter(|node| node.status.is_running())
             .filter(|node| node.pid.is_some())
-            .filter(|node| !supervisor.is_managing(&node.id))
             .collect();
-        drop(supervisor);
+        if running.is_empty() {
+            return;
+        }
+        let candidates: Vec<NodeConfig> = {
+            let supervisor = state.supervisor();
+            running
+                .into_iter()
+                .filter(|node| !supervisor.is_managing(&node.id))
+                .collect()
+        };
         if candidates.is_empty() {
             return;
         }

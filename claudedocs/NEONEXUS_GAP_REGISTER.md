@@ -566,6 +566,68 @@ spent six of a five-an-hour budget in three runs out of four.
   wait on each other, and the read-only tools never take it.
 * **One test pins it**: twelve proposals arriving at once leave exactly five
   skills, five `agent-skill-proposed` entries and seven refusals.
+### Closed in the forty-sixth round
+
+Three read-only audits — the CLI, metrics/observation/supervision, and plugin
+and runtime version control — plus a re-read of this register. Six things are
+closed here; what the audits found and this round did not fix is listed at the
+end of the section.
+
+* **An empty attention queue contradicted the tiles above it.** The queue's
+  header took the newest verdict while the tiles took the oldest
+  (`src/web/pages/home.rs:237-246` against `:120-131`), so one node judged a
+  second ago hid a node judged hours ago on the one screen whose job is to say
+  that nothing needs doing. It now names the oldest verdict, and a test seeds
+  both and asserts the page never says "last judged" again.
+* **A workspace export was not owner-only on Windows.** The temp file set a
+  mode on Unix and nothing anywhere else, so a plaintext archive inherited the
+  export directory's ACL. It now calls `secret_file::protect_secret` before a
+  byte is written, and the documentation gate reads the file back through the
+  fail-closed credential reader instead of asserting the claim.
+* **`--import-backup` reported success after creating a workspace nobody
+  reads.** Opening a repository creates it, and the import never said so. Both
+  outputs now carry `created_database`, and the text says what that means.
+* **A failed check became a success when its stdout was closed early.**
+  `src/main.rs` exited 0 on a write failure whatever the command concluded, so
+  a fleet that needed attention piped into `head` reported success.
+* **The documented peer thresholds were not the ones the code applies.** The
+  reference described a `min_expected_peers` setting that exists nowhere.
+* **The external-process sweep held the supervisor lock across a database
+  read** (`src/supervision/external.rs:17-25`), so a busy database delayed every
+  start, stop and restart from the browser. The read now precedes the lock.
+
+Re-read against the source in this round, and no longer true: **G37** (deleting
+a node revokes the tokens confined to it,
+`src/repository/nodes_plugins/nodes/delete.rs:44`), **G41** (the integrity
+checker derives its expectation from an in-memory workspace built by the
+production schema builder, `src/workspace_integrity/schema/reference.rs:43-51`)
+and **G12** in part (`src/web/pages/nodes/detail.rs:499` and
+`src/web/api/hermes_tools.rs:1339` do import `chain_state`; its fixed
+thresholds are what the reference now states).
+
+Still open from the same audits:
+
+* `--generate-node-config` overwrites an existing file with no backup, while
+  `--reconcile-node-config` saves one first.
+* A node whose signer binding its current duty does not use is refused by the
+  browser and started by the CLI: the two paths do not share the preflight.
+* `--import-backup` still writes no audit entry, though the console import does.
+* `neonexus_node_health` carries no verdict age, so a scraper cannot tell a
+  fresh verdict from one frozen while monitoring was off.
+* `chain_state` peer and mempool telemetry count an unparseable reply as zero,
+  which classifies a single-node private network as `isolated`.
+* The supervision loop treats a failed database read as an empty fleet and as
+  "not held", which can silently cancel a restart or override an operator hold.
+* The reference chain head is not age-limited, so a stopped node's last height
+  can define the chain head for the nodes still running.
+* Reinstalling a runtime version after removing its record replaces the file
+  the node's version history pins, and the console then refuses both to start
+  the node and to rebind that package.
+* The console install rewrites an existing `package_id` with different
+  contents, which the scheduled upgrade path refuses.
+* The plugin "installed" badge reads the database and never the disk, and the
+  recorded digest describes an upload temporary file that is then deleted.
+
 ### Found in the thirty-fourth round, now fully closed
 
 Four read-only audits of the capability surfaces. Ranked by operator harm;

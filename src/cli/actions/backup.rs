@@ -23,13 +23,20 @@ pub(in crate::cli::actions) fn export_backup_json_text(args: &[String]) -> Resul
 }
 
 pub(in crate::cli::actions) fn import_backup_text(args: &[String]) -> Result<String> {
-    let (db_path, import) = import_backup(args, "--import-backup")?;
-    Ok(import.to_cli_text_with_target(Some(&db_path)))
+    let (db_path, import, created_database) = import_backup(args, "--import-backup")?;
+    let mut text = import.to_cli_text_with_target(Some(&db_path));
+    if created_database {
+        text.push_str(&format!(
+            "note: {} did not exist, so this import created a new workspace database there; nothing reads it until a server is pointed at that path\n",
+            db_path.display()
+        ));
+    }
+    Ok(text)
 }
 
 pub(in crate::cli::actions) fn import_backup_json_text(args: &[String]) -> Result<String> {
-    let (db_path, import) = import_backup(args, "--import-backup-json")?;
-    backup_import_json_text(&db_path, &import)
+    let (db_path, import, created_database) = import_backup(args, "--import-backup-json")?;
+    backup_import_json_text(&db_path, &import, created_database)
 }
 
 fn export_backup(args: &[String], option: &str) -> Result<WorkspaceBackupExport> {
@@ -50,14 +57,20 @@ fn export_backup(args: &[String], option: &str) -> Result<WorkspaceBackupExport>
     )
 }
 
-fn import_backup(args: &[String], option: &str) -> Result<(PathBuf, WorkspaceBackupImport)> {
+fn import_backup(args: &[String], option: &str) -> Result<(PathBuf, WorkspaceBackupImport, bool)> {
     require_arg_count(args, 4, option)?;
     let db_path = PathBuf::from(&args[2]);
     let backup_path = PathBuf::from(&args[3]);
     WorkspaceBackupImporter::validate_path(&backup_path)?;
+    // Opening creates the database when the path does not exist, so a mistyped
+    // path imported into a workspace nothing reads and still reported success.
+    // Rebuilding a workspace elsewhere is a legitimate use of that — the CI
+    // acceptance job does exactly this — so it is not refused. Both outputs now
+    // say that it happened, which is the part an operator cannot infer.
+    let created_database = !db_path.is_file();
     let repository = Repository::open(&db_path)
         .with_context(|| format!("failed to open workspace database {}", db_path.display()))?;
     WorkspaceBackupImporter::ensure_no_active_nodes(&repository, &db_path.display().to_string())?;
     let import = WorkspaceBackupImporter::import_path(&repository, backup_path)?;
-    Ok((db_path, import))
+    Ok((db_path, import, created_database))
 }
