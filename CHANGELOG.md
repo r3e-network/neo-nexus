@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A backup file that cannot be inspected is no longer skipped when finding
+  the latest workspace backup.** The backup directory scan asked
+  `Path::is_file()` about each entry, which reports false for a metadata failure
+  as well as for a directory, so an unreadable newer backup fell out of the
+  scan and an older one could be offered as the latest. A present regular file
+  is still listed, directories and NotFound entries are still skipped, and any
+  other failure now stops the scan naming the path and the reason.
 - **A workspace backup name that cannot be inspected is no longer handed out as
   free.** The workspace exporter asked `Path::exists()` about the candidate
   backup file for the base name and each sequence number, so a metadata failure
