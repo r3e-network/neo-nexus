@@ -19,6 +19,17 @@ use crate::web::WebState;
 
 use super::hermes_mcp::McpRequest;
 
+/// How much of a node's log the agent's tail tool reads, and how many lines
+/// it will return from it.
+///
+/// Both numbers are declared in the catalogue and enforced by the
+/// dispatcher. The tool used to advertise an unbounded `lines` and clamp it
+/// in silence, so a model that asked for a thousand lines was handed five
+/// hundred and read them as the whole tail — while its sibling
+/// `get_runtime_events` declared its bound and refused anything outside it.
+const LOG_WINDOW_BYTES: usize = 64 * 1024;
+const MAX_LOG_LINES: usize = 500;
+
 /// The tool catalogue for one credential scope.
 ///
 /// One list answers two questions that must not drift apart: what this
@@ -64,11 +75,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name": "get_node_logs",
-            "description": "Fetch recent log observations and tail output from this node",
+            "description": "Fetch recent log observations and tail output from this node, at most 500 lines from the last 64 KiB it wrote.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "lines": { "type": "integer", "default": 50 }
+                    "lines": { "type": "integer", "minimum": 1, "maximum": MAX_LOG_LINES, "default": 50 }
                 }
             }
         },
@@ -730,17 +741,37 @@ pub(super) async fn call(
             .into_response()
         }
         "get_node_logs" => {
-            let max_lines = req
-                .params
-                .get("arguments")
-                .and_then(|a| a.get("lines"))
-                .and_then(Value::as_u64)
-                .unwrap_or(50)
-                .clamp(1, 500) as usize;
+            // The bound is declared in the catalogue and enforced here, so a
+            // client that asked for more than this window holds is told so
+            // rather than handed a shorter tail it would read as the whole
+            // story. `get_runtime_events` has always answered this way.
+            let max_lines = match req.params.get("arguments").and_then(|a| a.get("lines")) {
+                None => 50usize,
+                Some(value) => match value
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| (1..=MAX_LOG_LINES).contains(n))
+                {
+                    Some(n) => n,
+                    None => {
+                        return Json(json!({
+                            "jsonrpc": "2.0",
+                            "id": req.id,
+                            "error": {
+                                "code": -32602,
+                                "message": format!(
+                                    "lines must be an integer between 1 and {MAX_LOG_LINES}"
+                                )
+                            }
+                        }))
+                        .into_response();
+                    }
+                },
+            };
             let log_dir = state.workspace_child_dir("logs");
             let log_path = crate::core::runtime::log_path_for(log_dir, node);
             let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
-                let snapshot = crate::logs::LogReader::snapshot(&log_path, 64 * 1024)
+                let snapshot = crate::logs::LogReader::snapshot(&log_path, LOG_WINDOW_BYTES)
                     .map_err(|e| anyhow::anyhow!("{e}"))?;
                 let lines: Vec<String> = snapshot
                     .lines
@@ -759,7 +790,7 @@ pub(super) async fn call(
                     if snapshot.holds_no_complete_line() {
                         format!(
                             "No complete line in the last {} bytes of this node's log: the window ends inside a line that has no newline yet. The node is writing; this window cannot show it.",
-                            64 * 1024
+                            LOG_WINDOW_BYTES
                         )
                     } else {
                         "No log output recorded for this node.".to_string()

@@ -8058,6 +8058,98 @@ fn the_agent_log_tool_separates_an_empty_log_from_a_window_with_no_complete_line
     );
 }
 
+/// The tool advertised an unbounded `lines` and clamped it in silence, so a
+/// model that asked for a thousand lines was handed five hundred and read them
+/// as the whole tail — while its sibling `get_runtime_events` declared its
+/// bound and refused anything outside it. A client validates against the
+/// catalogue, so the catalogue and the dispatcher have to say the same thing.
+#[test]
+fn the_agent_log_tool_refuses_a_line_count_outside_the_window_it_declares() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+
+    let logs_dir = server.db_path.parent().expect("root").join("logs");
+    std::fs::create_dir_all(&logs_dir).expect("logs directory");
+    let path = logs_dir.join(format!("{}-{}.log", NodeType::NeoCli, node_a));
+    std::fs::write(&path, "first line\nsecond line\n").expect("write the log");
+
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    let catalogue: serde_json::Value =
+        serde_json::from_str(&listed).expect("tools/list answers JSON");
+    let tool = catalogue["result"]["tools"]
+        .as_array()
+        .expect("a tool array")
+        .iter()
+        .find(|tool| tool["name"] == "get_node_logs")
+        .expect("the log tool is listed");
+    let declared = &tool["inputSchema"]["properties"]["lines"];
+    assert_eq!(declared["minimum"].as_u64(), Some(1), "{listed}");
+    assert_eq!(declared["maximum"].as_u64(), Some(500), "{listed}");
+
+    for lines in ["0", "501", "-1", "\"50\"", "50.5"] {
+        let (status, body) = mcp_call(
+            &http,
+            base,
+            &node_a,
+            &secret,
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"get_node_logs","arguments":{{"lines":{lines}}}}}}}"#
+            ),
+        );
+        assert_eq!(status, 200, "lines={lines}: {body}");
+        assert!(
+            body.contains("-32602") && body.contains("lines must be an integer between 1 and 500"),
+            "lines={lines} was not refused with the bound the catalogue declares: {body}"
+        );
+        assert!(
+            !body.contains("first line") && !body.contains("second line"),
+            "lines={lines} returned log output instead of refusing: {body}"
+        );
+    }
+
+    // Both ends of the declared range still answer.
+    let (status, one) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_node_logs","arguments":{"lines":1}}}"#,
+    );
+    assert_eq!(status, 200, "{one}");
+    assert!(one.contains("second line"), "{one}");
+    assert!(
+        !one.contains("first line"),
+        "one line is the tail, not the head: {one}"
+    );
+
+    let (status, all) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_node_logs","arguments":{"lines":500}}}"#,
+    );
+    assert_eq!(status, 200, "{all}");
+    assert!(
+        all.contains("first line") && all.contains("second line"),
+        "{all}"
+    );
+}
+
 /// An operator's hold on automatic restarts is a per-node decision the
 /// watchdog already honours. The agent's own restart, start and stop tools did
 /// not, so `get_node_status` could report "Restart Held: true" to a model
