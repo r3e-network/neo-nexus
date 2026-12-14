@@ -207,6 +207,21 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the eighty-eighth round
+
+* **A pass that could not read its policy ran nothing and said nothing.** The
+  RPC health monitor policy gates the whole observation pass, and a failed read
+  returned in silence: no sampling, no fleet verdict, no block cache, NeoFS,
+  backfill or consistency check, while every surface kept showing the last
+  values as if they were current. The same function already logged the
+  node-list read failure it sits beside. It now logs and journals one
+  `rpc-health-monitor-policy-unreadable` entry per failure — this read happens
+  on every wake, so one per second would be noise — and resumes quietly once
+  the policy can be read again.
+* **One test pins it**: two passes over an undecodable setting write one entry
+  naming what did not run and sample nothing; after a recovery a new failure
+  writes a second. Reverted, it fails on a journal with no such entry.
+
 ### Closed in the eighty-seventh round
 
 * **The agent could not read its own liveness.** Every surface an operator

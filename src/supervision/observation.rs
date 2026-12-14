@@ -33,7 +33,7 @@ use std::{
 };
 
 use crate::{
-    events::EventKind,
+    events::{EventKind, EventSeverity, NewRuntimeEvent},
     health_events::{
         automatic_rpc_health_event_is_due, rpc_health_event_severity, rpc_health_notice,
     },
@@ -75,6 +75,11 @@ pub(super) struct ObservationState {
     /// a freshly started workspace evaluates immediately rather than showing
     /// nothing for a monitoring interval.
     last_evaluation: Option<Instant>,
+    /// Whether the last pass could not read the RPC health monitor policy.
+    ///
+    /// That read happens on every wake, so the entry saying the loop has
+    /// stopped is written once per failure rather than once a second.
+    policy_read_failing: bool,
 }
 
 /// Sample the fleet until told to stop.
@@ -87,10 +92,46 @@ pub(super) fn run_observation_loop(state: EngineState, stop: Arc<AtomicBool>) {
 }
 
 fn observe_once(state: &EngineState, observation: &mut ObservationState) {
-    let Ok(monitor) = state.repository.load_rpc_health_monitor_policy() else {
-        return;
+    let monitor = match state.repository.load_rpc_health_monitor_policy() {
+        Ok(monitor) => {
+            if observation.policy_read_failing {
+                observation.policy_read_failing = false;
+                log::info!(
+                    "neo-nexus: the RPC health monitor policy could be read again; observation resumes"
+                );
+            }
+            monitor.normalized()
+        }
+        Err(error) => {
+            // Everything below hangs off this one read: sampling, the fleet
+            // health verdict, the block cache, the NeoFS and backfill monitors
+            // and the consistency checks. Returning in silence left the console
+            // showing the last values as if they were current, and nothing
+            // anywhere said the loop had stopped — the same silence an
+            // unreadable restart policy had.
+            if !observation.policy_read_failing {
+                observation.policy_read_failing = true;
+                log::warn!(
+                    "neo-nexus: could not read the RPC health monitor policy, skipping this observation pass: {error}"
+                );
+                let message = crate::redaction::redact_multiline(&format!(
+                    "The RPC health monitor policy could not be read, so this pass sampled nothing: no RPC health, fleet health, block cache, NeoFS, backfill or consistency check ran. {error}"
+                ));
+                if let Err(write_error) = state.repository.record_event(NewRuntimeEvent {
+                    node_id: None,
+                    node_name: None,
+                    kind: EventKind::RpcHealthMonitorPolicyUnreadable,
+                    severity: EventSeverity::Warning,
+                    message,
+                }) {
+                    log::error!(
+                        "neo-nexus: could not journal that the RPC health monitor policy is unreadable: {write_error}"
+                    );
+                }
+            }
+            return;
+        }
     };
-    let monitor = monitor.normalized();
     let policy = ObservationPolicy {
         enabled: monitor.enabled,
         min_period: monitor.interval_duration(),

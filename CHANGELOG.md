@@ -178,6 +178,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An observation pass that could not read its policy now says it ran
+  nothing.** The RPC health monitor policy gates the whole pass — sampling, the
+  fleet health verdict, the block cache, the NeoFS and backfill monitors and the
+  consistency checks — and a failed read returned in silence, so the console kept
+  showing the last values as if they were current and nothing anywhere said the
+  loop had stopped. It now logs and journals one
+  `rpc-health-monitor-policy-unreadable` entry per failure, not one per second,
+  naming what did not run; a pass that reads its policy again resumes quietly.
 - **A copilot can read whether the console still counts it as alive.** The
   instance page, the fleet list and the agent status endpoint all decide whether
   an agent is alive, and no tool told the agent itself: `get_node_config`

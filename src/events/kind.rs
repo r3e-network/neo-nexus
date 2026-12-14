@@ -121,6 +121,13 @@ define_event_kinds! {
     OperatorSkillAuthored => "operator-skill-authored",
     NeoFsHealthChanged => "neofs-health-changed",
     RpcHealthMonitorPolicyUpdated => "rpc-health-monitor-policy-updated",
+    // The observation loop could not read the RPC health monitor policy, so
+    // the whole pass — sampling, the fleet verdict, the block cache, NeoFS,
+    // backfill and the consistency checks — ran nothing. A kind of its own
+    // for the same reason the unreadable restart policy has one: nothing else
+    // in the journal distinguishes "the operator switched monitoring off"
+    // from "the workspace did not answer".
+    RpcHealthMonitorPolicyUnreadable => "rpc-health-monitor-policy-unreadable",
     AlertRoutingPolicyUpdated => "alert-routing-policy-updated",
     RemoteServerCreated => "remote-server-created",
     RemoteServerUpdated => "remote-server-updated",

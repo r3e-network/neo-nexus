@@ -376,3 +376,73 @@ fn a_deleted_node_is_forgotten_even_with_monitoring_disabled() {
     assert!(observation.known.is_empty());
     assert_eq!(observation.scheduler.consecutive_failures(&node.id), 0);
 }
+
+/// The whole pass hangs off one read. When that read fails the loop does
+/// nothing at all — no sampling, no fleet verdict, no block cache, NeoFS,
+/// backfill or consistency check — and it used to say nothing, so the console
+/// kept showing the last values as if they were current.
+#[test]
+fn an_unreadable_monitor_policy_stops_the_pass_and_says_so_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let node = running_node(&state, "n3-1", NodeType::NeoGo, 1, 10333);
+
+    // A stored setting this build cannot decode: the write lands, the read
+    // fails, and every other writer in the workspace keeps working.
+    let unreadable_setting =
+        "INSERT INTO workspace_settings (key, value) VALUES ('rpc_health_monitor.enabled', x'00')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value";
+    let readable_setting =
+        "UPDATE workspace_settings SET value = 'true' WHERE key = 'rpc_health_monitor.enabled'";
+    // `Repository::connection` is private to the repository module, so the
+    // setting is written through the workspace file itself.
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+    db.execute(unreadable_setting, []).unwrap();
+
+    let journalled = |state: &EngineState| {
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::RpcHealthMonitorPolicyUnreadable)
+            .collect::<Vec<_>>()
+    };
+
+    let mut observation = ObservationState::default();
+    observe_once(&state, &mut observation);
+    observe_once(&state, &mut observation);
+
+    let events = journalled(&state);
+    assert_eq!(
+        events.len(),
+        1,
+        "a pass that keeps failing must say so once, not once a second: {events:?}"
+    );
+    assert_eq!(events[0].severity, crate::events::EventSeverity::Warning);
+    assert!(
+        events[0].message.contains("sampled nothing"),
+        "the entry must say what did not run: {}",
+        events[0].message
+    );
+    assert!(
+        state
+            .repository
+            .latest_node_sample(&node.id)
+            .unwrap()
+            .is_none(),
+        "a pass that could not read its policy must not sample"
+    );
+
+    // The read recovers, so the next failure is a new one and says so again.
+    db.execute(readable_setting, []).unwrap();
+    observe_once(&state, &mut observation);
+    db.execute(unreadable_setting, []).unwrap();
+    observe_once(&state, &mut observation);
+
+    assert_eq!(
+        journalled(&state).len(),
+        2,
+        "a failure after a recovery is a new failure"
+    );
+}
