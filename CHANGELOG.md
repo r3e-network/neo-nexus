@@ -234,6 +234,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A failed workspace integrity check now says what failed.** `POST
+  /operations/integrity-check` reported only the counts — "X table(s) and Y
+  index(es) checked, Z foreign-key violation(s)" — so the one screen an
+  operator opens to learn whether the database is damaged never named the
+  missing table, column, index or schema version. The failure message now
+  appends the report's failure reasons, and the checker stops calling a path
+  that exists but is not a regular file a database that "does not exist".
+
 - **A plugin record no longer calls a path of the wrong kind "files missing".**
   The installed badge on the Plugins page and the node configuration tab
   answered with `is_dir() && is_file()`, which returns `false` both for a path

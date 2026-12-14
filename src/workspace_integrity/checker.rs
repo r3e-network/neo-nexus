@@ -35,15 +35,25 @@ impl WorkspaceIntegrityChecker {
         checked_at_unix: u64,
     ) -> Result<WorkspaceIntegrityReport> {
         let database = database.as_ref();
-        if !database.is_file() {
+        let metadata = match fs::metadata(database) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                anyhow::bail!(
+                    "workspace database {} does not exist; pass an existing neonexus.db",
+                    database.display()
+                );
+            }
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("failed to inspect database {}", database.display()));
+            }
+        };
+        if !metadata.is_file() {
             anyhow::bail!(
-                "workspace database {} does not exist; pass an existing neonexus.db",
+                "workspace database {} is not a regular file; pass an existing neonexus.db",
                 database.display()
             );
         }
-
-        let metadata = fs::metadata(database)
-            .with_context(|| format!("failed to inspect database {}", database.display()))?;
         let connection = open_read_only(database)?;
         let integrity_check = pragma_texts(&connection, "integrity_check")
             .unwrap_or_else(|error| vec![format!("integrity_check failed: {error}")]);

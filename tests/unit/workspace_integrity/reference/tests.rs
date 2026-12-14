@@ -95,3 +95,23 @@ fn a_fresh_workspace_satisfies_its_own_reference() {
         "an index the schema builder creates is reported missing"
     );
 }
+/// A database path that exists but is not a regular file is not a database
+/// that is absent; only a path the check cannot find is described that way.
+#[test]
+fn a_database_path_that_is_not_a_file_is_not_reported_as_missing() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let directory_path = dir.path().join("not-a-database");
+    std::fs::create_dir(&directory_path).expect("a directory where the database would be");
+    let error =
+        crate::workspace_integrity::WorkspaceIntegrityChecker::check(&directory_path, "test")
+            .expect_err("a directory is not a workspace database");
+    let message = format!("{error:#}");
+    assert!(message.contains("not a regular file"), "{message}");
+    assert!(!message.contains("does not exist"), "{message}");
+
+    let missing_path = dir.path().join("absent.db");
+    let error = crate::workspace_integrity::WorkspaceIntegrityChecker::check(&missing_path, "test")
+        .expect_err("an absent path is not a workspace database");
+    let message = format!("{error:#}");
+    assert!(message.contains("does not exist"), "{message}");
+}

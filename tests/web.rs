@@ -15199,3 +15199,31 @@ fn a_plugin_record_whose_paths_have_the_wrong_kind_is_not_reported_as_missing() 
         "{manifest_directory}"
     );
 }
+/// A failed workspace check must say what failed: the counts alone never told
+/// the operator which table, column or index was missing.
+#[test]
+fn a_failed_workspace_integrity_check_says_what_is_missing() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute_batch("DROP TABLE node_samples;")
+        .expect("drop a required table");
+    let response = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/operations/integrity-check"),
+        "",
+    );
+    assert_eq!(response.status(), 303);
+    let location = response.header("location").expect("redirect target");
+    let page = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("operations page");
+    assert!(
+        page.contains("missing table node_samples"),
+        "the failure must name the missing table: {page}"
+    );
+}

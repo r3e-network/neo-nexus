@@ -14,6 +14,61 @@ impl WorkspaceIntegrityReport {
         lines.join("\n")
     }
 
+    /// The reasons this report is not a success, each as one phrase.
+    ///
+    /// `to_cli_text` also lists every table and index that passed, which is
+    /// what a terminal wants and what one error message cannot carry. The web
+    /// check used to report only the counts, so a failed workspace check never
+    /// said which table, column or index was missing.
+    pub fn to_failure_text(&self) -> String {
+        let mut reasons = Vec::new();
+        let supported = crate::repository::supported_schema_version();
+        if self.sqlite_user_version > supported {
+            reasons.push(format!(
+                "schema version {} is newer than the {supported} this build supports; upgrade NeoNexus before opening this workspace",
+                self.sqlite_user_version
+            ));
+        }
+        for message in &self.integrity_check {
+            if message != "ok" {
+                reasons.push(format!("integrity_check: {message}"));
+            }
+        }
+        if self.integrity_check.is_empty() {
+            reasons.push("integrity_check returned no result".to_string());
+        }
+        for table in &self.required_tables {
+            if !table.present {
+                reasons.push(format!("missing table {}", table.table));
+            }
+            if !table.missing_columns.is_empty() {
+                reasons.push(format!(
+                    "table {} is missing column(s) {}",
+                    table.table,
+                    table.missing_columns.join(", ")
+                ));
+            }
+        }
+        for index in &self.required_indexes {
+            if !index.present {
+                reasons.push(format!("missing index {} on {}", index.index, index.table));
+            }
+        }
+        for violation in &self.foreign_key_violations {
+            reasons.push(format!(
+                "foreign-key violation: {} row {:?} references {} via {}",
+                violation.table,
+                violation.row_id,
+                violation.parent_table,
+                violation.foreign_key_index
+            ));
+        }
+        if reasons.is_empty() {
+            reasons.push("the report did not name a failing check".to_string());
+        }
+        reasons.join("; ")
+    }
+
     pub fn to_json_text(&self) -> Result<String> {
         Ok(format!("{}\n", serde_json::to_string_pretty(self)?))
     }

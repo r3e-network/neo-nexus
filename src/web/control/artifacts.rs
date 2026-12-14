@@ -121,7 +121,7 @@ pub async fn check_workspace_integrity(State(state): State<WebState>) -> Respons
                 report.foreign_key_violations.len(),
             );
             if !report.is_success() {
-                anyhow::bail!("{summary}");
+                anyhow::bail!("{summary} — {}", report.to_failure_text());
             }
             Ok(summary)
         })();

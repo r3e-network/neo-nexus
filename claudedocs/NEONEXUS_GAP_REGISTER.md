@@ -143,6 +143,22 @@ seventy-seventh through ninetieth rounds, so this file stays inside the
 maintenance-file line limit the source-quality gate enforces. Nothing in them is
 open work.
 
+### Closed in the hundred and twenty-fifth round
+
+* **A failed workspace integrity check hid which check failed.** The web
+  action bailed with only the counts, so a missing table, column, index,
+  foreign-key violation or newer schema version never reached the operator;
+  `WorkspaceIntegrityReport::to_failure_text` now lists those reasons and the
+  action appends it to the flash. The checker also matched the database path
+  with `is_file()` and reported a directory or failed stat as a database that
+  does not exist; it now says which of absence, wrong kind and unreadable
+  happened.
+* **One test pins it**: a unit test checks that a directory path reports not a
+  regular file rather than does not exist while an absent path still says does
+  not exist, and a web test drops `node_samples` before posting the check and
+  requires the redirected page to name `missing table node_samples`. Reverted,
+  both fail.
+
 ### Closed in the hundred and twenty-fourth round
 
 * **A plugin record called every failed check files missing.**
