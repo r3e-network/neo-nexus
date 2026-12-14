@@ -106,10 +106,11 @@ pub(crate) fn definitions() -> Vec<Value> {
 /// tool accepts.
 ///
 /// The catalogue is the same one the tools are offered from, so a procedure
-/// cannot name something the agent was never handed, and cannot smuggle a key
-/// into a tool that would refuse it. Re-run whenever a skill is switched on:
-/// a tool removed in a later build leaves a stored step that can no longer
-/// run, and that has to surface at review rather than at execution.
+/// cannot name something the agent was never handed, cannot smuggle a key into
+/// a tool that would refuse it, and cannot store a value outside the bounds
+/// that tool publishes. Re-run whenever a skill is switched on: a tool removed
+/// in a later build leaves a stored step that can no longer run, and that has
+/// to surface at review rather than at execution.
 pub(crate) fn validate_steps(catalogue: &[Value], steps: &[HermesSkillStep]) -> anyhow::Result<()> {
     for (index, step) in steps.iter().enumerate() {
         let position = index + 1;
@@ -135,17 +136,17 @@ pub(crate) fn validate_steps(catalogue: &[Value], steps: &[HermesSkillStep]) -> 
                 step.tool
             )
         })?;
-        let accepted: Vec<&str> = schema
+        let properties = schema
             .and_then(|schema| schema.get("properties"))
-            .and_then(Value::as_object)
-            .map(|properties| properties.keys().map(String::as_str).collect())
-            .unwrap_or_default();
-        for key in arguments.keys() {
-            anyhow::ensure!(
-                accepted.contains(&key.as_str()),
-                "Step {position} passes \"{key}\" to \"{}\", which that tool does not accept",
-                step.tool
-            );
+            .and_then(Value::as_object);
+        for (key, value) in arguments {
+            let Some(property) = properties.and_then(|properties| properties.get(key)) else {
+                anyhow::bail!(
+                    "Step {position} passes \"{key}\" to \"{}\", which that tool does not accept",
+                    step.tool
+                );
+            };
+            check_argument(position, &step.tool, key, value, property)?;
         }
         if let Some(required) = schema
             .and_then(|schema| schema.get("required"))
@@ -159,6 +160,103 @@ pub(crate) fn validate_steps(catalogue: &[Value], steps: &[HermesSkillStep]) -> 
                 );
             }
         }
+    }
+    Ok(())
+}
+
+/// Whether one stored argument is something the tool's published schema accepts.
+///
+/// The catalogue is the document a client validates against, so a step that
+/// would be refused when it runs is refused when it is written — and again when
+/// an operator switches the skill on. Only the keywords the catalogue uses
+/// today are read: a schema that grows a constraint this does not understand
+/// must not invalidate every procedure already reviewed.
+fn check_argument(
+    position: usize,
+    tool: &str,
+    key: &str,
+    value: &Value,
+    property: &Value,
+) -> anyhow::Result<()> {
+    let Some(declared) = property.get("type").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let bound = |keyword: &str| property.get(keyword).and_then(Value::as_u64);
+    match declared {
+        "integer" => {
+            let Some(number) = value.as_u64() else {
+                anyhow::bail!(
+                    "Step {position} passes \"{key}\" to \"{tool}\", which takes an integer"
+                );
+            };
+            if let Some(minimum) = bound("minimum") {
+                anyhow::ensure!(
+                    number >= minimum,
+                    "Step {position} passes \"{key}\" = {number} to \"{tool}\", which requires at least {minimum}"
+                );
+            }
+            if let Some(maximum) = bound("maximum") {
+                anyhow::ensure!(
+                    number <= maximum,
+                    "Step {position} passes \"{key}\" = {number} to \"{tool}\", which allows at most {maximum}"
+                );
+            }
+        }
+        "string" => {
+            let Some(text) = value.as_str() else {
+                anyhow::bail!(
+                    "Step {position} passes \"{key}\" to \"{tool}\", which takes a string"
+                );
+            };
+            if let Some(maximum) = bound("maxLength") {
+                let length = text.chars().count() as u64;
+                anyhow::ensure!(
+                    length <= maximum,
+                    "Step {position} passes a \"{key}\" of {length} characters to \"{tool}\", which allows at most {maximum}"
+                );
+            }
+            if let Some(allowed) = property.get("enum").and_then(Value::as_array) {
+                anyhow::ensure!(
+                    allowed.iter().any(|item| item.as_str() == Some(text)),
+                    "Step {position} passes \"{key}\" = \"{text}\" to \"{tool}\", which accepts only {}",
+                    allowed
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+        }
+        "boolean" => anyhow::ensure!(
+            value.is_boolean(),
+            "Step {position} passes \"{key}\" to \"{tool}\", which takes true or false"
+        ),
+        "array" => {
+            let Some(items) = value.as_array() else {
+                anyhow::bail!(
+                    "Step {position} passes \"{key}\" to \"{tool}\", which takes an array"
+                );
+            };
+            let length = items.len() as u64;
+            if let Some(minimum) = bound("minItems") {
+                anyhow::ensure!(
+                    length >= minimum,
+                    "Step {position} passes {length} \"{key}\" entries to \"{tool}\", which requires at least {minimum}"
+                );
+            }
+            if let Some(maximum) = bound("maxItems") {
+                anyhow::ensure!(
+                    length <= maximum,
+                    "Step {position} passes {length} \"{key}\" entries to \"{tool}\", which allows at most {maximum}"
+                );
+            }
+        }
+        "object" => anyhow::ensure!(
+            value.is_object(),
+            "Step {position} passes \"{key}\" to \"{tool}\", which takes an object"
+        ),
+        // A type this does not know is not a reason to refuse a step.
+        _ => {}
     }
     Ok(())
 }

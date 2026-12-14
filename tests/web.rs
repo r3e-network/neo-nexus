@@ -11293,6 +11293,148 @@ fn a_skill_step_cannot_name_a_tool_this_credential_may_not_call() {
     );
 }
 
+/// A step's arguments are checked against the tool's published schema, not
+/// only against the keys it takes. A stored line count above the window, a
+/// manifest format nobody offers or a reason that is not a string is a
+/// procedure an operator reviews and enables and an agent then cannot follow
+/// — the failure this module exists to keep at review rather than at
+/// execution, and the promise the propose_skill description makes.
+#[test]
+fn a_skill_step_cannot_store_an_argument_the_tool_would_refuse() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+
+    for (label, arguments, expected) in [
+        (
+            "above the declared maximum",
+            r#"{"name":"Long tail","description":"Ask for more lines than the window holds","steps":[{"tool":"get_node_logs","arguments":{"lines":1000}}]}"#,
+            "which allows at most 500",
+        ),
+        (
+            "below the declared minimum",
+            r#"{"name":"No lines","description":"Ask for no lines at all","steps":[{"tool":"get_node_logs","arguments":{"lines":0}}]}"#,
+            "which requires at least 1",
+        ),
+        (
+            "above another tool maximum",
+            r#"{"name":"Whole journal","description":"Ask for more entries than the tool returns","steps":[{"tool":"get_runtime_events","arguments":{"limit":101}}]}"#,
+            "which allows at most 100",
+        ),
+        (
+            "a value outside the enum",
+            r#"{"name":"Bad format","description":"Ask for a manifest nobody offers","steps":[{"tool":"get_node_iac","arguments":{"format":"yaml"}}]}"#,
+            "which accepts only cloudformation, terraform, k8s, docker, json, cli",
+        ),
+        (
+            "a string where an integer belongs",
+            r#"{"name":"Text count","description":"Pass a word as a line count","steps":[{"tool":"get_node_logs","arguments":{"lines":"50"}}]}"#,
+            "which takes an integer",
+        ),
+        (
+            "a number where a string belongs",
+            r#"{"name":"Numbered reason","description":"Pass a number as a restart reason","steps":[{"tool":"restart_node","arguments":{"reason":7}}]}"#,
+            "which takes a string",
+        ),
+    ] {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"propose_skill","arguments":{arguments}}}}}"#
+        );
+        let (status, answer) = mcp_call(&http, base, &node_a, &secret, &body);
+        assert_eq!(status, 200, "{label}: {answer}");
+        assert!(answer.contains(expected), "{label}: {answer}");
+    }
+
+    assert!(
+        repository
+            .list_hermes_skills(&node_a)
+            .expect("skills")
+            .is_empty(),
+        "a refused proposal must not be written"
+    );
+}
+
+/// The same check runs again when an operator switches a skill on, against
+/// the catalogue this build offers. A step stored under an older build whose
+/// argument no longer fits has to be refused here: an operator who reads a
+/// procedure, approves it and only then watches an agent fail to follow it was
+/// never given the review this panel exists to provide.
+#[test]
+fn a_stored_skill_whose_argument_no_longer_fits_is_refused_at_review() {
+    let (server, node_a, _node_b, _secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+
+    // Written straight into the workspace, the way a build that did not
+    // publish the bound accepted it.
+    let skill = neo_nexus::agents::hermes_skill::HermesSkill {
+        id: "skill-stored-before-the-bound".to_string(),
+        node_id: node_a.clone(),
+        name: "Long tail".to_string(),
+        description: "Ask for more lines than the window holds".to_string(),
+        steps: vec![neo_nexus::agents::hermes_skill::HermesSkillStep {
+            tool: "get_node_logs".to_string(),
+            arguments: serde_json::json!({ "lines": 1000 }),
+            note: String::new(),
+        }],
+        origin: neo_nexus::agents::hermes_skill::HermesSkillOrigin::Agent,
+        state: neo_nexus::agents::hermes_skill::HermesSkillState::Proposed,
+        rationale: String::new(),
+        created_at_unix: 1_700_000_000,
+        updated_at_unix: 1_700_000_000,
+        use_count: 0,
+        helped_count: 0,
+        last_used_at_unix: None,
+    };
+    repository
+        .save_hermes_skill(&skill)
+        .expect("store the skill");
+
+    let session = signed_in(&http, base);
+    let review = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_a}/hermes/skills/{}/state", skill.id),
+        "state=enabled",
+    );
+    assert_eq!(review.status(), 303);
+    let location = review.header("location").expect("redirect back to node");
+    let flash = neo_nexus::web::html::percent_decode(location);
+    assert!(
+        flash.contains("which allows at most 500"),
+        "the review has to name the bound the stored step breaks: {flash}"
+    );
+    assert_eq!(
+        repository
+            .load_hermes_skill(&node_a, &skill.id)
+            .expect("load")
+            .expect("skill")
+            .state,
+        neo_nexus::agents::hermes_skill::HermesSkillState::Proposed,
+        "a procedure the agent cannot follow must stay proposed"
+    );
+    assert!(
+        !repository
+            .list_all_events()
+            .expect("events")
+            .iter()
+            .any(|event| event.kind == neo_nexus::events::EventKind::AgentSkillEnabled),
+        "a refused review must not be journalled as an approval"
+    );
+}
+
 /// The empty queue has to name the oldest verdict, not the newest.
 ///
 /// "last judged 3s ago" was printed from the newest verdict while the summary
