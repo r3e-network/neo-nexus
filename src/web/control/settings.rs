@@ -12,7 +12,7 @@ use crate::{
     core::{
         operations::{
             AlertProvider, AlertRoutingPolicy, EventKind, EventSeverity, NewRuntimeEvent,
-            RemoteFederationMonitorPolicy, RpcHealthMonitorPolicy,
+            ObservationBudget, RemoteFederationMonitorPolicy, RpcHealthMonitorPolicy,
         },
         runtime::{validate_runtime_upgrade_policy, RestartPolicy, RuntimeUpgradePolicy},
         workspace_queries::WorkspaceQueries,
@@ -43,6 +43,11 @@ pub struct MonitorForm {
     enabled: String,
     #[serde(default)]
     interval_seconds: String,
+    /// Only the RPC health panel posts these; blank keeps the stored value.
+    #[serde(default)]
+    max_nodes_per_tick: String,
+    #[serde(default)]
+    probe_timeout_seconds: String,
 }
 
 #[derive(Deserialize)]
@@ -121,6 +126,8 @@ impl MonitorDraft {
         Self {
             enabled: settings::choice_is_enabled(&form.enabled),
             interval_seconds: form.interval_seconds.clone(),
+            max_nodes_per_tick: form.max_nodes_per_tick.clone(),
+            probe_timeout_seconds: form.probe_timeout_seconds.clone(),
         }
     }
 }
@@ -232,13 +239,19 @@ pub async fn save_rpc_health_monitor(
     let draft = MonitorDraft::from_form(&input);
     let outcome = (|| -> anyhow::Result<String> {
         let interval = whole_number(&input.interval_seconds, "interval")?;
+        let budget = observation_budget_from_form(&state, &input)?;
         let policy = RpcHealthMonitorPolicy {
             enabled: settings::choice_is_enabled(&input.enabled),
             interval_seconds: interval,
         }
         .normalized();
-        let message = format!("RPC health monitor saved — {}", policy.describe());
+        let message = format!(
+            "RPC health monitor saved — {}, observation {}",
+            policy.describe(),
+            budget.describe()
+        );
         state.commands.save_rpc_health_monitor_policy(policy)?;
+        state.commands.save_observation_budget(budget)?;
         journal_policy(&state, EventKind::RpcHealthMonitorPolicyUpdated, &message);
         Ok(message)
     })();
@@ -396,11 +409,44 @@ fn watchdog_field_for(error: &anyhow::Error) -> &'static str {
 /// The two monitors share this form: one interval, one switch, and nothing else
 /// that can fail, so the interval is the only field a refusal can belong to.
 fn monitor_field_for(error: &anyhow::Error) -> &'static str {
-    if error.to_string().contains("interval") {
+    let message = error.to_string();
+    if message.contains("max nodes") {
+        "max_nodes_per_tick"
+    } else if message.contains("probe timeout") {
+        "probe_timeout_seconds"
+    } else if message.contains("interval") {
         "interval_seconds"
     } else {
         GENERAL
     }
+}
+
+/// The observation budget the RPC health form described.
+///
+/// A blank field keeps the stored value: the federation panel and any script
+/// posting the older two-field form name only the interval, and must not reset
+/// a budget an operator set.
+fn observation_budget_from_form(
+    state: &WebState,
+    input: &MonitorForm,
+) -> anyhow::Result<ObservationBudget> {
+    let stored = state.workspace.load_observation_budget()?;
+    let max_nodes = if input.max_nodes_per_tick.trim().is_empty() {
+        stored.max_nodes_per_tick
+    } else {
+        let raw = whole_number(&input.max_nodes_per_tick, "max nodes per pass")?;
+        usize::try_from(raw).map_err(|_| anyhow::anyhow!("max nodes per pass is out of range"))?
+    };
+    let probe_timeout = if input.probe_timeout_seconds.trim().is_empty() {
+        stored.probe_timeout_seconds
+    } else {
+        whole_number(&input.probe_timeout_seconds, "probe timeout")?
+    };
+    Ok(ObservationBudget {
+        max_nodes_per_tick: max_nodes,
+        probe_timeout_seconds: probe_timeout,
+    }
+    .normalized())
 }
 
 /// Which field of the upgrade form a domain message is about.

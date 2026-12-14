@@ -28,9 +28,10 @@ use crate::types::NodeConfig;
 
 /// How the fleet is sampled.
 ///
-/// Defaults only, for now: these are not yet operator-editable, and the values
-/// are the ones §6.2 of the design settled on. When they move into `settings`
-/// they will be re-read each tick like the other policies.
+/// The loop fills this from the stored policies on every pass: `enabled` and
+/// `min_period` come from the RPC health monitor, `max_nodes_per_tick` and
+/// `probe_timeout` from the observation budget on the Settings page. The
+/// defaults are what an unset workspace runs with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ObservationPolicy {
     pub enabled: bool,

@@ -17,6 +17,7 @@ fn settings_forms_assign_document_unique_control_ids() {
             30,
             10,
             3_600,
+            Some(ObservationBudget::default()),
             None
         ),
         monitor_form(
@@ -29,6 +30,7 @@ fn settings_forms_assign_document_unique_control_ids() {
             30,
             7_200,
             None,
+            None,
         )
     );
     let ids = element_ids(&markup);
@@ -38,6 +40,8 @@ fn settings_forms_assign_document_unique_control_ids() {
         "watchdog-enabled",
         "rpc-health-enabled",
         "rpc-health-interval",
+        "rpc-health-max-nodes",
+        "rpc-health-probe-timeout",
         "federation-enabled",
         "federation-interval",
     ] {

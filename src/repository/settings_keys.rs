@@ -33,6 +33,10 @@ pub(in crate::repository) const SETTING_RPC_HEALTH_MONITOR_ENABLED: &str =
     "rpc_health_monitor.enabled";
 pub(in crate::repository) const SETTING_RPC_HEALTH_MONITOR_INTERVAL_SECONDS: &str =
     "rpc_health_monitor.interval_seconds";
+pub(in crate::repository) const SETTING_OBSERVATION_MAX_NODES_PER_TICK: &str =
+    "observation.max_nodes_per_tick";
+pub(in crate::repository) const SETTING_OBSERVATION_PROBE_TIMEOUT_SECONDS: &str =
+    "observation.probe_timeout_seconds";
 pub(in crate::repository) const SETTING_REMOTE_FEDERATION_MONITOR_ENABLED: &str =
     "remote_federation_monitor.enabled";
 pub(in crate::repository) const SETTING_REMOTE_FEDERATION_MONITOR_INTERVAL_SECONDS: &str =
@@ -78,6 +82,8 @@ pub(in crate::repository) const WORKSPACE_BACKUP_SETTING_KEYS: &[&str] = &[
     SETTING_RUNTIME_UPGRADE_LAST_APPLIED_AT_UNIX,
     SETTING_RPC_HEALTH_MONITOR_ENABLED,
     SETTING_RPC_HEALTH_MONITOR_INTERVAL_SECONDS,
+    SETTING_OBSERVATION_MAX_NODES_PER_TICK,
+    SETTING_OBSERVATION_PROBE_TIMEOUT_SECONDS,
     SETTING_REMOTE_FEDERATION_MONITOR_ENABLED,
     SETTING_REMOTE_FEDERATION_MONITOR_INTERVAL_SECONDS,
     SETTING_PRIVATE_NETWORK_SIDECARS_ALLOW_EXTERNAL,

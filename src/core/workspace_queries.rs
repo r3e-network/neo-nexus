@@ -255,6 +255,10 @@ impl WorkspaceQueries {
         self.repository.load_rpc_health_monitor_policy()
     }
 
+    pub fn load_observation_budget(&self) -> Result<crate::rpc_health::ObservationBudget> {
+        self.repository.load_observation_budget()
+    }
+
     pub fn load_remote_federation_monitor_policy(
         &self,
     ) -> Result<crate::federation::RemoteFederationMonitorPolicy> {

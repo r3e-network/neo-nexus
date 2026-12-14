@@ -549,7 +549,10 @@ pub(super) async fn call(
                 if progress {
                     let repo=state.engine_state().repository;
                     let monitor=repo.load_rpc_health_monitor_policy()?;
+                    let budget=repo.load_observation_budget()?;
                     return Ok(json!({"enabled":monitor.enabled,"interval_seconds":monitor.interval_seconds,
+                        "max_nodes_per_tick":budget.max_nodes_per_tick,
+                        "probe_timeout_seconds":budget.probe_timeout_seconds,
                         "pairs":repo.chain_progress(Some(&node.id))?}));
                 }
                 if disputes {

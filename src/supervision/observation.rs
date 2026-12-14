@@ -98,8 +98,23 @@ pub(super) fn run_observation_loop(state: EngineState, stop: Arc<AtomicBool>) {
 }
 
 fn observe_once(state: &EngineState, observation: &mut ObservationState) {
-    let monitor = match state.repository.load_rpc_health_monitor_policy() {
-        Ok(monitor) => {
+    // The monitor policy and the observation budget are one decision about how
+    // the loop runs, so a failure to read either skips the pass rather than
+    // running it with a batch size or timeout nobody chose.
+    let policy_read = state
+        .repository
+        .load_rpc_health_monitor_policy()
+        .and_then(|monitor| {
+            state
+                .repository
+                .load_observation_budget()
+                .map_err(|error| {
+                    anyhow::anyhow!("failed to read the observation batch and timeout: {error}")
+                })
+                .map(|budget| (monitor, budget))
+        });
+    let (monitor, budget) = match policy_read {
+        Ok((monitor, budget)) => {
             if observation.policy_read_failing {
                 observation.policy_read_failing = false;
                 log::info!(
@@ -116,7 +131,7 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
                     );
                 }
             }
-            monitor.normalized()
+            (monitor.normalized(), budget)
         }
         Err(error) => {
             // Everything below hangs off this one read: sampling, the fleet
@@ -150,8 +165,9 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
     };
     let policy = ObservationPolicy {
         enabled: monitor.enabled,
+        max_nodes_per_tick: budget.max_nodes_per_tick,
+        probe_timeout: budget.probe_timeout_duration(),
         min_period: monitor.interval_duration(),
-        ..ObservationPolicy::default()
     };
 
     // A failed read is not an empty fleet: `forget_missing` would drop

@@ -38,6 +38,45 @@ impl Repository {
         Ok(())
     }
 
+    /// How much of one observation pass the sampling loop may spend.
+    pub fn load_observation_budget(&self) -> Result<ObservationBudget> {
+        let connection = self.connection()?;
+        let default_budget = ObservationBudget::default();
+        let budget = ObservationBudget {
+            max_nodes_per_tick: load_setting(&connection, SETTING_OBSERVATION_MAX_NODES_PER_TICK)?
+                .as_deref()
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(default_budget.max_nodes_per_tick),
+            probe_timeout_seconds: load_setting(
+                &connection,
+                SETTING_OBSERVATION_PROBE_TIMEOUT_SECONDS,
+            )?
+            .as_deref()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(default_budget.probe_timeout_seconds),
+        }
+        .normalized();
+        Ok(budget)
+    }
+
+    pub fn save_observation_budget(&self, budget: ObservationBudget) -> Result<()> {
+        let budget = budget.normalized();
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction()?;
+        save_setting(
+            &transaction,
+            SETTING_OBSERVATION_MAX_NODES_PER_TICK,
+            &budget.max_nodes_per_tick.to_string(),
+        )?;
+        save_setting(
+            &transaction,
+            SETTING_OBSERVATION_PROBE_TIMEOUT_SECONDS,
+            &budget.probe_timeout_seconds.to_string(),
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn load_remote_federation_monitor_policy(&self) -> Result<RemoteFederationMonitorPolicy> {
         Self::federation_policy_on(&self.connection()?)
     }

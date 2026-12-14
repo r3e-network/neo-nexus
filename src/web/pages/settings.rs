@@ -10,7 +10,7 @@ use axum::{
 
 use crate::{
     core::{
-        operations::{RemoteFederationMonitorPolicy, RpcHealthMonitorPolicy},
+        operations::{ObservationBudget, RemoteFederationMonitorPolicy, RpcHealthMonitorPolicy},
         runtime::{RestartPolicy, RuntimeUpgradePolicy},
         workspace_queries::WorkspaceQueries,
     },
@@ -50,10 +50,15 @@ pub struct WatchdogDraft {
 }
 
 /// One of the two interval-only monitors as the operator typed it.
+///
+/// The RPC health panel also edits how much one observation pass may spend;
+/// the federation panel leaves those two fields blank.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct MonitorDraft {
     pub enabled: bool,
     pub interval_seconds: String,
+    pub max_nodes_per_tick: String,
+    pub probe_timeout_seconds: String,
 }
 
 /// Which settings form was refused, carrying the text that was posted to it.
@@ -152,6 +157,7 @@ fn render_body(
 ) -> anyhow::Result<String> {
     let watchdog = workspace.load_watchdog_policy()?;
     let rpc_health = workspace.load_rpc_health_monitor_policy()?;
+    let observation_budget = workspace.load_observation_budget()?;
     let federation = workspace.load_remote_federation_monitor_policy()?;
     let upgrade = workspace.load_runtime_upgrade_policy();
     let density = workspace
@@ -197,11 +203,16 @@ fn render_body(
             "rpc-health",
             "RPC health monitor",
             "/settings/rpc-health",
-            &rpc_health.describe(),
+            &format!(
+                "{}; observation {}",
+                rpc_health.describe(),
+                observation_budget.describe()
+            ),
             rpc_health.enabled,
             rpc_health.interval_seconds,
             RpcHealthMonitorPolicy::MIN_INTERVAL_SECONDS,
             RpcHealthMonitorPolicy::MAX_INTERVAL_SECONDS,
+            Some(observation_budget),
             rpc_refused,
         ),
         federation = monitor_form(
@@ -213,6 +224,7 @@ fn render_body(
             federation.interval_seconds,
             RemoteFederationMonitorPolicy::MIN_INTERVAL_SECONDS,
             RemoteFederationMonitorPolicy::MAX_INTERVAL_SECONDS,
+            None,
             federation_refused,
         ),
         upgrade = match upgrade {
@@ -361,6 +373,7 @@ fn monitor_form(
     interval_seconds: u64,
     min_seconds: u64,
     max_seconds: u64,
+    budget: Option<ObservationBudget>,
     refused: Option<(&MonitorDraft, &FieldErrors)>,
 ) -> String {
     let errors: &FieldErrors = match refused {
@@ -372,6 +385,48 @@ fn monitor_form(
         Some(draft) => (draft.enabled, draft.interval_seconds.clone()),
         None => (enabled, interval_seconds.to_string()),
     };
+    // Only the RPC health panel carries the observation budget: the two
+    // monitors post to different routes, so the federation form has no fields
+    // the handler would read.
+    let tuning = match budget {
+        None => String::new(),
+        Some(budget) => {
+            let max_nodes_id = format!("{id_prefix}-max-nodes");
+            let probe_timeout_id = format!("{id_prefix}-probe-timeout");
+            let max_nodes = draft.map_or_else(
+                || budget.max_nodes_per_tick.to_string(),
+                |draft| draft.max_nodes_per_tick.clone(),
+            );
+            let probe_timeout = draft.map_or_else(
+                || budget.probe_timeout_seconds.to_string(),
+                |draft| draft.probe_timeout_seconds.clone(),
+            );
+            format!(
+                "{max_nodes_field}\n{probe_timeout_field}\n<p class=\"muted\">One pass contacts at most {hi} nodes and waits at most {top}s for each call; the smallest accepted values are {lo} node and 1s. Leave a field blank to keep the stored value.</p>",
+                max_nodes_field = html::TextField {
+                    id: Some(&max_nodes_id),
+                    label: "Max nodes per pass",
+                    name: "max_nodes_per_tick",
+                    value: &max_nodes,
+                    error: crate::web::form_state::error_for(errors, "max_nodes_per_tick"),
+                    ..Default::default()
+                }
+                .render(),
+                probe_timeout_field = html::TextField {
+                    id: Some(&probe_timeout_id),
+                    label: "Probe timeout (s)",
+                    name: "probe_timeout_seconds",
+                    value: &probe_timeout,
+                    error: crate::web::form_state::error_for(errors, "probe_timeout_seconds"),
+                    ..Default::default()
+                }
+                .render(),
+                lo = ObservationBudget::MIN_NODES_PER_TICK,
+                hi = ObservationBudget::MAX_NODES_PER_TICK,
+                top = ObservationBudget::MAX_PROBE_TIMEOUT_SECONDS,
+            )
+        }
+    };
     let summary = refused_summary(draft.is_some(), errors);
     let enabled_id = format!("{id_prefix}-enabled");
     let interval_id = format!("{id_prefix}-interval");
@@ -382,6 +437,7 @@ fn monitor_form(
 <form class="filters" method="post" action="{action}">
 {enabled_field}
 {interval}
+{tuning}
 <button type="submit">Save</button>
 </form>"#,
         title = html::escape(title),
@@ -390,6 +446,7 @@ fn monitor_form(
         max = max_seconds,
         summary = summary,
         action = html::escape(action),
+        tuning = tuning,
         enabled_field = html::ChoiceField {
             id: Some(&enabled_id),
             label: "Status",

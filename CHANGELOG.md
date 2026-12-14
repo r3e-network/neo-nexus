@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The observation pass's size and timeout are now settings.** The sampling
+  loop contacted at most four nodes per pass and waited three seconds per call,
+  with no way to change either: on a fleet whose nodes were unreachable the
+  worst pass was fixed at that cost. The Settings page's RPC health monitor
+  panel now edits `max_nodes_per_tick` (1 to 32) and `probe_timeout_seconds`
+  (1 to 30), stored with the workspace, read on every pass — a failed read
+  skips the pass and journals the unreadable policy rather than running with
+  numbers nobody chose — and included in workspace backups. Blank fields keep
+  the stored value, so a script posting the older two-field form still works,
+  and the hermes chain-progress tool reports the budget beside the monitor.
 - **A registered snapshot can be forgotten.** A fast-sync snapshot manifest
   entered with the wrong digest, or pointing at a source that is gone, stayed in
   the inventory for the life of the database: there was no way to remove it.

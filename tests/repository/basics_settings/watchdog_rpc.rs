@@ -276,6 +276,40 @@ fn loads_and_persists_rpc_health_monitor_policy_settings() {
 }
 
 #[test]
+fn loads_and_persists_the_observation_budget() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let repository = Repository::open(temp_dir.path().join("neonexus.db")).unwrap();
+
+    assert_eq!(
+        repository.load_observation_budget().unwrap(),
+        ObservationBudget::default()
+    );
+
+    let custom = ObservationBudget {
+        max_nodes_per_tick: 8,
+        probe_timeout_seconds: 5,
+    };
+    repository.save_observation_budget(custom).unwrap();
+    assert_eq!(repository.load_observation_budget().unwrap(), custom);
+
+    repository
+        .save_observation_budget(ObservationBudget {
+            max_nodes_per_tick: 0,
+            probe_timeout_seconds: 999,
+        })
+        .unwrap();
+    let normalized = repository.load_observation_budget().unwrap();
+    assert_eq!(
+        normalized.max_nodes_per_tick,
+        ObservationBudget::MIN_NODES_PER_TICK
+    );
+    assert_eq!(
+        normalized.probe_timeout_seconds,
+        ObservationBudget::MAX_PROBE_TIMEOUT_SECONDS
+    );
+}
+
+#[test]
 fn loads_and_persists_app_dark_mode_preference() {
     let temp_dir = tempfile::tempdir().unwrap();
     let repository = Repository::open(temp_dir.path().join("neonexus.db")).unwrap();

@@ -14425,3 +14425,97 @@ fn a_snapshot_confirmation_whose_data_directory_cannot_be_read_does_not_say_it_i
         "a failed read was reported as an absent directory: {confirm}"
     );
 }
+
+/// The observation loop's batch size and probe timeout were fixed at the
+/// defaults with no control anywhere; the Settings page now edits them beside
+/// the RPC health monitor, and a blank field keeps what is stored.
+#[test]
+fn the_observation_budget_is_editable_on_the_settings_page() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+
+    let page = get_page(&http, &session, &format!("{base}/settings"))
+        .into_string()
+        .expect("settings html");
+    assert!(
+        page.contains(r#"name="max_nodes_per_tick" value="4""#),
+        "settings must offer the batch size: {page}"
+    );
+    assert!(
+        page.contains(r#"name="probe_timeout_seconds" value="3""#),
+        "settings must offer the probe timeout: {page}"
+    );
+
+    let saved = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/settings/rpc-health"),
+        "enabled=Enabled&interval_seconds=30&max_nodes_per_tick=8&probe_timeout_seconds=5",
+    );
+    assert_eq!(saved.status(), 303);
+    let repository = Repository::open(&server.db_path).expect("reopen workspace");
+    let stored = neo_nexus::rpc_health::ObservationBudget {
+        max_nodes_per_tick: 8,
+        probe_timeout_seconds: 5,
+    };
+    assert_eq!(
+        repository.load_observation_budget().expect("budget"),
+        stored
+    );
+
+    // A form that names only the interval keeps the budget already stored.
+    let kept = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/settings/rpc-health"),
+        "enabled=Enabled&interval_seconds=45",
+    );
+    assert_eq!(kept.status(), 303);
+    assert_eq!(
+        repository.load_observation_budget().expect("budget"),
+        stored
+    );
+    assert_eq!(
+        repository
+            .load_rpc_health_monitor_policy()
+            .expect("policy")
+            .interval_seconds,
+        45
+    );
+
+    // A value that is not a number comes back in the RPC health panel with what
+    // the operator typed, not under the federation interval.
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/settings/rpc-health"),
+        "enabled=Enabled&interval_seconds=45&max_nodes_per_tick=many&probe_timeout_seconds=5",
+    );
+    assert_eq!(refused.status(), 200, "the form comes back");
+    let body = refused.into_string().expect("utf-8 body");
+    assert!(
+        body.contains("max nodes per pass must be a whole number"),
+        "the reason must be on the page: {body}"
+    );
+    assert_eq!(
+        body.matches(r#"id="rpc-health-max-nodes-error""#).count(),
+        1,
+        "the refused panel must carry the reason once: {body}"
+    );
+    assert_eq!(
+        body.matches(r#"id="federation-interval-error""#).count(),
+        0,
+        "the federation panel was blamed: {body}"
+    );
+    assert!(
+        body.contains(r#"name="max_nodes_per_tick" value="many""#),
+        "the refused panel must keep what was typed: {body}"
+    );
+    assert_eq!(
+        repository.load_observation_budget().expect("budget"),
+        stored,
+        "a refused save must change nothing"
+    );
+}

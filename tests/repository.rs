@@ -10,7 +10,7 @@ use neo_nexus::{
     },
     plugins::PluginInstallation,
     repository::Repository,
-    rpc_health::{RpcHealthMonitorPolicy, RpcHealthReport, RpcHealthStatus},
+    rpc_health::{ObservationBudget, RpcHealthMonitorPolicy, RpcHealthReport, RpcHealthStatus},
     runtime::{
         RuntimeCatalogLoad, RuntimeCatalogProfile, RuntimeReleaseCatalog, RuntimeSignerProfile,
         RuntimeUpgradePolicy,

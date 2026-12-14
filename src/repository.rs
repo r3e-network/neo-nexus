@@ -22,7 +22,7 @@ use crate::{
         RemoteServerProfile,
     },
     plugins::PluginInstallation,
-    rpc_health::{RpcHealthMonitorPolicy, RpcHealthRecord, RpcHealthReport},
+    rpc_health::{ObservationBudget, RpcHealthMonitorPolicy, RpcHealthRecord, RpcHealthReport},
     runtime::{
         validate_runtime_catalog_profile, validate_runtime_signer_profile,
         validate_runtime_upgrade_policy, RuntimeCatalogLoad, RuntimeCatalogProfile,

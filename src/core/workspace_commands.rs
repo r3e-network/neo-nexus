@@ -235,6 +235,13 @@ impl WorkspaceCommands {
         self.repository.save_rpc_health_monitor_policy(policy)
     }
 
+    pub fn save_observation_budget(
+        &self,
+        budget: crate::rpc_health::ObservationBudget,
+    ) -> Result<()> {
+        self.repository.save_observation_budget(budget)
+    }
+
     pub fn save_app_ui_density(&self, density: &str) -> Result<()> {
         self.repository.save_app_ui_density(density)
     }
