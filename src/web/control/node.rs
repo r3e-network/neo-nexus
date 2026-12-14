@@ -58,9 +58,12 @@ pub async fn smoke_test_node(State(state): State<WebState>, Path(id): Path<Strin
     let node = match load_node(&state.workspace, &id) {
         Ok(n) => n,
         Err(error) => {
+            // `load_node` fails both for a missing node and for a fleet that
+            // could not be read; calling every failure "not found" told the
+            // operator the node was gone when the workspace did not answer.
             return back_to_node(
                 &id,
-                &html::Flash::danger(format!("node not found: {error}")),
+                &html::Flash::danger(format!("smoke test failed: {error}")),
             );
         }
     };

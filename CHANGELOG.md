@@ -224,6 +224,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two controls no longer report a failed read as something that is not
+  there.** The binary probe flashed "node not found" for any failure to load
+  the node, including a workspace read that failed, so the operator went
+  looking for a node that was still registered. The wallet import form reported
+  every path it could not resolve as "wallet file not found" — including
+  permission and resolution failures — and now says the path could not be read
+  with the system's reason. A genuinely missing file and a genuinely missing
+  node still say so.
 - **The RPC console and the delete confirmation no longer call a node missing
   when the fleet could not be read.** The console looked the node up through a
   fleet read whose failure it folded into "no node", and told the operator the

@@ -14290,3 +14290,51 @@ fn a_registered_snapshot_can_be_removed_from_the_workspace() {
         "a second removal did not say the snapshot was gone: {again_flash}"
     );
 }
+
+/// A smoke test that could not read the fleet is not a node that does not
+/// exist: the flash names the failure and the probe never ran.
+#[test]
+fn a_smoke_test_whose_fleet_read_failed_does_not_say_the_node_was_not_found() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "smoke-read", 27373);
+    let db = rusqlite::Connection::open(&server.db_path).expect("sqlite");
+    db.execute(
+        "UPDATE nodes SET rpc_port = 'unreadable' WHERE id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("corrupt the node");
+
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/smoke-test"),
+        "",
+    );
+    assert_eq!(refused.status(), 303);
+    let location = refused.header("location").expect("flash redirect");
+    let flash = neo_nexus::web::html::percent_decode(location);
+    assert!(
+        flash.contains("smoke test failed"),
+        "a failed fleet read was not reported as a failed smoke test: {flash}"
+    );
+    assert!(
+        !flash.contains("node not found"),
+        "a failed fleet read was reported as a missing node: {flash}"
+    );
+
+    db.execute(
+        "UPDATE nodes SET rpc_port = 27373 WHERE id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("restore the node");
+    let answered = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/smoke-test"),
+        "",
+    );
+    assert_eq!(answered.status(), 303);
+}

@@ -140,6 +140,21 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the hundred and seventh round
+
+* **Two controls reported a failed read as something that is not there.** The
+  binary probe flash prefixed every load failure with "node not found",
+  including a workspace read, and the wallet import form turned every
+  `canonicalize` failure into "wallet file not found". A failed fleet read now
+  reads "smoke test failed: ..." and the wallet refusal names a path that could
+  not be read with the system reason; a missing node or file still says not
+  found.
+* **Two tests pin it**: a node whose stored port cannot be decoded makes the
+  probe redirect carry "smoke test failed" and not "node not found"; a
+  permission error on a wallet path keeps "could not be read" and the system
+  sentence while a missing one still says not found. Reverted, the web test
+  fails on "node not found".
+
 ### Closed in the hundred and sixth round
 
 * **A registered snapshot could not be removed from the workspace.** The
