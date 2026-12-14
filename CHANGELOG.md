@@ -224,6 +224,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A plugin install whose rollback failed no longer hides where the old**
+  **package went.** Replacing a plugin directory moves the existing one aside,
+  publishes the new one, and puts the old one back if the publish fails — but
+  that restore was `let _ = fs::rename(..)`: when it failed too, the error
+  named only the publish, so the operator found the plugin directory gone
+  with nothing saying it was still on disk under the backup name. The failure
+  now reports whether the previous package was put back, or that it could not
+  be and names the backup path holding it.
 - **Two confirmation pages no longer call an unreadable path an absent one.**
   The snapshot apply confirmation read the node's data directory with
   `read_dir(..).map(..).ok()` and the plugin removal confirmation stat'ed the

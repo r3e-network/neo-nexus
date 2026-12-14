@@ -143,6 +143,20 @@ seventy-seventh through ninetieth rounds, so this file stays inside the
 maintenance-file line limit the source-quality gate enforces. Nothing in them is
 open work.
 
+### Closed in the hundred and thirteenth round
+
+* **A plugin install whose rollback failed hid where the old package went.**
+  `replace_plugin_directory` moved the existing package aside and published
+  the new one, and restored the old one with `let _ = fs::rename(..)`: when
+  the publish failed and the restore failed too, the error named only the
+  publish, leaving the target directory gone with nothing saying the previous
+  package was still on disk under the backup name. The failure now carries
+  whether the restore succeeded, or that it failed and the backup path where
+  the previous package still sits.
+* **One test pins it**: a publish failure handed a restore error, a restore
+  that succeeded, and no previous package. Reverted, the test no longer
+  compiles because the helper is gone.
+
 ### Closed in the hundred and twelfth round
 
 * **Two confirmation pages rendered an unreadable directory as an absent one.**
