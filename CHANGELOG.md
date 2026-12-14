@@ -234,6 +234,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A snapshot import no longer treats a dangling link at its target or
+  temporary name as free.** The archive entry writer checked both names with
+  `Path::exists()`, so a dangling link read as nothing there: the target link
+  could be replaced after the entry was written, and a link at the temporary
+  name was followed by `File::create`, writing the entry where the link pointed.
+  The temporary entry is now removed after an explicit metadata read and created
+  with `create_new`, and the target is checked with `symlink_metadata`: an
+  existing entry, link included, is refused as already present, absence
+  proceeds, and any other failure stops the import naming the path and reason.
 - **A support bundle entry that cannot be inspected is no longer quietly left
   out of the archive.** The archive writer asked `Path::is_dir()` and
   `Path::is_file()` about each entry, so a metadata failure read as neither and

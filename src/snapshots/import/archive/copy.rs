@@ -1,5 +1,5 @@
 use std::{
-    fs::{self, File},
+    fs::{self, OpenOptions},
     io::{Read, Write},
     path::Path,
 };
@@ -16,15 +16,27 @@ pub(super) fn copy_archive_file(
 ) -> Result<()> {
     tracker.reserve_file()?;
     let temp_path = temporary_import_path(target);
-    if temp_path.exists() {
-        fs::remove_file(&temp_path).with_context(|| {
+    match fs::symlink_metadata(&temp_path) {
+        Ok(_) => fs::remove_file(&temp_path).with_context(|| {
             format!(
                 "failed to remove stale snapshot import file {}",
                 temp_path.display()
             )
-        })?;
+        })?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!(
+                    "failed to inspect snapshot import file {}",
+                    temp_path.display()
+                )
+            });
+        }
     }
-    let mut output = File::create(&temp_path)
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)
         .with_context(|| format!("failed to create snapshot import {}", temp_path.display()))?;
     let mut buffer = [0u8; 64 * 1024];
     loop {
@@ -42,9 +54,9 @@ pub(super) fn copy_archive_file(
     output
         .sync_all()
         .with_context(|| format!("failed to sync snapshot import {}", temp_path.display()))?;
-    if target.exists() {
+    if let Err(error) = ensure_import_target_absent(target, fs::symlink_metadata(target)) {
         let _ = fs::remove_file(&temp_path);
-        anyhow::bail!("snapshot import target {} already exists", target.display());
+        return Err(error);
     }
     fs::rename(&temp_path, target).with_context(|| {
         format!(
@@ -54,3 +66,23 @@ pub(super) fn copy_archive_file(
         )
     })
 }
+
+/// Whether the publish target is still free after the archive entry was written.
+///
+/// A dangling link or an unreadable entry is not free: replacing one would
+/// silently discard the link, and a failed stat must not be read as absence.
+fn ensure_import_target_absent(
+    target: &Path,
+    metadata: std::io::Result<fs::Metadata>,
+) -> Result<()> {
+    match metadata {
+        Ok(_) => anyhow::bail!("snapshot import target {} already exists", target.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error)
+            .with_context(|| format!("failed to inspect import target {}", target.display())),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/snapshots/import/archive/copy.rs"]
+mod tests;
