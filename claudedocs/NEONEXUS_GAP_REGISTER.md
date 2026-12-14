@@ -140,6 +140,19 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the hundred and eighth round
+
+* **An unreadable lab membership was read as a fleet with no labs.** The
+  evaluation fell back to an empty expected-peer map when `lab_members` could
+  not be read, which gave a solitary lab node (expected 0) the classifier
+  default of peers expected and produced a false no-peer verdict. The read now
+  propagates with its name; the round judges nothing and journals that a read
+  the fleet verdict depends on failed, and the wording of that entry and the
+  recovery no longer names the stored verdicts as the only dependency.
+* **One test pins it**: a lab membership whose profile cannot be parsed stops
+  the evaluation with the read named and writes no verdict; reverted, the
+  evaluation returns Ok and the test fails on it.
+
 ### Closed in the hundred and seventh round
 
 * **Two controls reported a failed read as something that is not there.** The

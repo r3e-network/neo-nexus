@@ -129,6 +129,47 @@ fn a_new_state_is_held_until_it_has_been_seen_twice() {
     assert_eq!(health.state, HealthState::Healthy);
 }
 
+/// A lab whose membership could not be read is not a fleet with no labs. The
+/// expected peer count is what separates a solitary lab node (expected 0) from
+/// a node that should have peers; reading the failure as "no labs" made the
+/// classifier tell a healthy solitary lab node it had nobody to talk to.
+#[test]
+fn unreadable_lab_membership_stops_the_evaluation_instead_of_dropping_expectations() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let node = node(&state, "lab-1", 30332, NodeStatus::Running);
+    let nodes = vec![node.clone()];
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+    db.execute(
+        "INSERT INTO lab_members (node_id, magic, position, profile, wallet_digest) values (?1, 123, 0, 'not-json', NULL)",
+        rusqlite::params![node.id],
+    )
+    .unwrap();
+
+    let error = super::evaluate_fleet(
+        &state,
+        &Scheduler::default(),
+        &nodes,
+        &mut HealthTracker::default(),
+        NOW,
+    )
+    .expect_err("a lab membership that cannot be read must stop the evaluation");
+    assert!(
+        error
+            .to_string()
+            .contains("failed to read the private lab membership expected peers"),
+        "the failure names the read: {error:#}"
+    );
+    assert!(
+        state
+            .repository
+            .load_node_health(&node.id)
+            .unwrap()
+            .is_none(),
+        "a round that could not read the lab membership wrote a verdict"
+    );
+}
+
 /// A stop is a fact, not an inference. Making an operator who has just pressed
 /// Stop wait two monitoring intervals while the console says `Unreachable` is
 /// the console arguing with something they did on purpose.

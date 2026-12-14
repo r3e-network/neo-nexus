@@ -224,6 +224,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An unreadable lab membership no longer reads as "no labs" on the fleet
+  health board.** The evaluation read the expected peer count per lab node
+  with a fallback to an empty map, so a lab table this build could not decode
+  gave every node an unknown expectation — and the classifier then treated a
+  solitary lab node (which should have no peers) like one that should, raising
+  a false "nobody to talk to" verdict for a node working as configured. The
+  round now stops and journals that a read the verdict depends on failed, like
+  it already did for the stored verdicts, and writes no verdict from it.
 - **Two controls no longer report a failed read as something that is not
   there.** The binary probe flashed "node not found" for any failure to load
   the node, including a workspace read that failed, so the operator went

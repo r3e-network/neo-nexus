@@ -234,11 +234,11 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
                 if observation.health_read_failing {
                     observation.health_read_failing = false;
                     log::info!(
-                        "neo-nexus: the stored node health could be read again; fleet evaluation resumes"
+                        "neo-nexus: the reads the fleet verdict depends on could be read again; fleet evaluation resumes"
                     );
                     if let Err(write_error) = state.repository.record_read_recovered(
                         EventKind::NodeHealthUnreadable,
-                        "The stored node health could be read again, so fleet evaluation \
+                        "The reads the fleet verdict depends on could be read again, so fleet evaluation \
                          resumes: verdicts, lab quorum and validator consensus are judged again.",
                     ) {
                         log::error!(
@@ -258,10 +258,10 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
                 if !observation.health_read_failing {
                     observation.health_read_failing = true;
                     log::warn!(
-                        "neo-nexus: could not read the stored node health, skipping this evaluation: {error}"
+                        "neo-nexus: could not read a read the fleet verdict depends on, skipping this evaluation: {error}"
                     );
                     let message = crate::redaction::redact_multiline(&format!(
-                        "The stored node health could not be read, so this round judged nothing: no fleet health verdict was computed or stored, and no lab quorum or validator consensus verdict was evaluated. The console keeps showing the last verdicts, which are no longer current. {error}"
+                        "A read the fleet verdict depends on could not be read, so this round judged nothing: no fleet health verdict was computed or stored, and no lab quorum or validator consensus verdict was evaluated. The console keeps showing the last verdicts, which are no longer current. {error}"
                     ));
                     if let Err(write_error) = state.repository.record_event(NewRuntimeEvent {
                         node_id: None,

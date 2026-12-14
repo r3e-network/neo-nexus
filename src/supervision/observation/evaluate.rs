@@ -12,6 +12,8 @@
 
 use std::collections::BTreeMap;
 
+use anyhow::Context;
+
 use crate::{
     events::EventKind,
     observe::{
@@ -100,7 +102,16 @@ pub(super) fn evaluate_fleet(
                 })
                 .collect()
         });
-    let labs = state.repository.lab_expected_peers().unwrap_or_default();
+    // A lab whose membership could not be read is not a fleet with no labs.
+    // `None` tells the classifier the expected peer count is unknown, and a
+    // solitary lab node (expected 0) is then judged as one that should have
+    // peers, raising a false "nobody to talk to" verdict for a node working as
+    // configured. The round judges nothing instead, like every other read its
+    // verdicts depend on.
+    let labs = state
+        .repository
+        .lab_expected_peers()
+        .context("failed to read the private lab membership expected peers")?;
 
     let monitor_interval_secs = state.repository.load_rpc_health_monitor_policy().map_or(
         crate::rpc_health::RpcHealthMonitorPolicy::DEFAULT_INTERVAL_SECONDS,
