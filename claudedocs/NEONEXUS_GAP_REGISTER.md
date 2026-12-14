@@ -207,6 +207,138 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the sixty-sixth round
+
+* **Every staged upgrade workspace in one test run drew the same launch
+  ports.** `setup()` handed each workspace 21202 and 21204, and the launch
+  port probe binds for real, so a sibling workspace holding a port turned
+  the launch into a readiness blocker long before `verify_binding` ran.
+  `changed_file_after_switch_cannot_launch_or_leave_a_starting_lease` failed
+  at random, and the same collision could make a launch that was supposed to
+  be rejected succeed. Ports are now handed out per `setup()`, and
+  `two_workspaces_in_one_run_do_not_share_launch_ports` pins the invariant.
+* **Seen once, not reproduced, and left alone**:
+  `rejected_start_recovers_verified_process_and_pins_the_previous_version`
+  failed a single time at its `activate_staged(..).unwrap_err()`, with no port
+  collision in play. The candidate is the 600 ms settle window of
+  `confirm_startup` in `src/supervisor/process/lifecycle.rs`, which reports
+  `Survived` whenever `try_wait` has not answered by the deadline — a first
+  run of a freshly written executable under antivirus could exceed it. Nine
+  further runs, three of them under 24 CPU burners, passed. No speculative
+  change was made; the observation is recorded here instead.
+
+### Closed in the sixty-fifth round
+
+* **A smoke probe that answered without identifying the runtime was reported
+  as a pass.** `RuntimeSmokeStatus::Review` means the probe command exited
+  cleanly but never named the runtime. The node page said the probe passed,
+  the event was journalled at info severity, and a batch sweep counted the
+  node among the successes. A third banner kind (`FlashKind::Warning`, amber)
+  now carries the review, the single-node message uses the status label, the
+  event severity follows the status, and a sweep counts reviews separately
+  and says how many need review. `is_success()` is unchanged: it still drives
+  the CLI exit code, and `tests/unit/runtime_smoke/behavior.rs` asserts that.
+
+### Closed in the sixty-fourth round
+
+* **A failed support bundle export destroyed a bundle another call had
+  already published.** The exporter chose a name by testing for existence,
+  staged the archive, and on any failure removed the destination directory —
+  including the one a concurrent export had just renamed into place. A
+  failed export now removes only what it published: the staging directory and
+  the staged archive, and the destination directory only when the rename
+  itself is what failed.
+  `a_failed_export_does_not_destroy_the_bundle_another_call_published` makes
+  the window deterministic, by publishing a non-empty directory of the same
+  name from another thread between the choice of name and the rename.
+
+### Closed in the sixty-third round
+
+* **A log that could not be read was read as a log that did not change.**
+  `detect_file_change` claims to detect deletion, but a path that cannot be
+  stat-ed answered no change, so the cursor kept its offset into a file that
+  was gone. Whatever appeared next at that path was read from the stale
+  offset — past the beginning, possibly mid-line, with the fatal errors in
+  everything skipped never seen. A cursor whose path cannot be read is now
+  rotated and released, so the next file is read as a baseline.
+
+### Closed in the sixty-second round
+
+* **A skill was reviewed against the widest tool catalogue rather than the
+  credential that follows it.** Enabling a skill re-checked its steps against
+  the full catalogue while the proposal had been validated against the
+  caller own. A skill is followed by the node guest agent, and the credential
+  the console tells operators to issue for that agent holds only the instance
+  grant — so a procedure reaching the whole workspace could be approved here
+  and then refused at every step the agent took. Review now reads the
+  catalogue an instance-confined credential is offered, and the refusal says
+  why.
+
+### Closed in the sixty-first round
+
+* **A failed read answered the model with the host own paths and errors.**
+  `check_config_drift` trims the managed config path out of a successful
+  answer for a confined credential, then returned that same path — and the
+  owning account with it — whenever the read failed; `get_plugin_state`
+  returned the workspace table name and the SQLite error. The caller of an
+  MCP tool may be a third-party model, and `read_failed` already existed for
+  exactly this. Both now log the chain and answer only what could not be
+  read; the one refusal that is safe and actionable is answered before the
+  read, so the generic failure does not swallow it.
+
+### Closed in the sixtieth round
+
+* **The CLI, the support bundle and the exported readiness report evaluated
+  the fleet without the recorded duties.** The console, the home page and the
+  JSON API pass the duties and the nodes root, so a neo-cli node holding a
+  signing duty whose plugins load beside a shared binary is blocked there —
+  and these three surfaces called the same node ready. All three now derive
+  and pass the same inputs, so an operator comparing the page with the file
+  they hand to someone else gets one answer.
+
+### Closed in the fifty-ninth round
+
+* **A workspace this build cannot open was reported ok.** Workspace integrity
+  answered ok for a database whose `PRAGMA user_version` is newer than the
+  schema this build knows, while `Repository::open` refuses exactly that
+  database — so an operator running the health check before an upgrade was
+  told the workspace was fine and then hit a hard failure on open.
+  `is_success()` now also requires the recorded user version to be at most
+  the supported schema version, the supported version is exposed once from
+  the repository module so the report and the open gate cannot drift apart,
+  and the summary says which version the build supports.
+
+### Closed in the fifty-eighth round
+
+* **A mistyped login token spent the sign preview the operator had already
+  reviewed.** The sign form re-asks for the workspace login token, and the
+  handler consumed the single-use preview before checking it — so a wrong
+  token destroyed the reviewed plan and left nothing to retry, while the
+  failure page claimed the request had expired. The handler authenticates
+  first and returns a page that says the preview is still there; the nonce
+  stays single-use, and only a request that can actually sign may spend it.
+
+### Closed in the fifty-seventh round
+
+* **The agent could stop a node an operator was holding.** An operator holds
+  automatic restarts of a node so the watchdog will not relaunch it while
+  they edit it. The agent restart and start tools already refused to act on a
+  held node; stop did not — so a model could be told that the node was held
+  and stop it on the next call, and the watchdog will not bring a held node
+  back. `stop_node` now applies the same hold check, and its description
+  says so.
+
+### Closed in the fifty-sixth round
+
+* **A count a federation peer did not publish was read as a count of zero.**
+  A peer that publishes every node running but never sends `errorNodes` was
+  badged healthy, because a missing count was read as zero — and the verdict
+  text said the opposite: counts that were not published at all are not a
+  pass. The verdict now requires the peer to actually publish an error count
+  and a syncing count of zero, and the journalled line writes an unpublished
+  count as unknown. An empty workspace keeps its pass: a count that was not
+  published cannot describe a node that does not exist.
+
 ### Closed in the fifty-fifth round
 
 * **A plugin package record read as installed over files the host no longer
