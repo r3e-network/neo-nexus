@@ -7918,11 +7918,11 @@ fn the_agent_log_tool_separates_an_empty_log_from_a_window_with_no_complete_line
 }
 
 /// An operator's hold on automatic restarts is a per-node decision the
-/// watchdog already honours. The agent's own restart and start tools did not,
-/// so `get_node_status` could report "Restart Held: true" to a model whose
-/// next call restarted the node anyway. The journal it reads back is scoped to
-/// the same instance, and a message that names the other instance does not
-/// carry that name out.
+/// watchdog already honours. The agent's own restart, start and stop tools did
+/// not, so `get_node_status` could report "Restart Held: true" to a model
+/// whose next call acted on the node anyway. The journal it reads back is
+/// scoped to the same instance, and a message that names the other instance
+/// does not carry that name out.
 #[test]
 fn a_held_node_is_not_restarted_by_its_agent_and_the_journal_stays_node_scoped() {
     let (server, node_a, node_b, secret) = two_instances_and_an_agent_token_for_the_first();
@@ -7939,7 +7939,7 @@ fn a_held_node_is_not_restarted_by_its_agent_and_the_journal_stays_node_scoped()
         .hold_node_restarts(&node_a, "operator is editing the config", 1_700_000_000)
         .expect("hold restarts");
 
-    for tool in ["restart_node", "start_node"] {
+    for tool in ["restart_node", "start_node", "stop_node"] {
         let (status, body) = mcp_call(
             &http,
             base,

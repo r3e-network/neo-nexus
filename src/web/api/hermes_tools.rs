@@ -95,7 +95,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name": "stop_node",
-            "description": "Gracefully stop this node instance (quiesce process and release ports). Requires the autonomous-healing grant and shares a budget of 5 lifecycle actions per hour.",
+            "description": "Gracefully stop this node instance (quiesce process and release ports). Requires the autonomous-healing grant, is refused while an operator holds automatic restarts of this node, and shares a budget of 5 lifecycle actions per hour.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -863,6 +863,9 @@ pub(super) async fn call(
         "stop_node" => {
             if let Some(refused) = require_autonomous_healing(req.id.as_ref(), association) {
                 return refused;
+            }
+            if let Some(held) = check_restart_hold(state, node, req.id.as_ref()) {
+                return held;
             }
             if let Some(tripped) = check_action_budget(
                 state,
@@ -1689,10 +1692,12 @@ pub(super) fn check_action_budget(
 /// An operator's hold on automatic restarts of this node.
 ///
 /// The watchdog already refuses to relaunch a held node. The agent's own
-/// restart and start tools did not, so `get_node_status` could tell a model
-/// "Restart Held: true" and the model's next call restarted the node anyway —
-/// an operator's "leave this alone while I edit it" that the tool surface did
-/// not enforce.
+/// restart, start and stop tools did not, so `get_node_status` could tell a
+/// model "Restart Held: true" and the model's next call acted on the node
+/// anyway — an operator's "leave this alone while I edit it" that the tool
+/// surface did not enforce. Stopping a held node is the worst of the three:
+/// the watchdog will not bring it back, so the node stays down until a person
+/// notices.
 fn check_restart_hold(state: &WebState, node: &NodeConfig, id: Option<&Value>) -> Option<Response> {
     match state.workspace.node_restart_hold(&node.id) {
         Ok(None) => None,
