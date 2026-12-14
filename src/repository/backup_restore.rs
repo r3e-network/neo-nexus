@@ -23,6 +23,7 @@ pub struct WorkspaceBackupRestore {
     pub events: Vec<RestoredRuntimeEvent>,
 }
 
+#[derive(Debug)]
 pub struct WorkspaceBackupRestoreCounts {
     pub created_nodes: usize,
     pub updated_nodes: usize,
@@ -58,13 +59,19 @@ impl Repository {
         // restored nodes do not collide while non-restored nodes' exclusivity
         // remains enforced.
         //
-        // The order also decides whether a wallet profile's identity is restored:
-        // `upsert_neo_wallet_profile_on` refuses to change one while a node holds
-        // it, and refuses silently — its `WHERE` simply matches no row, so the
-        // upsert reports success while the target's identity stays. Writing the
-        // profiles first left a restore that reported success and kept the old
-        // wallet digest, address and path. A profile a node outside this archive
-        // still holds is still protected, and nothing reports that either.
+        // The order also decides whether a wallet profile's identity can be
+        // restored at all. `upsert_neo_wallet_profile_on` will not change a
+        // profile's digest, address or path while a node holds it: its `WHERE`
+        // matches no row, the statement reports zero changes, and the call fails
+        // — taking the whole restore with it, because the restore is one
+        // transaction. Writing the profiles first therefore refused any archive
+        // that changed the identity of a wallet its own nodes held, even though
+        // the archive was about to replace exactly those nodes. Releasing their
+        // leases first makes the same archive apply.
+        //
+        // A profile held by a node this archive does not replace is still
+        // protected, and the restore still fails rather than quietly keeping the
+        // target's identity; the refusal now names the holding node.
         for bundle in &data.nodes {
             transaction.execute(
                 "DELETE FROM node_wallets WHERE node_id = ?1",

@@ -22,6 +22,8 @@ use neo_nexus::{
 
 use std::{path::PathBuf, time::Duration};
 
+#[path = "repository/backup_restore.rs"]
+mod backup_restore;
 #[path = "repository/basics_settings.rs"]
 mod basics_settings;
 #[path = "repository/hermes_skills.rs"]

@@ -30,6 +30,12 @@ impl Repository {
         }
     }
 
+    /// Take a marker that reports whether another connection commits while it
+    /// is held. See [`WorkspaceWriteFence`].
+    pub fn write_fence(&self) -> Result<WorkspaceWriteFence> {
+        WorkspaceWriteFence::take(self.connection()?)
+    }
+
     /// Open a connection and make it actually touch the database file.
     ///
     /// SQLite opens the file lazily, on the first statement. Leaving that to the

@@ -52,10 +52,33 @@ impl Repository {
                 profile.last_used_at_unix,
             ],
         )?;
-        anyhow::ensure!(
-            changed == 1,
-            "release the bound wallet profile before replacing its file or identity"
-        );
+        if changed == 0 {
+            // The statement matched no row because a node still holds this
+            // profile and the write would change its digest, address or path.
+            // Naming the holder turns "release the bound wallet profile" from
+            // an instruction into something an operator can act on, and during
+            // a restore it also says which node the archive does not replace.
+            let mut statement = connection.prepare(
+                "SELECT COALESCE(nodes.name, node_wallets.node_id)
+                   FROM node_wallets
+                   LEFT JOIN nodes ON nodes.id = node_wallets.node_id
+                  WHERE node_wallets.wallet_profile_id = ?1
+                  ORDER BY 1",
+            )?;
+            let holders = statement
+                .query_map(params![&profile.id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            let holders = if holders.is_empty() {
+                "a node this workspace no longer lists".to_string()
+            } else {
+                holders.join(", ")
+            };
+            anyhow::bail!(
+                "wallet profile \"{}\" ({}) is bound to {holders}, so its file or identity cannot be replaced; release that binding, or restore the node holding it",
+                profile.label,
+                profile.id
+            );
+        }
         Ok(())
     }
 

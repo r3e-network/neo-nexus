@@ -166,6 +166,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A workspace backup can no longer contradict itself.** The export reads a
+  workspace through many separate connections — six per node plus eight more
+  — so a writer could commit between two of those reads and leave an archive
+  holding a node whose wallet it does not carry, or an event naming a node it
+  does not hold. The restore is transactional, so that surfaced as a restore
+  that refuses, on the one artefact whose whole purpose is to restore. The
+  export now brackets the whole read with a `PRAGMA data_version` fence and
+  re-reads when another connection committed underneath it; after four
+  overtaken attempts it holds a read transaction, so writers wait behind the
+  read rather than racing it. Nothing blocks during the ordinary attempts:
+  the fence holds no lock, so the supervisor keeps writing exactly as before.
 - **A snapshot whose archive is already published is no longer reported as a
   failed apply.** The manifest is written after the archive is moved into place,
   so a failure there was raised as an error and the retry it invited was refused
@@ -724,13 +735,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The refusal runs before the review page too, so the page never offers a button
   the import will refuse, and a node list that cannot be read is not a fleet with
   nothing running.
-- **A restore no longer keeps the target's wallet identity and reports success.**
-  A wallet profile's upsert refuses to change its digest, address and path while
-  any node holds it, and refuses silently — its `WHERE` simply matches no row. The
-  restore wrote the profiles before it released the leases those nodes held, so an
-  archive that changed a wallet's identity was applied and the old identity stayed.
-  Leases are released first now. A profile a node outside the archive still holds
-  is still protected, and nothing reports that either.
+- **A restore that changes a wallet's identity no longer fails outright.** A
+  wallet profile's upsert will not change its digest, address and path while any
+  node holds it: its `WHERE` matches no row, the statement reports zero changes and
+  the call errors — which inside the restore's single transaction takes the whole
+  restore with it. The restore wrote the profiles before it released the leases
+  those nodes held, so an archive that changed the identity of a wallet its own
+  nodes held was refused even though it was about to replace exactly those nodes.
+  Leases are released first now. A profile held by a node the archive does not
+  replace is still protected and the restore still fails, but the refusal now names
+  the profile and the node holding it instead of saying only "release the bound
+  wallet profile".
 - **Restoring a workspace's own backup no longer duplicates its journal.** An
   archive carries the redacted message, so an entry whose stored text mentioned a
   secret never matched itself on the way back in and came back as a second row

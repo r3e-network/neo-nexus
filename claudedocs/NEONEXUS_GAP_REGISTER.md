@@ -451,12 +451,16 @@ are closed here; the other three are below with what closing them would take.
   browser over live nodes, rewriting the binary path, arguments and ports of
   processes the supervisor is running and releasing the signer lease a running
   node holds. One guard now serves both surfaces.
-* **A restore silently kept the target's wallet identity.** The profile upsert
-  refuses to change a wallet's digest, address and path while any node holds it,
-  and refuses silently — its `WHERE` matches no row and the statement reports
-  success. The restore wrote profiles before releasing the leases those nodes
-  held, so an archive that changed a wallet's identity was applied and the old
-  identity stayed. Leases are released first now.
+* **A restore that changed a wallet's identity failed outright.** The profile
+  upsert will not change a wallet's digest, address and path while any node holds
+  it: its `WHERE` matches no row, the statement reports zero changes and the call
+  errors — which inside the restore's one transaction takes the whole restore with
+  it. The restore wrote profiles before releasing the leases those nodes held, so
+  an archive that changed the identity of a wallet its own nodes held was refused
+  even though it was about to replace exactly those nodes. Leases are released
+  first now. (This entry originally said the guard refused silently and the
+  restore reported success; that was wrong and is corrected in the forty-fourth
+  round.)
 * **Restoring a workspace's own backup duplicated its journal.** An archive
   carries the redacted message, so an entry whose stored text mentioned a secret
   never matched itself on the way back in and came back as a second row holding a
@@ -475,16 +479,6 @@ are closed here; the other three are below with what closing them would take.
 
 Still open from the same audit:
 
-* **The export takes 6N+8 independent reads with no transaction.** A concurrent
-  write between two of them produces an archive that contradicts itself, and the
-  restore is transactional, so the failure surfaces as a restore that refuses —
-  on the one artefact whose whole purpose is to restore. Closing it means read
-  variants that take a connection, the shape the write side already has, for
-  every reader the snapshot uses.
-* **A wallet profile a node outside the archive still holds keeps its target
-  identity, and nothing says so.** The guard is right — a live binding should not
-  have the wallet swapped under it — but the restore reports success either way.
-  It needs the upsert to report whether it applied, and the counts to carry it.
 * **An archive carries neither a snapshot's cached file and verification nor the
   alert routing policy.** A restore therefore clears the first and keeps the
   target's second. The review page now says both before anything is written;
@@ -517,7 +511,44 @@ so an agent that had learned a procedure had nowhere to put it.
   is unique per node regardless of case so a second procedure cannot shadow
   the first.
 
-Still open, unchanged by this round: the three backup-restore items above.
+Still open, unchanged by this round: the backup-restore items above.
+
+### Closed in the forty-fourth round
+
+Reading the source before acting on the register's second open item showed the
+item was half wrong, and that the account written in the forty-second round was
+wrong outright.
+
+* **The wallet guard never refused silently.**
+  `upsert_neo_wallet_profile_on` checks the affected-row count and fails, so a
+  restore that would swap a bound wallet's identity failed as a whole rather than
+  reporting success and keeping the target's identity. What the ordering change in
+  the forty-second round bought was turning a hard failure into a working restore.
+  The comment, the CHANGELOG entry and the register entry that described it as
+  silence are corrected.
+* **The half that was real is now diagnosable.** A profile held by a node the
+  archive does not replace is still refused — swapping a wallet under a node that
+  is signing with it is exactly what the guard exists to prevent — but the refusal
+  said only "release the bound wallet profile". It now names the profile and the
+  node holding it, so an operator knows what to release or what to add to the
+  archive.
+* **An export can no longer write an archive that contradicts itself.** This
+  was the other open item, and it did not need the fourteen connection-taking
+  read variants the audit assumed. SQLite's `PRAGMA data_version`, read twice on
+  one connection, says whether another connection committed in between; the
+  exporter takes that fence before its first read and checks it after its last,
+  re-reading when a writer got in. The fence holds no lock and no transaction, so
+  the ordinary attempts block nobody. Only after four overtaken attempts does it
+  hold a read transaction, so a workspace written to faster than it can be read
+  still produces an archive instead of refusing — and the reads it protects, on
+  other connections, keep working under a shared lock.
+* **Two tests pin the fence**: reads on other connections do not move it, a
+  commit does, a fresh fence starts from the current state, and a held barrier
+  does not lock out the reads it exists to protect.
+* **Two repository tests pin both halves**: the refusal names the holder and
+  leaves the workspace untouched, and the same archive applies when it replaces
+  the node that held the wallet.
+
 ### Found in the thirty-fourth round, now fully closed
 
 Four read-only audits of the capability surfaces. Ranked by operator harm;

@@ -65,7 +65,9 @@ pub(crate) use self::events_health::{SAMPLES_KEPT_PER_NODE, TRANSITIONS_KEPT_PER
 use self::helpers::*;
 pub(crate) use self::helpers::{validate_backup_setting_key, validate_node_config};
 pub use self::model::QuarantinedRuntimeSpec;
-pub use self::model::{RestoreNodeOutcome, RestoredRuntimeEvent, WorkspaceSetting};
+pub use self::model::{
+    RestoreNodeOutcome, RestoredRuntimeEvent, WorkspaceSetting, WorkspaceWriteFence,
+};
 use self::rows::*;
 pub(crate) use self::schema::create_schema;
 use self::settings_keys::*;
