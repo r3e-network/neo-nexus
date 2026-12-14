@@ -1,14 +1,97 @@
-use std::{fs, io::ErrorKind, path::Path};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result};
 
 use super::directories::ensure_real_directory_exists;
 
-pub(in crate::plugins) fn replace_plugin_directory(
+/// A plugin tree that has replaced the target directory, with whatever was
+/// there before held aside until the caller commits.
+///
+/// Deleting the previous package immediately after the rename meant a caller
+/// that could not finish its own bookkeeping — recording the installation, most
+/// often — had already lost the package it replaced. The caller commits once
+/// everything else succeeded, or rolls back to the directory as it was.
+pub(in crate::plugins) struct PublishedPlugin {
+    target_dir: PathBuf,
+    backup_dir: PathBuf,
+    moved_existing: bool,
+}
+
+impl PublishedPlugin {
+    /// Keep the published tree and discard the previous package, if any.
+    ///
+    /// The new tree is already in place. A backup that cannot be removed — a
+    /// file another process still holds open, most often — is leftover state,
+    /// not a failed install: reporting an error here would leave the new
+    /// package on disk with no installation record and no journal entry
+    /// saying it happened.
+    pub(in crate::plugins) fn commit(self) {
+        if !self.moved_existing {
+            return;
+        }
+        if let Err(error) = fs::remove_dir_all(&self.backup_dir) {
+            log::warn!(
+                "Plugin backup {} could not be removed after a successful install: {error}",
+                self.backup_dir.display()
+            );
+        }
+    }
+
+    /// Put the plugin directory back as it was before the publish and return
+    /// the error to report in place of the commit failure.
+    ///
+    /// The new tree is removed first so the previous directory can return to
+    /// its name. If either step fails the message says what is still on disk
+    /// and where, rather than leaving the operator to find the old package
+    /// under a backup name with nothing pointing at it.
+    pub(in crate::plugins) fn rollback(self, commit_error: anyhow::Error) -> anyhow::Error {
+        let failure = format!("the plugin package could not be committed: {commit_error}");
+        match fs::remove_dir_all(&self.target_dir) {
+            Ok(()) => {
+                if !self.moved_existing {
+                    return anyhow::anyhow!(
+                        "{failure}; the published package was removed, so no package is installed"
+                    );
+                }
+                match fs::rename(&self.backup_dir, &self.target_dir) {
+                    Ok(()) => anyhow::anyhow!(
+                        "{failure}; the previous package was put back at {}",
+                        self.target_dir.display()
+                    ),
+                    Err(restore_error) => anyhow::anyhow!(
+                        "{failure}; the published package was removed, but the previous package could not be put back at {} ({restore_error}); it is still at {}",
+                        self.target_dir.display(),
+                        self.backup_dir.display()
+                    ),
+                }
+            }
+            Err(remove_error) => {
+                if self.moved_existing {
+                    anyhow::anyhow!(
+                        "{failure}; the published package could not be removed from {} ({remove_error}); the previous package is still at {}",
+                        self.target_dir.display(),
+                        self.backup_dir.display()
+                    )
+                } else {
+                    anyhow::anyhow!(
+                        "{failure}; the published package could not be removed from {} ({remove_error})",
+                        self.target_dir.display()
+                    )
+                }
+            }
+        }
+    }
+}
+
+pub(in crate::plugins) fn publish_plugin_directory(
     staging_dir: &Path,
     target_dir: &Path,
     backup_dir: &Path,
-) -> Result<()> {
+) -> Result<PublishedPlugin> {
     let mut moved_existing = false;
     if let Some(parent) = backup_dir.parent() {
         ensure_real_directory_exists(parent, "plugin backup directory")?;
@@ -54,20 +137,11 @@ pub(in crate::plugins) fn replace_plugin_directory(
         ));
     }
 
-    if moved_existing {
-        // The new tree is already in place. A backup that cannot be removed — a
-        // file another process still holds open, most often — is leftover state,
-        // not a failed install: reporting an error here would leave the new
-        // package on disk with no installation record and no journal entry
-        // saying it happened.
-        if let Err(error) = fs::remove_dir_all(backup_dir) {
-            log::warn!(
-                "Plugin backup {} could not be removed after a successful install: {error}",
-                backup_dir.display()
-            );
-        }
-    }
-    Ok(())
+    Ok(PublishedPlugin {
+        target_dir: target_dir.to_path_buf(),
+        backup_dir: backup_dir.to_path_buf(),
+        moved_existing,
+    })
 }
 
 /// The error a publish failure returns, saying what became of the package it

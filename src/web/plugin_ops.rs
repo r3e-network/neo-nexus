@@ -353,10 +353,21 @@ fn install_plugin_job(
                 );
                 Ok(())
             },
+            |installation| {
+                // The record is written before the installer discards the
+                // previous package: if this fails, the new tree is removed and
+                // the previous one is put back instead of leaving files no
+                // record names.
+                reporter.stage("recording the installation");
+                state
+                    .commands
+                    .upsert_plugin_installation(installation)
+                    .map_err(|error| {
+                        anyhow::anyhow!("the installation record could not be saved: {error}")
+                    })
+            },
         )
         .map_err(|error| anyhow::anyhow!("install failed: {error}"))?;
-        reporter.stage("recording the installation");
-        state.commands.upsert_plugin_installation(&installation)?;
         let message = format!(
             "installed {} ({}) on {} — {} files; package written, not confirmed loaded. Save the required launch configuration and start the node to apply it.",
             installation.plugin_id, manifest.label, node.name, installation.installed_files

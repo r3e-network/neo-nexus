@@ -15,7 +15,7 @@ use super::{
     archive::unpack_plugin_zip,
     ensure_plugin_installable, ensure_plugin_removable,
     fs_utils::{
-        backup_dir, ensure_real_directory_exists, replace_plugin_directory, reset_directory,
+        backup_dir, ensure_real_directory_exists, publish_plugin_directory, reset_directory,
         staging_dir,
     },
     model::{PluginInstallation, PluginPackageManifest},
@@ -39,22 +39,29 @@ impl PluginPackageManager {
         node: &NodeConfig,
         node_work_dir: impl AsRef<Path>,
     ) -> Result<PluginInstallation> {
-        Self::install_guarded(manifest, node, node_work_dir, || Ok(()))
+        Self::install_guarded(manifest, node, node_work_dir, || Ok(()), |_| Ok(()))
     }
 
     /// Install a package, calling `before_publish` once the new tree is staged
-    /// and before it replaces the node's plugin directory.
+    /// and `commit` once it replaces the node's plugin directory.
     ///
     /// Hashing and unpacking a large package takes time, and a node that was
     /// stopped when the install began can be started while it runs. A caller
     /// that can re-read the node passes a guard here so the publish is refused
     /// when the node is no longer a valid target; the staging tree is removed
     /// and the installed directory is left as it was.
+    ///
+    /// `commit` is where a caller records the installation. The previous
+    /// package is kept aside until it succeeds; a failed commit removes the
+    /// new tree and puts the previous package back, so a record that cannot be
+    /// written does not leave files no record names or replace the version
+    /// that was there.
     pub fn install_guarded(
         manifest: &PluginPackageManifest,
         node: &NodeConfig,
         node_work_dir: impl AsRef<Path>,
         before_publish: impl FnOnce() -> Result<()>,
+        commit: impl FnOnce(&PluginInstallation) -> Result<()>,
     ) -> Result<PluginInstallation> {
         ensure_plugin_installable(node)?;
         validate_plugin_package_manifest(manifest)?;
@@ -124,12 +131,15 @@ impl PluginPackageManager {
             return Err(error);
         }
 
-        if let Err(error) = replace_plugin_directory(&staging_dir, &target_dir, &backup_dir) {
-            let _ = fs::remove_dir_all(&staging_dir);
-            return Err(error);
-        }
+        let published = match publish_plugin_directory(&staging_dir, &target_dir, &backup_dir) {
+            Ok(published) => published,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&staging_dir);
+                return Err(error);
+            }
+        };
 
-        Ok(PluginInstallation {
+        let installation = PluginInstallation {
             node_id: node.id.clone(),
             plugin_id: manifest.plugin_id,
             installed_path: target_dir.clone(),
@@ -140,7 +150,13 @@ impl PluginPackageManager {
             installed_files: install_result.installed_files,
             expanded_bytes: install_result.expanded_bytes,
             installed_at_unix,
-        })
+        };
+
+        if let Err(error) = commit(&installation) {
+            return Err(published.rollback(error));
+        }
+        published.commit();
+        Ok(installation)
     }
 
     /// Delete an installed package from a stopped node's `Plugins` tree.

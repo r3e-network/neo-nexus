@@ -160,6 +160,23 @@ open work.
   marks the node running once staging appears and requires the job to fail with
   `nothing was published`, no installation row and no `Plugins/RpcServer`.
   Reverted to the old implementation, the web test fails.
+### Closed in the hundred and twenty-seventh round
+
+* **A failed installation record left the published package on disk.** The
+  upload job ran `install` and only then `upsert_plugin_installation`, so a
+  failed write reported failure while the new tree stayed at `Plugins/<id>`
+  and, over an existing plugin, the previous version was already gone.
+  `publish_plugin_directory` now returns a `PublishedPlugin` that keeps the
+  backup until `commit` succeeds; a failed `commit` removes the new tree,
+  restores the previous package (or reports it is still at the backup path
+  when it cannot) and `install_guarded` takes that commit callback. The upload
+  job writes the row there.
+* **Two tests pin it**: a domain test requires a failed commit with no
+  previous package to leave nothing installed and one over an existing package
+  to restore version one with no backup left, and a web test drops
+  `plugin_installations`, uploads a second version and requires the job detail
+  to name the failed record and the restored package while the file on disk is
+  still version one. Reverted to the old implementation, the web test fails.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

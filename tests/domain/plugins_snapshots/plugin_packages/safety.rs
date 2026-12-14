@@ -332,6 +332,7 @@ fn install_guarded_refusal_before_publish_keeps_the_previous_package_and_removes
                 "the node started while the package was being unpacked"
             ))
         },
+        |_| Ok(()),
     )
     .unwrap_err();
 
@@ -372,11 +373,113 @@ fn install_guarded_refusal_before_publish_keeps_the_previous_package_and_removes
             allowed = true;
             Ok(())
         },
+        |_| Ok(()),
     )
     .unwrap();
     assert!(allowed, "the guard should run on a publish it allows");
     assert_eq!(
         std::fs::read_to_string(installation.installed_path.join("RpcServer.dll")).unwrap(),
         "version two"
+    );
+}
+
+#[test]
+fn a_failed_install_commit_puts_the_previous_plugin_package_back() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let repo = Repository::open(temp_dir.path().join("neonexus.db")).unwrap();
+    let node_id = create_node(&repo, "neo-cli", NodeType::NeoCli);
+    let node = repo
+        .list_nodes()
+        .unwrap()
+        .into_iter()
+        .find(|node| node.id == node_id)
+        .unwrap();
+    let node_work_dir = temp_dir.path().join("nodes").join(&node.id);
+    let source = temp_dir.path().join("rpc-server.zip");
+    write_zip_snapshot(&source, &[("RpcServer.dll", b"plugin binary")]);
+    let (sha, _) = sha256_file(&source).unwrap();
+
+    // No previous package: a failed commit removes what was just published.
+    let error = PluginPackageManager::install_guarded(
+        &PluginPackageManifest {
+            plugin_id: PluginId::RpcServer,
+            label: "JSON-RPC API".to_string(),
+            source_path: source,
+            expected_sha256: sha,
+        },
+        &node,
+        &node_work_dir,
+        || Ok(()),
+        |_| {
+            Err(anyhow::anyhow!(
+                "the installation record could not be saved"
+            ))
+        },
+    )
+    .unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.contains("the installation record could not be saved"),
+        "{text}"
+    );
+    assert!(text.contains("no package is installed"), "{text}");
+    assert!(!node_work_dir.join("Plugins/RpcServer").exists());
+
+    // A package replaced by an install whose commit fails keeps the old tree.
+    let source_v1 = temp_dir.path().join("rpc-server-v1.zip");
+    let source_v2 = temp_dir.path().join("rpc-server-v2.zip");
+    write_zip_snapshot(&source_v1, &[("RpcServer.dll", b"version one")]);
+    write_zip_snapshot(&source_v2, &[("RpcServer.dll", b"version two")]);
+    let (sha_v1, _) = sha256_file(&source_v1).unwrap();
+    let (sha_v2, _) = sha256_file(&source_v2).unwrap();
+    PluginPackageManager::install(
+        &PluginPackageManifest {
+            plugin_id: PluginId::RpcServer,
+            label: "JSON-RPC API".to_string(),
+            source_path: source_v1,
+            expected_sha256: sha_v1,
+        },
+        &node,
+        &node_work_dir,
+    )
+    .unwrap();
+
+    let mut saw_installation = false;
+    let error = PluginPackageManager::install_guarded(
+        &PluginPackageManifest {
+            plugin_id: PluginId::RpcServer,
+            label: "JSON-RPC API".to_string(),
+            source_path: source_v2,
+            expected_sha256: sha_v2,
+        },
+        &node,
+        &node_work_dir,
+        || Ok(()),
+        |installation| {
+            saw_installation =
+                installation.plugin_id == PluginId::RpcServer && installation.installed_files == 1;
+            Err(anyhow::anyhow!(
+                "the installation record could not be saved"
+            ))
+        },
+    )
+    .unwrap_err();
+    assert!(
+        saw_installation,
+        "the commit callback should receive the published installation"
+    );
+    let text = error.to_string();
+    assert!(text.contains("previous package was put back"), "{text}");
+    assert_eq!(
+        std::fs::read_to_string(node_work_dir.join("Plugins/RpcServer/RpcServer.dll")).unwrap(),
+        "version one"
+    );
+    assert!(
+        !node_work_dir
+            .join("Plugins/.neonexus/replace-backups")
+            .read_dir()
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false),
+        "a rolled-back install should not leave the backup behind"
     );
 }

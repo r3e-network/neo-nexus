@@ -6284,6 +6284,169 @@ fn a_node_started_while_a_plugin_package_unpacks_gets_no_published_package() {
     );
 }
 
+/// An install whose record cannot be saved takes the published tree back.
+///
+/// The job published the package before writing its installation row, so a
+/// failed row left files on disk that no record named and, over an existing
+/// package, replaced the version the operator had. The commit now holds the
+/// previous directory until the row lands; a failed commit removes the new
+/// tree and restores what was there.
+#[test]
+fn a_plugin_install_whose_record_cannot_be_saved_puts_the_previous_package_back() {
+    use neo_nexus::catalog::PluginId;
+
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_neo_cli_node(&server.db_path, "plugin-record-host", 27338);
+    let url = format!("{base}/plugins/install");
+
+    let package_v1 = minimal_zip("RpcServer.dll", b"version one");
+    let sha_v1 = neo_nexus::snapshots::sha256_bytes(&package_v1);
+    let (content_type, body) = multipart_body(
+        "neonexusPluginBoundary",
+        &[
+            ("node_id", &node_id),
+            ("plugin_id", "RpcServer"),
+            ("label", "RPC server"),
+            ("expected_sha256", &sha_v1),
+        ],
+        "package",
+        "rpc-server-v1.zip",
+        &package_v1,
+    );
+    let accepted = into_response(
+        http.post(&url)
+            .set("cookie", &session)
+            .set("origin", &request_origin(&url))
+            .set("content-type", &content_type)
+            .send_bytes(&body),
+    );
+    assert_eq!(accepted.status(), 303);
+    let repository = Repository::open(&server.db_path).expect("reopen workspace");
+    let installed = wait_until(Duration::from_secs(10), || {
+        repository
+            .list_plugin_installations(&node_id)
+            .map(|rows| rows.iter().any(|row| row.plugin_id == PluginId::RpcServer))
+            .unwrap_or(false)
+    });
+    assert!(installed, "the first package should install and record");
+    let finished = wait_until(Duration::from_secs(10), || {
+        let response = into_response(
+            http.get(&format!("{base}/api/jobs"))
+                .set("cookie", &session)
+                .call(),
+        );
+        if response.status() != 200 {
+            return false;
+        }
+        let body = json_body(response);
+        body["jobs"].as_array().is_some_and(|jobs| {
+            jobs.iter()
+                .any(|job| job["lane"] == "plugin" && job["status"] == "done")
+        })
+    });
+    assert!(
+        finished,
+        "the first install job should finish before the next upload"
+    );
+    let plugins_root = server
+        .state
+        .workspace_child_dir("nodes")
+        .join(&node_id)
+        .join("Plugins");
+    assert_eq!(
+        std::fs::read_to_string(plugins_root.join("RpcServer/RpcServer.dll"))
+            .expect("installed file"),
+        "version one"
+    );
+
+    // A workspace whose installation table is gone refuses the record write.
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute_batch("DROP TABLE plugin_installations;")
+        .expect("drop installation table");
+
+    let package_v2 = minimal_zip("RpcServer.dll", b"version two");
+    let sha_v2 = neo_nexus::snapshots::sha256_bytes(&package_v2);
+    let (content_type, body) = multipart_body(
+        "neonexusPluginBoundary",
+        &[
+            ("node_id", &node_id),
+            ("plugin_id", "RpcServer"),
+            ("label", "RPC server"),
+            ("expected_sha256", &sha_v2),
+        ],
+        "package",
+        "rpc-server-v2.zip",
+        &package_v2,
+    );
+    let accepted = into_response(
+        http.post(&url)
+            .set("cookie", &session)
+            .set("origin", &request_origin(&url))
+            .set("content-type", &content_type)
+            .send_bytes(&body),
+    );
+    assert_eq!(accepted.status(), 303);
+
+    let mut detail = String::new();
+    let mut settled = false;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        let response = into_response(
+            http.get(&format!("{base}/api/jobs"))
+                .set("cookie", &session)
+                .call(),
+        );
+        if response.status() == 200 {
+            let body = json_body(response);
+            let failed = body["jobs"].as_array().and_then(|jobs| {
+                jobs.iter()
+                    .find(|job| job["lane"] == "plugin" && job["status"] == "failed")
+            });
+            if let Some(job) = failed {
+                detail = job["detail"].as_str().unwrap_or_default().to_string();
+                settled = true;
+                break;
+            }
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        settled,
+        "the second install job should fail when its record cannot be saved"
+    );
+    assert!(
+        detail.contains("the installation record could not be saved")
+            && detail.contains("the previous package was put back"),
+        "the job should report the failed record and the restored package: {detail}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(plugins_root.join("RpcServer/RpcServer.dll"))
+            .expect("restored file"),
+        "version one",
+        "a failed commit must restore the previous package instead of leaving the new one"
+    );
+    assert!(
+        !plugins_root
+            .join(".neonexus/replace-backups")
+            .read_dir()
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false),
+        "a rolled-back install should not leave the backup behind"
+    );
+    assert!(
+        !plugins_root
+            .join(".neonexus/staging")
+            .read_dir()
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false),
+        "a rolled-back install should not leave staging behind"
+    );
+}
+
 // -- node lifecycle edge cases --------------------------------------------------
 
 /// Test restart handler over HTTP and verify node-restarted event is recorded.

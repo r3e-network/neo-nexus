@@ -234,6 +234,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A plugin install whose record cannot be saved no longer leaves files no
+  record names — or replaces the package it was meant to supersede.** The
+  browser job published the new tree and then wrote the installation row, so a
+  failed write left the package on disk and, over an existing plugin, the
+  previous version already deleted. The installer now keeps the previous
+  directory until a caller-supplied commit succeeds: a failed commit removes
+  the new tree, puts the previous package back (or leaves nothing installed)
+  and reports which of those happened, while a successful one discards the
+  backup as before.
+
 - **A node started while a plugin package was unpacked no longer receives the
   package.** The browser upload job re-read the node once before hashing and
   unpacking the archive, and nothing checked it again until the staged tree
