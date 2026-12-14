@@ -65,9 +65,8 @@ fn render_body(state: &WebState, restore: Option<(&str, &FieldErrors)>) -> anyho
         .workspace
         .count_events(&crate::events::RuntimeEventFilter::new(None, "", 1))?;
 
-    // Recent export attempt directory
     let export_dir = state.workspace_child_dir("export").join("backup");
-    let has_recent_export = export_dir.is_dir();
+    let export_state = classify_export_directory(std::fs::metadata(&export_dir));
 
     Ok(format!(
         r#"<h1>Workspace backup</h1>
@@ -93,16 +92,15 @@ fn render_body(state: &WebState, restore: Option<(&str, &FieldErrors)>) -> anyho
         // The export button moves into the empty state when there is nothing
         // to show: an empty state whose only way forward lives somewhere else
         // on the page is a dead end the operator has to go looking for.
-        export_status = if has_recent_export {
-            html::notice(
+        export_status = match &export_state {
+            ExportDirectoryState::Directory => html::notice(
                 "",
                 &format!(
                     "Export directory exists. Located at: {}",
                     export_dir.display()
                 ),
-            )
-        } else {
-            html::empty_state(
+            ),
+            ExportDirectoryState::Missing => html::empty_state(
                 "No export yet",
                 "No workspace backup archive has been generated yet.",
                 &html::pending_control_form(
@@ -111,12 +109,26 @@ fn render_body(state: &WebState, restore: Option<(&str, &FieldErrors)>) -> anyho
                     "Generate workspace backup",
                     "Collecting every artifact…",
                 ),
-            )
+            ),
+            ExportDirectoryState::NotADirectory => html::notice(
+                "danger",
+                &format!(
+                    "The workspace export path {} is not a directory, so no backup archive can be written there. Move or remove whatever is at that path, then reload this page.",
+                    export_dir.display()
+                ),
+            ),
+            ExportDirectoryState::Unreadable(error) => html::notice(
+                "danger",
+                &format!(
+                    "The workspace export path {} could not be inspected ({error}), so this page cannot tell whether a backup archive is there.",
+                    export_dir.display()
+                ),
+            ),
         },
         // Posts to the route that exists. This read "/backup/export", which is
         // registered nowhere, so the page's only button 404'd and a workspace
         // backup could not be taken from the console at all.
-        actions = if has_recent_export {
+        actions = if matches!(&export_state, ExportDirectoryState::Directory) {
             format!(
                 "{}\n{}",
                 html::pending_control_form(
@@ -295,3 +307,41 @@ pub(crate) fn import_confirmation_page(
     ))
     .into_response()
 }
+
+/// What the workspace export path holds when the backup page is opened.
+///
+/// is_dir() returned false both for a directory that was never created and
+/// for a file sitting where the export directory belongs or a path whose
+/// metadata cannot be read. The page said no archive had been generated yet
+/// for all of them, though only the first means no backup has been written:
+/// the other two need the operator to clear or repair the path before a
+/// backup can be exported there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ExportDirectoryState {
+    /// Nothing exists at the export path yet.
+    Missing,
+    /// The export path is a directory.
+    Directory,
+    /// The export path exists and is not a directory.
+    NotADirectory,
+    /// The export path could not be inspected for a reason other than absence.
+    Unreadable(String),
+}
+
+/// Classify the result of inspecting the workspace export path.
+///
+/// Takes the metadata result rather than a path so every branch - including an
+/// error other than NotFound, which a test cannot reliably produce on every
+/// platform - is reachable in a unit test.
+fn classify_export_directory(metadata: std::io::Result<std::fs::Metadata>) -> ExportDirectoryState {
+    match metadata {
+        Ok(metadata) if metadata.is_dir() => ExportDirectoryState::Directory,
+        Ok(_) => ExportDirectoryState::NotADirectory,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ExportDirectoryState::Missing,
+        Err(error) => ExportDirectoryState::Unreadable(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/web/backup/tests.rs"]
+mod tests;

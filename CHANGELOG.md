@@ -234,6 +234,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The backup page no longer calls an export path of the wrong kind no
+  export yet.** The page asked `is_dir()` on the workspace export directory,
+  which answers false both for a directory that does not exist yet and for a
+  file sitting where the export directory belongs or a path whose metadata
+  cannot be read — so a blocked export path was described as a workspace that
+  had never been backed up, with a button that could only fail. The page now
+  separates absent, directory, not a directory and unreadable; only absence
+  reads as no export yet, a wrong kind or unreadable path is reported as what
+  was found and what clears it, and the restore panel stays available.
+
 - **A workspace command no longer calls a directory or an unreadable path a
   missing database.** The CLI's workspace commands asked `is_file()` whether
   `neonexus.db` (or the node config given to `--validate-node-config`) was

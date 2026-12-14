@@ -11075,6 +11075,58 @@ fn a_runtime_record_whose_binary_is_gone_is_reported_as_missing() {
     );
 }
 
+/// A workspace export path that is not a directory is not reported as though
+/// no backup had ever been generated.
+///
+/// The page asked is_dir(), which is false both for a directory that does not
+/// exist yet and for a file sitting where the export directory belongs. Only
+/// the first means no archive was generated; the second needs clearing before
+/// a backup can be written there.
+#[test]
+fn a_backup_export_path_that_is_not_a_directory_is_not_reported_as_no_export_yet() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+
+    let fresh = get_page(&http, &session, &format!("{base}/backup"))
+        .into_string()
+        .expect("html");
+    assert!(
+        fresh.contains("No workspace backup archive has been generated yet."),
+        "a workspace with no export directory must still say no export exists"
+    );
+
+    let export_dir = server.state.workspace_child_dir("export").join("backup");
+    std::fs::create_dir_all(export_dir.parent().expect("export parent"))
+        .expect("create export parent");
+    std::fs::write(&export_dir, b"not a directory").expect("write export file");
+
+    let page = get_page(&http, &session, &format!("{base}/backup"))
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("is not a directory, so no backup archive can be written there"),
+        "the page must say the export path has the wrong kind"
+    );
+    assert!(
+        page.contains("Move or remove whatever is at that path"),
+        "the page must say what clears the refusal"
+    );
+    assert!(
+        !page.contains("No workspace backup archive has been generated yet."),
+        "a file at the export path must not read as no export yet"
+    );
+    assert!(
+        !page.contains("Export directory exists."),
+        "a file at the export path must not read as an export directory"
+    );
+    assert!(
+        page.contains("Restore from an archive"),
+        "the restore panel must stay available when export is blocked"
+    );
+}
+
 /// A runtime record whose path is a directory is not reported as missing on
 /// disk.
 ///
