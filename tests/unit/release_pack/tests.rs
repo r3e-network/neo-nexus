@@ -347,3 +347,84 @@ fn rewrite_zip_entry_name(path: &std::path::Path, from: &str, to: &str) -> Resul
     std::fs::write(path, bytes)?;
     Ok(())
 }
+
+#[test]
+fn a_release_set_is_not_half_published_over_the_previous_one() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let binary_path = temp_dir.path().join("neo-nexus-test");
+    std::fs::write(&binary_path, b"first build")?;
+    let output_dir = temp_dir.path().join("dist");
+    let platform = ReleasePackagePlatform {
+        os: "linux".to_string(),
+        arch: "x86_64".to_string(),
+    };
+
+    let first =
+        ReleasePackager::package_binary(&binary_path, &output_dir, "9.8.7", platform.clone())?;
+    let first_archive = std::fs::read(&first.archive_path)?;
+    let first_checksum = std::fs::read(&first.checksum_path)?;
+
+    // Something that is not a regular file now holds the manifest name, so
+    // this run cannot finish publishing.
+    std::fs::remove_file(&first.manifest_path)?;
+    std::fs::create_dir(&first.manifest_path)?;
+    std::fs::write(&binary_path, b"second build")?;
+
+    let error = ReleasePackager::package_binary(&binary_path, &output_dir, "9.8.7", platform)
+        .expect_err("a manifest name held by a directory must fail the package");
+
+    // The package that was already published is the one an operator still has.
+    assert_eq!(std::fs::read(&first.archive_path)?, first_archive);
+    assert_eq!(std::fs::read(&first.checksum_path)?, first_checksum);
+    let leftovers = staged_leftovers(&output_dir)?;
+    assert!(
+        leftovers.is_empty(),
+        "staging files were left behind: {leftovers:?}"
+    );
+    assert!(
+        error.to_string().contains("not a regular file"),
+        "the refusal says what it refused: {error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn repackaging_replaces_the_whole_set_and_leaves_nothing_staged() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let binary_path = temp_dir.path().join("neo-nexus-test");
+    std::fs::write(&binary_path, b"first build")?;
+    let output_dir = temp_dir.path().join("dist");
+    let platform = ReleasePackagePlatform {
+        os: "linux".to_string(),
+        arch: "x86_64".to_string(),
+    };
+
+    let first =
+        ReleasePackager::package_binary(&binary_path, &output_dir, "9.8.7", platform.clone())?;
+    std::fs::write(&binary_path, b"second build of the same version")?;
+    let second = ReleasePackager::package_binary(&binary_path, &output_dir, "9.8.7", platform)?;
+
+    assert_eq!(first.archive_path, second.archive_path);
+    assert_ne!(first.archive_sha256, second.archive_sha256);
+    let verification = ReleasePackageVerifier::verify_integrity(&output_dir)?;
+    assert_eq!(verification.archive_sha256, second.archive_sha256);
+    assert_eq!(verification.binary_sha256, second.binary_sha256);
+    let leftovers = staged_leftovers(&output_dir)?;
+    assert!(
+        leftovers.is_empty(),
+        "staging files were left behind: {leftovers:?}"
+    );
+    Ok(())
+}
+
+fn staged_leftovers(output_dir: &std::path::Path) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(output_dir)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".tmp") || name.ends_with(".previous") {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}

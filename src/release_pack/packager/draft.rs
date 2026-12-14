@@ -65,8 +65,12 @@ impl PackageDraft {
         format!("{}.zip", self.package_id)
     }
 
-    pub(super) fn temporary_archive_file_name(&self) -> String {
-        format!("{}.zip.tmp", self.package_id)
+    pub(super) fn manifest_file_name(&self) -> String {
+        format!("{}.manifest.json", self.package_id)
+    }
+
+    pub(super) fn checksum_file_name(&self) -> String {
+        format!("{}.zip.sha256", self.package_id)
     }
 
     pub(super) fn archive_manifest_text(&self) -> Result<String> {

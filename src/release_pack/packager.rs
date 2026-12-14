@@ -9,10 +9,7 @@ mod files;
 
 use self::{
     draft::PackageDraft,
-    files::{
-        archive_digest, ensure_output_dir, file_name_or, publish_archive, resolve_binary_path,
-        write_checksum, write_sidecar_manifest,
-    },
+    files::{ensure_output_dir, publish_release_set, resolve_binary_path, stage_release_set},
 };
 
 pub struct ReleasePackager;
@@ -40,26 +37,19 @@ impl ReleasePackager {
         ensure_output_dir(output_dir)?;
         let draft = PackageDraft::new(binary_path, version, platform)?;
 
+        // The whole set is written under temporary names before any published
+        // name changes, so a failure cannot leave a new archive beside the
+        // manifest and checksum of the one it replaced.
         let archive_manifest_text = draft.archive_manifest_text()?;
-        let archive_path = publish_archive(output_dir, &draft, &archive_manifest_text)?;
-        let (archive_sha256, archive_bytes) = archive_digest(&archive_path)?;
-        let archive_file_name = file_name_or(&archive_path, "neo-nexus.zip");
-        let manifest_path = write_sidecar_manifest(
-            output_dir,
-            &draft,
-            &archive_file_name,
-            &archive_sha256,
-            archive_bytes,
-        )?;
-        let checksum_path =
-            write_checksum(output_dir, &draft, &archive_file_name, &archive_sha256)?;
+        let staged = stage_release_set(output_dir, &draft, &archive_manifest_text)?;
+        let published = publish_release_set(staged)?;
 
         Ok(ReleasePackage {
-            archive_path,
-            checksum_path,
-            manifest_path,
-            archive_sha256,
-            archive_bytes,
+            archive_path: published.archive_path,
+            checksum_path: published.checksum_path,
+            manifest_path: published.manifest_path,
+            archive_sha256: published.archive_sha256,
+            archive_bytes: published.archive_bytes,
             binary_sha256: draft.binary_sha256().to_string(),
             binary_bytes: draft.binary_bytes(),
             package_id: draft.package_id().to_string(),
