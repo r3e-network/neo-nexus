@@ -1,11 +1,11 @@
 # NeoNexus Gap Register — archive
 
 The round-by-round closure entries from the thirty-second through the
-sixty-ninth round, moved here verbatim from
+seventy-third round, moved here verbatim from
 [`NEONEXUS_GAP_REGISTER.md`](NEONEXUS_GAP_REGISTER.md) so that file stays inside
 the maintenance-file line limit the source-quality gate enforces. Nothing in
 this file is open work: the live register keeps the status table, the entries
-that are still open, and the closures from the seventieth round onwards.
+that are still open, and the closures from the seventy-fourth round onwards.
 
 ### Closed in the thirty-second round
 
@@ -576,6 +576,85 @@ source first.
 * **Three tests pin it**: a reply that states no quantity is not a zero, a
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
+
+### Closed in the seventy-third round
+
+* **An operator could not write a procedure, only review the ones the agent
+  proposed.** `HermesSkillOrigin::Operator` has always existed, the schema has
+  always accepted it and the panel has always rendered "written by an operator"
+  — and nothing constructed it, so an operator who already knew the procedure
+  they wanted had no way to record it. The instance page now carries a form
+  that writes one: the rows arrive as three repeated fields, a form whose rows
+  do not line up or that carries a field the page does not write is refused,
+  and the procedure is held to the rules a proposal is held to — every step
+  names a tool the credential issued for this instance may call and passes only
+  arguments that tool accepts, and the name must be one this node does not
+  already hold. It lands `proposed`, so the review that switches on a proposal
+  is still the only thing that lets an agent follow it.
+* **The write is journalled as `operator-skill-authored`**, a kind of its own
+  rather than `agent-skill-proposed`: the proposal budget is counted from the
+  journal, so an operator writing a procedure would otherwise spend the hourly
+  allowance of the agent.
+* **Two tests pin it**: a written procedure lands proposed, is journalled under
+  the new kind, reads back as written by an operator and is switched on by the
+  same review; and six refusals — a workspace-wide tool, a tool that manages
+  skills, an argument above a declared maximum, arguments that are not JSON, a
+  step that names no tool and no name at all — plus a name this node already
+  holds in another case, none of which store or journal anything. Reverted,
+  both fail.
+
+### Closed in the seventy-second round
+
+* **A published name held by a link was replaced instead of refused.**
+  `ensure_replaceable` decided with `Path::exists` and `Path::is_file`, and both
+  follow links: a published name that was a symbolic link to a regular file
+  passed the check, so publishing renamed the link aside and deleted it — an
+  operator who had pointed an export somewhere else found a plain file there
+  and no link, and whatever the link had named was never touched again. A link
+  whose target was gone read as nothing at all, so it was neither refused nor
+  set aside and a rollback had nothing to put back. The name is now inspected
+  with `fs::symlink_metadata`, which does not follow links, so anything that is
+  not a regular file is refused before a byte is written, and an inspection
+  error other than a missing name is returned with the path instead of being
+  read as absent.
+* **Two tests pin it**: a name held by a link is refused before anything is
+  written, and so is a dangling one. Where a link cannot be created the tests
+  return early and say so. Reverted to the follow-the-link check, both fail.
+
+### Closed in the seventy-first round
+
+* **A stored skill step could hold an argument the tool would refuse.**
+  `validate_steps` checked only the keys a step passes and the ones the tool
+  requires, so a proposal could store a line count above the window, a manifest
+  format nobody offers, or a number where a string belongs — and an operator
+  reads a procedure and enables it on the strength of that check, while
+  `propose_skill` promises that every step passes only arguments that tool
+  accepts. The value is now checked against the schema the catalogue publishes:
+  `type`, `minimum`, `maximum`, `maxLength`, `enum`, `minItems` and `maxItems`.
+  The same check runs again when a skill is switched on, so a step stored under
+  an older build is refused at review rather than by an agent failing to follow
+  it.
+* **Two tests pin it**: six refusals at proposal time, and a step written
+  straight into the workspace with a line count the current build no longer
+  accepts is refused at enable with the bound named, stays proposed, and
+  journals no approval. Reverted to the key-only check, both fail.
+
+### Closed in the seventieth round
+
+* **The log tool handed to an agent advertised an unbounded `lines` argument
+  and clamped it in silence.** `get_node_logs` declared `"lines": { "type":
+  "integer", "default": 50 }` with no bounds, while the dispatcher clamped
+  the value to 1..=500. A client validating against the catalogue would send a
+  thousand lines, be handed five hundred, and read them as the whole tail — the
+  same silent narrowing the empty-window sentence in this tool was written to
+  prevent. Its sibling `get_runtime_events` has always declared 1..=100 and
+  refused anything outside it with `-32602`; the log tool now does the same, and
+  both the bound and the 64 KiB window come from named constants so the
+  catalogue and the dispatcher cannot drift.
+* **One test pins it**: the catalogue carries the bound, both ends of the range
+  still answer, and 0, 501, -1, a string and a fraction are refused without any
+  log output in the reply. Reverted to the clamp, it fails on the declared
+  minimum.
 
 ### Closed in the sixty-ninth round
 
