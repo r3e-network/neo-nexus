@@ -114,13 +114,19 @@ pub(crate) fn definitions() -> Vec<Value> {
 /// Why a stored procedure cannot be followed on this build, if it cannot.
 ///
 /// A procedure is checked when it is written and again when an operator
-/// switches it on, but the catalogue moves with the build: a tool a later
+/// switches it on, but both the build and the catalogue move: a tool a later
 /// build no longer offers leaves an enabled procedure whose step can never
-/// run, and nothing re-reads it. Every surface that offers a procedure
-/// therefore says whether it can still be followed, rather than letting an
-/// agent find out by calling a tool that is not there.
+/// run, and a stored row may predate the shape rules this build enforces (no
+/// steps at all, more steps than it accepts, or an overlong note). Nothing
+/// re-reads either, so the check covers the shape first and then every
+/// step's tool and arguments against the live catalogue. Every surface that
+/// offers a procedure therefore says whether it can still be followed,
+/// rather than letting an agent find out by running a procedure that cannot
+/// work.
 pub(crate) fn blocked_reason(catalogue: &[Value], skill: &HermesSkill) -> Option<String> {
-    validate_steps(catalogue, &skill.steps)
+    skill
+        .check_shape()
+        .and_then(|()| validate_steps(catalogue, &skill.steps))
         .err()
         .map(|error| error.to_string())
 }

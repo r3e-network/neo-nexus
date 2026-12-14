@@ -104,12 +104,12 @@ pub async fn set_hermes_skill_state(
     // be approved here and then refused at every step the agent takes.
     if wanted == HermesSkillState::Enabled {
         let catalogue = crate::web::api::hermes_tools::catalogue(true);
-        if let Err(error) = crate::web::api::hermes_skills::validate_steps(&catalogue, &skill.steps)
-        {
+        if let Some(reason) = crate::web::api::hermes_skills::blocked_reason(&catalogue, &skill) {
             return Redirect::to(
                 &html::Flash::danger(format!(
-                    "Skill \"{}\" cannot be enabled: {error}. Every step has to be a \
-                     tool this instance's own agent credential may call, because a procedure \
+                    "Skill \"{}\" cannot be enabled: {reason}. Every step has to be a \
+                     tool this instance's own agent credential may call and the procedure \
+                     has to satisfy the rules this build enforces, because a procedure \
                      the agent cannot follow is not a procedure.",
                     skill.name
                 ))
@@ -446,7 +446,7 @@ fn skill_panel(encoded_id: &str, skill: &HermesSkill, catalogue: &[serde_json::V
         Some(reason) => html::notice(
             "warn",
             &format!(
-                "This build cannot run this procedure: {reason}. An agent that follows it will fail at that step, and enabling it again is refused until every step names a tool this build offers."
+                "This build cannot run this procedure: {reason}. Enabling it again is refused until it satisfies the rules this build enforces, because a procedure the agent cannot follow is not a procedure."
             ),
         ),
         None => String::new(),

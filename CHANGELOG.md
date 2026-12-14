@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A stored skill that breaks the shape rules is no longer called runnable**
+  **or enabled.** The shape rules — at least one step, at most eight, bounded
+  notes — were checked only when a skill was written, while the list the agent
+  reads and the review gate that switches a skill on re-ran only the step
+  catalogue check. A row written by an older build or repaired in the database
+  with no steps was listed as runnable and could be enabled. The list, the
+  instance panel and the enable gate now re-check the shape first.
 - **A busy journal can no longer reset an agent action budget.** The hourly
   breaker for restarts, starts, stops, smoke tests and skill proposals and
   outcome reports counted matching events from the newest 500 rows of the

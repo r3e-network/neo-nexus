@@ -143,6 +143,20 @@ seventy-seventh through ninetieth rounds, so this file stays inside the
 maintenance-file line limit the source-quality gate enforces. Nothing in them is
 open work.
 
+### Closed in the hundred and nineteenth round
+
+* **A stored skill that breaks the shape rules read as runnable and could be
+  enabled.** `validate_steps` only checked steps against the tool catalogue;
+  the shape rules (at least one step, at most eight, bounded notes) were only
+  checked on write. A row written by an older build or injected into the
+  database with no steps or nine steps was returned by `list_skills` with
+  `runnable: true`, rendered without a warning and accepted by the review
+  endpoint. `blocked_reason` now runs the shape check before the step check,
+  and the enable gate uses the same verdict.
+* **One test pins it**: rows with zero and nine steps inserted directly into
+  `hermes_skills`, checked through `list_skills` and the enable endpoint.
+  Reverted, the empty procedure reads as runnable and the test fails.
+
 ### Closed in the hundred and eighteenth round
 
 * **A full journal window reset an agent action budget.** The hourly breaker

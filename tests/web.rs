@@ -14858,3 +14858,129 @@ fn a_busy_journal_cannot_reset_an_agent_action_budget() {
     );
     assert!(body.contains("5/5"), "{body}");
 }
+
+/// Shape rules are only enforced on write. A row written by an older build or
+/// repaired straight in the database with no steps, more steps than this build
+/// accepts, or an overlong note read as runnable to the agent and could be
+/// switched on by the review gate.
+#[test]
+fn a_stored_skill_that_breaks_the_shape_rules_is_neither_runnable_nor_enabled() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+
+    let nine_steps = serde_json::to_string(
+        &(0..9)
+            .map(|_| neo_nexus::agents::HermesSkillStep {
+                tool: "get_node_status".to_string(),
+                arguments: serde_json::json!({}),
+                note: String::new(),
+            })
+            .collect::<Vec<_>>(),
+    )
+    .expect("encode steps");
+    {
+        let connection = rusqlite::Connection::open(&server.db_path).expect("workspace database");
+        for (id, name, steps) in [
+            ("skill-empty", "Empty procedure", "[]"),
+            ("skill-nine", "Nine-step procedure", nine_steps.as_str()),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO hermes_skills (id, node_id, name, description, steps, origin, state, rationale, created_at_unix, updated_at_unix, use_count, helped_count, last_used_at_unix)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 'agent', 'proposed', '', 1, 1, 0, 0, NULL)",
+                    rusqlite::params![id, node_a, name, "Stored before the shape rules applied", steps],
+                )
+                .expect("insert shape-broken skill");
+        }
+    }
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_skills","arguments":{}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body).expect("json-rpc answer");
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text content");
+    let listed: serde_json::Value = serde_json::from_str(text).expect("skills json");
+    let skills = listed["skills"].as_array().expect("skills array");
+    let empty = skills
+        .iter()
+        .find(|skill| skill["id"] == "skill-empty")
+        .expect("empty-step skill");
+    assert_eq!(
+        empty["runnable"], false,
+        "a procedure with no steps must not read as runnable: {body}"
+    );
+    assert!(
+        empty["blocked_reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("at least one step"),
+        "the reason has to name the missing steps: {body}"
+    );
+    let nine = skills
+        .iter()
+        .find(|skill| skill["id"] == "skill-nine")
+        .expect("nine-step skill");
+    assert_eq!(
+        nine["runnable"], false,
+        "a procedure over the step limit must not read as runnable: {body}"
+    );
+    assert!(
+        nine["blocked_reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("at most 8 steps"),
+        "the reason has to name the step limit: {body}"
+    );
+
+    let review = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_a}/hermes/skills/skill-empty/state"),
+        "state=enabled",
+    );
+    assert_eq!(review.status(), 303);
+    assert_eq!(
+        repository
+            .load_hermes_skill(&node_a, "skill-empty")
+            .expect("load")
+            .expect("skill")
+            .state,
+        neo_nexus::agents::hermes_skill::HermesSkillState::Proposed,
+        "a procedure that breaks the shape rules must stay a proposal"
+    );
+    assert!(
+        !repository
+            .list_all_events()
+            .expect("events")
+            .iter()
+            .any(|event| event.kind == neo_nexus::events::EventKind::AgentSkillEnabled),
+        "a refused review must not be journalled as enabled"
+    );
+    let location = review.header("location").expect("redirect target");
+    let page = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("node page");
+    assert!(
+        page.contains("cannot be enabled") && page.contains("at least one step"),
+        "the refusal must say why the procedure cannot be enabled: {page}"
+    );
+    assert!(
+        page.contains("This build cannot run this procedure"),
+        "the panel must warn about the stored procedure: {page}"
+    );
+}
