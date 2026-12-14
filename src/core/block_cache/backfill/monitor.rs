@@ -6,6 +6,11 @@ type Outcome = (Job, NodeConfig, Result<u32>);
 pub(crate) struct Monitor {
     worker: Option<JoinHandle<Outcome>>,
     cursor: usize,
+    /// Whether the last due round could not read the job list.
+    ///
+    /// The read happens once per monitoring interval, so the entry saying
+    /// no step ran is written once per failure rather than once a wake.
+    jobs_read_failing: bool,
 }
 
 impl Monitor {
@@ -32,8 +37,39 @@ impl Monitor {
         if !due {
             return;
         }
-        let Ok(jobs) = repo.backfill_jobs() else {
-            return;
+        let jobs = match repo.backfill_jobs() {
+            Ok(jobs) => {
+                self.jobs_read_failing = false;
+                jobs
+            }
+            Err(error) => {
+                // A job whose progress has stopped looks exactly like one
+                // that is waiting, and the recheck page keeps showing the
+                // last progress either way. The sibling that follows the
+                // cache already says so when its source list cannot be read;
+                // this one said nothing at all.
+                if !self.jobs_read_failing {
+                    self.jobs_read_failing = true;
+                    log::warn!(
+                        "neo-nexus: could not read the cache backfill jobs, starting no step this round: {error}"
+                    );
+                    let message = crate::redaction::redact_multiline(&format!(
+                        "The historical recheck jobs could not be read, so this round started no step and checked no block. The recheck page keeps showing the last progress, which is no longer current. {error}"
+                    ));
+                    if let Err(write_error) = repo.record_event(NewRuntimeEvent {
+                        node_id: None,
+                        node_name: None,
+                        kind: EventKind::BackfillJobsUnreadable,
+                        severity: EventSeverity::Warning,
+                        message,
+                    }) {
+                        log::error!(
+                            "neo-nexus: could not journal that the cache backfill jobs are unreadable: {write_error}"
+                        );
+                    }
+                }
+                return;
+            }
         };
         for _ in 0..jobs.len() {
             let job = jobs[self.cursor % jobs.len()].clone();

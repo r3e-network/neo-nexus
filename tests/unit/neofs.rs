@@ -79,3 +79,62 @@ fn track_neofs_health_transitions_and_epoch_regression_only_once() -> Result<()>
     assert!(repo.neofs_monitors()?.is_empty());
     Ok(())
 }
+
+/// The whole round hangs off one read of the registered services. When that
+/// read fails nothing is sampled, and it used to say nothing, so the panel
+/// kept showing the last readings as if they were current.
+#[test]
+fn an_unreadable_service_list_stops_the_round_and_says_so_once() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("test.db");
+    let repo = Repository::open(&path)?;
+    // A row this build cannot turn into an endpoint: the write lands, the read
+    // fails, and every other writer in the workspace keeps working.
+    let unreadable = "INSERT INTO neofs_monitors(name,service,port)
+                      VALUES ('not a valid name','storage',9191)";
+    let readable = "DELETE FROM neofs_monitors WHERE name = 'not a valid name'";
+    // `Repository::connection` is private to the repository module, so the row
+    // is written through the workspace file itself.
+    let db = rusqlite::Connection::open(&path)?;
+    db.execute(unreadable, [])?;
+
+    let journalled = || -> Result<Vec<_>> {
+        repo.list_events(RuntimeEventFilter::of_kind(
+            EventKind::NeoFsMonitorsUnreadable,
+            20,
+        ))
+    };
+
+    let mut monitor = Monitor::default();
+    assert!(monitor.tick(&repo, true).is_empty());
+    assert!(monitor.tick(&repo, true).is_empty());
+    let events = journalled()?;
+    assert_eq!(
+        events.len(),
+        1,
+        "a round that keeps failing must say so once, not once an interval: {events:?}"
+    );
+    assert_eq!(events[0].severity, EventSeverity::Warning);
+    assert!(
+        events[0].message.contains("sampled none"),
+        "the entry must say what did not run: {}",
+        events[0].message
+    );
+
+    // The read recovers, so the next failure is a new one and says so again.
+    db.execute(readable, [])?;
+    monitor.tick(&repo, true);
+    assert_eq!(
+        journalled()?.len(),
+        1,
+        "a recovered read is not a new failure"
+    );
+    db.execute(unreadable, [])?;
+    monitor.tick(&repo, true);
+    assert_eq!(
+        journalled()?.len(),
+        2,
+        "a failure after a recovery is a new failure"
+    );
+    Ok(())
+}

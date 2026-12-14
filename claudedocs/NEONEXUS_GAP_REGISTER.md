@@ -207,6 +207,25 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the ninety-first round
+
+* **Two monitors stopped in silence when their target list could not be
+  read.** The NeoFS monitor and the historical recheck monitor each hang
+  their whole round off one read — the registered services, the job list —
+  and a failed read returned without a word. The panel kept showing the last
+  NeoFS readings and the recheck page kept showing the last progress, so a
+  service that had stopped being sampled looked like one with nothing to
+  report, and a job that had stopped advancing looked like one that was
+  waiting.
+* **Each now says so once per failure**, naming what did not run, and resumes
+  quietly once the list can be read again. The sibling that follows the block
+  cache already logged its own unreadable source list; these two were the
+  ones that did not.
+* **Two tests pin it**: a service list this build cannot turn into an
+  endpoint and a job row whose target height it cannot hold each write one
+  entry over two rounds, and a second after a recovery. Reverted, both fail
+  on a journal with no such entry.
+
 ### Closed in the ninetieth round
 
 * **An agent could not ask its own node a question the operator could ask.**

@@ -243,6 +243,12 @@ struct State {
 pub(crate) struct Monitor {
     worker: Option<JoinHandle<Vec<Reading>>>,
     prior: HashMap<Endpoint, (State, u64)>,
+    /// Whether the last round could not read the registered services.
+    ///
+    /// The read happens once per monitoring interval, so the entry saying
+    /// nothing was sampled is written once per failure rather than once a
+    /// wake.
+    targets_read_failing: bool,
 }
 
 pub(crate) struct Incident {
@@ -260,8 +266,39 @@ impl Monitor {
         if !due && self.worker.is_none() {
             return incidents;
         }
-        let Ok(targets) = repo.neofs_monitors() else {
-            return incidents;
+        let targets = match repo.neofs_monitors() {
+            Ok(targets) => {
+                self.targets_read_failing = false;
+                targets
+            }
+            Err(error) => {
+                // The panel keeps showing the last readings, so a round that
+                // sampled nothing has to say so rather than leave them looking
+                // current. This is the read the whole round hangs off, and
+                // returning in silence was the same silence an unreadable
+                // monitor policy had.
+                if !self.targets_read_failing {
+                    self.targets_read_failing = true;
+                    log::warn!(
+                        "neo-nexus: could not read the registered NeoFS services, skipping this round: {error}"
+                    );
+                    let message = crate::redaction::redact_multiline(&format!(
+                        "The registered NeoFS services could not be read, so this round sampled none and recorded no NeoFS health change. The NeoFS panel keeps showing the last readings, which are no longer current. {error}"
+                    ));
+                    if let Err(write_error) = repo.record_event(NewRuntimeEvent {
+                        node_id: None,
+                        node_name: None,
+                        kind: EventKind::NeoFsMonitorsUnreadable,
+                        severity: EventSeverity::Warning,
+                        message,
+                    }) {
+                        log::error!(
+                            "neo-nexus: could not journal that the NeoFS service list is unreadable: {write_error}"
+                        );
+                    }
+                }
+                return incidents;
+            }
         };
         self.prior.retain(|ep, _| targets.contains(ep));
         if let Some(worker) = self.worker.take() {

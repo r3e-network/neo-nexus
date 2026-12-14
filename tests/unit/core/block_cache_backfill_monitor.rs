@@ -101,3 +101,101 @@ fn an_unrecoverable_failure_tells_the_operator_to_stop_the_job() -> Result<()> {
     assert!(!retried.message.contains("历史补验无法继续"));
     Ok(())
 }
+
+/// The round hangs off one read of the job list. When that read fails no
+/// step starts, and it used to say nothing — so a job whose progress had
+/// stopped looked exactly like one that was waiting.
+#[test]
+fn an_unreadable_job_list_stops_the_round_and_says_so_once() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("workspace.db");
+    let repo = Repository::open(&path)?;
+    let node = repo.create_node(NewNode {
+        name: "source".into(),
+        network: Network::Testnet,
+        node_type: NodeType::NeoGo,
+        binary_path: "/opt/neo-go".into(),
+        args: vec![],
+        runtime_version: "test".into(),
+        storage_engine: StorageEngine::LevelDb,
+        rpc_port: 20332,
+        p2p_port: 20333,
+        ws_port: None,
+    })?;
+    let magic = crate::config::network_magic(Network::Testnet);
+    // `Repository::connection` is private to the repository module, so the rows
+    // are written through the workspace file itself.
+    let db = Connection::open(&path)?;
+    db.execute(
+        "INSERT INTO n3_cache_witnesses(magic,node_id,genesis,generation) VALUES(?1,?2,?3,?4)",
+        params![magic, node.id, "genesis", "generation"],
+    )?;
+    // A target height this build cannot hold: the write lands, the read fails,
+    // and every other writer in the workspace keeps working.
+    let unreadable =
+        "INSERT INTO n3_cache_backfills(magic,source_id,generation,target,target_hash,job_id)
+                      VALUES(?1,?2,?3,?4,?5,?6)";
+    let readable = "DELETE FROM n3_cache_backfills WHERE magic=?1";
+    db.execute(
+        unreadable,
+        params![
+            magic,
+            node.id,
+            "generation",
+            5_000_000_000i64,
+            "0x00",
+            "permanent"
+        ],
+    )?;
+
+    let journalled = || -> Result<Vec<_>> {
+        repo.list_events(crate::events::RuntimeEventFilter::of_kind(
+            EventKind::BackfillJobsUnreadable,
+            20,
+        ))
+    };
+
+    let nodes = vec![node.clone()];
+    let mut monitor = Monitor::default();
+    monitor.tick(&repo, &nodes, true, |_, _| {});
+    monitor.tick(&repo, &nodes, true, |_, _| {});
+    let events = journalled()?;
+    assert_eq!(
+        events.len(),
+        1,
+        "a round that keeps failing must say so once, not once an interval: {events:?}"
+    );
+    assert_eq!(events[0].severity, EventSeverity::Warning);
+    assert!(
+        events[0].message.contains("started no step"),
+        "the entry must say what did not run: {}",
+        events[0].message
+    );
+
+    // The read recovers, so the next failure is a new one and says so again.
+    db.execute(readable, params![magic])?;
+    monitor.tick(&repo, &nodes, true, |_, _| {});
+    assert_eq!(
+        journalled()?.len(),
+        1,
+        "a recovered read is not a new failure"
+    );
+    db.execute(
+        unreadable,
+        params![
+            magic,
+            node.id,
+            "generation",
+            5_000_000_000i64,
+            "0x00",
+            "permanent"
+        ],
+    )?;
+    monitor.tick(&repo, &nodes, true, |_, _| {});
+    assert_eq!(
+        journalled()?.len(),
+        2,
+        "a failure after a recovery is a new failure"
+    );
+    Ok(())
+}

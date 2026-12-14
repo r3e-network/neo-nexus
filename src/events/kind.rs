@@ -69,6 +69,11 @@ define_event_kinds! {
     BlockCachePolicyChanged => "block-cache-policy-changed",
     BlockCacheHealthChanged => "block-cache-health-changed",
     BlockCacheReviewed => "block-cache-reviewed",
+    // The historical recheck jobs could not be read, so this round started
+    // no step. A kind of its own for the reason the unreadable policies
+    // have one: a job whose progress has stopped looks exactly like one
+    // that is waiting, and the recheck page keeps showing the last progress.
+    BackfillJobsUnreadable => "backfill-jobs-unreadable",
     IdentityWatchChanged => "identity-watch-changed",
     IdentityStatusChanged => "identity-status-changed",
     InspectionSourceChanged => "inspection-source-changed",
@@ -120,6 +125,11 @@ define_event_kinds! {
     // budget of the agent, which is counted from the journal.
     OperatorSkillAuthored => "operator-skill-authored",
     NeoFsHealthChanged => "neofs-health-changed",
+    // The registered NeoFS services could not be read, so this round sampled
+    // none and recorded no NeoFS health change. Nothing else in the journal
+    // distinguishes that from a service with nothing to report, and the panel
+    // keeps showing the last readings.
+    NeoFsMonitorsUnreadable => "neofs-monitors-unreadable",
     RpcHealthMonitorPolicyUpdated => "rpc-health-monitor-policy-updated",
     // The observation loop could not read the RPC health monitor policy, so
     // the whole pass — sampling, the fleet verdict, the block cache, NeoFS,

@@ -188,6 +188,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two monitors that could not read their target list now say they ran
+  nothing.** The NeoFS monitor and the historical recheck monitor each hang
+  their whole round off one read — the registered services, the job list —
+  and a failed read returned in silence. A NeoFS service whose readings had
+  stopped looked exactly like one with nothing to report, and a recheck job
+  whose progress had stopped looked exactly like one that was waiting. Each
+  now journals one entry per failure naming what did not run, and resumes
+  quietly once the list can be read again. The sibling that follows the
+  block cache already logged its own unreadable source list.
 - **A round that could not read the fleet's verdicts now says it judged
   nothing.** Every surface reads the stored node health back as current,
   and a failed read used to end the evaluation in silence: no node was
