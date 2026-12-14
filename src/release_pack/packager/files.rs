@@ -21,11 +21,35 @@ pub(super) fn resolve_binary_path(binary_path: &Path) -> Result<PathBuf> {
     let binary_path = binary_path
         .canonicalize()
         .with_context(|| format!("failed to resolve release binary {}", binary_path.display()))?;
-    if !binary_path.is_file() {
-        anyhow::bail!("release binary {} is not a file", binary_path.display());
-    }
-    Ok(binary_path)
+    let metadata = fs::metadata(&binary_path);
+    verify_canonical_binary(binary_path, metadata)
 }
+
+/// Confirm a resolved release binary is a regular file.
+///
+/// The check after canonicalization used `is_file()`, which answers false for
+/// a path whose metadata cannot be read, so a permission refusal or a removal
+/// race read as the wrong kind instead of an inspection failure.
+fn verify_canonical_binary(
+    binary_path: PathBuf,
+    metadata: std::io::Result<fs::Metadata>,
+) -> Result<PathBuf> {
+    match metadata {
+        Ok(metadata) if metadata.is_file() => Ok(binary_path),
+        Ok(_) => anyhow::bail!("release binary {} is not a file", binary_path.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            anyhow::bail!("release binary {} was not found", binary_path.display())
+        }
+        Err(error) => anyhow::bail!(
+            "release binary {} could not be inspected ({error})",
+            binary_path.display()
+        ),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/release_pack/packager/files.rs"]
+mod tests;
 
 pub(super) fn ensure_output_dir(output_dir: &Path) -> Result<()> {
     fs::create_dir_all(output_dir).with_context(|| {

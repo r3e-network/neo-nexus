@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A release binary that cannot be inspected after canonicalization is no
+  longer called a non-file.** `resolve_binary_path` asked `is_file()` on the
+  resolved binary, folding a metadata failure and a removal race into the same
+  not-a-file refusal. The check now classifies the metadata: a regular file
+  proceeds, another existing kind is not a file, NotFound says the binary was
+  not found, and any other failure names the inspection error.
 - **A cached snapshot that cannot be inspected after canonicalization is no
   longer called a non-file.** `FastSyncSnapshotManager::verify` asked `is_file()`
   on the resolved cached path, folding a metadata failure and a removal race
