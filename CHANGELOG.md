@@ -224,6 +224,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An identity history review no longer vanishes when its peer reads fail.**
+  The review that looks for a second node to re-check a conflicting block hash
+  read the lab membership and the fleet with `.ok()?`. An unreadable
+  `lab_members` or node list therefore discarded a review already recorded
+  for the conflict and reported the situation as one with no independent peer
+  to try, with no trace of the read that failed. The review pass now fails
+  with the read named instead: the check is not recorded from the broken read,
+  the background loop logs the failed check, and a manual run reports it.
 - **A block-cache review no longer drops its corroboration when a read fails.**
   The peer chosen to corroborate an issue comes from `lab_members` and the
   fleet, and both reads were folded into "no peer": an unreadable lab

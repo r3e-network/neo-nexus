@@ -189,7 +189,7 @@ impl Failure {
         conflict: &history::Conflict,
         now: u64,
         manual: bool,
-    ) -> bool {
+    ) -> Result<bool> {
         if !manual
             && before
                 .failure
@@ -200,13 +200,14 @@ impl Failure {
                 .as_ref()
                 .is_some_and(|r| r.observed_hash == conflict.0 && !r.retry_due(now))
         {
-            return false;
+            return Ok(false);
         }
-        let old = self.review.take();
-        self.review = history::Review::gather(repo, node, before, conflict, now).map(Box::new);
-        self.review
+        let gathered = history::Review::gather(repo, node, before, conflict, now)?;
+        let old = std::mem::replace(&mut self.review, gathered.map(Box::new));
+        Ok(self
+            .review
             .as_ref()
-            .is_some_and(|r| old.as_ref().is_some_and(|p| r.differs(p)))
+            .is_some_and(|r| old.as_ref().is_some_and(|p| r.differs(p))))
     }
 
     pub fn last_matches_source(&self, source: Option<&Source>) -> bool {

@@ -253,7 +253,7 @@ pub(crate) fn run(
                 .as_secs();
             let (mut f, mut changed) = Failure::observe(&before, &error, now, observed);
             if let Some(conflict) = error.downcast_ref::<history::Conflict>() {
-                changed |= f.review_history(repo, node, &before, conflict, now, manual);
+                changed |= f.review_history(repo, node, &before, conflict, now, manual)?;
             }
             (Check::Failed(f), changed)
         }

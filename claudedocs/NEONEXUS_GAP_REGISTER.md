@@ -140,6 +140,22 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the hundred and tenth round
+
+* **An identity history review treated a failed peer read as no peer at all.**
+  `history::Review::gather` closed both the lab-membership read and the fleet
+  read with `.ok()?`, and re-read the chosen peer with `.ok()`: an unreadable
+  workspace cleared any review already recorded for the conflicting block hash
+  and left the conflict looking as if no independent node could be tried. The
+  reads now return errors naming the lab membership, the fleet, or the peer
+  re-read, and the failure propagates through `review_history` and the
+  identity run: nothing is saved from a broken read, the background identity
+  loop logs that the check could not be recorded, and a manual run reports it.
+* **One test pins it**: an undecodable lab magic and then an undecodable node
+  port each fail the peer context with the read named, while a readable
+  workspace returns its empty membership and one-node fleet. Reverted, the
+  test fails against the old implementation, which had no such helper.
+
 ### Closed in the hundred and ninth round
 
 * **A block-cache review saved without its corroboration when a read failed.**

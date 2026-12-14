@@ -24,6 +24,23 @@ enum Finding {
     MissingRoot,
 }
 
+/// The lab membership and fleet a history review chooses its independent peer from.
+///
+/// A read that fails here used to be folded into `None` with `.ok()?`. That
+/// dropped a review already recorded for the conflict and reported the read
+/// failure as though there were no independent peer left to try.
+pub(super) fn review_peer_context(
+    repo: &Repository,
+) -> Result<(std::collections::HashMap<String, u32>, Vec<NodeConfig>)> {
+    let groups = repo
+        .lab_groups()
+        .context("failed to read the private lab membership for the history review")?;
+    let nodes = repo
+        .list_nodes()
+        .context("failed to read the fleet for the history review")?;
+    Ok((groups, nodes))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Review {
     checked_at_unix: u64,
@@ -98,12 +115,15 @@ impl Review {
         before: &Snapshot,
         conflict: &Conflict,
         now: u64,
-    ) -> Option<Self> {
-        let old = before.report.as_ref()?;
-        let groups = repo.lab_groups().ok()?;
-        let nodes = repo.list_nodes().ok()?;
+    ) -> Result<Option<Self>> {
+        let Some(old) = before.report.as_ref() else {
+            return Ok(None);
+        };
+        let (groups, nodes) = review_peer_context(repo)?;
         let reader_id = before.source.as_ref().map_or(&subject.id, |s| &s.id);
-        let reader = nodes.iter().find(|n| &n.id == reader_id)?;
+        let Some(reader) = nodes.iter().find(|n| &n.id == reader_id) else {
+            return Ok(None);
+        };
         let mut review = Self {
             checked_at_unix: now,
             height: old.height(),
@@ -161,10 +181,13 @@ impl Review {
             ) else {
                 continue;
             };
+            let current = repo
+                .node_by_name_or_id(&peer.id)
+                .context("failed to re-read the peer chosen for the history review")?;
             if pair.network_id != old.network_id
                 || pair.left.genesis != old.genesis
                 || pair.right.genesis != old.genesis
-                || repo.node_by_name_or_id(&peer.id).ok().as_ref() != Some(peer)
+                || &current != peer
             {
                 continue;
             }
@@ -174,7 +197,7 @@ impl Review {
             review.classify(pair);
             break;
         }
-        Some(review)
+        Ok(Some(review))
     }
 
     pub(super) fn incident(&self) -> Value {

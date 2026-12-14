@@ -145,3 +145,64 @@ fn v12_upgrade_keeps_watches_and_rejects_late_identity_writes() -> Result<()> {
     assert!(cleared.report.is_none() && cleared.failure.is_none() && cleared.watches.is_empty());
     Ok(())
 }
+
+/// The lab table and the fleet a history review chooses a peer from are two
+/// reads. Folding either failure into `None` cleared a review already recorded
+/// for the conflict and made an unreadable workspace look like a conflict with
+/// no independent peer left to try.
+#[test]
+fn an_unreadable_lab_or_fleet_read_fails_the_history_peer_context_instead_of_emptying_it(
+) -> Result<()> {
+    use crate::types::{Network, NewNode, NodeType};
+    let dir = tempfile::tempdir()?;
+    let db_path = dir.path().join("workspace.db");
+    let repo = Repository::open(&db_path)?;
+    let node = repo.create_node(NewNode {
+        name: "validator".into(),
+        network: Network::Testnet,
+        node_type: NodeType::NeoGo,
+        binary_path: "/opt/neo-go".into(),
+        args: vec![],
+        runtime_version: "test".into(),
+        storage_engine: NodeType::NeoGo.default_storage_engine(),
+        rpc_port: 20332,
+        p2p_port: 20333,
+        ws_port: None,
+    })?;
+    let (groups, nodes) = super::super::history::review_peer_context(&repo)?;
+    assert!(groups.is_empty());
+    assert_eq!(nodes.len(), 1);
+
+    let connection = rusqlite::Connection::open(&db_path)?;
+    connection.execute(
+        "INSERT INTO lab_members (node_id, magic, position, profile, wallet_digest)
+         VALUES (?1, 5000000000, 0, 'not-json', NULL)",
+        rusqlite::params![node.id],
+    )?;
+    let error = super::super::history::review_peer_context(&repo)
+        .expect_err("an unreadable lab membership must fail the history peer context");
+    assert!(
+        error
+            .to_string()
+            .contains("failed to read the private lab membership for the history review"),
+        "the failure names the read: {error:#}"
+    );
+
+    connection.execute(
+        "UPDATE lab_members SET magic = 123 WHERE node_id = ?1",
+        rusqlite::params![node.id],
+    )?;
+    connection.execute(
+        "UPDATE nodes SET rpc_port = 'unreadable' WHERE id = ?1",
+        rusqlite::params![node.id],
+    )?;
+    let error = super::super::history::review_peer_context(&repo)
+        .expect_err("an unreadable fleet must fail the history peer context");
+    assert!(
+        error
+            .to_string()
+            .contains("failed to read the fleet for the history review"),
+        "the failure names the read: {error:#}"
+    );
+    Ok(())
+}
