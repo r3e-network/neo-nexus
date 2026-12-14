@@ -88,17 +88,25 @@ pub async fn set_hermes_skill_state(
         .into_response();
     }
     // Checked again at the moment of enabling, against the catalogue this build
-    // offers rather than the one the proposal was accepted under. A tool
-    // removed since then leaves a step that can no longer run, and an operator
-    // should hear that here instead of an agent failing later with a procedure
-    // that cannot be followed.
+    // offers rather than the one the proposal was accepted under: a tool removed
+    // since then leaves a step that can no longer run, and an operator should
+    // hear that here instead of an agent failing later with a procedure that
+    // cannot be followed.
+    //
+    // It is the catalogue a credential confined to this instance is offered, not
+    // the widest one. A skill is followed by this node's guest agent, and the
+    // credential the console tells operators to issue for it holds only this
+    // instance's grant; a procedure whose steps reach the whole workspace would
+    // be approved here and then refused at every step the agent takes.
     if wanted == HermesSkillState::Enabled {
-        let catalogue = crate::web::api::hermes_tools::catalogue(false);
+        let catalogue = crate::web::api::hermes_tools::catalogue(true);
         if let Err(error) = crate::web::api::hermes_skills::validate_steps(&catalogue, &skill.steps)
         {
             return Redirect::to(
                 &html::Flash::danger(format!(
-                    "Skill \"{}\" cannot be enabled: {error}",
+                    "Skill \"{}\" cannot be enabled: {error}. Every step has to be a \
+                     tool this instance's own agent credential may call, because a procedure \
+                     the agent cannot follow is not a procedure.",
                     skill.name
                 ))
                 .redirect(&back),

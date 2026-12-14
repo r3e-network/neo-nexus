@@ -11372,3 +11372,72 @@ fn a_failed_plugin_state_read_does_not_hand_the_agent_the_database_detail() {
         "the refusal says what could not be read: {message}"
     );
 }
+/// A skill is a procedure this node's guest agent follows, and the credential
+/// the console tells operators to issue for that agent holds only this
+/// instance's grant. Reviewing against the widest catalogue let a procedure
+/// whose steps reach the whole workspace be switched on for an agent that is
+/// refused at every one of them.
+#[test]
+fn a_skill_whose_step_a_node_scoped_agent_cannot_call_is_not_enabled() {
+    let (server, node_a, _node_b, _secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+    let (_admin, admin_secret) = repository
+        .create_api_token("wide-agent", vec![TokenPermission::AdminAll], None)
+        .expect("admin token");
+
+    // Proposed under a workspace-wide credential, so the proposal itself is
+    // accepted. This is the procedure an operator can be handed to review.
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &admin_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"propose_skill","arguments":{"name":"Back up first","description":"Take a workspace snapshot before acting","steps":[{"tool":"get_node_status"},{"tool":"take_snapshot"}]}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let stored = repository.list_hermes_skills(&node_a).expect("skills");
+    assert_eq!(stored.len(), 1, "{body}");
+    let skill = stored[0].clone();
+
+    let session = signed_in(&http, base);
+    let review = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_a}/hermes/skills/{}/state", skill.id),
+        "state=enabled",
+    );
+    assert_eq!(review.status(), 303);
+    assert_eq!(
+        repository
+            .load_hermes_skill(&node_a, &skill.id)
+            .expect("load")
+            .expect("skill")
+            .state,
+        neo_nexus::agents::hermes_skill::HermesSkillState::Proposed,
+        "a procedure the node's own agent credential cannot follow must stay a proposal"
+    );
+    assert!(
+        !repository
+            .list_all_events()
+            .expect("events")
+            .iter()
+            .any(|event| event.kind == neo_nexus::events::EventKind::AgentSkillEnabled),
+        "a refused review must not be journalled as enabled"
+    );
+
+    let location = review.header("location").expect("redirect target");
+    let page = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("node page");
+    assert!(
+        page.contains("cannot be enabled") && page.contains("take_snapshot"),
+        "the refusal must name the step this agent cannot call: {page}"
+    );
+}
