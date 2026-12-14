@@ -207,6 +207,22 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the eighty-sixth round
+
+* **A lab start that failed left no trace on the node that failed.** The lab
+  loop called the bare launch and collected the error into one flash line for
+  the whole lab, so a member that never came up had nothing in its own journal:
+  an operator or a copilot reading that node later saw no failed start, and
+  nothing routed an alert. The path now journals through `operator_launch`, the
+  same trail the node page, the batch bar and the chat write.
+* **The lab permit was process-wide.** A static semaphore refused a lab
+  operation in one workspace because an unrelated workspace in the same process
+  was busy. It is held in the server state now, per workspace, for the same
+  reason the readiness sample is.
+* **One test pins it**: a lab member that cannot start is journalled as a failed
+  start. Reverted, it fails on a journal with no such entry, and the lab tests
+  running beside it are refused by the process-wide permit.
+
 ### Closed in the eighty-fifth round
 
 * **A failed write was read as a lost race.** The supervision loop treated a

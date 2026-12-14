@@ -330,8 +330,11 @@ pub(super) fn operate_reviewed(
     expected_nodes: Option<Vec<crate::types::NodeConfig>>,
     expected_runtime: Option<&crate::runtime::RuntimeInstallation>,
 ) -> Result<String> {
-    static BUSY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let _permit = BUSY
+    // The permit is this workspace's, held in its server state. A
+    // process-wide one refused a lab operation here because an unrelated
+    // workspace in the same process was busy.
+    let _permit = state
+        .lab_operation
         .try_acquire()
         .context("Another private lab operation is in progress")?;
     let engine = state.engine_state();
@@ -391,7 +394,13 @@ pub(super) fn operate_reviewed(
             if node.status.is_running() {
                 continue;
             }
-            supervision::launch_node(&engine, node, LaunchAction::Start)
+            // The operator trail, not the bare launch. The loop folds every
+            // failure into one flash line that names the lab, so a member that
+            // never came up used to leave nothing in its own journal: an
+            // operator or a copilot reading that node later saw no failed start,
+            // and no alert ever routed. The node page, the batch bar and the
+            // chat all journal this through `operator_launch`.
+            supervision::operator_launch(&engine, node, LaunchAction::Start)
         };
         match result {
             Ok(_) => changed += 1,

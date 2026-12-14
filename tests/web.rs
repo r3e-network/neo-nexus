@@ -1800,6 +1800,49 @@ fn stopping_a_lab_reviews_first_and_changes_nothing_until_confirmed() {
     );
 }
 
+/// A lab start that fails has to leave the same trail a node-page start does.
+/// The lab loop called the bare launch and folded the error into one flash line
+/// for the whole lab, so a validator that never came up had nothing in its own
+/// journal: an operator or a copilot reading that node later saw no failed
+/// start at all, and nothing routed an alert.
+#[test]
+fn a_lab_member_that_fails_to_start_is_journalled_as_a_failed_start() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let endpoint = format!("{base}/private-network");
+    let (magic, member_id, member_name) = single_validator_lab(&server, &http, &session);
+
+    // The lab runtime is a file of bytes, not a program, so this start fails.
+    let started = post_form_as(
+        &http,
+        &session,
+        &endpoint,
+        &format!("action=start&magic={magic}"),
+    );
+    assert_eq!(started.status(), 303);
+    let location = started.header("location").unwrap_or_default().to_string();
+    assert!(
+        location.contains("flash_kind=danger"),
+        "a lab member that cannot start must be reported: {location}"
+    );
+
+    let repository = Repository::open(&server.db_path).expect("reopen workspace");
+    let failures = repository
+        .list_events(RuntimeEventFilter::of_kind(
+            neo_nexus::events::EventKind::NodeStartFailed,
+            20,
+        ))
+        .expect("events");
+    assert!(
+        failures
+            .iter()
+            .any(|event| event.node_id.as_deref() == Some(member_id.as_str())),
+        "{member_name} never came up and its own journal records no failed start: {failures:?}"
+    );
+}
+
 /// A confirmation that does not carry the members the review page listed — a
 /// replayed form, a stale tab, a hand-made post — must not stop whatever the
 /// lab happens to contain when the click arrives.

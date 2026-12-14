@@ -80,6 +80,15 @@ pub struct WebState {
     /// other. Created on first use and kept; a workspace holds a bounded number
     /// of nodes.
     agent_action_locks: Arc<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>>,
+    /// One private-lab operation at a time, per workspace.
+    ///
+    /// A lab start or stop rewrites every member's configuration and process
+    /// state, so two of them must not interleave. The lock belongs to this
+    /// server state and not to the process, for the same reason the readiness
+    /// sample does: two workspaces in one process must not answer for each
+    /// other, and a process-wide permit refused a lab operation in one
+    /// workspace because an unrelated one was busy.
+    pub(crate) lab_operation: Arc<Semaphore>,
 }
 
 impl WebState {
@@ -131,6 +140,7 @@ impl WebState {
             signer_relay: Arc::new(Semaphore::new(SIGNER_RELAY_CONCURRENCY)),
             readiness: Arc::new(Mutex::new(None)),
             agent_action_locks: Arc::new(Mutex::new(HashMap::new())),
+            lab_operation: Arc::new(Semaphore::new(1)),
         })
     }
 

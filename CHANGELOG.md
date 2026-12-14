@@ -178,6 +178,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A lab member that fails to start is journalled as a failed start.** Starting
+  a private lab called the bare launch and folded every failure into one flash
+  line naming the lab, so a validator that never came up left nothing in its own
+  journal: an operator or a copilot reading that node later saw no failed start,
+  and no alert ever routed. The lab path now writes the same operator trail as the
+  node page, the batch bar and the chat.
+- **A lab operation in one workspace no longer blocks another.** The permit that
+  keeps two lab operations from interleaving was a process-wide static, so an
+  unrelated workspace in the same process was refused with "Another private lab
+  operation is in progress". It is held in the server state now, per workspace.
 - **A write that failed is not a lost race.** The supervision loop read a
   failed status transition as "a concurrent Stop/Edit/Delete won", so a crash
   the workspace could not record made the watchdog give up on a node that had
