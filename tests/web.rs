@@ -13507,6 +13507,17 @@ fn an_agent_can_ask_whether_the_monitoring_it_reads_still_works() {
                 .to_string(),
         })
         .expect("journal the failure");
+    // The same kind carries the other end of the outage too.
+    repository
+        .record_event(neo_nexus::events::NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: neo_nexus::events::EventKind::NodeHealthUnreadable,
+            severity: neo_nexus::events::EventSeverity::Info,
+            message: "The stored node health could be read again, so fleet evaluation resumes."
+                .to_string(),
+        })
+        .expect("journal the recovery");
 
     // The node-scoped journal cannot carry it, which is the whole reason the
     // tool exists.
@@ -13551,6 +13562,10 @@ fn an_agent_can_ask_whether_the_monitoring_it_reads_still_works() {
     assert!(
         body.contains("readable_now"),
         "the answer does not say whether the read works now: {body}"
+    );
+    assert!(
+        !body.contains("could be read again"),
+        "a recovery entry was reported as the last failure: {body}"
     );
     // Every kind that says a read failed has to be answered here, or a new
     // one would land in the journal and stay invisible to the agent.

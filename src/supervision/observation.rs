@@ -105,6 +105,16 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
                 log::info!(
                     "neo-nexus: the RPC health monitor policy could be read again; observation resumes"
                 );
+                if let Err(write_error) = state.repository.record_read_recovered(
+                    EventKind::RpcHealthMonitorPolicyUnreadable,
+                    "The RPC health monitor policy could be read again, so observation resumes: \
+                     RPC health, fleet health, the block cache, NeoFS, backfill and the \
+                     consistency checks run again.",
+                ) {
+                    log::error!(
+                        "neo-nexus: could not journal that the RPC health monitor policy is readable again: {write_error}"
+                    );
+                }
             }
             monitor.normalized()
         }
@@ -226,6 +236,15 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
                     log::info!(
                         "neo-nexus: the stored node health could be read again; fleet evaluation resumes"
                     );
+                    if let Err(write_error) = state.repository.record_read_recovered(
+                        EventKind::NodeHealthUnreadable,
+                        "The stored node health could be read again, so fleet evaluation \
+                         resumes: verdicts, lab quorum and validator consensus are judged again.",
+                    ) {
+                        log::error!(
+                            "neo-nexus: could not journal that the stored node health is readable again: {write_error}"
+                        );
+                    }
                 }
                 observation
                     .consistency

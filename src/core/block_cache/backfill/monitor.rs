@@ -39,7 +39,21 @@ impl Monitor {
         }
         let jobs = match repo.backfill_jobs() {
             Ok(jobs) => {
-                self.jobs_read_failing = false;
+                if self.jobs_read_failing {
+                    self.jobs_read_failing = false;
+                    log::info!(
+                        "neo-nexus: the cache backfill jobs could be read again; the recheck resumes"
+                    );
+                    if let Err(write_error) = repo.record_read_recovered(
+                        EventKind::BackfillJobsUnreadable,
+                        "The historical recheck jobs could be read again, so the recheck resumes: \
+                         steps start again and the page shows progress recorded after this entry.",
+                    ) {
+                        log::error!(
+                            "neo-nexus: could not journal that the cache backfill jobs are readable again: {write_error}"
+                        );
+                    }
+                }
                 jobs
             }
             Err(error) => {

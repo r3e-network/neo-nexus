@@ -33,6 +33,30 @@ impl Repository {
         transaction.commit().context("failed to commit event batch")
     }
 
+    /// Journal that a read which had failed works again.
+    ///
+    /// A failure entry records a moment. Without this, an outage that ended
+    /// reads exactly like one still running: the journal holds the start and
+    /// nothing else, so an operator, an exported bundle or an agent cannot
+    /// tell a monitor that is still broken from one that recovered days ago.
+    ///
+    /// Written at information severity on purpose. A recovery is not an
+    /// alert: it does not page, and it does not resolve an alert that the
+    /// failure raised.
+    pub fn record_read_recovered(
+        &self,
+        kind: crate::events::EventKind,
+        message: &str,
+    ) -> Result<RuntimeEvent> {
+        self.record_event(NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind,
+            severity: crate::events::EventSeverity::Info,
+            message: crate::redaction::redact_multiline(message),
+        })
+    }
+
     pub fn record_event(&self, event: NewRuntimeEvent) -> Result<RuntimeEvent> {
         self.record_event_at(event, current_unix_time()?)
     }

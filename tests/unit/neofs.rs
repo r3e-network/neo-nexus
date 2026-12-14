@@ -99,10 +99,16 @@ fn an_unreadable_service_list_stops_the_round_and_says_so_once() -> Result<()> {
     db.execute(unreadable, [])?;
 
     let journalled = || -> Result<Vec<_>> {
-        repo.list_events(RuntimeEventFilter::of_kind(
-            EventKind::NeoFsMonitorsUnreadable,
-            20,
-        ))
+        repo.list_events(
+            RuntimeEventFilter::of_kind(EventKind::NeoFsMonitorsUnreadable, 20)
+                .at_severity(EventSeverity::Warning),
+        )
+    };
+    let recovered = || -> Result<Vec<_>> {
+        repo.list_events(
+            RuntimeEventFilter::of_kind(EventKind::NeoFsMonitorsUnreadable, 20)
+                .at_severity(EventSeverity::Info),
+        )
     };
 
     let mut monitor = Monitor::default();
@@ -121,13 +127,25 @@ fn an_unreadable_service_list_stops_the_round_and_says_so_once() -> Result<()> {
         events[0].message
     );
 
-    // The read recovers, so the next failure is a new one and says so again.
+    // The read recovers, and the journal says the outage ended: without
+    // that entry the failure above reads as one that is still running.
     db.execute(readable, [])?;
     monitor.tick(&repo, true);
     assert_eq!(
         journalled()?.len(),
         1,
         "a recovered read is not a new failure"
+    );
+    let recoveries = recovered()?;
+    assert_eq!(
+        recoveries.len(),
+        1,
+        "a recovered read must be journalled once: {recoveries:?}"
+    );
+    assert!(
+        recoveries[0].message.contains("monitoring resumes"),
+        "the entry must say what resumes: {}",
+        recoveries[0].message
     );
     db.execute(unreadable, [])?;
     monitor.tick(&repo, true);

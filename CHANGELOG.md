@@ -207,6 +207,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A monitor that recovers now says so.** Every read whose failure is
+  journalled — the watchdog restart policy, the RPC health monitor policy, the
+  stored node health, the recorded node duties, the registered NeoFS services,
+  the historical recheck jobs and the private lab membership — wrote an entry
+  when it started failing and nothing when it worked again, and two of the
+  seven wrote no log line either. An outage that had ended read exactly like
+  one still running, so nobody reading the journal could tell a broken monitor
+  from a recovered one. Each now writes one information entry per recovery,
+  naming what resumes. A recovery is not an alert: it does not page, and it
+  does not resolve an alert the failure raised.
+- **The agent is no longer told that a recovered read failed.**
+  `get_monitoring_health` took the newest entry of a kind, and the same kind now
+  carries both ends of an outage, so a recovery would have been reported as the
+  last failure. It reads the newest warning of that kind instead.
 - **A round that could not read the recorded node duties now says it judged
   no validator.** The validator view and the consensus witness schedule both
   hang off one read of the duty table, and a failed read returned without a

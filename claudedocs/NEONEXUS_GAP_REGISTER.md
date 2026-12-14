@@ -137,6 +137,30 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the ninety-sixth round
+
+* **An outage that ended read exactly like one still running.** Seven reads
+  have a dedicated journal entry saying they failed, and none of them wrote
+  anything when the read worked again; the NeoFS and historical recheck
+  monitors cleared their flag without even a log line. An operator, an
+  exported bundle or an agent reading the journal saw the start of a failure
+  and no end, so a monitor that recovered days ago was indistinguishable from
+  one still broken.
+* **Each recovery is journalled once, at information severity.** The seven
+  sites now write one entry per recovery, of the same kind, naming what
+  resumes: validator verdicts, chain comparison, fleet evaluation, NeoFS
+  monitoring, the recheck, observation or the restart policy. Information
+  severity on purpose: a recovery is not an alert, it does not page, and it
+  does not resolve an alert the failure raised.
+* **The agent is not handed a recovery as the last failure.**
+  `get_monitoring_health` took the newest entry of a kind, which after this
+  change is often the recovery. It now reads the newest warning of that kind,
+  and the web test pins it: a journalled failure followed by a journalled
+  recovery still answers with the failure.
+* **Six tests pin it**: each monitor test asserts one recovery entry per
+  outage, and all six fail with `left: 0, right: 1` against the previous
+  behaviour.
+
 ### Closed in the ninety-fifth round
 
 * **The documentation could no longer grow.** Three maintenance files sat

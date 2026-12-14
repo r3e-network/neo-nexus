@@ -199,9 +199,28 @@ impl LoopState {
     }
 
     /// The workspace answered with a policy again.
-    pub(super) fn note_policy_read(&mut self) {
+    ///
+    /// The journal says when the read started failing, so it says when it
+    /// stopped: an outage entry with nothing after it reads as an outage
+    /// that is still running, and nobody reading the journal can tell the
+    /// two apart.
+    pub(super) fn note_policy_read(&mut self, state: &EngineState) {
+        let was_failing = self.policy_read_failing;
         self.policy_never_read = false;
         self.policy_read_failing = false;
+        if was_failing {
+            log::info!("neo-nexus: the watchdog restart policy could be read again");
+            if let Err(write_error) = state.repository.record_read_recovered(
+                EventKind::WatchdogPolicyUnreadable,
+                "The watchdog restart policy could be read again, so the policy the workspace \
+                 holds is in force: automatic restarts follow it, and a change saved while the \
+                 read was failing takes effect now.",
+            ) {
+                log::error!(
+                    "neo-nexus: could not journal that the watchdog restart policy is readable again: {write_error}"
+                );
+            }
+        }
     }
 
     /// Say once, in the journal, that the workspace is not answering.

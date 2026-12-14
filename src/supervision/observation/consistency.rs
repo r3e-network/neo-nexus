@@ -88,7 +88,7 @@ impl Tracker {
         }
         match state.repository.lab_groups() {
             Ok(labs) => {
-                self.lab_groups_readable();
+                self.lab_groups_readable(state);
                 match state.repository.unfinished_chain_pairs() {
                     Ok(pairs) => self.unfinished = pairs,
                     Err(error) => {
@@ -129,7 +129,7 @@ impl Tracker {
         }
         let labs = match state.repository.lab_groups() {
             Ok(labs) => {
-                self.lab_groups_readable();
+                self.lab_groups_readable(state);
                 labs
             }
             Err(error) => {
@@ -227,21 +227,50 @@ impl Tracker {
         }
     }
 
-    fn roles_readable(&mut self) {
+    /// Say once, in the journal, that the duty table can be read again.
+    ///
+    /// The entry that says the duties could not be read has no end without
+    /// this one: an outage that finished reads exactly like one still
+    /// running, and the validator verdicts it names are the ones the
+    /// operator is still shown.
+    fn roles_readable(&mut self, state: &EngineState) {
         if self.roles_read_failing {
             self.roles_read_failing = false;
             log::info!(
                 "neo-nexus: the recorded node duties could be read again; validator verdicts resume"
             );
+            if let Err(write_error) = state.repository.record_read_recovered(
+                EventKind::NodeRolesUnreadable,
+                "The recorded node duties could be read again, so validator verdicts and \
+                 consensus witness checks resume.",
+            ) {
+                log::error!(
+                    "neo-nexus: could not journal that the recorded node duties are readable again: {write_error}"
+                );
+            }
         }
     }
 
-    fn lab_groups_readable(&mut self) {
+    /// Say once, in the journal, that the lab table can be read again.
+    ///
+    /// The entry that says the membership could not be read has no end
+    /// without this one: the audit progress and chain dispute answers it
+    /// named as stale are the ones still being shown.
+    fn lab_groups_readable(&mut self, state: &EngineState) {
         if self.lab_read_failing {
             self.lab_read_failing = false;
             log::info!(
                 "neo-nexus: the private lab membership could be read again; chain comparison resumes"
             );
+            if let Err(write_error) = state.repository.record_read_recovered(
+                EventKind::LabGroupsUnreadable,
+                "The private lab membership could be read again, so chain comparison resumes: \
+                 pairs are scheduled again and unfinished pairs are retried.",
+            ) {
+                log::error!(
+                    "neo-nexus: could not journal that the private lab membership is readable again: {write_error}"
+                );
+            }
         }
     }
 
@@ -358,7 +387,7 @@ impl Tracker {
     fn consensus_health(&mut self, state: &EngineState, nodes: &[NodeConfig], now: u64) {
         let roles = match state.repository.list_node_roles() {
             Ok(roles) => {
-                self.roles_readable();
+                self.roles_readable(state);
                 roles
             }
             Err(error) => {

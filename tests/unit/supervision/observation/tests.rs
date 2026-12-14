@@ -399,6 +399,8 @@ fn an_unreadable_monitor_policy_stops_the_pass_and_says_so_once() {
     let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
     db.execute(unreadable_setting, []).unwrap();
 
+    // The kind carries both ends of an outage: the warning that says the
+    // read failed and the information entry that says it works again.
     let journalled = |state: &EngineState| {
         state
             .repository
@@ -406,6 +408,17 @@ fn an_unreadable_monitor_policy_stops_the_pass_and_says_so_once() {
             .unwrap()
             .into_iter()
             .filter(|event| event.kind == EventKind::RpcHealthMonitorPolicyUnreadable)
+            .filter(|event| event.severity == crate::events::EventSeverity::Warning)
+            .collect::<Vec<_>>()
+    };
+    let recovered = |state: &EngineState| {
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::RpcHealthMonitorPolicyUnreadable)
+            .filter(|event| event.severity == crate::events::EventSeverity::Info)
             .collect::<Vec<_>>()
     };
 
@@ -434,9 +447,23 @@ fn an_unreadable_monitor_policy_stops_the_pass_and_says_so_once() {
         "a pass that could not read its policy must not sample"
     );
 
-    // The read recovers, so the next failure is a new one and says so again.
+    // The read recovers, and the journal says the outage ended: an entry
+    // that only says a read failed leaves a reader unable to tell a monitor
+    // that is still broken from one that recovered.
     db.execute(readable_setting, []).unwrap();
     observe_once(&state, &mut observation);
+    let recoveries = recovered(&state);
+    assert_eq!(
+        recoveries.len(),
+        1,
+        "a recovered read must be journalled once: {recoveries:?}"
+    );
+    assert!(
+        recoveries[0].message.contains("observation resumes"),
+        "the entry must say what resumes: {}",
+        recoveries[0].message
+    );
+
     db.execute(unreadable_setting, []).unwrap();
     observe_once(&state, &mut observation);
 
@@ -481,6 +508,17 @@ fn an_unreadable_health_table_stops_the_verdict_and_says_so_once() {
             .unwrap()
             .into_iter()
             .filter(|event| event.kind == EventKind::NodeHealthUnreadable)
+            .filter(|event| event.severity == crate::events::EventSeverity::Warning)
+            .collect::<Vec<_>>()
+    };
+    let recovered = |state: &EngineState| {
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::NodeHealthUnreadable)
+            .filter(|event| event.severity == crate::events::EventSeverity::Info)
             .collect::<Vec<_>>()
     };
 
@@ -513,7 +551,7 @@ fn an_unreadable_health_table_stops_the_verdict_and_says_so_once() {
         "a round that could not read the verdicts must not write one"
     );
 
-    // The read recovers, so the next failure is a new one and says so again.
+    // The read recovers, and the journal says the outage ended.
     db.execute(known_state, rusqlite::params![node.id]).unwrap();
     observation.last_evaluation = None;
     observe_once(&state, &mut observation);
@@ -521,6 +559,17 @@ fn an_unreadable_health_table_stops_the_verdict_and_says_so_once() {
         journalled(&state).len(),
         1,
         "a recovered read is not a new failure"
+    );
+    let recoveries = recovered(&state);
+    assert_eq!(
+        recoveries.len(),
+        1,
+        "a recovered read must be journalled once: {recoveries:?}"
+    );
+    assert!(
+        recoveries[0].message.contains("fleet evaluation resumes"),
+        "the entry must say what resumes: {}",
+        recoveries[0].message
     );
 
     db.execute(unknown_state, rusqlite::params![node.id])
@@ -569,6 +618,17 @@ fn an_unreadable_lab_table_stops_the_comparisons_and_says_so_once() {
             .unwrap()
             .into_iter()
             .filter(|event| event.kind == EventKind::LabGroupsUnreadable)
+            .filter(|event| event.severity == crate::events::EventSeverity::Warning)
+            .collect::<Vec<_>>()
+    };
+    let recovered = |state: &EngineState| {
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::LabGroupsUnreadable)
+            .filter(|event| event.severity == crate::events::EventSeverity::Info)
             .collect::<Vec<_>>()
     };
 
@@ -613,7 +673,7 @@ fn an_unreadable_lab_table_stops_the_comparisons_and_says_so_once() {
     observation.consistency.tick(&state, &nodes, now, None);
     assert_eq!(journalled(&state).len(), 1);
 
-    // The read recovers, so the next failure is a new one and says so again.
+    // The read recovers, and the journal says the outage ended.
     db.execute(readable_magic, rusqlite::params![left.id])
         .unwrap();
     observation.consistency.tick(&state, &nodes, now, None);
@@ -621,6 +681,17 @@ fn an_unreadable_lab_table_stops_the_comparisons_and_says_so_once() {
         journalled(&state).len(),
         1,
         "a recovered read is not a new failure"
+    );
+    let recoveries = recovered(&state);
+    assert_eq!(
+        recoveries.len(),
+        1,
+        "a recovered read must be journalled once: {recoveries:?}"
+    );
+    assert!(
+        recoveries[0].message.contains("chain comparison resumes"),
+        "the entry must say what resumes: {}",
+        recoveries[0].message
     );
 
     db.execute(broken_again, rusqlite::params![left.id])
@@ -662,6 +733,17 @@ fn an_unreadable_duty_table_stops_the_validator_verdicts_and_says_so_once() {
             .unwrap()
             .into_iter()
             .filter(|event| event.kind == EventKind::NodeRolesUnreadable)
+            .filter(|event| event.severity == crate::events::EventSeverity::Warning)
+            .collect::<Vec<_>>()
+    };
+    let recovered = |state: &EngineState| {
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::NodeRolesUnreadable)
+            .filter(|event| event.severity == crate::events::EventSeverity::Info)
             .collect::<Vec<_>>()
     };
 
@@ -694,7 +776,7 @@ fn an_unreadable_duty_table_stops_the_validator_verdicts_and_says_so_once() {
         "a round that could not read the duties must not write a validator verdict"
     );
 
-    // The read recovers, so the next failure is a new one and says so again.
+    // The read recovers, and the journal says the outage ended.
     db.execute(readable_role, rusqlite::params![node.id])
         .unwrap();
     observation.last_evaluation = None;
@@ -703,6 +785,17 @@ fn an_unreadable_duty_table_stops_the_validator_verdicts_and_says_so_once() {
         journalled(&state).len(),
         1,
         "a recovered read is not a new failure"
+    );
+    let recoveries = recovered(&state);
+    assert_eq!(
+        recoveries.len(),
+        1,
+        "a recovered read must be journalled once: {recoveries:?}"
+    );
+    assert!(
+        recoveries[0].message.contains("validator verdicts"),
+        "the entry must say what resumes: {}",
+        recoveries[0].message
     );
 
     db.execute(broken_again, rusqlite::params![node.id])

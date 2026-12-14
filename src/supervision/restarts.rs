@@ -28,7 +28,7 @@ impl LoopState {
     pub(super) fn sync_policy(&mut self, state: &EngineState) {
         match state.repository.load_watchdog_policy() {
             Ok(policy) => {
-                self.note_policy_read();
+                self.note_policy_read(state);
                 // `update_policy` clears pending restarts, so pushing it on every tick
                 // would wipe a scheduled retry before its delay ever elapsed.
                 if policy != self.applied_policy {

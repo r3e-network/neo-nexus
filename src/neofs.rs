@@ -268,7 +268,21 @@ impl Monitor {
         }
         let targets = match repo.neofs_monitors() {
             Ok(targets) => {
-                self.targets_read_failing = false;
+                if self.targets_read_failing {
+                    self.targets_read_failing = false;
+                    log::info!(
+                        "neo-nexus: the registered NeoFS services could be read again; monitoring resumes"
+                    );
+                    if let Err(write_error) = repo.record_read_recovered(
+                        EventKind::NeoFsMonitorsUnreadable,
+                        "The registered NeoFS services could be read again, so NeoFS monitoring \
+                         resumes: the panel shows readings taken after this entry.",
+                    ) {
+                        log::error!(
+                            "neo-nexus: could not journal that the NeoFS service list is readable again: {write_error}"
+                        );
+                    }
+                }
                 targets
             }
             Err(error) => {

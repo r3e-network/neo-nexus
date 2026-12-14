@@ -149,10 +149,16 @@ fn an_unreadable_job_list_stops_the_round_and_says_so_once() -> Result<()> {
     )?;
 
     let journalled = || -> Result<Vec<_>> {
-        repo.list_events(crate::events::RuntimeEventFilter::of_kind(
-            EventKind::BackfillJobsUnreadable,
-            20,
-        ))
+        repo.list_events(
+            crate::events::RuntimeEventFilter::of_kind(EventKind::BackfillJobsUnreadable, 20)
+                .at_severity(EventSeverity::Warning),
+        )
+    };
+    let recovered = || -> Result<Vec<_>> {
+        repo.list_events(
+            crate::events::RuntimeEventFilter::of_kind(EventKind::BackfillJobsUnreadable, 20)
+                .at_severity(EventSeverity::Info),
+        )
     };
 
     let nodes = vec![node.clone()];
@@ -172,13 +178,24 @@ fn an_unreadable_job_list_stops_the_round_and_says_so_once() -> Result<()> {
         events[0].message
     );
 
-    // The read recovers, so the next failure is a new one and says so again.
+    // The read recovers, and the journal says the outage ended.
     db.execute(readable, params![magic])?;
     monitor.tick(&repo, &nodes, true, |_, _| {});
     assert_eq!(
         journalled()?.len(),
         1,
         "a recovered read is not a new failure"
+    );
+    let recoveries = recovered()?;
+    assert_eq!(
+        recoveries.len(),
+        1,
+        "a recovered read must be journalled once: {recoveries:?}"
+    );
+    assert!(
+        recoveries[0].message.contains("recheck resumes"),
+        "the entry must say what resumes: {}",
+        recoveries[0].message
     );
     db.execute(
         unreadable,

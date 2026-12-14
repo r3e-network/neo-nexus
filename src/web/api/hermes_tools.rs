@@ -96,7 +96,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name": "get_monitoring_health",
-            "description": "Read whether the monitoring this workspace runs can read what it watches. Each row names one read, answers whether it works right now, and carries the newest journal entry that says it failed. An entry records a moment rather than a state, and a readable row says the read works, not that a monitor is switched on. Messages are redacted, and a credential confined to one instance does not see another instance named in them.",
+            "description": "Read whether the monitoring this workspace runs can read what it watches. Each row names one read, answers whether it works right now, and carries the newest journal entry that says it failed; a later entry saying the read works again is not a failure and is not shown here. An entry records a moment rather than a state, and a readable row says the read works, not that a monitor is switched on. Messages are redacted, and a credential confined to one instance does not see another instance named in them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -1779,10 +1779,15 @@ pub(super) async fn call(
                 ];
                 let mut rows = Vec::new();
                 for (watch, kind, readable) in watches {
+                    // Warnings only: the same kind also carries the entry
+                    // saying the read works again, and handing that back
+                    // as the last failure would report a recovered monitor
+                    // as a broken one.
                     let last = workspace
-                        .list_events(crate::core::operations::RuntimeEventFilter::of_kind(
-                            kind, 1,
-                        ))?
+                        .list_events(
+                            crate::core::operations::RuntimeEventFilter::of_kind(kind, 1)
+                                .at_severity(crate::events::EventSeverity::Warning),
+                        )?
                         .into_iter()
                         .next();
                     rows.push(json!({

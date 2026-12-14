@@ -54,6 +54,18 @@ impl RuntimeEventFilter {
         }
     }
 
+    /// Only events at one severity.
+    ///
+    /// One kind can carry more than one severity: a read that failed is
+    /// journalled as a warning and the same read working again as
+    /// information. A reader asking for the last failure must not be handed
+    /// the recovery that followed it.
+    #[must_use]
+    pub fn at_severity(mut self, severity: EventSeverity) -> Self {
+        self.severity = Some(severity);
+        self
+    }
+
     #[must_use]
     pub fn for_node(mut self, node_id: impl Into<String>) -> Self {
         self.node_id = Some(node_id.into());
