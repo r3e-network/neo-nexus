@@ -14670,3 +14670,134 @@ fn a_chain_probe_with_an_unreadable_signing_key_does_not_say_the_node_has_no_key
         "governance standing must say the key could not be read: {page}"
     );
 }
+
+/// A cached snapshot path that exists but is not a regular file used to be
+/// reported as "no longer on disk" on both the inventory row and the apply
+/// confirmation, which sent the operator looking for a missing file that was
+/// sitting where the record said it was.
+#[test]
+fn a_cached_snapshot_path_that_is_not_a_file_is_not_reported_as_missing() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("open workspace");
+
+    let source_dir = tempfile::tempdir().expect("temp snapshot source");
+    let source_path = source_dir.path().join("chain.tar.gz");
+    {
+        let file = std::fs::File::create(&source_path).expect("create archive");
+        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+        let mut builder = tar::Builder::new(encoder);
+        let payload = b"node data package";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(payload.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "chain/CURRENT", std::io::Cursor::new(payload))
+            .expect("append entry");
+        builder.finish().expect("finish archive");
+    }
+    let (sha256, _bytes) =
+        neo_nexus::snapshots::sha256_file(&source_path).expect("hash snapshot source");
+
+    let node = repository
+        .create_node(NewNode {
+            name: "cached-not-a-file".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "v0.1.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 32842,
+            p2p_port: 32843,
+            ws_port: None,
+        })
+        .expect("create node");
+
+    let save = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/save"),
+        &format!(
+            "id=dir-snap&label=Dir+Snapshot&network=testnet&node_type=neo-rs\
+             &source_path={}&source_url=&download_file_name=&download_max_bytes=&expected_sha256={}",
+            html::urlencoding_lite(&source_path.display().to_string()),
+            sha256,
+        ),
+    );
+    assert_eq!(save.status(), 303);
+    let snapshot_id = repository
+        .list_fast_sync_snapshots()
+        .expect("list snapshots")
+        .into_iter()
+        .next()
+        .expect("one snapshot registered")
+        .id;
+    let cache = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/{snapshot_id}/cache"),
+        "",
+    );
+    assert_eq!(cache.status(), 303);
+    let cached = repository
+        .list_fast_sync_snapshots()
+        .expect("list")
+        .into_iter()
+        .next()
+        .expect("snapshot")
+        .cached_path
+        .expect("cached");
+    let action = format!("/snapshots/{snapshot_id}/apply/{}", node.id);
+
+    // Remove the cached archive: the row says it is gone and offers the Cache
+    // control that actually brings it back, instead of naming a step with no
+    // control.
+    std::fs::remove_file(&cached).expect("remove the cached file");
+    let gone = get_page(&http, &session, &format!("{base}/snapshots"))
+        .into_string()
+        .expect("html");
+    assert!(gone.contains("no longer on disk"), "{gone}");
+    assert!(
+        gone.contains(&format!("/snapshots/{snapshot_id}/cache")),
+        "a missing cached file was told to cache again with no Cache control: {gone}"
+    );
+    assert!(!gone.contains(&format!("href='{action}'")), "{gone}");
+
+    // Something that is not a regular file now sits at that path.
+    std::fs::create_dir(&cached).expect("replace cached path with a directory");
+    let not_a_file = get_page(&http, &session, &format!("{base}/snapshots"))
+        .into_string()
+        .expect("html");
+    assert!(
+        not_a_file.contains("not a regular file"),
+        "a cached path holding a directory must be named as that, not as missing: {not_a_file}"
+    );
+    assert!(
+        !not_a_file.contains("no longer on disk"),
+        "a directory at the cached path was reported as a missing file: {not_a_file}"
+    );
+    assert!(
+        !not_a_file.contains(&format!("href='{action}'")),
+        "a cached path that is not a file was still offered an apply: {not_a_file}"
+    );
+
+    let confirm = get_page(&http, &session, &format!("{base}{action}"))
+        .into_string()
+        .expect("html");
+    assert!(
+        confirm.contains("not a regular file"),
+        "the confirmation page must name what is actually at the cached path: {confirm}"
+    );
+    assert!(
+        !confirm.contains("no longer on disk"),
+        "the confirmation page called a directory a missing file: {confirm}"
+    );
+    assert!(
+        !confirm.contains("Apply this snapshot"),
+        "the confirmation page still offered an apply over a directory: {confirm}"
+    );
+}

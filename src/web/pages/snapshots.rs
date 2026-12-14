@@ -370,13 +370,12 @@ fn snapshot_table(snapshots: &[FastSyncSnapshot], nodes: &[NodeConfig]) -> Strin
                 })
                 .collect();
 
-            // A record that says "cached" is a row in a table, and the file
-            // it names can be gone. Offering Apply on a missing file sends the
-            // operator to a page that fails after they have read it.
-            let cached_missing = snapshot
-                .cached_path
-                .as_deref()
-                .is_some_and(|path| !path.is_file());
+            // A record that says "cached" is a row in a table, and the path
+            // it names can be gone, be something that is not a regular file,
+            // or be unreadable for another reason. Offering Apply on any of
+            // those sends the operator to a page that fails after they have
+            // read it, so the row says which of them it found.
+            let cached_state = snapshot_cached_file_state(snapshot);
 
             // Build apply controls for compatible nodes
             let apply_actions = if compatible_nodes.is_empty() {
@@ -388,8 +387,8 @@ fn snapshot_table(snapshots: &[FastSyncSnapshot], nodes: &[NodeConfig]) -> Strin
                     "<span class='muted'>{}</span>",
                     html::escape(&unapplicable_reason(snapshot))
                 )
-            } else if cached_missing {
-                "<span class='muted'>The cached file is no longer on disk — cache the snapshot again before applying it</span>".to_string()
+            } else if let Some(note) = cached_file_inventory_note(&cached_state) {
+                format!("<span class='muted'>{}</span>", html::escape(&note))
             } else if snapshot.verified_sha256.is_some() && snapshot.cached_path.is_some() {
                 let buttons: Vec<String> = compatible_nodes
                     .iter()
@@ -448,7 +447,7 @@ fn snapshot_table(snapshots: &[FastSyncSnapshot], nodes: &[NodeConfig]) -> Strin
                 html::cell(&snapshot.bytes.map_or("—".to_string(), format_bytes)),
                 html::raw_cell(&format!(
                     "{}{}{}",
-                    lifecycle_actions(snapshot),
+                    lifecycle_actions(snapshot, &cached_state),
                     apply_actions,
                     remove_link(snapshot)
                 )),
@@ -490,16 +489,21 @@ fn stage(snapshot: &FastSyncSnapshot) -> &'static str {
 /// something: a download needs an HTTPS source and an empty cache; a local cache
 /// needs a source file and an empty cache; a verify needs a cached file whose
 /// hash has not been recorded yet. This mirrors the readiness `stage()` reports.
-fn lifecycle_actions(snapshot: &FastSyncSnapshot) -> String {
+///
+/// A record whose cached path is missing is an empty cache on disk even though
+/// the row still names a cache path: that is the state the row tells the
+/// operator to cache again from, so the control that does it has to be here.
+fn lifecycle_actions(snapshot: &FastSyncSnapshot, cached_state: &CachedFileState) -> String {
     let cached = snapshot.cached_path.is_some();
     let verified = snapshot.verified_sha256.is_some();
     let has_source_path = !snapshot.source_path.as_os_str().is_empty();
+    let cache_empty = !cached || matches!(cached_state, CachedFileState::Missing);
 
     let mut buttons: Vec<String> = Vec::new();
-    if snapshot.source_url.is_some() && !cached {
+    if snapshot.source_url.is_some() && cache_empty {
         buttons.push(lifecycle_button(&snapshot.id, "download", "Download"));
     }
-    if has_source_path && !cached {
+    if has_source_path && cache_empty {
         buttons.push(lifecycle_button(&snapshot.id, "cache", "Cache"));
     }
     // Caching records the digest it computed on the way in, so a cached
@@ -547,19 +551,113 @@ fn remove_link(snapshot: &FastSyncSnapshot) -> String {
 /// one NeoNexus had a hand in writing — the cache file is named after the
 /// source, and a download whose URL carries no file name is given one. So the
 /// sentence asserted a fact about the file's content that nothing had read.
+/// What the filesystem says about the archive a snapshot record points at.
+///
+/// A record that says "cached" only names a path. Whether that path is a
+/// regular file, is gone, holds something else, or cannot be inspected at all
+/// are different answers, and folding the last two into "no longer on disk"
+/// sends the operator looking for a missing file that is sitting where the
+/// record says it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CachedFileState {
+    /// The record carries no cached path at all.
+    NoPath,
+    /// The path names a regular file.
+    File,
+    /// The path does not exist.
+    Missing,
+    /// The path exists and is not a regular file (a directory, for one).
+    NotAFile,
+    /// The path could not be inspected for a reason other than absence.
+    Unreadable(String),
+}
+
+/// Classify the result of inspecting a snapshot's cached path.
+///
+/// Takes the metadata result rather than a path so every branch — including an
+/// error other than NotFound, which a test cannot reliably produce on every
+/// platform — is reachable in a unit test.
+fn cached_file_state(metadata: Option<std::io::Result<std::fs::Metadata>>) -> CachedFileState {
+    match metadata {
+        None => CachedFileState::NoPath,
+        Some(Ok(metadata)) if metadata.is_file() => CachedFileState::File,
+        Some(Ok(_)) => CachedFileState::NotAFile,
+        Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            CachedFileState::Missing
+        }
+        Some(Err(error)) => CachedFileState::Unreadable(error.to_string()),
+    }
+}
+
+fn snapshot_cached_file_state(snapshot: &FastSyncSnapshot) -> CachedFileState {
+    cached_file_state(snapshot.cached_path.as_deref().map(std::fs::metadata))
+}
+
+/// The inventory row's sentence for a cached path that cannot be applied as it
+/// stands, or None when the path is a regular file or absent from the record.
+fn cached_file_inventory_note(state: &CachedFileState) -> Option<String> {
+    match state {
+        CachedFileState::Missing => Some(
+            "The cached file is no longer on disk — cache the snapshot again before applying it"
+                .to_string(),
+        ),
+        CachedFileState::NotAFile => Some(
+            "The cached path exists but is not a regular file, so there is no archive to apply — \
+             remove whatever is at that path, then download or cache the snapshot again"
+                .to_string(),
+        ),
+        CachedFileState::Unreadable(error) => Some(format!(
+            "The cached file could not be read ({error}), so the snapshot cannot be applied until \
+             its path can be read"
+        )),
+        CachedFileState::NoPath | CachedFileState::File => None,
+    }
+}
+
+/// The confirmation page's refusal for a cached path that cannot be applied as
+/// it stands. Absence keeps its own sentence; the other states say what was
+/// actually found instead of calling the file gone.
+fn cached_file_refusal(state: &CachedFileState) -> Option<String> {
+    match state {
+        CachedFileState::Missing => Some(
+            "The cached file is no longer on disk. Cache the snapshot again first.".to_string(),
+        ),
+        CachedFileState::NotAFile => Some(
+            "The cached path exists but is not a regular file, so there is no archive to apply. \
+             Remove whatever is at that path, then download or cache the snapshot again."
+                .to_string(),
+        ),
+        CachedFileState::Unreadable(error) => Some(format!(
+            "The cached file could not be read ({error}), so NeoNexus cannot tell whether it is \
+             there or apply it."
+        )),
+        CachedFileState::NoPath | CachedFileState::File => None,
+    }
+}
+
 fn unapplicable_reason(snapshot: &FastSyncSnapshot) -> String {
-    let read = snapshot
-        .cached_path
-        .as_deref()
-        .is_some_and(|path| path.is_file());
-    if read {
-        "The cached file does not begin with a tar, tar.gz or zip signature and its name does not \
-         identify one, so NeoNexus cannot apply it to a node."
-            .to_string()
-    } else {
-        "There is no cached file to read, and the name does not identify a .tar, .tar.gz or .zip \
-         archive of the node's data directory, so NeoNexus cannot apply it to a node."
-            .to_string()
+    match snapshot_cached_file_state(snapshot) {
+        CachedFileState::File => {
+            "The cached file does not begin with a tar, tar.gz or zip signature and its name does not \
+             identify one, so NeoNexus cannot apply it to a node."
+                .to_string()
+        }
+        CachedFileState::NotAFile => {
+            "The cached path exists but is not a regular file, and its name does not identify a \
+             .tar, .tar.gz or .zip archive of the node's data directory, so NeoNexus cannot \
+             apply it to a node."
+                .to_string()
+        }
+        CachedFileState::Unreadable(error) => format!(
+            "The cached file could not be read ({error}), and its name does not identify a .tar, \
+             .tar.gz or .zip archive of the node's data directory, so NeoNexus cannot apply it \
+             to a node."
+        ),
+        CachedFileState::NoPath | CachedFileState::Missing => {
+            "There is no cached file to read, and the name does not identify a .tar, .tar.gz or .zip \
+             archive of the node's data directory, so NeoNexus cannot apply it to a node."
+                .to_string()
+        }
     }
 }
 
@@ -617,6 +715,7 @@ pub async fn apply_confirmation(
     };
 
     let mode = crate::snapshots::snapshot_apply_mode(&snapshot);
+    let cached_state = snapshot_cached_file_state(&snapshot);
     let refusal = if node.status.is_active() || node.pid.is_some() {
         Some(format!(
             "{} is running. Stop it first: a node reading its chain data directory cannot have it \
@@ -631,12 +730,8 @@ pub async fn apply_confirmation(
         ))
     } else if mode == crate::snapshots::SnapshotImportMode::RawFile {
         Some(unapplicable_reason(&snapshot))
-    } else if snapshot
-        .cached_path
-        .as_deref()
-        .is_some_and(|path| !path.is_file())
-    {
-        Some("The cached file is no longer on disk. Cache the snapshot again first.".to_string())
+    } else if let Some(reason) = cached_file_refusal(&cached_state) {
+        Some(reason)
     } else if snapshot.verified_sha256.is_none() || snapshot.cached_path.is_none() {
         Some("This snapshot is not cached and hash-verified yet.".to_string())
     } else if snapshot.network != node.network || snapshot.node_type != node.node_type {
@@ -1083,3 +1178,7 @@ fn register_entry_form(entry: &crate::snapshots::FastSyncSnapshotCatalogEntry) -
         sha256 = html::escape(&entry.expected_sha256),
     )
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/web/snapshots/tests.rs"]
+mod tests;

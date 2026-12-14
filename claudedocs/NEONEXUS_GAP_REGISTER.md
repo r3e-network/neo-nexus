@@ -143,6 +143,22 @@ seventy-seventh through ninetieth rounds, so this file stays inside the
 maintenance-file line limit the source-quality gate enforces. Nothing in them is
 open work.
 
+### Closed in the hundred and seventeenth round
+
+* **A cached snapshot path that was not a regular file read as a missing
+  file.** The inventory row, the apply confirmation and the unapplicable
+  reason all asked `Path::is_file()`, so a cached path holding a directory —
+  or one whose metadata could not be read — produced "The cached file is no
+  longer on disk". The row also told the operator to cache the snapshot again
+  while offering no Cache control once a cache path was recorded. The path is
+  now classified as missing, not a regular file or unreadable; the row and
+  the confirmation say which one was found, and a missing cached file gets
+  its Download and Cache controls back.
+* **One test pins it**: a cached archive replaced by a directory at the same
+  path, on both the inventory and the apply confirmation page, plus unit tests
+  for an unreadable stat and a directory. Reverted, the page says "no longer
+  on disk", offers no Cache control, and the test fails.
+
 ### Closed in the hundred and sixteenth round
 
 * **The live chain probe rendered an unreadable signing key as an absent one.**

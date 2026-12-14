@@ -234,6 +234,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A cached snapshot path that is not a regular file no longer reads as a**
+  **missing file.** The snapshot inventory, the apply confirmation and the
+  unapplicable reason asked `Path::is_file()`, so a cached path holding a
+  directory — or one whose metadata could not be read — printed "The cached
+  file is no longer on disk", and the apply page refused with "Cache the
+  snapshot again first" while the row offered no Cache control once a cache
+  path was recorded. The path is now classified as missing, not a regular
+  file, or unreadable; the row and the confirmation say which one it found,
+  and a missing cached file gets its Download and Cache controls back.
 - **The live chain probe no longer calls an unreadable signing key an absent**
   **one.** `maybe_probe_live_chain` asked the signer registry for the node's
   public key and folded every failure into `None`, so a node whose bound
