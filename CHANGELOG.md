@@ -224,6 +224,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A block-cache review no longer drops its corroboration when a read fails.**
+  The peer chosen to corroborate an issue comes from `lab_members` and the
+  fleet, and both reads were folded into "no peer": an unreadable lab
+  membership or node list saved a review with no corroboration, which reads
+  as if every other live node had been considered and none could help. The
+  review pass now fails with the read named, so the background loop journals
+  that this pass did not complete and keeps the previous record, and a manual
+  run reports the failure instead of a review without the advisory.
 - **An unreadable lab membership no longer reads as "no labs" on the fleet
   health board.** The evaluation read the expected peer count per lab node
   with a fallback to an empty map, so a lab table this build could not decode

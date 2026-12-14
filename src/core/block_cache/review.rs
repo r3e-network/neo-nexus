@@ -368,7 +368,7 @@ pub(crate) fn run(repo: &Repository, node: &NodeConfig, manual: bool) -> Result<
         };
         report.issues.push(issue);
     }
-    report.corroboration = corroboration::gather(repo, node, &report);
+    report.corroboration = corroboration::gather(repo, node, &report)?;
     let changed = report.changed(previous.as_ref());
     repo.save_cache_review(node, &report)?;
     if manual || (changed && (!report.clear() || report.hash_only > 0 || previous.is_some())) {

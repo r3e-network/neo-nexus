@@ -130,3 +130,47 @@ fn review_visits_missing_supplements_and_continues_into_sparse_tail() -> Result<
     assert_eq!(seen, (1..=15).chain([30, 40]).collect::<BTreeSet<_>>());
     Ok(())
 }
+/// The peer that would corroborate an issue is chosen from the lab membership
+/// and the fleet. Folding a failed read into "no peer" saved a review with no
+/// corroboration, which reads as if every other live node had been considered
+/// and none could help. The pass now fails with the read named instead.
+#[test]
+fn an_unreadable_lab_membership_fails_the_corroboration_instead_of_omitting_it() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db_path = dir.path().join("test.db");
+    let repo = Repository::open(&db_path)?;
+    let node = repo.create_node(NewNode {
+        name: "test".into(),
+        network: Network::Testnet,
+        node_type: NodeType::NeoGo,
+        binary_path: "/opt/neo-go".into(),
+        args: vec![],
+        runtime_version: "test".into(),
+        storage_engine: StorageEngine::LevelDb,
+        rpc_port: 20332,
+        p2p_port: 20333,
+        ws_port: None,
+    })?;
+    let mut report = prior();
+    report.node_id = node.id.clone();
+    report.issues.push(problem(23));
+    assert!(
+        corroboration::gather(&repo, &node, &report)?.is_none(),
+        "a readable lab table and no other node is no corroboration at all"
+    );
+    let connection = rusqlite::Connection::open(&db_path)?;
+    connection.execute(
+        "INSERT INTO lab_members (node_id, magic, position, profile, wallet_digest)
+         VALUES (?1, 5000000000, 0, 'not-json', NULL)",
+        rusqlite::params![node.id],
+    )?;
+    let error = corroboration::gather(&repo, &node, &report)
+        .expect_err("an unreadable lab membership must fail the corroboration");
+    assert!(
+        error
+            .to_string()
+            .contains("failed to read the private lab membership for corroboration"),
+        "the failure names the read: {error:#}"
+    );
+    Ok(())
+}

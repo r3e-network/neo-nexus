@@ -2,6 +2,7 @@
 //! against a recorded reference, even if both live clients now agree.
 use super::*;
 use crate::core::chain_comparison::{compare, Comparison, Verdict};
+use anyhow::{Context, Result};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -96,16 +97,26 @@ pub(super) fn gather(
     repo: &Repository,
     node: &NodeConfig,
     report: &Review,
-) -> Option<Corroboration> {
-    let issue = report.issues.iter().find(|i| {
+) -> Result<Option<Corroboration>> {
+    let Some(issue) = report.issues.iter().find(|i| {
         matches!(
             i.problem,
             Problem::DifferentBlock | Problem::DifferentState | Problem::ConflictingRecords
         )
-    })?;
-    let labs = repo.lab_groups().ok()?;
-    let nodes = repo.list_nodes().ok()?;
-    let peer = nodes
+    }) else {
+        return Ok(None);
+    };
+    // The peer that would corroborate this issue is chosen from the lab
+    // membership and the fleet. A read that fails is not "no peer": saving
+    // the review with an absent corroboration would read as if every other
+    // live node had been considered and none could help.
+    let labs = repo
+        .lab_groups()
+        .context("failed to read the private lab membership for corroboration")?;
+    let nodes = repo
+        .list_nodes()
+        .context("failed to read the fleet for corroboration")?;
+    let Some(peer) = nodes
         .iter()
         .filter(|n| {
             n.status.is_running()
@@ -123,7 +134,10 @@ pub(super) fn gather(
                 n.runtime_version == node.runtime_version,
                 &n.id,
             )
-        })?;
+        })
+    else {
+        return Ok(None);
+    };
     let mut out = Corroboration {
         height: issue.height,
         peer: peer.id.clone(),
@@ -143,10 +157,11 @@ pub(super) fn gather(
         Some(issue.height.into()),
         Duration::from_secs(5),
     ) {
-        if pair.network_id != report.magic as u64
-            || repo.node_by_name_or_id(&peer.id).ok().as_ref() != Some(peer)
-        {
-            return None;
+        let current = repo
+            .node_by_name_or_id(&peer.id)
+            .context("failed to re-read the corroborating node")?;
+        if pair.network_id != report.magic as u64 || &current != peer {
+            return Ok(None);
         }
         out.finding = classify(issue, &pair, &report.genesis);
         if matches!(
@@ -163,5 +178,5 @@ pub(super) fn gather(
             }
         }
     }
-    Some(out)
+    Ok(Some(out))
 }

@@ -140,6 +140,22 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the hundred and ninth round
+
+* **A block-cache review saved without its corroboration when a read failed.**
+  The corroborating peer is chosen from `lab_members` and the node list, and
+  both reads were closed with `.ok()?`: an unreadable lab membership, node
+  list, or re-read of the chosen peer turned into an absent corroboration,
+  which the saved review and its JSON could not tell apart from "every other
+  live node was considered and none could help". The corroboration gather
+  now returns an error naming the read, and the review pass propagates it:
+  the background loop journals that the pass did not complete and keeps the
+  previous record, and a manual run reports the failure.
+* **One test pins it**: a lab membership whose stored magic cannot be decoded
+  makes the corroboration return an error naming the lab-membership read,
+  while a readable table with no other node is still an absent corroboration.
+  Reverted, the test fails on the old Option signature.
+
 ### Closed in the hundred and eighth round
 
 * **An unreadable lab membership was read as a fleet with no labs.** The
