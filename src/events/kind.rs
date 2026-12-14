@@ -110,6 +110,10 @@ define_event_kinds! {
     AgentSkillDisabled => "agent-skill-disabled",
     AgentSkillRejected => "agent-skill-rejected",
     AgentSkillUsed => "agent-skill-used",
+    // A procedure an operator wrote on the instance page. A kind of its own,
+    // so the writes of an operator never count against the hourly proposal
+    // budget of the agent, which is counted from the journal.
+    OperatorSkillAuthored => "operator-skill-authored",
     NeoFsHealthChanged => "neofs-health-changed",
     RpcHealthMonitorPolicyUpdated => "rpc-health-monitor-policy-updated",
     AlertRoutingPolicyUpdated => "alert-routing-policy-updated",

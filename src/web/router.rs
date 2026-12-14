@@ -118,6 +118,10 @@ pub fn build_router(state: WebState) -> Router {
             post(pages::nodes::toggle_hermes_healing),
         )
         .route(
+            "/nodes/{id}/hermes/skills",
+            post(pages::nodes::write_hermes_skill),
+        )
+        .route(
             "/nodes/{id}/hermes/skills/{skill_id}/state",
             post(pages::nodes::set_hermes_skill_state),
         )

@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An operator can write a procedure for a node, not only review the ones
+  its agent proposes.** The skill model has always carried an operator origin
+  and the instance panel has always rendered one, but nothing could write it:
+  an operator who already knew the procedure they wanted had no way to record
+  it. The instance page now carries a form that writes one. It is held to the
+  same rules a proposal is held to — every step names a tool the agent
+  credential issued for this instance may call and passes only arguments that
+  tool accepts, and the name must be one this node does not already hold — and
+  it lands `proposed`, so the review that switches on a proposal is the only
+  thing that lets the agent follow it. The write is journalled as
+  `operator-skill-authored`, a kind of its own so the writes of an operator
+  never count against the hourly proposal budget of the agent.
 - **A guest agent can propose reusable procedures, and an operator decides
   which ones it may follow.** The agent had a tool surface and nowhere to keep
   anything it learned: every diagnosis was rebuilt from scratch, and "let the

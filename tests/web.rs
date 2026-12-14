@@ -11435,6 +11435,255 @@ fn a_stored_skill_whose_argument_no_longer_fits_is_refused_at_review() {
     );
 }
 
+/// The skill model has always carried an operator origin and the panel has
+/// always rendered one, but nothing could write it: an operator who already
+/// knew the procedure they wanted had no way to record it. A procedure an
+/// operator writes lands where an agent proposal lands — proposed, inert, and
+/// switched on by the same review.
+#[test]
+fn an_operator_can_write_a_procedure_and_it_lands_proposed() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node_id = create_node(&server.db_path, "operator-authored", 31411);
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_id,
+        ))
+        .expect("save association");
+
+    let page = get_page(&http, &session, &format!("{base}/nodes/{node_id}"))
+        .into_string()
+        .expect("node page");
+    assert!(
+        page.contains(&format!(
+            "action=\"/nodes/{}/hermes/skills\"",
+            html::urlencoding_lite(&node_id)
+        )),
+        "the instance page has to offer the form that writes a procedure: {page}"
+    );
+
+    let body = [
+        format!("name={}", html::urlencoding_lite("Read twice")),
+        format!(
+            "description={}",
+            html::urlencoding_lite("Read the node twice before deciding anything")
+        ),
+        format!(
+            "rationale={}",
+            html::urlencoding_lite("Two reads in a row catch a node that flaps")
+        ),
+        "tool=get_node_status".to_string(),
+        "arguments=".to_string(),
+        format!("note={}", html::urlencoding_lite("first read")),
+        "tool=diagnose_node".to_string(),
+        "arguments=".to_string(),
+        format!("note={}", html::urlencoding_lite("second read")),
+    ]
+    .join("&");
+    let written = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/hermes/skills"),
+        &body,
+    );
+    assert_eq!(written.status(), 303, "a written procedure redirects back");
+
+    let stored = repository.list_hermes_skills(&node_id).expect("skills");
+    assert_eq!(stored.len(), 1, "exactly one procedure was written");
+    let skill = stored[0].clone();
+    assert_eq!(
+        skill.origin,
+        neo_nexus::agents::hermes_skill::HermesSkillOrigin::Operator
+    );
+    assert_eq!(
+        skill.state,
+        neo_nexus::agents::hermes_skill::HermesSkillState::Proposed,
+        "writing a procedure is not switching one on"
+    );
+    assert_eq!(skill.steps.len(), 2);
+    assert_eq!(skill.steps[0].tool, "get_node_status");
+    assert_eq!(skill.steps[0].note, "first read");
+    assert_eq!(skill.steps[1].tool, "diagnose_node");
+    assert_eq!(
+        skill.rationale,
+        "Two reads in a row catch a node that flaps"
+    );
+    assert_eq!(skill.use_count, 0);
+
+    let events = repository.list_all_events().expect("events");
+    assert!(
+        events
+            .iter()
+            .any(|event| event.kind == neo_nexus::events::EventKind::OperatorSkillAuthored),
+        "the write must be journalled"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.kind == neo_nexus::events::EventKind::AgentSkillProposed),
+        "an operator write must not be journalled as the agent proposing"
+    );
+
+    let page = get_page(&http, &session, &format!("{base}/nodes/{node_id}"))
+        .into_string()
+        .expect("node page");
+    assert!(
+        page.contains("written by an operator"),
+        "the panel has to say who wrote it: {page}"
+    );
+
+    let review = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/hermes/skills/{}/state", skill.id),
+        "state=enabled",
+    );
+    assert_eq!(review.status(), 303);
+    assert_eq!(
+        repository
+            .load_hermes_skill(&node_id, &skill.id)
+            .expect("load")
+            .expect("skill")
+            .state,
+        neo_nexus::agents::hermes_skill::HermesSkillState::Enabled,
+        "the same review switches on a procedure an operator wrote"
+    );
+}
+
+/// A procedure an operator writes is held to the rules a proposal is held to:
+/// the tools the agent credential issued for this instance may call, the
+/// arguments those tools accept, and a name this node does not already hold.
+#[test]
+fn a_procedure_an_operator_writes_is_checked_like_a_proposal() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node_id = create_node(&server.db_path, "operator-refused", 31421);
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_id,
+        ))
+        .expect("save association");
+
+    let draft = |name: &str, description: &str, tool: &str, arguments: &str, note: &str| {
+        [
+            format!("name={}", html::urlencoding_lite(name)),
+            format!("description={}", html::urlencoding_lite(description)),
+            "rationale=".to_string(),
+            format!("tool={}", html::urlencoding_lite(tool)),
+            format!("arguments={}", html::urlencoding_lite(arguments)),
+            format!("note={}", html::urlencoding_lite(note)),
+        ]
+        .join("&")
+    };
+    let post = |body: &str| {
+        post_form_as(
+            &http,
+            &session,
+            &format!("{base}/nodes/{node_id}/hermes/skills"),
+            body,
+        )
+    };
+
+    for (label, body, expected) in [
+        (
+            "a workspace-wide tool",
+            draft("Export first", "Take a backup", "take_snapshot", "", ""),
+            "which is not a tool this credential may call",
+        ),
+        (
+            "a tool that manages skills",
+            draft("Recurse", "Propose again", "propose_skill", "", ""),
+            "which manages skills rather than the node",
+        ),
+        (
+            "an argument above the declared maximum",
+            draft(
+                "Long tail",
+                "Ask for more lines than the window holds",
+                "get_node_logs",
+                r#"{"lines":1000}"#,
+                "",
+            ),
+            "which allows at most 500",
+        ),
+        (
+            "arguments that are not JSON",
+            draft("Broken", "Not JSON at all", "get_node_status", "{oops", ""),
+            "does not pass its arguments as JSON",
+        ),
+        (
+            "a step that names no tool",
+            draft("Nameless", "No tool at all", "", "{}", "left over"),
+            "names no tool",
+        ),
+        (
+            "no name at all",
+            draft("", "Nothing to call it", "get_node_status", "", ""),
+            "A skill needs a name",
+        ),
+    ] {
+        let refused = post(&body);
+        assert_eq!(refused.status(), 303, "{label}");
+        let location = refused.header("location").expect("redirect back");
+        let flash = neo_nexus::web::html::percent_decode(location);
+        assert!(flash.contains(expected), "{label}: {flash}");
+    }
+
+    assert!(
+        repository
+            .list_hermes_skills(&node_id)
+            .expect("skills")
+            .is_empty(),
+        "a refused write must store nothing"
+    );
+    assert!(
+        !repository
+            .list_all_events()
+            .expect("events")
+            .iter()
+            .any(|event| event.kind == neo_nexus::events::EventKind::OperatorSkillAuthored),
+        "a refused write must not be journalled"
+    );
+
+    // A name this node already holds is refused whatever its case.
+    let written = post(&draft(
+        "Read twice",
+        "Read the node twice",
+        "get_node_status",
+        "",
+        "",
+    ));
+    assert_eq!(written.status(), 303);
+    let refused = post(&draft(
+        "read TWICE",
+        "The same name in another case",
+        "get_node_status",
+        "",
+        "",
+    ));
+    assert_eq!(refused.status(), 303);
+    let location = refused.header("location").expect("redirect back");
+    let flash = neo_nexus::web::html::percent_decode(location);
+    assert!(
+        flash.contains("already holds a skill named \"Read twice\""),
+        "the refusal has to name what is already there: {flash}"
+    );
+    assert_eq!(
+        repository
+            .list_hermes_skills(&node_id)
+            .expect("skills")
+            .len(),
+        1,
+        "the refused duplicate must not be written"
+    );
+}
+
 /// The empty queue has to name the oldest verdict, not the newest.
 ///
 /// "last judged 3s ago" was printed from the newest verdict while the summary

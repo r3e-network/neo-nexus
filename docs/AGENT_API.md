@@ -639,6 +639,8 @@ Nous Hermes AI Copilot Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for au
     `agent-skill-disabled`, `agent-skill-rejected`, `agent-skill-used`.
     `use_count` and `helped_count` are what the agent reported, and are only
     counted while the skill is enabled
+  - An operator can also write one on the instance page, held to the same
+    rules and journalled as `operator-skill-authored`; it lands `proposed`
 
 ---
 

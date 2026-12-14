@@ -36,7 +36,8 @@ pub const MAX_SKILL_STEP_NOTE_CHARS: usize = 256;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HermesSkillOrigin {
-    /// Typed by an operator on the instance page.
+    /// Typed by an operator on the instance page. It lands proposed, exactly
+    /// like a proposal from the agent, and the same review switches it on.
     Operator,
     /// Proposed by the guest agent through its MCP tools.
     Agent,

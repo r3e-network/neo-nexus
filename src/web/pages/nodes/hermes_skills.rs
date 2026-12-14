@@ -7,12 +7,16 @@
 //! is allowed to follow.
 
 use axum::{
-    extract::{Form, Path, State},
+    extract::{Form, Path, RawForm, State},
     response::{IntoResponse, Redirect, Response},
 };
 
 use crate::{
-    agents::hermes_skill::{HermesSkill, HermesSkillOrigin, HermesSkillState},
+    agents::hermes_skill::{
+        HermesSkill, HermesSkillOrigin, HermesSkillSave, HermesSkillState, HermesSkillStep,
+        MAX_SKILL_DESCRIPTION_CHARS, MAX_SKILL_NAME_CHARS, MAX_SKILL_RATIONALE_CHARS,
+        MAX_SKILL_STEPS, MAX_SKILL_STEP_NOTE_CHARS,
+    },
     core::node::NodeConfig,
     core::operations::{EventKind, EventSeverity, NewRuntimeEvent},
     web::{html, WebState},
@@ -152,6 +156,180 @@ pub async fn set_hermes_skill_state(
     }
 }
 
+/// What the form an operator writes a procedure with posts.
+///
+/// The step rows arrive as three repeated fields, so they are read in the
+/// order the page wrote them rather than through a struct: a form whose rows
+/// do not line up is refused instead of being paired up by guesswork.
+pub async fn write_hermes_skill(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+    RawForm(body): RawForm,
+) -> Response {
+    let back = format!("/nodes/{}", html::urlencoding_lite(&id));
+    let mut name = String::new();
+    let mut description = String::new();
+    let mut rationale = String::new();
+    let mut tools: Vec<String> = Vec::new();
+    let mut arguments: Vec<String> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    for (field, value) in url::form_urlencoded::parse(&body) {
+        match field.as_ref() {
+            "name" => name = value.into_owned(),
+            "description" => description = value.into_owned(),
+            "rationale" => rationale = value.into_owned(),
+            "tool" => tools.push(value.into_owned()),
+            "arguments" => arguments.push(value.into_owned()),
+            "note" => notes.push(value.into_owned()),
+            other => {
+                let message = format!(
+                    "This form carries a field it does not have ({other}), so nothing was written."
+                );
+                return refuse(&back, message);
+            }
+        }
+    }
+    if tools.len() != arguments.len() || tools.len() != notes.len() {
+        return refuse(
+            &back,
+            "The step rows did not arrive together, so nothing was written.",
+        );
+    }
+
+    let mut steps: Vec<HermesSkillStep> = Vec::new();
+    for (index, ((tool, given), note)) in tools.iter().zip(&arguments).zip(&notes).enumerate() {
+        let position = index + 1;
+        let tool = tool.trim();
+        let note = note.trim();
+        let given = given.trim();
+        if tool.is_empty() && given.is_empty() && note.is_empty() {
+            continue;
+        }
+        if tool.is_empty() {
+            return refuse(
+                &back,
+                format!(
+                    "Step {position} passes arguments but names no tool, so nothing was written."
+                ),
+            );
+        }
+        let parsed = if given.is_empty() {
+            serde_json::json!({})
+        } else {
+            match serde_json::from_str::<serde_json::Value>(given) {
+                Ok(value) => value,
+                Err(error) => {
+                    return refuse(
+                        &back,
+                        format!(
+                            "Step {position} does not pass its arguments as JSON ({error}), so nothing was written."
+                        ),
+                    )
+                }
+            }
+        };
+        if !parsed.is_object() {
+            return refuse(
+                &back,
+                format!("Step {position} must pass an object of arguments to {tool}, so nothing was written."),
+            );
+        }
+        steps.push(HermesSkillStep {
+            tool: tool.to_string(),
+            arguments: parsed,
+            note: note.to_string(),
+        });
+    }
+
+    let node = match state.workspace.list_nodes() {
+        Ok(nodes) => nodes.into_iter().find(|node| node.id == id),
+        Err(error) => {
+            return refuse(
+                &back,
+                format!("The instances could not be read ({error}), so nothing was written."),
+            )
+        }
+    };
+    let Some(node) = node else {
+        return refuse(
+            &back,
+            "This instance no longer exists, so nothing was written.",
+        );
+    };
+
+    let now = i64::try_from(crate::web::time::now_unix()).unwrap_or_default();
+    let skill = HermesSkill {
+        id: format!("skill-{}", uuid::Uuid::new_v4().simple()),
+        node_id: node.id.clone(),
+        name: name.trim().to_string(),
+        description: description.trim().to_string(),
+        steps,
+        origin: HermesSkillOrigin::Operator,
+        // Writing a procedure is not switching one on. It lands where an
+        // agent proposal lands, so the one review that decides what the
+        // agent on this node may follow stays the only one.
+        state: HermesSkillState::Proposed,
+        rationale: rationale.trim().to_string(),
+        created_at_unix: now,
+        updated_at_unix: now,
+        use_count: 0,
+        helped_count: 0,
+        last_used_at_unix: None,
+    };
+    if let Err(error) = skill.check_shape() {
+        return refuse(&back, format!("{error}, so nothing was written."));
+    }
+    // The catalogue a credential confined to this instance is offered, the
+    // same one the enable path checks against: a procedure that credential
+    // may not follow would be written here and refused at review.
+    let catalogue = crate::web::api::hermes_tools::catalogue(true);
+    if let Err(error) = crate::web::api::hermes_skills::validate_steps(&catalogue, &skill.steps) {
+        return refuse(&back, format!("{error}, so nothing was written."));
+    }
+    match state.commands.save_hermes_skill(&skill) {
+        Ok(HermesSkillSave::Saved) => {
+            if let Err(error) = state.commands.record_event(NewRuntimeEvent {
+                node_id: Some(node.id.clone()),
+                node_name: Some(node.name.clone()),
+                kind: EventKind::OperatorSkillAuthored,
+                severity: EventSeverity::Info,
+                message: format!(
+                    "Operator wrote skill \"{}\" with {} step(s); it does nothing until it is enabled",
+                    skill.name,
+                    skill.steps.len()
+                ),
+            }) {
+                log::error!("Operator skill journal entry could not be written: {error:#}");
+            }
+            Redirect::to(
+                &html::Flash::ok(format!(
+                    "Skill \"{}\" was written. It does nothing until you enable it here.",
+                    skill.name
+                ))
+                .redirect(&back),
+            )
+            .into_response()
+        }
+        Ok(HermesSkillSave::NameTaken { existing }) => refuse(
+            &back,
+            format!(
+                "This instance already holds a skill named \"{existing}\". Give this one another name; nothing was written."
+            ),
+        ),
+        Err(error) => refuse(
+            &back,
+            format!("The skill could not be written ({error}), so nothing was written."),
+        ),
+    }
+}
+
+/// Send an operator back to the instance page carrying why nothing was
+/// written.
+fn refuse(back: &str, message: impl Into<String>) -> Response {
+    let message: String = message.into();
+    Redirect::to(&html::Flash::danger(message).redirect(back)).into_response()
+}
+
 /// The skills panel for an instance page.
 ///
 /// Renders nothing at all for a node with no enrolled agent and no stored
@@ -185,7 +363,7 @@ pub(crate) fn hermes_skills_card(state: &WebState, node: &NodeConfig) -> String 
     }
     let encoded_id = html::urlencoding_lite(&node.id);
     let body = if skills.is_empty() {
-        "<p class=\"muted\" style=\"font-size: 13px; margin: 0;\">This node has no stored skills. An enrolled agent can propose one; a proposal does nothing until you enable it here.</p>".to_string()
+        "<p class=\"muted\" style=\"font-size: 13px; margin: 0;\">This node has no stored skills. An enrolled agent can propose one, and you can write one below; either way it does nothing until you enable it here.</p>".to_string()
     } else {
         skills
             .iter()
@@ -193,13 +371,15 @@ pub(crate) fn hermes_skills_card(state: &WebState, node: &NodeConfig) -> String 
             .collect::<Vec<_>>()
             .join("\n")
     };
+    let draft = draft_form(&encoded_id);
     format!(
         r#"<div class="panel" style="margin-top: 12px;">
             <h3>🧩 Agent skills</h3>
             <p class="muted" style="font-size: 13px;">
-                A skill is a stored procedure: an ordered list of tool calls the guest agent wrote down for itself. It grants nothing. Every step is an ordinary tool call, so the autonomous-healing grant, a restart hold and the hourly budgets still apply when a step runs.
+                A skill is a stored procedure: an ordered list of tool calls the guest agent wrote down for itself, or that you write down for it. It grants nothing. Every step is an ordinary tool call, so the autonomous-healing grant, a restart hold and the hourly budgets still apply when a step runs.
             </p>
             {body}
+            {draft}
         </div>"#
     )
 }
@@ -272,6 +452,54 @@ fn skill_panel(encoded_id: &str, skill: &HermesSkill) -> String {
         origin = origin,
         usage = html::escape(&usage),
         buttons = review_buttons(encoded_id, skill),
+    )
+}
+
+/// The form an operator writes a procedure with.
+///
+/// The same shape the agent proposes with, so a procedure written here and
+/// one proposed there are held to the same rules and reviewed the same way.
+/// One row per step, and a row left empty is skipped.
+fn draft_form(encoded_id: &str) -> String {
+    let rows: String = (1..=MAX_SKILL_STEPS)
+        .map(|position| {
+            format!(
+                r#"<tr>
+                        <td style="padding: 2px;"><input type="text" name="tool" maxlength="128" aria-label="Step {position} tool"></td>
+                        <td style="padding: 2px;"><input type="text" name="arguments" placeholder="{{}}" aria-label="Step {position} arguments"></td>
+                        <td style="padding: 2px;"><input type="text" name="note" maxlength="{max_note}" aria-label="Step {position} note"></td>
+                    </tr>"#,
+                max_note = MAX_SKILL_STEP_NOTE_CHARS,
+            )
+        })
+        .collect();
+    format!(
+        r#"<details style="margin-top: 12px;">
+            <summary style="cursor: pointer; font-size: 13px;">Write a procedure for this instance</summary>
+            <p class="muted" style="font-size: 13px; margin: 8px 0;">
+                A procedure you write lands proposed, exactly like one the agent proposes, and does nothing until you enable it here. Every step must name a tool the agent credential issued for this instance may call and pass an object of arguments that tool accepts. Leave a row empty to skip it.
+            </p>
+            <form method="post" action="/nodes/{node}/hermes/skills">
+                <label style="display: block; margin-bottom: 6px; font-size: 13px;">Name<br>
+                    <input type="text" name="name" maxlength="{max_name}" required style="width: 100%;"></label>
+                <label style="display: block; margin-bottom: 6px; font-size: 13px;">What it does<br>
+                    <input type="text" name="description" maxlength="{max_description}" required style="width: 100%;"></label>
+                <label style="display: block; margin-bottom: 6px; font-size: 13px;">Why it is worth having (optional)<br>
+                    <input type="text" name="rationale" maxlength="{max_rationale}" style="width: 100%;"></label>
+                <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 8px;">
+                    <thead>
+                        <tr><th style="text-align: left;">Tool</th><th style="text-align: left;">Arguments (JSON object)</th><th style="text-align: left;">Note</th></tr>
+                    </thead>
+                    <tbody>{rows}</tbody>
+                </table>
+                <button type="submit" class="btn small primary">Write this procedure</button>
+            </form>
+        </details>"#,
+        node = encoded_id,
+        rows = rows,
+        max_name = MAX_SKILL_NAME_CHARS,
+        max_description = MAX_SKILL_DESCRIPTION_CHARS,
+        max_rationale = MAX_SKILL_RATIONALE_CHARS,
     )
 }
 

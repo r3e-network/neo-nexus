@@ -207,6 +207,32 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the seventy-third round
+
+* **An operator could not write a procedure, only review the ones the agent
+  proposed.** `HermesSkillOrigin::Operator` has always existed, the schema has
+  always accepted it and the panel has always rendered "written by an operator"
+  — and nothing constructed it, so an operator who already knew the procedure
+  they wanted had no way to record it. The instance page now carries a form
+  that writes one: the rows arrive as three repeated fields, a form whose rows
+  do not line up or that carries a field the page does not write is refused,
+  and the procedure is held to the rules a proposal is held to — every step
+  names a tool the credential issued for this instance may call and passes only
+  arguments that tool accepts, and the name must be one this node does not
+  already hold. It lands `proposed`, so the review that switches on a proposal
+  is still the only thing that lets an agent follow it.
+* **The write is journalled as `operator-skill-authored`**, a kind of its own
+  rather than `agent-skill-proposed`: the proposal budget is counted from the
+  journal, so an operator writing a procedure would otherwise spend the hourly
+  allowance of the agent.
+* **Two tests pin it**: a written procedure lands proposed, is journalled under
+  the new kind, reads back as written by an operator and is switched on by the
+  same review; and six refusals — a workspace-wide tool, a tool that manages
+  skills, an argument above a declared maximum, arguments that are not JSON, a
+  step that names no tool and no name at all — plus a name this node already
+  holds in another case, none of which store or journal anything. Reverted,
+  both fail.
+
 ### Closed in the seventy-second round
 
 * **A published name held by a link was replaced instead of refused.**
