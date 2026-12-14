@@ -322,7 +322,7 @@ fn nodes_are_compared_only_against_the_chain_they_actually_joined() {
             )
         })
         .collect();
-    let heads = reference_heads(&nodes, &histories);
+    let heads = reference_heads(&nodes, &histories, NOW, stale_sample_seconds(30));
 
     assert_eq!(
         heads.get(&behind.id),
@@ -364,11 +364,54 @@ fn a_node_alone_on_its_chain_is_not_compared_against_itself() {
         })
         .collect();
 
-    assert!(reference_heads(&nodes, &histories).is_empty());
+    assert!(reference_heads(&nodes, &histories, NOW, stale_sample_seconds(30)).is_empty());
     assert_eq!(
         NodeSample::not_observable(&only.id, NOW).chain_key(ChainFamily::NeoN3),
         None,
         "and a node that has not reported its magic cannot be grouped either"
+    );
+}
+
+/// A node whose sampling stopped while it was ahead must not stay the
+/// yardstick for the rest of the chain.
+///
+/// The guard chain already refuses to judge a node from a reading older than
+/// three monitoring intervals. Before this rule the same reading could still
+/// be elected reference head, so every healthy node on the chain was reported
+/// as behind a height nobody was producing — and the one node that had
+/// actually failed was the one the fleet was measured against.
+#[test]
+fn a_reading_too_old_to_judge_a_node_cannot_be_the_reference_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let ahead = node(&state, "ahead", 30332, NodeStatus::Running);
+    let behind = node(&state, "behind", 30432, NodeStatus::Running);
+    let nodes = vec![ahead.clone(), behind.clone()];
+
+    const PRIVATE: u64 = 1_230_000;
+    let stale_after = stale_sample_seconds(30);
+    state
+        .repository
+        .record_node_sample(&answered(&ahead, 9_000, NOW - stale_after - 1, PRIVATE))
+        .unwrap();
+    state
+        .repository
+        .record_node_sample(&answered(&behind, 8_000, NOW, PRIVATE))
+        .unwrap();
+
+    let histories: std::collections::BTreeMap<String, Vec<NodeSample>> = nodes
+        .iter()
+        .map(|node| {
+            (
+                node.id.clone(),
+                state.repository.recent_node_samples(&node.id, 8).unwrap(),
+            )
+        })
+        .collect();
+
+    assert!(
+        reference_heads(&nodes, &histories, NOW, stale_after).is_empty(),
+        "the stale height is not a head, and one node left on the chain has nothing to compare against"
     );
 }
 

@@ -700,6 +700,26 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the fifty-first round
+
+The last open item from the forty-sixth round's metrics and observation
+audit.
+
+* **A stale reading could be the reference head.** `reference_heads` grouped
+  every node whose history carried a height, whatever its age, and elected the
+  highest. A node whose sampling stopped while it was ahead therefore stayed
+  the yardstick for its chain for as long as its rows were retained, and every
+  healthy node on that chain reported a lag against a height nobody was
+  producing — while the guard chain was refusing to judge that same node from
+  that same reading. The election now applies `stale_sample_seconds`
+  (`src/observe/classify.rs`), the number the guard chain and the public status
+  already shared, and a reading dated in the future is refused with it.
+  `src/observe/fleet.rs`, `src/core/node_health.rs` and
+  `src/supervision/observation/evaluate.rs` all pass it, so a page cannot
+  compare a node against a reading the state machine would have rejected.
+* **One test pins it**: a reading too old to judge a node cannot be the
+  reference head. It fails against the old election.
+
 ### Closed in the fiftieth round
 
 The last telemetry item the forty-sixth round's metrics audit left open.

@@ -166,6 +166,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A reading too old to judge a node is no longer the reference head for its
+  chain.** `reference_heads` grouped every node whose history carried a
+  height, whatever its age, and elected the highest — so a node whose sampling
+  stopped while it was ahead stayed the yardstick for as long as its rows were
+  retained, and every healthy node on the chain was reported as behind a height
+  nobody was producing. The guard chain already refused to judge that node from
+  a reading this old; the election now refuses it too, on the same threshold
+  (`stale_sample_seconds`), and a reading dated in the future is refused with
+  it. A chain left with fewer than two fresh members reports no reference head
+  rather than comparing a node against itself. When the monitor policy cannot
+  be read, the default interval is used instead of a hardcoded 15s.
 - **The exposition now says when a health verdict was reached.** The `state`
   label said what the workspace concluded and nothing said when, so a
   supervision loop that had stopped left `neonexus_node_health{state="healthy"}`

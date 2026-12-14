@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 use crate::{
     events::EventKind,
     observe::{
-        classify, derive, reference_heads, HealthInputs, HealthPolicy, HealthState,
-        HealthTransition, NodeHealth, NodeSample, ReferenceHead, Scheduler, Verdict,
+        classify, derive, reference_heads, stale_sample_seconds, HealthInputs, HealthPolicy,
+        HealthState, HealthTransition, NodeHealth, NodeSample, ReferenceHead, Scheduler, Verdict,
         SAMPLES_KEPT_PER_NODE, TRANSITIONS_KEPT_PER_NODE,
     },
     types::NodeConfig,
@@ -95,12 +95,19 @@ pub(super) fn evaluate_fleet(
                 .collect()
         });
     let labs = state.repository.lab_expected_peers().unwrap_or_default();
-    let references = reference_heads(nodes, &histories);
 
-    let monitor_interval_secs = state
-        .repository
-        .load_rpc_health_monitor_policy()
-        .map_or(15, |policy| policy.normalized().interval_seconds);
+    let monitor_interval_secs = state.repository.load_rpc_health_monitor_policy().map_or(
+        crate::rpc_health::RpcHealthMonitorPolicy::DEFAULT_INTERVAL_SECONDS,
+        |policy| policy.normalized().interval_seconds,
+    );
+    // The same threshold the guard chain applies to each node below, so a
+    // reading too old to judge a node is also too old to measure its peers by.
+    let references = reference_heads(
+        nodes,
+        &histories,
+        now_unix,
+        stale_sample_seconds(monitor_interval_secs),
+    );
 
     let mut changed = false;
     for node in nodes {

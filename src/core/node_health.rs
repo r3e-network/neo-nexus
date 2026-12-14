@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 
 use crate::{
-    observe::{derive, reference_heads, Derived, NodeSample},
+    observe::{derive, reference_heads, stale_sample_seconds, Derived, NodeSample},
     repository::Repository,
     rpc_health::RpcHealthRecord,
     types::NodeConfig,
@@ -84,7 +84,18 @@ pub fn fleet_chain_view(
     now_unix: u64,
 ) -> Result<Vec<NodeChainView>> {
     let mut histories = repository.fleet_sample_histories(nodes, CHAIN_VIEW_WINDOW)?;
-    let references = reference_heads(nodes, &histories);
+    let monitor_interval_secs = repository.load_rpc_health_monitor_policy().map_or(
+        crate::rpc_health::RpcHealthMonitorPolicy::DEFAULT_INTERVAL_SECONDS,
+        |policy| policy.normalized().interval_seconds,
+    );
+    // A page must not compare a node against a reading the state machine
+    // would already have refused to judge it by.
+    let references = reference_heads(
+        nodes,
+        &histories,
+        now_unix,
+        stale_sample_seconds(monitor_interval_secs),
+    );
     let health: BTreeMap<String, NodeHealth> = repository
         .list_node_health()?
         .into_iter()

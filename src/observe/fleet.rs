@@ -26,9 +26,20 @@ use crate::types::NodeConfig;
 /// alone on its chain: comparing a node against itself always puts it exactly
 /// at the head, and "0 blocks behind" on a single-node private chain is a
 /// number that means nothing while reading as reassurance.
+///
+/// A node whose newest sample is older than `max_age_seconds` is not grouped
+/// at all. The guard chain already refuses to judge a node from a reading
+/// that old, and a reading that cannot judge one node cannot be the yardstick
+/// for the others: without this rule a node whose sampling stopped while it
+/// was ahead stays the reference head for as long as its rows are retained,
+/// and every healthy node on the chain is reported as behind a height nobody
+/// is producing. The caller passes the same number the guard chain uses,
+/// [`stale_sample_seconds`](super::stale_sample_seconds).
 pub fn reference_heads(
     nodes: &[NodeConfig],
     histories: &BTreeMap<String, Vec<NodeSample>>,
+    now_unix: u64,
+    max_age_seconds: u64,
 ) -> BTreeMap<String, ReferenceHead> {
     let mut chains: BTreeMap<String, Vec<(&NodeConfig, u64)>> = BTreeMap::new();
     for node in nodes {
@@ -38,6 +49,15 @@ pub fn reference_heads(
         let Some(latest) = history.first() else {
             continue;
         };
+        // A sample this old is not evidence of where the chain is now. A
+        // timestamp in the future is a clock problem and is refused for the
+        // same reason.
+        if now_unix
+            .checked_sub(latest.sampled_at_unix)
+            .is_none_or(|age| age > max_age_seconds)
+        {
+            continue;
+        }
         let (Some(key), Some(height)) = (
             latest_chain_key(history, node.node_type.family()),
             latest.block_height.value().copied(),

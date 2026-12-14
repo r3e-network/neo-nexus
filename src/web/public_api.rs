@@ -74,9 +74,7 @@ pub async fn status(State(state): State<WebState>) -> Response {
             .min();
         // The same number the state machine uses to decide a reading is too old
         // to judge: three monitoring intervals, never less than 45s.
-        let stale_after = crate::observe::HealthPolicy::for_block_interval(None)
-            .with_monitor_interval(monitor.interval_seconds)
-            .stale_sample_seconds;
+        let stale_after = crate::observe::stale_sample_seconds(monitor.interval_seconds);
         Ok(PublicStatusEnvelope {
             status: PublicStatus {
                 total_nodes: nodes.len(),

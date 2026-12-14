@@ -28,6 +28,23 @@ use super::{
 /// journal and the state machine cannot drift apart.
 pub const UNREACHABLE_AFTER_FAILURES: u32 = 3;
 
+/// The floor on how old a sample may be before it stops being evidence.
+const DEFAULT_STALE_SAMPLE_SECONDS: u64 = 45;
+
+/// How old a sample may be before it stops being evidence of anything
+/// current.
+///
+/// One function, because three surfaces have to agree on the number: the
+/// guard chain that refuses to judge a node from a stale reading, the
+/// reference-head election that refuses to measure other nodes against one,
+/// and the public status that reports whether the fleet's verdicts are still
+/// fresh. Three monitoring intervals, never less than the floor, so a
+/// workspace polling every few minutes does not flap healthy nodes to
+/// `Unknown` between rounds.
+pub fn stale_sample_seconds(monitor_interval_seconds: u64) -> u64 {
+    DEFAULT_STALE_SAMPLE_SECONDS.max(monitor_interval_seconds.saturating_mul(3))
+}
+
 /// The thresholds the guard chain compares against.
 ///
 /// Derived from what the node reported wherever possible — `stall_seconds`
@@ -64,7 +81,7 @@ impl HealthPolicy {
             unreachable_after: UNREACHABLE_AFTER_FAILURES,
             stall_seconds: (interval * 20).clamp(60, 900),
             sync_enter_lag: (120 / interval).max(10),
-            stale_sample_seconds: 45,
+            stale_sample_seconds: DEFAULT_STALE_SAMPLE_SECONDS,
             latency_degraded_ms: 1000,
         }
     }
@@ -72,9 +89,7 @@ impl HealthPolicy {
     /// Ensure `stale_sample_seconds` never falls below 3x the configured monitor
     /// interval so slow polling cadences do not flap healthy nodes to `Unknown`.
     pub fn with_monitor_interval(mut self, interval_seconds: u64) -> Self {
-        self.stale_sample_seconds = self
-            .stale_sample_seconds
-            .max(interval_seconds.saturating_mul(3));
+        self.stale_sample_seconds = stale_sample_seconds(interval_seconds);
         self
     }
 }
