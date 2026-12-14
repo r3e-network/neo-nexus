@@ -207,6 +207,24 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the seventy-first round
+
+* **A stored skill step could hold an argument the tool would refuse.**
+  `validate_steps` checked only the keys a step passes and the ones the tool
+  requires, so a proposal could store a line count above the window, a manifest
+  format nobody offers, or a number where a string belongs — and an operator
+  reads a procedure and enables it on the strength of that check, while
+  `propose_skill` promises that every step passes only arguments that tool
+  accepts. The value is now checked against the schema the catalogue publishes:
+  `type`, `minimum`, `maximum`, `maxLength`, `enum`, `minItems` and `maxItems`.
+  The same check runs again when a skill is switched on, so a step stored under
+  an older build is refused at review rather than by an agent failing to follow
+  it.
+* **Two tests pin it**: six refusals at proposal time, and a step written
+  straight into the workspace with a line count the current build no longer
+  accepts is refused at enable with the bound named, stays proposed, and
+  journals no approval. Reverted to the key-only check, both fail.
+
 ### Closed in the seventieth round
 
 * **The log tool handed to an agent advertised an unbounded `lines` argument
