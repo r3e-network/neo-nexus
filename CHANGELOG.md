@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A backup name whose directory cannot be inspected is no longer handed out
+  as free.** The shared backup-name allocator asked `Path::exists()` about each
+  candidate beside the config, so a metadata failure that was not absence read
+  as an empty slot — potentially overwriting an existing backup or failing
+  later with no hint that the name was never checked. Only NotFound now counts
+  as free; a failed inspection is returned as an error naming the path and the
+  reason, for both drift reconciliation and the headless generator.
 - **A neo-cli plugin assembly that cannot be inspected is no longer called not
   installed.** The signing-runtime root check matched `symlink_metadata` with
   `Err(_)`, so a permission refusal or a malformed path produced the same

@@ -218,3 +218,15 @@ fn an_uninspectable_config_path_is_not_reported_as_missing() {
     assert!(text.contains("could not be inspected"), "{text}");
     assert!(!text.contains("does not exist"), "{text}");
 }
+
+/// A backup name that cannot be checked for occupancy is refused rather than
+/// handed out as free.
+#[test]
+fn a_backup_path_that_cannot_be_inspected_is_not_assumed_free() {
+    let config_path = std::path::Path::new("inspectable\0dir/config.toml");
+    let error = unique_backup_path(config_path, "config.toml", "drift-bak", 42)
+        .expect_err("an uninspectable backup path must be refused");
+    let text = error.to_string();
+    assert!(text.contains("could not be inspected"), "{text}");
+    assert!(text.contains("inspectable"), "{text}");
+}

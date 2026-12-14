@@ -417,17 +417,32 @@ pub(crate) fn unique_backup_path(
     timestamp: u64,
 ) -> Result<PathBuf> {
     let first = config_path.with_file_name(format!("{base_name}.{suffix}.{timestamp}"));
-    if !first.exists() {
+    if !backup_name_is_taken(&first)? {
         return Ok(first);
     }
     for seq in 1..=1_000 {
         let candidate =
             config_path.with_file_name(format!("{base_name}.{suffix}.{timestamp}.{seq}"));
-        if !candidate.exists() {
+        if !backup_name_is_taken(&candidate)? {
             return Ok(candidate);
         }
     }
     anyhow::bail!("could not allocate a unique {suffix} backup file after 1000 attempts");
+}
+
+/// Whether a name beside the config is already occupied.
+///
+/// Only NotFound means the name is free. A metadata failure that is not absence
+/// is returned as an error rather than treated as an empty slot: handing the
+/// name out could overwrite a backup this run never saw or make the write fail
+/// later with no hint that the name was never inspectable.
+fn backup_name_is_taken(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error)
+            .with_context(|| format!("backup path {} could not be inspected", path.display())),
+    }
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
