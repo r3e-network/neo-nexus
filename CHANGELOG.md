@@ -224,6 +224,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two confirmation pages no longer call an unreadable path an absent one.**
+  The snapshot apply confirmation read the node's data directory with
+  `read_dir(..).map(..).ok()` and the plugin removal confirmation stat'ed the
+  package directory with `.is_ok()`. Both folded every failure into "it is
+  not there yet": the snapshot page told the operator the apply would create
+  the directory, and the plugin page said the removal would be refused rather
+  than reported as done, when the truth was that the path could not be read.
+  Only `NotFound` says the directory is absent now; any other error is shown
+  with its message, so neither page claims a state it did not read.
 - **An identity history review no longer vanishes when its peer reads fail.**
   The review that looks for a second node to re-check a conflicting block hash
   read the lab membership and the fleet with `.ok()?`. An unreadable

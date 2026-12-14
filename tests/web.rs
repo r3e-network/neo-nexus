@@ -14338,3 +14338,90 @@ fn a_smoke_test_whose_fleet_read_failed_does_not_say_the_node_was_not_found() {
     );
     assert_eq!(answered.status(), 303);
 }
+
+/// A data directory that cannot be read is not one that does not exist yet:
+/// the snapshot confirmation page used to tell the operator the apply would
+/// create it, whatever the reason the read failed for.
+#[test]
+fn a_snapshot_confirmation_whose_data_directory_cannot_be_read_does_not_say_it_is_absent() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("open workspace");
+    let source_dir = tempfile::tempdir().expect("temp snapshot source");
+    let source_path = source_dir.path().join("chain.tar.gz");
+    {
+        let file = std::fs::File::create(&source_path).expect("create archive");
+        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+        let mut builder = tar::Builder::new(encoder);
+        let payload = b"node data package";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(payload.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "chain/CURRENT", std::io::Cursor::new(payload))
+            .expect("append entry");
+        builder.finish().expect("finish archive");
+    }
+    let (sha256, _bytes) =
+        neo_nexus::snapshots::sha256_file(&source_path).expect("hash snapshot source");
+    let node = repository
+        .create_node(NewNode {
+            name: "unreadable-target".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "v0.1.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 27482,
+            p2p_port: 27483,
+            ws_port: None,
+        })
+        .expect("create node");
+    let save = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/save"),
+        &format!(
+            "id=unreadable-snap&label=Unreadable+Snapshot&network=testnet&node_type=neo-rs\
+             &source_path={}&source_url=&download_file_name=&download_max_bytes=&expected_sha256={}",
+            html::urlencoding_lite(&source_path.display().to_string()),
+            sha256,
+        ),
+    );
+    assert_eq!(save.status(), 303);
+    let snapshot_id = repository
+        .list_fast_sync_snapshots()
+        .expect("list snapshots")
+        .into_iter()
+        .next()
+        .expect("one snapshot registered")
+        .id;
+    let work_dir = neo_nexus::types::node_workspace_path(
+        server.db_path.parent().expect("root").join("nodes"),
+        &node.id,
+    )
+    .expect("work dir");
+    let data_dir = work_dir.join("data").join("testnet");
+    std::fs::create_dir_all(data_dir.parent().expect("data parent")).expect("create data parent");
+    std::fs::write(&data_dir, "not a directory")
+        .expect("place a file where the data directory belongs");
+    let confirm = get_page(
+        &http,
+        &session,
+        &format!("{base}/snapshots/{snapshot_id}/apply/{}", node.id),
+    )
+    .into_string()
+    .expect("html");
+    assert!(
+        confirm.contains("it could not be read"),
+        "a data directory that could not be read must say so: {confirm}"
+    );
+    assert!(
+        !confirm.contains("does not exist yet"),
+        "a failed read was reported as an absent directory: {confirm}"
+    );
+}

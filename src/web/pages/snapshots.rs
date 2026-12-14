@@ -607,9 +607,14 @@ pub async fn apply_confirmation(
             }
         };
     let data_dir = crate::snapshots::resolve_node_data_dir(&node, &workspace_dir);
-    let present = std::fs::read_dir(&data_dir)
-        .map(|entries| entries.count())
-        .ok();
+    // Only NotFound says the directory is absent. A permission refusal or a
+    // path that is not a directory used to be folded into the same sentence,
+    // which is the one on this page that says writing there is safe.
+    let present = match std::fs::read_dir(&data_dir) {
+        Ok(entries) => Ok(Some(entries.count())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    };
 
     let mode = crate::snapshots::snapshot_apply_mode(&snapshot);
     let refusal = if node.status.is_active() || node.pid.is_some() {
@@ -666,8 +671,11 @@ pub async fn apply_confirmation(
         .bytes
         .map_or_else(|| "size not recorded".to_string(), format_bytes);
     let there = match present {
-        Some(count) => format!("it holds {count} entries now"),
-        None => "it does not exist yet, and the apply creates it".to_string(),
+        Ok(Some(count)) => format!("it holds {count} entries now"),
+        Ok(None) => "it does not exist yet, and the apply creates it".to_string(),
+        Err(error) => format!(
+            "it could not be read ({error}), so this page cannot say whether it exists or what it holds"
+        ),
     };
 
     page(format!(

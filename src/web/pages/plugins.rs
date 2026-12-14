@@ -81,6 +81,24 @@ fn removal_target(
     Ok((node, parsed))
 }
 
+/// What the removal confirmation page says about the package directory now.
+///
+/// Only NotFound says the directory is absent. A stat that failed for any other
+/// reason — a parent that is not a directory, a permission refusal — does not
+/// say the package is gone, and this page used to render it as one that is
+/// not there.
+fn package_presence_label(metadata: std::io::Result<std::fs::Metadata>) -> String {
+    match metadata {
+        Ok(_) => "yes".to_string(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            "no — the removal will be refused rather than reported as done".to_string()
+        }
+        Err(error) => {
+            format!("could not be read ({error}); whether the directory is there is unknown")
+        }
+    }
+}
+
 /// GET /plugins/{node_id}/packages/{plugin_id}/remove — the confirmation step.
 ///
 /// Removing a package deletes a directory, and there was no way to do it at
@@ -127,7 +145,7 @@ pub async fn remove_package_form(
             )
         }
     };
-    let present = std::fs::symlink_metadata(&path).is_ok();
+    let present = package_presence_label(std::fs::symlink_metadata(&path));
 
     // Two refusals, each with the way out stated on the page rather than in a
     // flash the operator may never see.
@@ -215,11 +233,7 @@ pub async fn remove_package_form(
         node = html::escape(&node.name),
         plugin = html::escape(&plugin_id.to_string()),
         path = html::escape(&path.display().to_string()),
-        present = if present {
-            "yes"
-        } else {
-            "no — the removal will be refused rather than reported as done"
-        },
+        present = html::escape(&present),
         record = html::escape(&record_text),
         form = form,
     );
@@ -796,3 +810,7 @@ pub async fn toggle(
     };
     Redirect::to(&sanitize_toggle_redirect(&id, &input.return_to, &flash)).into_response()
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/web/plugins.rs"]
+mod tests;

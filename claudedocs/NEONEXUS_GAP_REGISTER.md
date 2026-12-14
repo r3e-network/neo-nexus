@@ -143,6 +143,21 @@ seventy-seventh through ninetieth rounds, so this file stays inside the
 maintenance-file line limit the source-quality gate enforces. Nothing in them is
 open work.
 
+### Closed in the hundred and twelfth round
+
+* **Two confirmation pages rendered an unreadable directory as an absent one.**
+  The snapshot apply confirmation folded `std::fs::read_dir` into `.ok()` and
+  the plugin removal confirmation used `symlink_metadata(..).is_ok()`: a
+  permission refusal or a path that is not a directory read as "it does not
+  exist yet, and the apply creates it" on one page and as "the removal will
+  be refused rather than reported as done" on the other. Only `NotFound`
+  says the directory is absent now; any other failure is shown with its error
+  and says the page cannot tell whether the path exists or what it holds.
+* **One test pins each page**: a snapshot confirmation whose data directory is
+  a file, and a pure presence label handed a permission refusal. Reverted,
+  the first fails the assertion and the second no longer compiles because the
+  helper is gone.
+
 ### Closed in the hundred and tenth round
 
 * **An identity history review treated a failed peer read as no peer at all.**
