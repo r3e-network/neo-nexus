@@ -1234,12 +1234,14 @@ pub(super) async fn call(
                     "result": { "content": [{ "type": "text", "text": text }] }
                 }))
                 .into_response(),
-                Ok(Err(err)) => Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": req.id,
-                    "error": { "code": -32000, "message": format!("Drift check failed: {err:#}") }
-                }))
-                .into_response(),
+                // The chain names the managed config's absolute path and the
+                // account that owns it, and this tool trims that path out of a
+                // successful answer for a confined credential. The caller of an
+                // MCP tool may be a third-party model, so the detail is logged
+                // and the answer says only what could not be read.
+                Ok(Err(err)) => {
+                    read_failed(req.id.as_ref(), "this node's configuration drift", &err)
+                }
                 Err(err) => Json(json!({
                     "jsonrpc": "2.0",
                     "id": req.id,
@@ -1254,13 +1256,20 @@ pub(super) async fn call(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            // Answered before the read, so the one refusal that is safe and
+            // actionable to hand back is not swallowed by the generic read
+            // failure below.
+            if !arguments.as_object().is_some_and(|v| v.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
             let state = state.clone();
             let node = node.clone();
             let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
-                anyhow::ensure!(
-                    arguments.as_object().is_some_and(|v| v.is_empty()),
-                    "This tool accepts no arguments"
-                );
                 let states = state.workspace.list_plugin_states(&node.id)?;
                 let entries: Vec<Value> = crate::catalog::PluginCatalog
                     .for_node_type(node.node_type)
@@ -1313,12 +1322,11 @@ pub(super) async fn call(
                     "result": { "content": [{ "type": "text", "text": text }] }
                 }))
                 .into_response(),
-                Ok(Err(err)) => Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": req.id,
-                    "error": { "code": -32000, "message": format!("Plugin state read failed: {err:#}") }
-                }))
-                .into_response(),
+                // The database error names workspace tables and why the read
+                // failed. The caller of an MCP tool may be a third-party model,
+                // so the detail is logged and the answer says only what could
+                // not be read.
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "this node's plugin state", &err),
                 Err(err) => Json(json!({
                     "jsonrpc": "2.0",
                     "id": req.id,

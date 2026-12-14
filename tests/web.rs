@@ -11240,3 +11240,135 @@ fn the_exported_readiness_report_carries_the_signing_runtime_root_finding() {
         reports[0]
     );
 }
+/// The drift tool trims the managed config's host path out of a successful
+/// answer for a confined credential, then handed the whole error chain -
+/// absolute path and all - back when the read failed. The caller of an MCP
+/// tool may be a third-party model, so the detail is logged, never returned.
+#[test]
+fn a_failed_drift_read_does_not_hand_the_agent_the_host_path() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    let node = repo
+        .create_node(NewNode {
+            name: "drift-leak".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 31632,
+            p2p_port: 31633,
+            ws_port: None,
+        })
+        .expect("create node");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node.id,
+    ))
+    .expect("save hermes");
+    let (_tok, secret) = repo
+        .create_api_token(
+            "drift-leak-tok",
+            vec![TokenPermission::HermesAgent(node.id.clone())],
+            None,
+        )
+        .expect("create token");
+
+    // A directory where the managed config belongs cannot be read as one,
+    // which is what a failed drift read looks like from here.
+    let work_dir =
+        neo_nexus::types::node_workspace_path(server.state.data_dir.join("nodes"), &node.id)
+            .expect("node work dir");
+    let target = neo_nexus::core::workspace::ConfigExporter::managed_target_path(&work_dir, &node);
+    std::fs::create_dir_all(&target).expect("a directory where the config belongs");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node.id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_config_drift"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("envelope");
+    let message = envelope["error"]["message"]
+        .as_str()
+        .expect("the refusal carries a message");
+    assert!(
+        !message.contains(&server.state.data_dir.display().to_string()),
+        "the refusal names the host path: {message}"
+    );
+    assert!(
+        message.contains("Could not read this node's configuration drift"),
+        "the refusal says what could not be read: {message}"
+    );
+}
+
+/// The plugin-state tool answered a failed database read with the database's
+/// own error, so an agent was handed the workspace schema. The caller of an
+/// MCP tool may be a third-party model.
+#[test]
+fn a_failed_plugin_state_read_does_not_hand_the_agent_the_database_detail() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    let node = repo
+        .create_node(NewNode {
+            name: "plugin-leak".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 31732,
+            p2p_port: 31733,
+            ws_port: None,
+        })
+        .expect("create node");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node.id,
+    ))
+    .expect("save hermes");
+    let (_tok, secret) = repo
+        .create_api_token(
+            "plugin-leak-tok",
+            vec![TokenPermission::HermesAgent(node.id.clone())],
+            None,
+        )
+        .expect("create token");
+    drop(repo);
+
+    // The table this tool reads is gone, which is what a failed read looks
+    // like from here.
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute_batch("DROP TABLE plugin_states;")
+        .expect("the plugin state table is dropped");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node.id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_plugin_state"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("envelope");
+    let message = envelope["error"]["message"]
+        .as_str()
+        .expect("the refusal carries a message");
+    assert!(
+        !message.contains("plugin_states") && !message.contains("no such table"),
+        "the refusal repeats the database error: {message}"
+    );
+    assert!(
+        message.contains("Could not read this node's plugin state"),
+        "the refusal says what could not be read: {message}"
+    );
+}
