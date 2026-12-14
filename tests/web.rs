@@ -7785,14 +7785,16 @@ fn hermes_stop_start_circuit_breaker_and_non_admin_snapshot_are_enforced() {
     let base = &server.base_url;
     let repository = Repository::open(&server.db_path).expect("workspace");
 
-    // 1. Enrolled with autonomous_healing = false -> stop_node and start_node are forbidden
+    // 1. Enrolled with autonomous_healing = false -> every tool that acts on
+    // the node is forbidden, including the smoke sweep that executes its
+    // installed binary.
     let mut assoc = neo_nexus::agents::HermesAgentAssociation::enrolled(&node_a);
     assoc.autonomous_healing = false;
     repository
         .save_hermes_agent(&assoc)
         .expect("save association");
 
-    for tool in ["stop_node", "start_node"] {
+    for tool in ["stop_node", "start_node", "smoke_test_node"] {
         let (status, body) = mcp_call(
             &http,
             base,

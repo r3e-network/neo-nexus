@@ -113,7 +113,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name": "smoke_test_node",
-            "description": "Run bounded --version/--help probes against this node's installed binary. This does not call the node's RPC, does not check its ports and does not test the running instance — use get_node_status and diagnose_node for those. Limited to 10 sweeps per hour.",
+            "description": "Run bounded --version/--help probes against this node's installed binary. This does not call the node's RPC, does not check its ports and does not test the running instance — use get_node_status and diagnose_node for those. Requires the autonomous self-healing grant for this instance. Limited to 10 sweeps per hour.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -1067,6 +1067,14 @@ pub(super) async fn call(
             .into_response()
         }
         "smoke_test_node" => {
+            // A sweep executes this node's installed binary. The agent
+            // configuration the console hands out lists it among the tools
+            // that need the autonomous-healing grant, so the endpoint has to
+            // hold it to that: an operator who paused healing to work on the
+            // node has not consented to the agent running its binary.
+            if let Some(refused) = require_autonomous_healing(req.id.as_ref(), association) {
+                return refused;
+            }
             if let Some(tripped) = check_action_budget(
                 state,
                 node,
