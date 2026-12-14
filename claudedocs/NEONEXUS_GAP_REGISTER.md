@@ -137,6 +137,27 @@ Those entries are kept verbatim in
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
+### Closed in the hundred and first round
+
+* **The edit form rendered stored settings it could not read as none, and then
+  saved them back.** The duty, plugin state, signer lease and guest agent the
+  editor showed each fell back to an empty value when its read failed: a failed
+  plugin read unchecked every plugin, a failed signer read left both boxes
+  blank, a failed duty read chose the default preset, and a failed guest agent
+  read unticked the box. The form is the whole submitted state — a plugin it
+  did not render comes back unticked and a blank signer pair is read as a
+  release — so saving it, even after changing only the name, wrote those
+  defaults over the stored settings. The edit form and the clone form now read
+  each of them with a named cause and refuse to render when one fails.
+* **The duty gate no longer re-gates on a duty it failed to read.** `duty_refusal`
+  read the current duty with `ok().flatten()`, so a failed read became "no
+  duty" and the gate either refused with the wrong reason or compared against
+  nothing. A failed read is now named and blocks the save.
+* **One test pins it**: with the duty, a plugin, the signer binding and the
+  guest agent each corrupted in turn, the edit page refuses to show the form
+  and says which read failed, the clone page refuses for a corrupt plugin list,
+  and the form returns once the rows are restored. Reverted, it fails.
+
 ### Closed in the hundredth round
 
 * **The editor judged drafts against an empty fleet when the fleet could not

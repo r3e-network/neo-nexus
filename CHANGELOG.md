@@ -216,6 +216,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The node editor no longer renders stored settings it could not read as
+  none.** The duty, plugin state, signer lease and guest agent the edit form
+  shows each fell back to an empty value when its read failed: every plugin
+  came back unticked, both signer boxes blank, the duty back to the default
+  preset and the guest agent unticked. The form is the whole submitted state —
+  an unticked plugin is saved as disabled and a blank signer pair is read as a
+  release — so saving it after changing only the name wrote those defaults over
+  the stored settings. The edit form and the clone form now read each setting
+  with a named cause and refuse to render when one fails. The duty gate on save
+  no longer treats a failed read of the stored duty as no duty either.
 - **The node editor no longer validates a draft against an empty fleet.** Its
   context and its save path read the fleet and fell back to an empty list when
   the read failed: a name already in use, a port already taken and an instance

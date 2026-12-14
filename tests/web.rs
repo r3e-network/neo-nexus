@@ -13602,7 +13602,8 @@ fn an_unreadable_fleet_is_refused_by_the_editor_instead_of_validating_nothing() 
         .into_string()
         .expect("html");
     assert!(
-        page.contains("The fleet could not be read"),
+        page.contains("The workspace could not be read")
+            && page.contains("failed to read the node fleet"),
         "an unreadable fleet was answered as a missing node: {page}"
     );
     assert!(
@@ -13616,6 +13617,143 @@ fn an_unreadable_fleet_is_refused_by_the_editor_instead_of_validating_nothing() 
     )
     .expect("restore the port");
     let restored = get_page(&http, &session, &format!("{base}/nodes/{node_id}/edit"))
+        .into_string()
+        .expect("html");
+    assert!(
+        restored.contains("name=\"rpc_port\""),
+        "the edit form did not come back: {restored}"
+    );
+}
+/// The edit form is the whole submitted state: a plugin it did not render comes
+/// back unticked and a blank signer pair is read as a release. Each of the
+/// stored settings it shows used to fall back to none when its read failed, so
+/// saving the form — even with only the name changed — wrote that default over
+/// the stored duty, plugin state, signer lease and guest agent.
+#[test]
+fn an_unreadable_node_setting_is_refused_by_the_editor_instead_of_rendering_defaults() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "editor-settings", 27344);
+    let edit_url = format!("{base}/nodes/{node_id}/edit");
+    let clone_url = format!("{base}/nodes/new?from={node_id}");
+
+    let db = rusqlite::Connection::open(&server.db_path).expect("sqlite");
+
+    // A duty row that cannot be decoded as text.
+    db.execute(
+        "INSERT INTO node_roles (node_id, role) VALUES (?1, x'00')",
+        rusqlite::params![node_id],
+    )
+    .expect("corrupt the duty");
+    let page = get_page(&http, &session, &edit_url)
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("The stored settings of this node could not be read")
+            && page.contains("failed to read the duty"),
+        "an unreadable duty was rendered as no duty: {page}"
+    );
+    assert!(
+        !page.contains("name=\"rpc_port\""),
+        "a form was rendered without its duty: {page}"
+    );
+    db.execute(
+        "DELETE FROM node_roles WHERE node_id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("restore the duty");
+
+    // A plugin row this build cannot decode.
+    db.execute(
+        "INSERT INTO plugin_states (node_id, plugin_id, enabled) VALUES (?1, 'NotARealPlugin', 1)",
+        rusqlite::params![node_id],
+    )
+    .expect("corrupt the plugin state");
+    let page = get_page(&http, &session, &edit_url)
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("failed to read the plugin state"),
+        "an unreadable plugin list was rendered as no plugins: {page}"
+    );
+    assert!(
+        !page.contains("name=\"rpc_port\""),
+        "a form was rendered without its plugins: {page}"
+    );
+    // The clone carries the same settings and must refuse for the same reason.
+    let clone = get_page(&http, &session, &clone_url)
+        .into_string()
+        .expect("html");
+    assert!(
+        clone.contains("The source node settings could not be read"),
+        "an unreadable source was cloned as no plugins: {clone}"
+    );
+    assert!(
+        !clone.contains("name=\"rpc_port\""),
+        "a clone form was rendered without the source settings: {clone}"
+    );
+    db.execute(
+        "DELETE FROM plugin_states WHERE node_id = ?1 AND plugin_id = 'NotARealPlugin'",
+        rusqlite::params![node_id],
+    )
+    .expect("restore the plugin state");
+
+    // A signer binding this build cannot construct. The fleet list skips it; the
+    // editor must not go on to render it as no lease.
+    db.execute(
+        "INSERT INTO node_signer_bindings (node_id, backend_id, key_id) VALUES (?1, '', '')",
+        rusqlite::params![node_id],
+    )
+    .expect("corrupt the signer lease");
+    let page = get_page(&http, &session, &edit_url)
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("The stored settings of this node could not be read")
+            && page.contains("invalid signer binding"),
+        "an unreadable signer lease was rendered as no lease: {page}"
+    );
+    assert!(
+        !page.contains("name=\"rpc_port\""),
+        "a form was rendered without its signer lease: {page}"
+    );
+    db.execute(
+        "DELETE FROM node_signer_bindings WHERE node_id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("restore the signer lease");
+
+    // A guest agent row whose enabled flag cannot be decoded.
+    db.execute(
+        "INSERT INTO node_hermes_agents (node_id) VALUES (?1)",
+        rusqlite::params![node_id],
+    )
+    .expect("enrol the guest agent");
+    db.execute(
+        "UPDATE node_hermes_agents SET enabled = 'unreadable' WHERE node_id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("corrupt the guest agent");
+    let page = get_page(&http, &session, &edit_url)
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("failed to load Hermes agent"),
+        "an unreadable guest agent was rendered as none: {page}"
+    );
+    assert!(
+        !page.contains("name=\"rpc_port\""),
+        "a form was rendered without its guest agent: {page}"
+    );
+    db.execute(
+        "DELETE FROM node_hermes_agents WHERE node_id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("remove the corrupted guest agent");
+
+    let restored = get_page(&http, &session, &edit_url)
         .into_string()
         .expect("html");
     assert!(

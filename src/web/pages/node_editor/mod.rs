@@ -13,6 +13,7 @@ pub use presets::role_presets_picker;
 
 use std::collections::BTreeMap;
 
+use anyhow::Context;
 use axum::{
     extract::{Form, Path, Query, State},
     response::{Html, IntoResponse, Redirect, Response},
@@ -105,13 +106,21 @@ impl EditorContext {
     ///
     /// Every read is answered or refused. The fleet is what a name collision
     /// and a port already in use are judged against, so falling back to an
-    /// empty fleet let every one of those checks pass.
+    /// empty fleet let every one of those checks pass. Each read names itself
+    /// in the failure, because "the fleet could not be read" used to be shown
+    /// when it was the runtime list or a signer lease that failed.
     fn load(state: &WebState) -> anyhow::Result<Self> {
         Ok(Self {
-            installations: state.workspace.list_runtime_installations()?,
+            installations: state
+                .workspace
+                .list_runtime_installations()
+                .context("failed to read the runtime installations")?,
             profiles: state.custody().profiles().cloned().collect(),
-            leases: state.workspace.list_all_signer_bindings()?,
-            fleet: load_nodes(state)?,
+            leases: state
+                .workspace
+                .list_all_signer_bindings()
+                .context("failed to read the signer leases")?,
+            fleet: load_nodes(state).context("failed to read the node fleet")?,
             sole_keys: state.custody().registry().sole_key_ids(),
         })
     }
@@ -146,12 +155,15 @@ pub async fn new_form(
 ) -> Response {
     let context = match EditorContext::load(&state) {
         Ok(context) => context,
-        Err(error) => return fleet_unreadable(&error),
+        Err(error) => return context_unreadable(&error),
     };
     let source_id = query.from.trim();
     let draft = if !source_id.is_empty() {
         if let Some(source) = context.fleet.iter().find(|node| node.id == source_id) {
-            clone_draft(&state, source, &context.fleet)
+            match clone_draft(&state, source, &context.fleet) {
+                Ok(draft) => draft,
+                Err(error) => return unreadable_form("The source node settings", &error),
+            }
         } else {
             NodeDraft::blank_with_installations_and_fleet(&context.installations, &context.fleet)
         }
@@ -161,17 +173,25 @@ pub async fn new_form(
     render(&draft, &EditorMode::Create, &FieldErrors::new(), &context)
 }
 
-fn clone_draft(state: &WebState, source: &NodeConfig, fleet: &[NodeConfig]) -> NodeDraft {
-    let role = state.workspace.load_node_role(&source.id).ok().flatten();
+fn clone_draft(
+    state: &WebState,
+    source: &NodeConfig,
+    fleet: &[NodeConfig],
+) -> anyhow::Result<NodeDraft> {
+    // A clone takes its settings from the source. A read that failed used to
+    // clone as no duty, no plugins and no guest agent, so the copy silently
+    // dropped what the source was running with.
+    let role = state
+        .workspace
+        .load_node_role(&source.id)
+        .with_context(|| format!("failed to read the duty of node {}", source.id))?;
     let plugins = state
         .workspace
         .list_plugin_states(&source.id)
-        .unwrap_or_default();
+        .with_context(|| format!("failed to read the plugin state of node {}", source.id))?;
     let hermes = state
         .workspace
-        .load_hermes_agent(&source.id)
-        .ok()
-        .flatten()
+        .load_hermes_agent(&source.id)?
         .is_some_and(|assoc| assoc.enabled);
 
     // Intentionally omit signer_backend/signer_key to preserve single-owner signer lease isolation.
@@ -190,7 +210,34 @@ fn clone_draft(state: &WebState, source: &NodeConfig, fleet: &[NodeConfig]) -> N
             draft.ws_port = suggested.ws_port;
         }
     }
-    draft
+    Ok(draft)
+}
+
+/// Read every setting the edit form shows, or refuse to show it.
+///
+/// The form is the whole submitted state: a plugin the form did not tick
+/// comes back unticked, and a blank signer pair is read as a release. Each of
+/// these used to fall back to none when its read failed, so the form looked
+/// ordinary and saving it — even with only the name changed — wrote those
+/// defaults over the stored duty, plugin state, signer lease and guest agent.
+fn edit_draft(state: &WebState, node: &NodeConfig) -> anyhow::Result<NodeDraft> {
+    let role = state
+        .workspace
+        .load_node_role(&node.id)
+        .with_context(|| format!("failed to read the duty of node {}", node.id))?;
+    let plugins = state
+        .workspace
+        .list_plugin_states(&node.id)
+        .with_context(|| format!("failed to read the plugin state of node {}", node.id))?;
+    let signer = state.workspace.load_node_signer_key(&node.id)?;
+    let hermes = state
+        .workspace
+        .load_hermes_agent(&node.id)?
+        .is_some_and(|assoc| assoc.enabled);
+    Ok(
+        NodeDraft::from_node_with_role_plugins_and_signer(node, role, &plugins, signer.as_ref())
+            .with_hermes_enabled(hermes),
+    )
 }
 
 fn unique_clone_name(source_name: &str, fleet: &[NodeConfig]) -> String {
@@ -216,33 +263,14 @@ fn unique_clone_name(source_name: &str, fleet: &[NodeConfig]) -> String {
 pub async fn edit_form(State(state): State<WebState>, Path(id): Path<String>) -> Response {
     let context = match EditorContext::load(&state) {
         Ok(context) => context,
-        Err(error) => return fleet_unreadable(&error),
+        Err(error) => return context_unreadable(&error),
     };
     match context.fleet.iter().find(|node| node.id == id) {
         Some(node) => {
-            let role = state.workspace.load_node_role(&node.id).ok().flatten();
-            let plugins = state
-                .workspace
-                .list_plugin_states(&node.id)
-                .unwrap_or_default();
-            let signer = state
-                .workspace
-                .load_node_signer_key(&node.id)
-                .ok()
-                .flatten();
-            let hermes = state
-                .workspace
-                .load_hermes_agent(&node.id)
-                .ok()
-                .flatten()
-                .is_some_and(|assoc| assoc.enabled);
-            let draft = NodeDraft::from_node_with_role_plugins_and_signer(
-                node,
-                role,
-                &plugins,
-                signer.as_ref(),
-            )
-            .with_hermes_enabled(hermes);
+            let draft = match edit_draft(&state, node) {
+                Ok(draft) => draft,
+                Err(error) => return unreadable_form("The stored settings of this node", &error),
+            };
             render(
                 &draft,
                 &EditorMode::Edit {
@@ -268,7 +296,7 @@ pub async fn update(
     match find_node(&state, &id) {
         Ok(Some(_)) => submit(&state, form, &EditorMode::Edit { id }),
         Ok(None) => Redirect::to("/nodes").into_response(),
-        Err(error) => fleet_unreadable(&error),
+        Err(error) => context_unreadable(&error),
     }
 }
 
@@ -278,7 +306,7 @@ pub async fn update(
 fn submit(state: &WebState, form: NodeDraft, mode: &EditorMode) -> Response {
     let context = match EditorContext::load(state) {
         Ok(context) => context,
-        Err(error) => return fleet_unreadable(&error),
+        Err(error) => return context_unreadable(&error),
     };
 
     // Read the intent before the draft is normalised, which consumes it.
@@ -678,13 +706,19 @@ fn find_node(state: &WebState, id: &str) -> anyhow::Result<Option<NodeConfig>> {
 /// The editor and its save path judge the draft against the fleet — a name
 /// already used, a port already taken, an instance that does not exist — so
 /// a failed read refuses the form instead of rendering one that validates
-/// against nothing and saves a draft the checks never saw.
-fn fleet_unreadable(error: &anyhow::Error) -> Response {
+/// against nothing and saves a draft the checks never saw. The stored
+/// settings the form renders are held to the same rule: a read failure must
+/// not become the value the next save writes back.
+fn unreadable_form(what: &str, error: &anyhow::Error) -> Response {
     let body = format!(
-        r#"<div class="notice warn">The fleet could not be read, so this form was not shown and nothing was saved: {}</div>"#,
+        r#"<div class="notice warn">{what} could not be read, so this form was not shown and nothing was saved: {}</div>"#,
         html::escape(&error.to_string())
     );
     Html(html::layout("Node", "nodes", "", &body)).into_response()
+}
+
+fn context_unreadable(error: &anyhow::Error) -> Response {
+    unreadable_form("The workspace", error)
 }
 
 fn redirect_to(id: &str, flash: &html::Flash) -> String {
@@ -735,7 +769,14 @@ fn duty_refusal(
     requested: Option<crate::roles::NodeRole>,
 ) -> Option<String> {
     let role = requested?;
-    let current = state.workspace.load_node_role(&node.id).ok().flatten();
+    let current = match state.workspace.load_node_role(&node.id) {
+        Ok(role) => role,
+        Err(error) => {
+            return Some(format!(
+                "the stored duty could not be read, so nothing was saved: {error}"
+            ));
+        }
+    };
     if current == requested {
         return None;
     }
