@@ -188,6 +188,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A round that could not read the recorded node duties now says it judged
+  no validator.** The validator view and the consensus witness schedule both
+  hang off one read of the duty table, and a failed read returned without a
+  word: no consensus health entry was written, no node was offered to the
+  advisor, and nothing in the journal distinguished that from a fleet whose
+  validators had nothing to report. The round now writes one
+  `node-roles-unreadable` entry per outage naming what did not run, and
+  resumes quietly once the table can be read again. The stored verdicts are
+  read again in the same pass, and when that read fails the evaluation that
+  ran moments earlier has already journalled it, so no second entry is
+  written for one failure.
 - **A chain comparison round that could not read the private lab membership
   now says it started nothing.** The scheduling pass and the per-wake pass
   that starts a comparison both hang off one read of the lab membership

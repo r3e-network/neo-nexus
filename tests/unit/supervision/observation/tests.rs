@@ -632,3 +632,86 @@ fn an_unreadable_lab_table_stops_the_comparisons_and_says_so_once() {
         "a failure after a recovery is a new failure"
     );
 }
+
+/// The validator view and the consensus witness schedule both hang off the
+/// recorded duties. When that table cannot be read the round judges no
+/// validator at all, and it used to say nothing — so a workspace whose duties
+/// this build cannot decode kept showing the last validator verdicts and
+/// scheduled no witness check, with nothing in the journal to say so.
+#[test]
+fn an_unreadable_duty_table_stops_the_validator_verdicts_and_says_so_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let node = running_node(&state, "n3-1", NodeType::NeoGo, 1, 10333);
+
+    // A duty row this build cannot decode: the write lands, the read fails,
+    // and every other writer in the workspace keeps working.
+    let unreadable_role = "INSERT INTO node_roles (node_id, role) VALUES (?1, x'00')";
+    let readable_role = "UPDATE node_roles SET role = 'validator' WHERE node_id = ?1";
+    let broken_again = "UPDATE node_roles SET role = x'00' WHERE node_id = ?1";
+    // `Repository::connection` is private to the repository module, so the row
+    // is written through the workspace file itself.
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+    db.execute(unreadable_role, rusqlite::params![node.id])
+        .unwrap();
+
+    let journalled = |state: &EngineState| {
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::NodeRolesUnreadable)
+            .collect::<Vec<_>>()
+    };
+
+    let mut observation = ObservationState::default();
+    observe_once(&state, &mut observation);
+    // Evaluation runs on the monitoring interval, so the next round is not
+    // due yet; make it due rather than waiting for it.
+    observation.last_evaluation = None;
+    observe_once(&state, &mut observation);
+
+    let events = journalled(&state);
+    assert_eq!(
+        events.len(),
+        1,
+        "an outage must say so once, not once an interval: {events:?}"
+    );
+    assert_eq!(events[0].severity, crate::events::EventSeverity::Warning);
+    assert!(
+        events[0].message.contains("judged no validator"),
+        "the entry must say what did not run: {}",
+        events[0].message
+    );
+    assert!(
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .iter()
+            .all(|event| event.kind != EventKind::ConsensusHealthChanged),
+        "a round that could not read the duties must not write a validator verdict"
+    );
+
+    // The read recovers, so the next failure is a new one and says so again.
+    db.execute(readable_role, rusqlite::params![node.id])
+        .unwrap();
+    observation.last_evaluation = None;
+    observe_once(&state, &mut observation);
+    assert_eq!(
+        journalled(&state).len(),
+        1,
+        "a recovered read is not a new failure"
+    );
+
+    db.execute(broken_again, rusqlite::params![node.id])
+        .unwrap();
+    observation.last_evaluation = None;
+    observe_once(&state, &mut observation);
+    assert_eq!(
+        journalled(&state).len(),
+        2,
+        "a failure after a recovery is a new failure"
+    );
+}

@@ -49,6 +49,12 @@ pub(super) struct Tracker {
     /// comparison has stopped is written once per outage rather than once
     /// a second.
     lab_read_failing: bool,
+    /// Whether the last pass could not read the recorded node duties.
+    ///
+    /// The validator view and the consensus witness schedule both hang off
+    /// this one read, so the entry saying they stopped is written once per
+    /// outage rather than once an interval.
+    roles_read_failing: bool,
 }
 
 impl Tracker {
@@ -190,6 +196,46 @@ impl Tracker {
         }
     }
 
+    /// Say once that the duty table could not be read, and say it again only
+    /// after a read has succeeded in between.
+    ///
+    /// Without the entry, a workspace whose duties this build cannot decode
+    /// keeps showing the last validator verdicts and schedules no witness
+    /// check, and nothing distinguishes that from a fleet whose validators
+    /// have nothing to report.
+    fn roles_unreadable(&mut self, state: &EngineState, error: &anyhow::Error) {
+        if self.roles_read_failing {
+            return;
+        }
+        self.roles_read_failing = true;
+        log::warn!(
+            "neo-nexus: could not read the recorded node duties, judging no validator: {error}"
+        );
+        let message = crate::redaction::redact_multiline(&format!(
+            "The recorded node duties could not be read, so this round judged no validator and scheduled no consensus witness check: no consensus health entry was written and no node was offered to the advisor. The journal keeps showing the last validator verdicts, which are no longer current. {error}"
+        ));
+        if let Err(write_error) = state.repository.record_event(NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::NodeRolesUnreadable,
+            severity: EventSeverity::Warning,
+            message,
+        }) {
+            log::error!(
+                "neo-nexus: could not journal that the recorded node duties are unreadable: {write_error}"
+            );
+        }
+    }
+
+    fn roles_readable(&mut self) {
+        if self.roles_read_failing {
+            self.roles_read_failing = false;
+            log::info!(
+                "neo-nexus: the recorded node duties could be read again; validator verdicts resume"
+            );
+        }
+    }
+
     fn lab_groups_readable(&mut self) {
         if self.lab_read_failing {
             self.lab_read_failing = false;
@@ -310,10 +356,22 @@ impl Tracker {
     }
 
     fn consensus_health(&mut self, state: &EngineState, nodes: &[NodeConfig], now: u64) {
-        let (Ok(roles), Ok(rows)) = (
-            state.repository.list_node_roles(),
-            state.repository.list_node_health(),
-        ) else {
+        let roles = match state.repository.list_node_roles() {
+            Ok(roles) => {
+                self.roles_readable();
+                roles
+            }
+            Err(error) => {
+                self.roles_unreadable(state, &error);
+                return;
+            }
+        };
+        // The stored verdicts are read again here for the validator view.
+        // When they cannot be read, the evaluation that ran moments ago in
+        // the same pass has already journalled that the fleet was not
+        // judged, so this read stays quiet rather than writing a second
+        // entry for one failure.
+        let Ok(rows) = state.repository.list_node_health() else {
             return;
         };
         let delegated = state

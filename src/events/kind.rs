@@ -109,6 +109,12 @@ define_event_kinds! {
     // distinguishes "no pair needed comparing" from "the workspace did not
     // answer", and the saved audits stop being refreshed either way.
     LabGroupsUnreadable => "lab-groups-unreadable",
+    // The recorded node duties could not be read, so this round judged no
+    // validator and scheduled no consensus witness check. A kind of its own
+    // for the reason the others have one: nothing else in the journal
+    // distinguishes "no validator had anything to report" from "the
+    // workspace did not answer", and the last verdicts stay on show.
+    NodeRolesUnreadable => "node-roles-unreadable",
     RouteResponseMismatch => "route-response-mismatch",
     RouteResponseMatched => "route-response-matched",
     ConsensusHealthChanged => "consensus-health-changed",

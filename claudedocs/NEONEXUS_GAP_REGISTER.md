@@ -207,6 +207,24 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the ninety-third round
+
+* **The validator view stopped in silence when the recorded duties could not
+  be read.** `consensus_health` reads the duty table and the stored verdicts
+  together and returned without a word when either failed. A duty table this
+  build cannot decode therefore wrote no consensus health entry, scheduled no
+  witness check and offered no node to the advisor, while the journal kept
+  showing the last validator verdicts — and nothing distinguished that from a
+  fleet whose validators had nothing to report.
+* **It now says so once per outage**, naming what did not run, and resumes
+  quietly once the table can be read again. The verdict read stays quiet on
+  purpose: the evaluation that runs moments earlier in the same pass already
+  journals that the fleet was not judged, and a second entry for one failure
+  would say the outage is two.
+* **A test pins it**: a duty row this build cannot decode writes one entry
+  across two due rounds, no validator verdict, and a second entry after a
+  recovery. Reverted, it fails on a journal with no such entry.
+
 ### Closed in the ninety-second round
 
 * **Chain comparison stopped in silence when the private lab membership
