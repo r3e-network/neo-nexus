@@ -224,7 +224,20 @@ impl CursorStore {
         current_path: &Path,
     ) -> Option<FileIdentity> {
         let cursor = self.cursors.get(node_id)?;
-        let current = file_identity_from_path(current_path)?;
+        let Some(current) = file_identity_from_path(current_path) else {
+            // The path cannot be read at all: the log was deleted, or the
+            // account running NeoNexus can no longer see it. Neither is
+            // "nothing changed", and this method claims to detect deletion. A
+            // cursor left pointing into a file that is gone resumes at a stale
+            // offset when a new file appears at the same path - past its
+            // beginning, and possibly in the middle of a line - so the offset
+            // is released here and whatever appears next is read as a baseline.
+            let new_identity = cursor.file_identity.rotate();
+            if let Some(c) = self.cursors.get_mut(node_id) {
+                c.reset(new_identity);
+            }
+            return Some(new_identity);
+        };
 
         // Generation mismatch or inode change indicates rotation/truncation
         if cursor.file_identity.generation != current.generation

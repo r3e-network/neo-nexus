@@ -179,3 +179,34 @@ fn a_line_allowance_is_bounded_by_the_global_line_budget() {
     let (_bytes, lines) = store.acquire_budget(0, 10);
     assert_eq!(lines, 0);
 }
+/// A log that cannot be read is not a log that did not change. The cursor used
+/// to keep a position inside a file that was gone, so the file that replaced
+/// it was read from the middle - past its beginning, and possibly in the
+/// middle of a line - and the fatal errors in what it skipped were never seen.
+#[test]
+fn a_log_that_cannot_be_read_releases_the_cursor_instead_of_claiming_no_change() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("node-1.log");
+    std::fs::write(&path, b"first line\n").unwrap();
+
+    let node = create_test_node("node-1", "Node 1");
+    let mut store = CursorStore::new();
+    let identity = super::file_identity_from_path(&path).unwrap();
+    let cursor = store.get_or_create(&node);
+    cursor.reset(identity);
+    cursor.advance(11);
+    assert_eq!(store.get_cursor("node-1").unwrap().byte_offset, 11);
+
+    std::fs::remove_file(&path).unwrap();
+
+    let changed = store.detect_file_change("node-1", &path);
+    assert!(
+        changed.is_some(),
+        "a log that disappeared must be reported as a change, not as no change"
+    );
+    assert_eq!(
+        store.get_cursor("node-1").unwrap().byte_offset,
+        0,
+        "the cursor must not keep a position inside a file that is gone"
+    );
+}
