@@ -207,6 +207,20 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the sixty-ninth round
+
+* **A smoke sweep ran the node's binary for an agent whose operator had paused
+  healing.** The agent configuration the console hands out lists
+  `smoke_test_node` among the tools that act on a node, under the heading that
+  says every one of them needs the autonomous-healing grant. `restart_node`,
+  `start_node` and `stop_node` enforced it; the sweep checked only its
+  ten-per-hour budget, so a paused instance still executed its installed binary.
+  The grant is now checked before the budget, and the tool description an agent
+  reads says so.
+* **The existing refusal test covers it**: the loop that asserts every acting
+  tool is forbidden without the grant now includes `smoke_test_node`. Without
+  the check it fails with a 200 and a real sweep result.
+
 ### Closed in the sixty-eighth round
 
 * **Every export that writes a text file beside a JSON file could publish one
