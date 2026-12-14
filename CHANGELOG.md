@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A log whose metadata cannot be read is no longer treated as missing by
+  the log collector.** `collect_single_node_logs` asked
+  `fs::metadata(log_path).ok()`, so a permission refusal or I/O error read as
+  a log that does not exist and its observations stalled with no warning. Only
+  NotFound now means there is no log to tail; any other failure is returned
+  and reported through the per-node log-collection warning.
 - **A temporary artifact name held by a dangling link is cleaned up too.** The
   `discard` helper asked `Path::exists()` before removing each staged temporary
   file, which answers false for a dangling link, so cleanup left the link

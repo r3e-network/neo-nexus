@@ -552,6 +552,18 @@ Nothing in them is open work.
 * **One test pins it**: a unit test plants a dangling link at a staged temporary
   name, calls `discard` and requires the link to be gone. Reverted to the exists
   check, it stays.
+### Closed in the hundred and fifty-seventh round
+
+* **The log collector silently treated an uninspectable log as missing.**
+  `collect_single_node_logs` read `fs::metadata(log_path).ok()`, so a
+  permission refusal or I/O error became `None` alongside a log that does not
+  exist yet, and that node's observations stalled with no warning. A helper now
+  returns `None` only for NotFound and propagates any other metadata failure
+  with the log path, where the collector's existing per-node warning reports it.
+* **One test pins it**: a unit test passes NotFound, a real log and a
+  PermissionDenied metadata to the helper and requires `None`, its byte size
+  and an error naming the path and reason. Reverted, the permission failure
+  returns `None`.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

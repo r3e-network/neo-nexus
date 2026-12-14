@@ -238,8 +238,8 @@ impl ProcessSupervisor {
         let file_changed = cursors.detect_file_change(&node.id, log_path);
         let is_baseline = file_changed.is_some() || cursors.get_cursor(&node.id).is_none();
 
-        // Try to get current file metadata
-        let file_size_opt = fs::metadata(log_path).ok().map(|m| m.len());
+        // Read the log size once, telling absence apart from an inspection failure.
+        let file_size_opt = log_file_size(log_path, fs::metadata(log_path))?;
 
         // Ensure a cursor exists, then snapshot its offset into a local value so we can
         // release the borrow and freely call the store's budget methods below.
@@ -491,6 +491,24 @@ impl ProcessSupervisor {
             Some((new_progress, epoch))
         } else {
             None
+        }
+    }
+}
+
+/// Read the log file size while telling absence apart from an inspection failure.
+///
+/// Only NotFound means there is no log to tail. Any other metadata failure is
+/// returned so the collector warns instead of silently treating the log as
+/// missing and stalling its observations.
+fn log_file_size(
+    log_path: &std::path::Path,
+    metadata: std::io::Result<std::fs::Metadata>,
+) -> anyhow::Result<Option<u64>> {
+    match metadata {
+        Ok(metadata) => Ok(Some(metadata.len())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => {
+            Err(error).with_context(|| format!("failed to inspect log {}", log_path.display()))
         }
     }
 }

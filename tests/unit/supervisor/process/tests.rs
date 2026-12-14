@@ -103,3 +103,31 @@ fn a_committed_progress_stops_queueing_while_it_is_unchanged() {
     );
     assert!(retry_batch.is_empty());
 }
+
+#[test]
+fn a_log_that_cannot_be_inspected_is_not_treated_as_absent() {
+    let missing = super::log_file_size(
+        std::path::Path::new("logs/node.log"),
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+    )
+    .expect("NotFound is a normal absent log");
+    assert_eq!(missing, None);
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let log = dir.path().join("node.log");
+    std::fs::write(&log, b"hello").expect("write log");
+    let size = super::log_file_size(&log, std::fs::metadata(&log)).expect("inspect log");
+    assert_eq!(size, Some(5));
+
+    let error = super::log_file_size(
+        std::path::Path::new("logs/node.log"),
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "access denied",
+        )),
+    )
+    .expect_err("a metadata failure is an error");
+    let text = format!("{error:#}");
+    assert!(text.contains("failed to inspect log"), "{text}");
+    assert!(text.contains("access denied"), "{text}");
+}
