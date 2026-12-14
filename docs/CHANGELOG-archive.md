@@ -10,6 +10,28 @@ These entries were written for the unreleased line and moved here verbatim
 so [CHANGELOG.md](../CHANGELOG.md) stays within the maintenance-file size
 limit; the newest unreleased entries stay in that file.
 
+- **Every member of a launch pack now gets its own health-check budget.** One
+  deadline for the whole run let the first member consume the entire timeout and
+  failed every later one at its first check. Each wait now starts its own budget,
+  and the failure message is true.
+- **A signer sidecar command may no longer carry a secret.** The command is copied
+  into four pack files that claim to hold references only, and an inline
+  `--password` or `--token` was flagged only after the fact. Such a command is now
+  refused when the roster is built and when a plan is read back from a manifest.
+- **A signer that declares a sidecar command but no argv plan is no longer
+  reported as "no sidecars".** `--launch-pack-sidecars[-json]` dropped such a
+  signer and answered `status: empty` with exit code 0, while
+  `--validate-launch-pack` fails the very same state. The report now refuses and
+  names the signer.
+- **A failing provisioning check no longer asserts what it just failed.**
+  `wallet-provisioning-entries` printed "entries match committee signer
+  references" on its FAIL line, so the common mismatch — the same number of
+  entries, a different number of wallet references — looked like a pass. Both
+  checks now state what differs.
+- **The Windows start script no longer splits an argument that holds a space.**
+  `Start-Process -ArgumentList $Args` joins an array with spaces and quotes
+  nothing, so a `--config` path under `C:\Users\First Last` reached the node as
+  two arguments. The script now passes one pre-quoted command line.
 - **A fast-sync archive that cannot be published leaves nothing behind.** The
   archive is moved into the node's chain data directory one entry at a time, so
   a failure part-way through left the entries that had already landed there,

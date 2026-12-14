@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::{
     repository::Repository,
+    signing::SignerKeyRef,
     types::{Network, NewNode, NodeStatus, NodeType, StorageEngine},
 };
 
@@ -396,5 +397,52 @@ fn node_logs_hold_restarts_and_plan_ports_cli_work() -> Result<()> {
     let parsed: serde_json::Value = serde_json::from_str(&text)?;
     assert_ne!(parsed["rpc_port"].as_u64(), Some(30532));
     assert_ne!(parsed["p2p_port"].as_u64(), Some(30533));
+    Ok(())
+}
+
+/// A transaction intent path of the wrong kind is not called missing.
+///
+/// The command asked is_file(), which is false both for an absent file and
+/// for a directory at the path, so an operator who pointed it at a folder was
+/// told to pass an existing file instead of being told the path is a folder.
+#[test]
+fn node_tx_preview_rejects_an_intent_path_that_is_a_directory_as_the_wrong_kind() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let repository = Repository::open(&db_path)?;
+    let node = repository.create_node(NewNode {
+        name: "tx-preview-node".to_string(),
+        node_type: NodeType::NeoGo,
+        network: Network::Testnet,
+        binary_path: "neo-go".into(),
+        args: Vec::new(),
+        runtime_version: "v0.109.0".to_string(),
+        storage_engine: StorageEngine::LevelDb,
+        rpc_port: 30632,
+        p2p_port: 30633,
+        ws_port: None,
+    })?;
+    repository.set_node_signer_key(&node.id, Some(&SignerKeyRef::new("bound", "account")?))?;
+    drop(repository);
+    let intent_path = temp_dir.path().join("intent.json");
+    std::fs::create_dir(&intent_path)?;
+    let db_arg = db_path.display().to_string();
+    let intent_arg = intent_path.display().to_string();
+
+    let error = action_from_args([
+        "neo-nexus",
+        "--node-tx-preview-json",
+        &db_arg,
+        "tx-preview-node",
+        &intent_arg,
+    ])
+    .expect_err("a directory is not a transaction intent file");
+    let message = error.to_string();
+    assert!(message.contains("is not a regular file"), "{message}");
+    assert!(
+        message.contains("pass an existing transaction intent JSON file"),
+        "{message}"
+    );
+    assert!(!message.contains("does not exist"), "{message}");
     Ok(())
 }

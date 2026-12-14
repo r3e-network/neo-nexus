@@ -234,6 +234,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A transaction intent path of the wrong kind is no longer called missing.**
+  The CLI transaction preview, check and sign commands asked `is_file()` about
+  the intent file, which answers false for a directory or an unreadable path
+  just as for an absent one, so pointing `--node-tx-preview-json` at a folder
+  sent the operator to look for a missing file. They now use the shared
+  workspace file check and say whether the path is absent, not a regular file
+  or could not be inspected.
+
 - **The backup page no longer calls an export path of the wrong kind no
   export yet.** The page asked `is_dir()` on the workspace export directory,
   which answers false both for a directory that does not exist yet and for a
@@ -902,28 +910,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tip said only that the witness had not caught up, without saying which node
   that was or how far behind it stood. The refusal now names the witness node
   and states the witness height, the source height and the cached height.
-- **Every member of a launch pack now gets its own health-check budget.** One
-  deadline for the whole run let the first member consume the entire timeout and
-  failed every later one at its first check. Each wait now starts its own budget,
-  and the failure message is true.
-- **A signer sidecar command may no longer carry a secret.** The command is copied
-  into four pack files that claim to hold references only, and an inline
-  `--password` or `--token` was flagged only after the fact. Such a command is now
-  refused when the roster is built and when a plan is read back from a manifest.
-- **A signer that declares a sidecar command but no argv plan is no longer
-  reported as "no sidecars".** `--launch-pack-sidecars[-json]` dropped such a
-  signer and answered `status: empty` with exit code 0, while
-  `--validate-launch-pack` fails the very same state. The report now refuses and
-  names the signer.
-- **A failing provisioning check no longer asserts what it just failed.**
-  `wallet-provisioning-entries` printed "entries match committee signer
-  references" on its FAIL line, so the common mismatch — the same number of
-  entries, a different number of wallet references — looked like a pass. Both
-  checks now state what differs.
-- **The Windows start script no longer splits an argument that holds a space.**
-  `Start-Process -ArgumentList $Args` joins an array with spaces and quotes
-  nothing, so a `--config` path under `C:\Users\First Last` reached the node as
-  two arguments. The script now passes one pre-quoted command line.
 
 - **A stored federation probe is no longer presented as a peer's state now.** A
   peer that was switched off, whose URL changed, that the monitor no longer polls

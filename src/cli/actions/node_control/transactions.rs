@@ -13,10 +13,7 @@ pub(in crate::cli::actions) fn node_transaction_action(args: &[String]) -> Resul
         .load_node_signer_key(&node.id)?
         .context("bind a transaction signer in Security & Signer first")?;
     let path = Path::new(&args[4]);
-    anyhow::ensure!(
-        path.is_file(),
-        "pass an existing transaction intent JSON file"
-    );
+    super::super::ensure_existing_file(path, "transaction intent", "transaction intent JSON file")?;
     let mut document = Vec::new();
     fs::File::open(path)?
         .take(8193)
