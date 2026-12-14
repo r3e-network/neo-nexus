@@ -207,6 +207,28 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the sixty-eighth round
+
+* **Every export that writes a text file beside a JSON file could publish one
+  half of itself.** The readiness report, the event journal export and the
+  launch-pack validation all wrote the text with `fs::write` and then the JSON,
+  and `fs::write` truncates before it writes. So a reader could see a
+  half-written artifact; a failure on the second write left a report with no
+  machine-readable half; and replacing a file an earlier export had left
+  destroyed it before the new set was known to be publishable.
+  `src/utils/artifact.rs` now publishes a set as one unit: every file is staged
+  under a unique temporary name, a published name held by something that is not
+  a regular file is refused before anything is written, an existing file is
+  moved aside rather than deleted, and a failure part-way through puts the
+  previous set back and says what is left to do. All four writers use it — the
+  release packager keeps only its own staging, and its sixty-seventh-round
+  publish and rollback logic is gone.
+* **Three tests pin the helper and one pins a writer**: a set is published whole
+  and replaces the previous one, a name held by a directory is refused before
+  anything is written, a publish that fails part-way restores the previous
+  file, and a readiness export that cannot finish leaves no text half and no
+  staging file behind.
+
 ### Closed in the sixty-seventh round
 
 * **A release package that failed to finish publishing had already replaced
