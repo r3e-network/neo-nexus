@@ -379,21 +379,34 @@ fn save_edit(
     match state.commands.update_node(id, input) {
         Ok(node) => {
             let mut unapplied = apply_node_settings(state, &draft, &node);
-            let existing_hermes = state.workspace.load_hermes_agent(&node.id).ok().flatten();
-            if draft.is_hermes_enabled() {
-                let mut assoc = existing_hermes
-                    .unwrap_or_else(|| crate::agents::HermesAgentAssociation::enrolled(&node.id));
-                assoc.enabled = true;
-                if let Err(error) = state.commands.save_hermes_agent(&assoc) {
-                    unapplied.push(format!("guest agent not enabled: {error}"));
-                }
-            } else if let Some(mut assoc) = existing_hermes {
-                if assoc.enabled {
-                    assoc.enabled = false;
-                    if let Err(error) = state.commands.save_hermes_agent(&assoc) {
-                        unapplied.push(format!("guest agent not disabled: {error}"));
+            // A stored association this process could not read is not an
+            // instance with no agent. Saving a fresh enrolment over it would
+            // drop whatever the operator granted on the instance page — the
+            // healing grant, the last heartbeat and the reported version —
+            // under a banner that says the node was updated. The association
+            // is left exactly as it is and the flash names what was not done.
+            match state.workspace.load_hermes_agent(&node.id) {
+                Ok(existing_hermes) => {
+                    if draft.is_hermes_enabled() {
+                        let mut assoc = existing_hermes.unwrap_or_else(|| {
+                            crate::agents::HermesAgentAssociation::enrolled(&node.id)
+                        });
+                        assoc.enabled = true;
+                        if let Err(error) = state.commands.save_hermes_agent(&assoc) {
+                            unapplied.push(format!("guest agent not enabled: {error}"));
+                        }
+                    } else if let Some(mut assoc) = existing_hermes {
+                        if assoc.enabled {
+                            assoc.enabled = false;
+                            if let Err(error) = state.commands.save_hermes_agent(&assoc) {
+                                unapplied.push(format!("guest agent not disabled: {error}"));
+                            }
+                        }
                     }
                 }
+                Err(error) => unapplied.push(format!(
+                    "guest agent left unchanged: the stored association could not be read ({error})"
+                )),
             }
             journal(
                 state,

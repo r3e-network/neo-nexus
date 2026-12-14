@@ -12276,3 +12276,323 @@ fn the_instance_panel_says_when_a_stored_procedure_cannot_run() {
         "the panel has to name the step that cannot run: {page}"
     );
 }
+/// A console that could not read the workspace used to answer the MCP surface
+/// with "the guest agent is not enabled". An operator reading that refusal went
+/// to enrol an agent that was already enrolled, and a copilot read a transient
+/// failure as a decision the operator had made.
+#[test]
+fn an_unreadable_agent_association_is_not_reported_as_a_disabled_agent() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "unreadable-enrolment".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32751,
+            p2p_port: 32752,
+            ws_port: None,
+        })
+        .expect("create node");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node.id,
+        ))
+        .expect("enrol the agent");
+    let (_token, secret) = repository
+        .create_api_token(
+            "unreadable-enrolment-tok",
+            vec![TokenPermission::HermesAgent(node.id.clone())],
+            None,
+        )
+        .expect("agent token");
+    drop(repository);
+
+    // The table this endpoint reads is gone, which is what a failed read looks
+    // like from here.
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute_batch("DROP TABLE node_hermes_agents;")
+        .expect("the association table is dropped");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node.id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 500, "{body}");
+    assert!(
+        body.contains("Could not read this instance guest agent enrolment"),
+        "the refusal has to say what could not be read: {body}"
+    );
+    assert!(
+        !body.contains("guest agent is not enabled"),
+        "a failed read must not be reported as a switched-off agent: {body}"
+    );
+}
+
+/// A heartbeat is written and the grant is then read back. A read that failed
+/// after the write used to answer `autonomous_healing: false`, so an agent
+/// told its operator that self-healing had been taken away when nobody had
+/// touched it, and the beat it had just sent was reported as refused.
+#[test]
+fn a_heartbeat_whose_grant_cannot_be_read_is_not_answered_as_refused() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "unreadable-grant".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32761,
+            p2p_port: 32762,
+            ws_port: None,
+        })
+        .expect("create node");
+    let mut association = neo_nexus::agents::HermesAgentAssociation::enrolled(&node.id);
+    association.autonomous_healing = true;
+    repository
+        .save_hermes_agent(&association)
+        .expect("enrol with the grant");
+    let (_token, secret) = repository
+        .create_api_token(
+            "unreadable-grant-tok",
+            vec![TokenPermission::HermesAgent(node.id.clone())],
+            None,
+        )
+        .expect("agent token");
+    drop(repository);
+
+    // A stored version this build cannot decode. The write still lands and the
+    // read back does not, which is the split a heartbeat has to survive.
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute("UPDATE node_hermes_agents SET agent_version = x'00'", [])
+        .expect("store an undecodable version");
+
+    let response = into_response(
+        http.post(&format!("{base}/api/nodes/{}/agent/heartbeat", node.id))
+            .set("authorization", &format!("Bearer {secret}"))
+            .set("content-type", "application/json")
+            .send_string("{}"),
+    );
+    assert_eq!(response.status(), 500, "the grant could not be read");
+    let body = json_body(response);
+    assert_eq!(body["status"], "recorded", "{body}");
+    assert!(
+        body["autonomous_healing"].is_null(),
+        "an unread grant must not be answered as refused: {body}"
+    );
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("could not be read")),
+        "the answer has to say what it could not read: {body}"
+    );
+
+    // The beat itself was stored before the grant was read.
+    let beat: Option<i64> = rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .query_row(
+            "SELECT last_heartbeat FROM node_hermes_agents WHERE node_id = ?1",
+            rusqlite::params![node.id],
+            |row| row.get(0),
+        )
+        .expect("association row");
+    assert!(beat.is_some(), "the heartbeat was never recorded");
+}
+
+/// The status endpoint answered a failed read with `enrolled: false`, so a
+/// copilot polling its own record concluded it had been unenrolled and asked
+/// for a credential again. The instance page already refuses to render in
+/// that state; the API has to be at least as careful.
+#[test]
+fn the_agent_status_endpoint_does_not_report_an_unreadable_association_as_unenrolled() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "unreadable-status".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32771,
+            p2p_port: 32772,
+            ws_port: None,
+        })
+        .expect("create node");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node.id,
+        ))
+        .expect("enrol the agent");
+    let (_token, secret) = repository
+        .create_api_token(
+            "unreadable-status-tok",
+            vec![TokenPermission::HermesAgent(node.id.clone())],
+            None,
+        )
+        .expect("agent token");
+    drop(repository);
+
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute_batch("DROP TABLE node_hermes_agents;")
+        .expect("the association table is dropped");
+
+    let response = into_response(
+        http.get(&format!("{base}/api/nodes/{}/agent", node.id))
+            .set("authorization", &format!("Bearer {secret}"))
+            .call(),
+    );
+    assert_eq!(response.status(), 500, "a failed read is not an answer");
+    let body = json_body(response);
+    for field in [
+        "enrolled",
+        "enabled",
+        "autonomous_healing",
+        "agent_version",
+        "last_heartbeat_unix",
+        "is_alive",
+    ] {
+        assert!(
+            body[field].is_null(),
+            "{field} must be unknown rather than false: {body}"
+        );
+    }
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("could not be read")),
+        "the answer has to say what it could not read: {body}"
+    );
+    assert!(
+        !body.to_string().contains("node_hermes_agents"),
+        "the answer repeated the database detail: {body}"
+    );
+}
+
+/// The healing toggle answered a failed read by telling the operator to enrol
+/// a guest agent first, so a console that could not look saw itself send an
+/// operator to provision a second copilot while the first might still hold a
+/// live credential.
+#[test]
+fn the_healing_toggle_does_not_ask_the_operator_to_enrol_an_agent_it_could_not_read() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "unreadable-healing", 32781);
+    Repository::open(&server.db_path)
+        .expect("workspace")
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_id,
+        ))
+        .expect("enrol the agent");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute_batch("DROP TABLE node_hermes_agents;")
+        .expect("the association table is dropped");
+
+    let location = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/agent/toggle-healing"),
+        "healing=yes",
+    )
+    .header("location")
+    .unwrap_or_default()
+    .to_string();
+    assert!(
+        location.contains("could%20not%20be%20read"),
+        "the refusal has to say the association could not be read: {location}"
+    );
+    assert!(
+        !location.contains("Enable%20the%20guest%20agent"),
+        "a failed read must not be reported as an instance with no agent: {location}"
+    );
+}
+
+/// Saving the node form with the agent box ticked used to write a fresh
+/// enrolment over an association it had failed to read, so the healing grant
+/// the operator had given, the last heartbeat and the reported version were
+/// all dropped under a banner saying the node was updated.
+#[test]
+fn an_edit_does_not_overwrite_an_agent_association_it_could_not_read() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "unreadable-edit".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 32791,
+            p2p_port: 32792,
+            ws_port: None,
+        })
+        .expect("create node");
+    let mut association = neo_nexus::agents::HermesAgentAssociation::enrolled(&node.id);
+    association.autonomous_healing = true;
+    repository
+        .save_hermes_agent(&association)
+        .expect("enrol with the grant");
+    drop(repository);
+
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute("UPDATE node_hermes_agents SET agent_version = x'00'", [])
+        .expect("store an undecodable version");
+
+    let saved = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/edit", node.id),
+        "name=unreadable-edit&node_type=neo-rs&network=testnet&binary_path=.%2Fneo-node&runtime_version=0.8.0&storage_engine=rocksdb&p2p_port=32792&rpc_configured=1&enable_rpc=1&rpc_port=32791&hermes_configured=1&hermes_enabled=1",
+    );
+    assert_eq!(saved.status(), 303);
+    let location = saved.header("location").unwrap_or_default().to_string();
+    assert!(
+        location.contains("left%20unchanged"),
+        "the flash has to name what was not applied: {location}"
+    );
+
+    let stored: (i64, i64) = rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .query_row(
+            "SELECT enabled, autonomous_healing FROM node_hermes_agents WHERE node_id = ?1",
+            rusqlite::params![node.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("association row");
+    assert_eq!(
+        stored,
+        (1, 1),
+        "an association that could not be read must not be replaced by a fresh enrolment"
+    );
+}

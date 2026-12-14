@@ -207,6 +207,25 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the seventy-eighth round
+
+* **A failed read of an instance agent association was reported as a state
+  nobody observed.** Five paths turned `load_hermes_agent(..).ok().flatten()`
+  into a definite answer. The MCP admission gate refused with "the guest
+  agent is not enabled", so an operator went to enrol an agent that was
+  already enrolled; the heartbeat answered `autonomous_healing: false`
+  after the beat had been stored; `GET /api/nodes/{id}/agent` answered
+  `enrolled: false` to a credential that may be a third-party model; the
+  healing toggle told the operator to enrol an agent first; and saving the
+  node form with the agent box ticked wrote a fresh enrolment over an
+  association it had not read — dropping the healing grant, the last
+  heartbeat and the reported version under a success banner. Each now
+  reports the failure itself, and the surface that writes refuses to write.
+* **Five tests pin it**, one per surface, using a dropped association table
+  and a stored `agent_version` this build cannot decode so that the write
+  lands and the read back does not. Reverted, all five fail on their own
+  surface.
+
 ### Closed in the seventy-seventh round
 
 * **A stored procedure this build can no longer run was offered as though it

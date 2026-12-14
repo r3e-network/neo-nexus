@@ -150,7 +150,33 @@ pub async fn mcp_endpoint(
     // tool surface at all. Holding a credential is not the same as the operator
     // having enabled the agent, and absence must read as off rather than as
     // "not configured, so allow".
-    let association = state.workspace.load_hermes_agent(&node.id).ok().flatten();
+    let association = match state.workspace.load_hermes_agent(&node.id) {
+        Ok(association) => association,
+        // A workspace this process could not read is not an instance whose
+        // agent is switched off. The surface stays closed — refusing is
+        // still the only safe answer — but telling the caller to go and
+        // enable an agent it may already have sends an operator to fix
+        // something that is not broken, and turns a transient failure into
+        // a decision the console never observed.
+        Err(err) => {
+            log::error!(
+                "Hermes MCP could not read the agent enrolment for {}: {err:#}",
+                node.id
+            );
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": {
+                        "code": -32000,
+                        "message": "Could not read this instance guest agent enrolment"
+                    }
+                })),
+            )
+                .into_response();
+        }
+    };
     if !association.as_ref().is_some_and(|a| a.enabled) {
         return (
             StatusCode::FORBIDDEN,
@@ -232,16 +258,35 @@ pub async fn agent_heartbeat(
         .record_hermes_heartbeat(&id, agent_version.as_deref())
     {
         Ok(true) => {
-            let assoc = state.workspace.load_hermes_agent(&id).ok().flatten();
-            Json(json!({
-                "status": "ok",
-                "node_id": id,
-                // Reported, never assumed: an agent reads this to decide whether
-                // it is allowed to act on its own, so an absent grant has to
-                // come back as false.
-                "autonomous_healing": assoc.is_some_and(|a| a.autonomous_healing),
-            }))
-            .into_response()
+            // Reported, never assumed: an agent reads this to decide whether
+            // it is allowed to act on its own, so an absent grant has to come
+            // back as false. A grant this process could not read is not an
+            // absent grant, though: the beat itself is already stored, so the
+            // answer says that and leaves the grant unknown rather than
+            // inventing a refusal the operator never made.
+            match state.workspace.load_hermes_agent(&id) {
+                Ok(assoc) => Json(json!({
+                    "status": "ok",
+                    "node_id": id,
+                    "autonomous_healing": assoc.is_some_and(|a| a.autonomous_healing),
+                }))
+                .into_response(),
+                Err(e) => {
+                    log::error!(
+                        "Hermes heartbeat for {id} was recorded but its grant could not be read: {e:#}"
+                    );
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({
+                            "status": "recorded",
+                            "node_id": id,
+                            "autonomous_healing": Value::Null,
+                            "error": "the autonomous healing grant could not be read, so this answer neither grants nor refuses it",
+                        })),
+                    )
+                        .into_response()
+                }
+            }
         }
         // A heartbeat is a report from an agent the operator enrolled. It is not
         // itself an enrolment: accepting one for an instance with no association
@@ -288,7 +333,33 @@ pub async fn agent_status(
     // `autonomous_healing: true` for exactly that case — an agent reads this to
     // decide what it may do, so the unenrolled state has to be reported as
     // itself rather than as a permissive default.
-    let Some(assoc) = state.workspace.load_hermes_agent(&id).ok().flatten() else {
+    let association = match state.workspace.load_hermes_agent(&id) {
+        Ok(association) => association,
+        // An instance whose association could not be read is not an instance
+        // with no agent. This is what a copilot reads to decide whether it is
+        // enrolled at all, and the instance page already refuses to render
+        // rather than guess. The caller here may be a third-party model
+        // holding nothing but this instance credential, so the reason stays
+        // in the log and the fields come back unknown instead of false.
+        Err(err) => {
+            log::error!("Could not read the agent association for {id}: {err:#}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "node_id": id,
+                    "error": "The agent association for this instance could not be read, so this answer says nothing about enrolment, the healing grant or the last heartbeat.",
+                    "enrolled": Value::Null,
+                    "enabled": Value::Null,
+                    "autonomous_healing": Value::Null,
+                    "agent_version": Value::Null,
+                    "last_heartbeat_unix": Value::Null,
+                    "is_alive": Value::Null,
+                })),
+            )
+                .into_response();
+        }
+    };
+    let Some(assoc) = association else {
         return Json(json!({
             "node_id": id,
             "enrolled": false,

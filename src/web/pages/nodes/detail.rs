@@ -80,7 +80,23 @@ pub async fn toggle_hermes_healing(
 ) -> Response {
     // Toggling this on an instance with no agent used to enrol it as a side
     // effect, which is not what the control says it does.
-    let Some(mut assoc) = state.workspace.load_hermes_agent(&id).ok().flatten() else {
+    let association = match state.workspace.load_hermes_agent(&id) {
+        Ok(association) => association,
+        // An association this process could not read is not an instance with
+        // no agent. Telling the operator to enrol one here would send them to
+        // provision a second copilot while the first may still hold a live
+        // credential, and would report a grant nobody changed as untouched.
+        Err(error) => {
+            return Redirect::to(
+                &html::Flash::danger(format!(
+                    "The agent association for this instance could not be read ({error}), so the autonomous healing grant was not changed."
+                ))
+                .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
+            )
+            .into_response();
+        }
+    };
+    let Some(mut assoc) = association else {
         return Redirect::to(
             &html::Flash::danger(
                 "Enable the guest agent for this instance before granting it autonomous healing.",
