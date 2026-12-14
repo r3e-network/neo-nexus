@@ -33,6 +33,9 @@ pub struct PrivateNetworkDeploymentRequest {
     pub nodes: Vec<NodeConfig>,
     pub plugin_states: BTreeMap<String, Vec<PluginState>>,
     pub committee: Option<CommitteeRoster>,
+    /// The persisted lab magic when exporting an existing workspace lab.
+    /// `None` uses the deterministic template identity for a planned deployment.
+    pub network_magic: Option<u32>,
     pub output_dir: PathBuf,
     pub node_root_dir: PathBuf,
 }

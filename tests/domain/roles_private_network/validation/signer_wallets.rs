@@ -52,6 +52,7 @@ fn launch_pack_validator_rejects_unencrypted_signer_wallet_file() {
             ),
         )
         .unwrap(),
+        network_magic: None,
         output_dir: temp_dir.path().join("private-networks"),
         node_root_dir: temp_dir.path().join("nodes"),
     };
@@ -127,6 +128,7 @@ fn launch_pack_validator_rejects_signer_wallet_for_different_committee_key() {
             ),
         )
         .unwrap(),
+        network_magic: None,
         output_dir: temp_dir.path().join("private-networks"),
         node_root_dir: temp_dir.path().join("nodes"),
     };

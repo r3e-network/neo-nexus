@@ -234,6 +234,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A private lab can export its launch pack, using the identity the lab was
+  created with.** `PrivateNetworkDeploymentExporter::write` had no production
+  caller, the lab template was not persisted, and the exporter derived the
+  network magic from the template instead of the lab's stored identity. Lab
+  creation now records its template beside the persisted magic; the Private
+  labs page exports a launch pack from the stored members, roles, ports and
+  committee keys into `private-networks/`, rejects running members, and
+  journals `private-network-launch-pack-exported`; creation journals
+  `private-network-materialized`.
 - **A workspace backup carries alert routing scope without carrying the
   webhook credential.** The export whitelist omitted every alert routing
   setting, so restoring a workspace silently lost its provider, severity floor,

@@ -29,6 +29,23 @@ impl PrivateNetworkTemplate {
             Self::SevenNodeLab => "Four validators plus RPC, state, and indexer operators.",
         }
     }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::SingleValidator => "single-validator",
+            Self::FourValidators => "four-validators",
+            Self::SevenNodeLab => "seven-node-lab",
+        }
+    }
+
+    pub fn from_id(value: &str) -> Option<Self> {
+        match value {
+            "single-validator" => Some(Self::SingleValidator),
+            "four-validators" => Some(Self::FourValidators),
+            "seven-node-lab" => Some(Self::SevenNodeLab),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for PrivateNetworkTemplate {

@@ -151,16 +151,6 @@ const RESERVED: &[(&str, &str)] = &[
         "plugin-configuration-validated",
         "plugin configuration is validated as part of the node config",
     ),
-    // Private-network authoring: the planner and the deployment exporter are
-    // implemented and have no callers outside tests, so nothing can emit these.
-    (
-        "private-network-materialized",
-        "the planner has no caller (G19)",
-    ),
-    (
-        "private-network-launch-pack-exported",
-        "the deployment exporter has no caller (G19)",
-    ),
     // Per-client metrics adapters: the substantive hierarchy is never
     // constructed, so nothing reaches the point of journalling (G16).
     (

@@ -1741,6 +1741,63 @@ fn single_validator_lab(
 }
 
 #[test]
+fn exporting_a_lab_launch_pack_uses_the_persisted_network_magic_and_journals_it() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let endpoint = format!("{base}/private-network");
+    let (magic, _, member_name) = single_validator_lab(&server, &http, &session);
+
+    let exported = post_form_as(
+        &http,
+        &session,
+        &endpoint,
+        &format!("action=export&magic={magic}"),
+    );
+    assert_eq!(exported.status(), 303);
+    let location = exported.header("location").unwrap_or_default().to_string();
+    assert!(
+        location.contains("launch%20pack"),
+        "the export should say what it wrote: {location}"
+    );
+
+    let root = server.state.workspace_child_dir("private-networks");
+    let manifest_path = std::fs::read_dir(&root)
+        .expect("private networks directory")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path().join("manifest.json"))
+        .find(|path| path.is_file())
+        .expect("a launch pack manifest");
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).expect("manifest text"))
+            .expect("manifest json");
+    assert_eq!(manifest["network_magic"].as_u64(), Some(u64::from(magic)));
+    assert_eq!(manifest["template"].as_str(), Some("Single validator"));
+    assert_eq!(manifest["validators_count"].as_u64(), Some(1));
+    assert_eq!(
+        manifest["nodes"][0]["name"].as_str(),
+        Some(member_name.as_str())
+    );
+    assert!(
+        manifest["seed_nodes"][0]
+            .as_str()
+            .is_some_and(|seed| seed.starts_with("127.0.0.1:")),
+        "the launch pack must name the validator seed: {}",
+        manifest["seed_nodes"]
+    );
+
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let events = repo.list_recent_events(50).expect("events");
+    assert!(events
+        .iter()
+        .any(|event| event.kind == neo_nexus::events::EventKind::PrivateNetworkMaterialized));
+    assert!(events
+        .iter()
+        .any(|event| event.kind == neo_nexus::events::EventKind::PrivateNetworkLaunchPackExported));
+}
+
+#[test]
 fn stopping_a_lab_reviews_first_and_changes_nothing_until_confirmed() {
     let server = spawn_server();
     let http = agent();

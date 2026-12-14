@@ -1,6 +1,9 @@
 use crate::{
     core::lifecycle::LaunchAction,
-    roles::PrivateNetworkTemplate,
+    private_network::{
+        CommitteeRoster, PrivateNetworkDeploymentExporter, PrivateNetworkDeploymentRequest,
+    },
+    roles::{PrivateNetworkNodePlan, PrivateNetworkPlan, PrivateNetworkTemplate},
     runtime::RuntimePlatform,
     supervision,
     types::NodeType,
@@ -149,6 +152,11 @@ fn render(state: &WebState) -> Result<String> {
         body.push_str(&format!(r#"<form method="post" action="/private-network" class="actions">
             <input type="hidden" name="magic" value="{magic}"><button class="btn" name="action" value="start">Start stopped nodes</button>
             <button class="btn" name="action" value="stop">Stop lab</button>{working}</form>"#));
+        body.push_str(&format!(r#"<form method="post" action="/private-network" class="actions">
+            <input type="hidden" name="magic" value="{magic}">
+            <input type="hidden" name="action" value="export">
+            <button class="btn" type="submit">Export launch pack</button>{working}</form>
+            <p class="muted">Stop the lab before exporting. The launch pack records this network magic, its members and their ports.</p>"#));
         if !options.is_empty() {
             body.push_str(&format!(r#"<form method="post" action="/private-network" class="actions">
                 <input type="hidden" name="magic" value="{magic}">
@@ -324,6 +332,105 @@ fn reviewed_members(
     Ok(members)
 }
 
+fn export_lab_launch_pack(state: &WebState, magic: u32) -> Result<String> {
+    let engine = state.engine_state();
+    let repo = &engine.repository;
+    let members = repo.lab_members_for_export(magic)?;
+    ensure!(!members.is_empty(), "Lab was not found");
+    let roles = repo.list_node_roles()?;
+    let template = match repo.lab_template(magic)? {
+        Some(template) => template,
+        None => infer_lab_template(&members)?,
+    };
+    let node_type = members[0].0.node_type;
+    ensure!(
+        members.iter().all(|(node, _, _)| {
+            node.node_type == node_type && node.network == crate::types::Network::Private
+        }),
+        "private lab members must all be the same runtime on a private network"
+    );
+    let mut plan_nodes = Vec::with_capacity(members.len());
+    for (node, profile, _) in &members {
+        let fallback = if profile.consensus_enabled {
+            crate::roles::NodeRole::Consensus
+        } else {
+            crate::roles::NodeRole::RpcApi
+        };
+        let role = roles.get(&node.id).copied().unwrap_or(fallback);
+        plan_nodes.push(PrivateNetworkNodePlan {
+            name: node.name.clone(),
+            node_type: node.node_type,
+            role,
+            network: node.network,
+            storage_engine: node.storage_engine,
+            rpc_port: node.rpc_port,
+            p2p_port: node.p2p_port,
+            ws_port: node.ws_port,
+        });
+    }
+    let committee_keys = members
+        .iter()
+        .filter(|(_, profile, _)| profile.consensus_enabled)
+        .find_map(|(_, profile, _)| {
+            (!profile.committee_public_keys.is_empty())
+                .then(|| profile.committee_public_keys.clone())
+        })
+        .unwrap_or_default();
+    ensure!(
+        !committee_keys.is_empty(),
+        "private lab has no committee public keys"
+    );
+    let committee = CommitteeRoster::from_public_keys(&committee_keys.join(","))?;
+    let export = PrivateNetworkDeploymentExporter::write(PrivateNetworkDeploymentRequest {
+        plan: PrivateNetworkPlan {
+            template,
+            node_type,
+            nodes: plan_nodes,
+        },
+        nodes: members.into_iter().map(|(node, _, _)| node).collect(),
+        plugin_states: state.workspace.list_all_plugin_states()?,
+        committee,
+        network_magic: Some(magic),
+        output_dir: state.workspace_child_dir("private-networks"),
+        node_root_dir: state.workspace_child_dir("nodes"),
+    })?;
+    let _ = repo.record_event(crate::events::NewRuntimeEvent {
+        node_id: None,
+        node_name: None,
+        kind: crate::events::EventKind::PrivateNetworkLaunchPackExported,
+        severity: crate::events::EventSeverity::Info,
+        message: format!(
+            "private network {magic:08x} launch pack exported to {} ({} node(s))",
+            export.manifest_path.display(),
+            export.node_count
+        ),
+    });
+    Ok(format!(
+        "Exported launch pack for network {magic:08x} to {} ({} nodes).",
+        export.manifest_path.display(),
+        export.node_count
+    ))
+}
+
+fn infer_lab_template(
+    members: &[(
+        crate::types::NodeConfig,
+        crate::config::RuntimeConfigProfile,
+        bool,
+    )],
+) -> Result<PrivateNetworkTemplate> {
+    let consensus = members
+        .iter()
+        .filter(|(_, profile, _)| profile.consensus_enabled)
+        .count();
+    match consensus {
+        1 => Ok(PrivateNetworkTemplate::SingleValidator),
+        4 if members.len() <= 4 => Ok(PrivateNetworkTemplate::FourValidators),
+        4 => Ok(PrivateNetworkTemplate::SevenNodeLab),
+        _ => anyhow::bail!("private lab has an unknown shape"),
+    }
+}
+
 pub(super) fn operate_reviewed(
     state: &WebState,
     req: Request,
@@ -339,6 +446,10 @@ pub(super) fn operate_reviewed(
         .context("Another private lab operation is in progress")?;
     let engine = state.engine_state();
     let repo = &engine.repository;
+    if req.action == "export" {
+        let magic = req.magic.context("Select a lab")?;
+        return export_lab_launch_pack(state, magic);
+    }
     let stop = req.action == "stop";
     let members = if let Some(magic) = req.magic {
         let groups = repo.lab_groups()?;

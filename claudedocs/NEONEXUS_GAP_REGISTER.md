@@ -48,11 +48,9 @@ is the fourth: *core capability ⇒ declared surfaces*.
 * **G16** — the unwired metrics adapters. Largely superseded: the chain
   metrics they were meant to supply now come from the observation layer
   directly.
-* **G19** — partly. A private lab is authored, stored and launched from the
-  console now. What remains is launch-pack generation and export:
-  `PrivateNetworkDeploymentExporter::write` still has no production caller, and
-  `PrivateNetworkMaterialized` / `PrivateNetworkLaunchPackExported` are still
-  never emitted.
+* **G19** — closed in the hundred and sixty-third round: the private lab page
+  exports a launch pack using the persisted lab template and network magic,
+  and lab creation/export journal the materialized and launch-pack events.
 * **G20** — partly. Auto-verify and auto-start are derived from duty and signing
   material instead of hardcoded. The oracle still emits `"Nodes": []`, and no
   peers can be handed to a child process at all.
@@ -630,6 +628,24 @@ Nothing in them is open work.
   fields in exported settings with no stored URL, round-trip them to a target
   that previously had a webhook (which ends blank and warns), and refuse a
   setting that carries a webhook URL. Reverted, all three fail.
+### Closed in the hundred and sixty-third round
+
+* **Private lab launch-pack export had no production path and dropped the
+  lab's actual network identity.** The exporter existed but nothing called it,
+  the lab template was not persisted, and the launch pack context always
+  derived the network magic from the template instead of the magic stored in
+  `lab_members`. `PrivateNetworkDeploymentRequest` now carries an optional
+  persisted magic, lab creation stores its template beside that magic, and the
+  Private labs page exports a pack from the stored members, roles, actual ports
+  and committee keys into the workspace `private-networks` directory. Running
+  members are refused by the existing validation.
+* **Both audit events are now emitted**: lab creation journals
+  `private-network-materialized`, and a successful export journals
+  `private-network-launch-pack-exported` with the manifest path and node count.
+* **One web test pins it**: it creates a single-validator lab, exports from the
+  page and requires the manifest magic to equal the lab's stored magic, the
+  member and seed to match, and both events to exist. Reverted, the export
+  action fails as an unknown lab action.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

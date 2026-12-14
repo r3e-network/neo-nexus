@@ -63,6 +63,7 @@ fn private_network_launch_pack_writes_managed_configs_and_manifest() {
         plugin_states: BTreeMap::new(),
         committee: CommitteeRoster::from_public_keys_and_references(&committee_keys, &signer_refs)
             .unwrap(),
+        network_magic: None,
         output_dir: temp_dir.path().join("private-networks"),
         node_root_dir: temp_dir.path().join("nodes"),
     };

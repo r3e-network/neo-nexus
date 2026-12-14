@@ -12,6 +12,11 @@ use std::{collections::HashMap, io::Write};
 use zeroize::Zeroizing;
 
 type LabRoster = HashMap<String, (u32, usize, Option<String>)>;
+
+fn lab_template_key(magic: u32) -> String {
+    format!("private_lab.template.{magic:08x}")
+}
+
 impl Repository {
     pub(crate) fn lab_roster(&self) -> Result<LabRoster> {
         let db = self.connection()?;
@@ -164,6 +169,43 @@ impl Repository {
         Ok(profile.map(|p| serde_json::from_str(&p)).transpose()?)
     }
 
+    pub fn lab_template(&self, magic: u32) -> Result<Option<PrivateNetworkTemplate>> {
+        let connection = self.connection()?;
+        let raw = load_setting(&connection, &lab_template_key(magic))?;
+        Ok(raw.as_deref().and_then(PrivateNetworkTemplate::from_id))
+    }
+
+    pub(crate) fn lab_members_for_export(
+        &self,
+        magic: u32,
+    ) -> Result<Vec<(NodeConfig, RuntimeConfigProfile, bool)>> {
+        let connection = self.connection()?;
+        let mut query = connection.prepare(
+            "SELECT node_id,profile,wallet_digest IS NOT NULL FROM lab_members WHERE magic=?1 ORDER BY position",
+        )?;
+        let rows = query
+            .query_map([magic], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let nodes = self.list_nodes()?;
+        let mut members = Vec::with_capacity(rows.len());
+        for (node_id, raw_profile, has_wallet) in rows {
+            let profile: RuntimeConfigProfile = serde_json::from_str(&raw_profile)?;
+            let node = nodes
+                .iter()
+                .find(|node| node.id == node_id)
+                .cloned()
+                .with_context(|| format!("private lab member {node_id} is no longer registered"))?;
+            members.push((node, profile, has_wallet));
+        }
+        Ok(members)
+    }
+
     pub(crate) fn lab_wallet(
         &self,
         node: &NodeConfig,
@@ -297,6 +339,9 @@ impl Repository {
         }
         let nodes = self.insert_nodes(batch, |tx, index, node| {
             super::create::check_planned_ports(tx, node)?;
+            if index == 0 {
+                save_setting(tx, &lab_template_key(magic), template.id())?;
+            }
             let role = plan.nodes[index].role;
             Self::set_node_role_tx(tx, &node.id, Some(role))?;
             let local = format!("127.0.0.1:{}", node.p2p_port);
@@ -325,6 +370,17 @@ impl Repository {
             Ok(())
         })?;
         pending.committed = true;
+        let _ = self.record_event(crate::events::NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: crate::events::EventKind::PrivateNetworkMaterialized,
+            severity: crate::events::EventSeverity::Info,
+            message: format!(
+                "private network {magic:08x} created with {} node(s) ({})",
+                nodes.len(),
+                template.label()
+            ),
+        });
         Ok(nodes)
     }
 }

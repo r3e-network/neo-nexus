@@ -12,7 +12,10 @@ pub(super) struct LaunchPackWriteContext {
 impl LaunchPackWriteContext {
     pub(super) fn prepare(request: &PrivateNetworkDeploymentRequest) -> Result<Self> {
         let generated_at_unix = current_unix_time()?;
-        let network_magic = deployment_network_magic(request.plan.template, request.plan.node_type);
+        let network_magic = request.network_magic.unwrap_or(deployment_network_magic(
+            request.plan.template,
+            request.plan.node_type,
+        ));
         let validators_count = request.plan.consensus_count() as u8;
         let seed_nodes = seed_nodes(&request.plan);
         let committee_public_keys = request
