@@ -46,41 +46,63 @@ pub(super) fn parse_recognized_status(body: &Value) -> anyhow::Result<ParsedRemo
 /// is in error. The rule this replaces asked only whether *one* node was
 /// running, so a peer with 1 of 20 nodes up was badged healthy and journalled
 /// at Info while its own history page showed the other nineteen.
+///
+/// A count the peer did not publish is not a count of zero. Reading a missing
+/// `errorNodes` as "no errors" badged a peer healthy on the strength of a
+/// field it never sent, which is the same mistake as reading one running node
+/// as a healthy fleet.
 pub(super) fn remote_probe_status(parsed: &ParsedRemoteStatus) -> RemoteProbeStatus {
-    let errors = parsed.error_nodes.unwrap_or_default();
-    let syncing = parsed.syncing_nodes.unwrap_or_default();
-    match (parsed.total_nodes, parsed.running_nodes) {
-        // A workspace with no nodes has nothing that can be wrong with it.
-        (Some(0), _) if errors == 0 && syncing == 0 => RemoteProbeStatus::Healthy,
-        (Some(total), Some(running)) if errors == 0 && syncing == 0 && running >= total => {
+    match (
+        parsed.total_nodes,
+        parsed.running_nodes,
+        parsed.error_nodes,
+        parsed.syncing_nodes,
+    ) {
+        // A workspace with no nodes has nothing that can be wrong with it, and
+        // a count it did not publish cannot describe a node that does not exist.
+        (Some(0), _, errors, syncing)
+            if errors.is_none_or(|count| count == 0) && syncing.is_none_or(|count| count == 0) =>
+        {
             RemoteProbeStatus::Healthy
         }
-        // A node down, a node catching up, or counts that were not published
-        // at all: none of those is a pass.
+        // Every published node is running, and the peer said that none is
+        // catching up and none is in error.
+        (Some(total), Some(running), Some(0), Some(0)) if running >= total => {
+            RemoteProbeStatus::Healthy
+        }
+        // A node down, a node catching up, a node in error, or a count that was
+        // not published at all: none of those is a pass.
         _ => RemoteProbeStatus::Degraded,
     }
 }
 
+/// The line a probe is journalled and shown with.
+///
+/// A count the peer did not publish is written as `unknown`. Rendering it as
+/// zero told an operator a peer had no errors and no blocks on the strength of
+/// fields it never sent.
 pub(super) fn format_remote_probe_message(
     name: &str,
     status: RemoteProbeStatus,
     parsed: &ParsedRemoteStatus,
-    public_node_count: Option<u64>,
 ) -> String {
-    let total = parsed.total_nodes.or(public_node_count).unwrap_or_default();
-    let running = parsed.running_nodes.unwrap_or_default();
-    let errors = parsed.error_nodes.unwrap_or_default();
-    let blocks = parsed.total_blocks.unwrap_or_default();
-    let syncing = parsed.syncing_nodes.unwrap_or_default();
-    let syncing_note = if syncing > 0 {
-        format!(", {syncing} syncing")
-    } else {
-        String::new()
+    let syncing_note = match parsed.syncing_nodes {
+        Some(syncing) if syncing > 0 => format!(", {syncing} syncing"),
+        Some(_) => String::new(),
+        None => ", syncing unknown".to_string(),
     };
     format!(
-        "{name} federation probe {}: {running}/{total} running, {errors} errors, {blocks} blocks{syncing_note}",
-        status.label()
+        "{name} federation probe {}: {}/{} running, {} errors, {} blocks{syncing_note}",
+        status.label(),
+        count_label(parsed.running_nodes),
+        count_label(parsed.total_nodes),
+        count_label(parsed.error_nodes),
+        count_label(parsed.total_blocks),
     )
+}
+
+fn count_label(value: Option<u64>) -> String {
+    value.map_or_else(|| "unknown".to_string(), |value| value.to_string())
 }
 
 fn json_u64(value: &Value, key: &str) -> Option<u64> {
@@ -91,3 +113,7 @@ fn json_u64(value: &Value, key: &str) -> Option<u64> {
             .or_else(|| value.as_str()?.parse().ok())
     })
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/federation/parsing/tests.rs"]
+mod tests;

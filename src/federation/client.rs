@@ -49,12 +49,7 @@ impl RemoteFederationClient {
                 // names, versions and host/process metrics belong behind operator auth.
                 let public_node_count = status.total_nodes;
                 let probe_status = remote_probe_status(&status);
-                let message = format_remote_probe_message(
-                    &profile.name,
-                    probe_status,
-                    &status,
-                    public_node_count,
-                );
+                let message = format_remote_probe_message(&profile.name, probe_status, &status);
 
                 Ok(RemoteServerProbeReport {
                     profile_id: profile.id.clone(),
