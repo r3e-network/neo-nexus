@@ -863,16 +863,21 @@ pub(super) async fn call(
                 Ok(m) => (true, m),
                 Err(e) => (false, e.to_string()),
             };
+            // The supervision layer has already journalled the transition
+            // itself. This entry records who asked and why, so it must not
+            // borrow the counted kind: one restart would spend two of the
+            // five an agent is held to, and the refusal it then read would
+            // name a number twice the actions taken.
             let _ = state.commands.record_event(NewRuntimeEvent {
                 node_id: Some(node.id.clone()),
                 node_name: Some(node.name.clone()),
                 kind: if is_ok {
-                    EventKind::NodeRestarted
+                    EventKind::AgentActionExecuted
                 } else {
                     EventKind::NodeStartFailed
                 },
                 severity: if is_ok {
-                    EventSeverity::Warning
+                    EventSeverity::Info
                 } else {
                     EventSeverity::Critical
                 },
@@ -924,10 +929,12 @@ pub(super) async fn call(
             .and_then(|res| res);
             let (is_ok, msg) = match outcome {
                 Ok(m) => {
+                    // Attribution only: `stop_node` has already journalled
+                    // the transition under the counted kind.
                     let _ = state.commands.record_event(NewRuntimeEvent {
                         node_id: Some(node.id.clone()),
                         node_name: Some(node.name.clone()),
-                        kind: EventKind::NodeStopped,
+                        kind: EventKind::AgentActionExecuted,
                         severity: EventSeverity::Info,
                         message: format!("Hermes Agent executed stop: {reason} — {m}"),
                     });
@@ -995,11 +1002,13 @@ pub(super) async fn call(
                 Ok(m) => (true, m),
                 Err(e) => (false, e.to_string()),
             };
+            // Attribution only, for the same reason as the restart above:
+            // `launch_node` has already journalled the counted transition.
             let _ = state.commands.record_event(NewRuntimeEvent {
                 node_id: Some(node.id.clone()),
                 node_name: Some(node.name.clone()),
                 kind: if is_ok {
-                    EventKind::NodeStarted
+                    EventKind::AgentActionExecuted
                 } else {
                     EventKind::NodeStartFailed
                 },
@@ -1619,6 +1628,8 @@ fn require_autonomous_healing(
 /// an operator's own restarts count too: the limit is on how often the node is
 /// bounced, not on who asked. A start and a stop used to be invisible here,
 /// which let an agent loop stop and start forever without tripping anything.
+/// One action is one entry: the agent's own attribution entry is journalled
+/// under `AgentActionExecuted`, which is deliberately not in this list.
 const LIFECYCLE_KINDS: &[EventKind] = &[
     EventKind::NodeRestarted,
     EventKind::NodeStarted,

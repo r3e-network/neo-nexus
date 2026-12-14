@@ -207,6 +207,22 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the seventy-ninth round
+
+* **An agent lifecycle action was counted twice by its own breaker.** The
+  supervision layer journals `node-started` / `node-restarted` /
+  `node-stopped` for every transition, and the agent tools journalled the
+  same counted kind a second time to record who asked and why. One action
+  spent two of the five an agent is held to, so it could bounce a node
+  three times, and the refusal named a count twice the actions taken — a
+  number the node page repeated. The attribution entry is now
+  `agent-action-executed`, a kind the breaker does not count, so the
+  journal still says which credential acted.
+* **One test pins it**: three real transitions through the agent tools
+  leave three counted entries and three attribution entries, and the
+  fourth action is still inside the budget. Reverted to the counted kind,
+  it fails with six.
+
 ### Closed in the seventy-eighth round
 
 * **A failed read of an instance agent association was reported as a state

@@ -12596,3 +12596,100 @@ fn an_edit_does_not_overwrite_an_agent_association_it_could_not_read() {
         "an association that could not be read must not be replaced by a fresh enrolment"
     );
 }
+/// The breaker counts lifecycle transitions in the journal, and the agent
+/// tools wrote a second entry of the counted kind beside the one the
+/// supervision layer had already written. One action therefore cost two of
+/// the five an agent is held to: it could bounce a node three times, and the
+/// refusal it then read named a number twice the actions it had taken.
+#[test]
+fn an_agent_lifecycle_action_spends_one_unit_of_the_breaker() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let (binary, args) = long_running_command();
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "breaker-once".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: binary,
+            args,
+            runtime_version: "test".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32801,
+            p2p_port: 32802,
+            ws_port: None,
+        })
+        .expect("node creation");
+    let mut association = neo_nexus::agents::HermesAgentAssociation::enrolled(&node.id);
+    association.autonomous_healing = true;
+    repository
+        .save_hermes_agent(&association)
+        .expect("enrol with the grant");
+    let (_token, secret) = repository
+        .create_api_token(
+            "breaker-once-tok",
+            vec![TokenPermission::HermesAgent(node.id.clone())],
+            None,
+        )
+        .expect("agent token");
+
+    let call = |id: u32, tool: &str| {
+        mcp_call(
+            &http,
+            base,
+            &node.id,
+            &secret,
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"{tool}"}}}}"#
+            ),
+        )
+    };
+
+    // Three real transitions: start, stop, start.
+    for (id, tool) in [(1, "start_node"), (2, "stop_node"), (3, "start_node")] {
+        let (status, body) = call(id, tool);
+        assert_eq!(status, 200, "{body}");
+        assert!(
+            !body.contains("Circuit breaker active"),
+            "{tool} was refused inside a budget of five: {body}"
+        );
+    }
+
+    let events = repository
+        .list_events(neo_nexus::events::RuntimeEventFilter::new(None, "", 200).for_node(&node.id))
+        .expect("read the journal");
+    let counted = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.kind,
+                neo_nexus::events::EventKind::NodeStarted
+                    | neo_nexus::events::EventKind::NodeStopped
+                    | neo_nexus::events::EventKind::NodeRestarted
+                    | neo_nexus::events::EventKind::NodeStartFailed
+            )
+        })
+        .count();
+    assert_eq!(
+        counted, 3,
+        "one action must be one counted entry: {events:?}"
+    );
+    let attributed = events
+        .iter()
+        .filter(|event| event.kind == neo_nexus::events::EventKind::AgentActionExecuted)
+        .count();
+    assert_eq!(
+        attributed, 3,
+        "each action must still record who asked and why: {events:?}"
+    );
+
+    // The fourth of five is still inside the budget.
+    let (status, body) = call(4, "stop_node");
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        !body.contains("Circuit breaker active"),
+        "the fourth action of five was refused: {body}"
+    );
+}

@@ -105,6 +105,11 @@ define_event_kinds! {
     AgentAssessment => "agent-assessment",
     AgentActionRefused => "agent-action-refused",
     AgentActionFailed => "agent-action-failed",
+    // An action an agent carried out, beside the lifecycle entry the
+    // supervision layer already wrote for it. A kind of its own because the
+    // breaker counts lifecycle entries: recording who asked and why under
+    // the counted kind spent two of an agent's five for one action.
+    AgentActionExecuted => "agent-action-executed",
     AgentSkillProposed => "agent-skill-proposed",
     AgentSkillEnabled => "agent-skill-enabled",
     AgentSkillDisabled => "agent-skill-disabled",
