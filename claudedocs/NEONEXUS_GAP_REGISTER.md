@@ -358,6 +358,18 @@ Nothing in them is open work.
   directory that cannot be inspected and requires an error that names the path
   and says it could not be inspected. Reverted, the allocator returns the first
   candidate.
+### Closed in the hundred and forty-second round
+
+* **A CI workflow path whose check failed was reported as missing.**
+  `CiPolicyChecker::check_at` asked `Path::is_file()` about the workflow path,
+  so a permission refusal or malformed path printed the same does not exist
+  message as a typo, and a directory was called absent too. It now reads the
+  metadata once: a file proceeds, another kind says it is not a regular file,
+  NotFound keeps the does-not-exist wording, and any other failure names the
+  inspection error.
+* **One test pins it**: an acceptance test checks a NUL path, a directory and a
+  missing path and requires the three distinct messages. Reverted, the NUL
+  path says does not exist.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

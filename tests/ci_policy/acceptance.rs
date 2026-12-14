@@ -90,3 +90,32 @@ jobs:
 
     Ok(())
 }
+
+/// A workflow path that cannot be inspected is not reported as absent, a
+/// directory is not called missing, and absence keeps its own wording.
+#[test]
+fn an_uninspectable_workflow_path_is_not_called_missing() {
+    let error = CiPolicyChecker::check_at(std::path::Path::new("ci\0.yml"), 1_800_000_000)
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(error.contains("could not be inspected"), "{error}");
+    assert!(!error.contains("does not exist"), "{error}");
+
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("ci.yml");
+    std::fs::create_dir_all(&directory).unwrap();
+    let error = CiPolicyChecker::check_at(&directory, 1_800_000_000)
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(error.contains("is not a regular file"), "{error}");
+    assert!(!error.contains("does not exist"), "{error}");
+
+    let error = CiPolicyChecker::check_at(temp.path().join("missing.yml"), 1_800_000_000)
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(error.contains("does not exist"), "{error}");
+    assert!(!error.contains("could not be inspected"), "{error}");
+}

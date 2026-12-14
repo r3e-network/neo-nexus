@@ -18,11 +18,24 @@ impl CiPolicyChecker {
 
     pub fn check_at(path: impl AsRef<Path>, checked_at_unix: u64) -> Result<CiPolicyReport> {
         let path = path.as_ref();
-        if !path.is_file() {
-            anyhow::bail!(
-                "CI workflow {} does not exist; pass .github/workflows/ci.yml",
+        match fs::metadata(path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => anyhow::bail!(
+                "CI workflow {} is not a regular file; pass .github/workflows/ci.yml",
                 path.display()
-            );
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                anyhow::bail!(
+                    "CI workflow {} does not exist; pass .github/workflows/ci.yml",
+                    path.display()
+                );
+            }
+            Err(error) => {
+                anyhow::bail!(
+                    "CI workflow {} could not be inspected ({error}); pass .github/workflows/ci.yml",
+                    path.display()
+                );
+            }
         }
         let workflow_path = path
             .canonicalize()

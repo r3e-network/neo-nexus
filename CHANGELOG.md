@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A CI workflow path that cannot be inspected is no longer called missing.**
+  The CI policy check asked `Path::is_file()` about the workflow it was handed,
+  so a permission refusal or a malformed path produced the same message as a
+  mistyped path, and a directory was called absent too. It now reads the
+  metadata once: a file is checked, a directory or other non-file says it is
+  not a regular file, absence keeps the does-not-exist wording, and any other
+  failure says the path could not be inspected and names the reason.
 - **A backup name whose directory cannot be inspected is no longer handed out
   as free.** The shared backup-name allocator asked `Path::exists()` about each
   candidate beside the config, so a metadata failure that was not absence read
