@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A cached snapshot that cannot be inspected after canonicalization is no
+  longer called a non-file.** `FastSyncSnapshotManager::verify` asked `is_file()`
+  on the resolved cached path, folding a metadata failure and a removal race
+  into the same not-a-file refusal. The check now classifies the metadata: a
+  regular file proceeds, another existing kind is not a file, NotFound says
+  the file is no longer on disk, and any other failure names the inspection
+  error.
 - **A runtime or snapshot source that cannot be inspected after
   canonicalization is no longer called a non-file.** Both `verified_source_path`
   helpers asked `is_file()` on the resolved path, folding a metadata failure or

@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use anyhow::Result;
 
 use super::FastSyncSnapshotManager;
@@ -32,13 +34,8 @@ impl FastSyncSnapshotManager {
                         cached.display()
                     ),
                 };
-                if !canonical.is_file() {
-                    anyhow::bail!(
-                        "the cached snapshot file {} is not a file",
-                        canonical.display()
-                    );
-                }
-                canonical
+                let metadata = std::fs::metadata(&canonical);
+                verify_cached_snapshot_file(cached, canonical, metadata)?
             }
             None => verified_source_path(&snapshot.source_path)?,
         };
@@ -55,3 +52,34 @@ impl FastSyncSnapshotManager {
         })
     }
 }
+
+/// Confirm a canonicalized cached snapshot is a regular file that still exists.
+///
+/// The check after canonicalization used `is_file()`, which answers false for
+/// a path whose metadata cannot be read, so a permission refusal or a removal
+/// race read as the wrong kind instead of the real state.
+fn verify_cached_snapshot_file(
+    cached: &Path,
+    canonical: PathBuf,
+    metadata: std::io::Result<std::fs::Metadata>,
+) -> Result<PathBuf> {
+    match metadata {
+        Ok(metadata) if metadata.is_file() => Ok(canonical),
+        Ok(_) => anyhow::bail!(
+            "the cached snapshot file {} is not a file",
+            canonical.display()
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => anyhow::bail!(
+            "the cached snapshot file {} is no longer on disk",
+            cached.display()
+        ),
+        Err(error) => anyhow::bail!(
+            "the cached snapshot file {} could not be inspected ({error})",
+            cached.display()
+        ),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/snapshots/manager/verification.rs"]
+mod tests;
