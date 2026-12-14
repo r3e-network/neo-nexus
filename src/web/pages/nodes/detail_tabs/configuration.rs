@@ -139,11 +139,13 @@ fn render_inline_plugins_panel(
                     || r#"<span class="muted">none</span>"#.to_string(),
                     |pkg| {
                         let short: String = pkg.sha256.chars().take(10).collect();
-                        if pkg.is_on_disk() {
+                        let files = pkg.files_state();
+                        if files.is_installed() {
                             format!(r#"<span class="badge running">installed ({short})</span>"#)
                         } else {
                             format!(
-                                r#"<span class="badge stopped">record only ({short}) — files missing</span>"#
+                                r#"<span class="badge stopped">record only ({short}) — {}</span>"#,
+                                html::escape(&files.label())
                             )
                         }
                     },

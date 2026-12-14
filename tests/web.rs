@@ -15126,3 +15126,76 @@ fn a_skill_step_that_the_dispatcher_would_refuse_is_not_stored_or_runnable() {
         "the refusal must say why the procedure cannot be enabled: {page}"
     );
 }
+/// A package record whose directory is a plain file, or whose manifest path is
+/// a directory, must say what was found rather than "files missing": only a
+/// path that is absent is absent.
+#[test]
+fn a_plugin_record_whose_paths_have_the_wrong_kind_is_not_reported_as_missing() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo
+        .create_node(NewNode {
+            name: "pkg-kind-node".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32742,
+            p2p_port: 32743,
+            ws_port: None,
+        })
+        .expect("node");
+    let work_dir = neo_nexus::types::node_workspace_path(
+        server.db_path.parent().expect("root").join("nodes"),
+        &node.id,
+    )
+    .expect("work dir");
+    let package_dir = work_dir.join("Plugins").join("RpcServer");
+    repo.upsert_plugin_installation(&neo_nexus::plugins::PluginInstallation {
+        node_id: node.id.clone(),
+        plugin_id: neo_nexus::catalog::PluginId::RpcServer,
+        installed_path: package_dir.clone(),
+        manifest_path: package_dir.join(".neonexus").join("manifest.json"),
+        source_path: PathBuf::from("rpc-server.zip"),
+        sha256: "cd".repeat(32),
+        package_bytes: 8,
+        installed_files: 1,
+        expanded_bytes: 8,
+        installed_at_unix: 1_760_000_100,
+    })
+    .expect("record");
+    let url = format!("{base}/plugins?node={}", node.id);
+
+    let missing = get_page(&http, &session, &url).into_string().expect("html");
+    assert!(missing.contains("files missing"), "{missing}");
+
+    std::fs::create_dir_all(work_dir.join("Plugins")).expect("mkdir plugins");
+    std::fs::write(&package_dir, b"not a directory").expect("write file");
+    let not_a_directory = get_page(&http, &session, &url).into_string().expect("html");
+    assert!(
+        not_a_directory.contains("package directory is not a directory"),
+        "{not_a_directory}"
+    );
+    assert!(
+        !not_a_directory.contains("files missing"),
+        "{not_a_directory}"
+    );
+
+    std::fs::remove_file(&package_dir).expect("remove file");
+    std::fs::create_dir_all(package_dir.join(".neonexus").join("manifest.json"))
+        .expect("manifest as directory");
+    let manifest_directory = get_page(&http, &session, &url).into_string().expect("html");
+    assert!(
+        manifest_directory.contains("manifest path is not a regular file"),
+        "{manifest_directory}"
+    );
+    assert!(
+        !manifest_directory.contains("files missing"),
+        "{manifest_directory}"
+    );
+}

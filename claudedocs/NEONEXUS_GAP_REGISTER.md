@@ -143,6 +143,23 @@ seventy-seventh through ninetieth rounds, so this file stays inside the
 maintenance-file line limit the source-quality gate enforces. Nothing in them is
 open work.
 
+### Closed in the hundred and twenty-fourth round
+
+* **A plugin record called every failed check files missing.**
+  `PluginInstallation::is_on_disk` used `is_dir() && is_file()`, which folds
+  NotFound, a path of the wrong kind and a failed metadata read into the same
+  `false`, and the Plugins page and node configuration tab labelled all three
+  `record only — files missing`. `PluginFilesState` now separates installed,
+  missing, not the expected kind (directory or manifest) and unreadable with
+  the error text; both surfaces render that state through `label()` and keep
+  `is_on_disk()` as the installed-only predicate.
+* **One test pins it**: a unit test walks missing, directory-is-a-file,
+  manifest-is-a-directory and installed with real paths plus the pure
+  classifier for a refused read; a web test loads the Plugins page over a
+  record whose package path is a plain file and then whose manifest path is a
+  directory and requires the page to name each kind and never say files
+  missing. Reverted, the page says files missing and the test fails.
+
 ### Closed in the hundred and twenty-third round
 
 * **A restore could give one port to two nodes.** `restore_workspace_backup`

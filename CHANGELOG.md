@@ -234,6 +234,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A plugin record no longer calls a path of the wrong kind "files missing".**
+  The installed badge on the Plugins page and the node configuration tab
+  answered with `is_dir() && is_file()`, which returns `false` both for a path
+  that is absent and for one that is there but a different kind, or whose
+  metadata cannot be read. A package directory replaced by a plain file, a
+  manifest path that is a directory, or a check refused by permissions all
+  read as "record only — files missing". The check now separates installed,
+  missing, wrong kind and unreadable, naming the path kind and the error, and
+  both surfaces say what was actually found.
+
 - **A restore no longer gives one port to two nodes.** The archive validates
   ports among its own nodes, but a restore keeps the nodes the archive does
   not name, and both the node editor and the network update path require ports

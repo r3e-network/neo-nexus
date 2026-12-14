@@ -5,7 +5,7 @@ mod model;
 mod validation;
 
 pub use manager::{PluginPackageManager, PluginRemoval};
-pub use model::{PluginInstallation, PluginPackageManifest};
+pub use model::{PluginFilesState, PluginInstallation, PluginPackageManifest};
 pub use validation::validate_plugin_package_manifest;
 
 use crate::{
