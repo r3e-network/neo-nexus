@@ -133,7 +133,7 @@ pinned, held by another node's acceptance, or unscheduled. `plan_node_upgrade`
 itself stays policy-free on purpose: it answers whether a newer compatible
 package is installed, and the caller adds what would happen to it.
 
-### Closed in the thirty-second through seventy-third rounds
+### Closed in the thirty-second through seventy-sixth rounds
 
 Those entries are kept verbatim in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md), so this
@@ -654,77 +654,6 @@ enforces. Nothing in them is open work.
   this build does not offer as not runnable, with the reason naming the step
   and the state left untouched; and the instance panel names the same step.
   Reverted, each fails on its own surface.
-
-### Closed in the seventy-sixth round
-
-* **A restore could switch on a procedure this build cannot run.** Every
-  path that writes a procedure checks its steps against the tool catalogue —
-  `propose_skill`, the form an operator writes with, and the review that
-  switches one on — and the restore checked none of them, only the shape. An
-  archive written by a build that offered a tool this one does not could
-  therefore hand the workspace a procedure that was switched on and whose
-  step could never run, and the failure would surface at execution instead
-  of at review, which is exactly what the enable-path re-check exists to
-  prevent. Such a procedure is now restored `proposed`, and the validation
-  summary, the import summary, the CLI text and the confirmation page report
-  how many were.
-* **One test pins it**: an archive holding two enabled procedures, one of
-  which names a tool this build does not offer, restores that one proposed
-  and the other switched on, and both summaries count the demotion. Reverted
-  to a restore that keeps the archived state, it fails on the count.
-
-### Closed in the seventy-fifth round
-
-* **An archive dropped the agent and the procedures it was taken with.**
-  `node_hermes_agents` and `hermes_skills` were not in the backup schema, so
-  a restore after a disk loss came back with the copilot silently un-enrolled
-  and everything it had been taught erased, while the import summary reported
-  the nodes and plugin states as fully restored — nothing in the file or in
-  the summary revealed the loss. Archives are now schema 8 and carry both; the
-  export, validation and import summaries, the CLI text and the restore
-  confirmation page count agent registrations, stored procedures and healing
-  grants.
-* **The autonomous-healing grant is recorded and never restored.** An archive
-  is a file: handing a machine the authority to restart a validator back is a
-  decision an operator makes on the restored workspace. The association is
-  written with the grant off, the count of withheld grants is reported, and
-  the confirmation page says so before anything is overwritten.
-* **The archive's heartbeat and agent version are not restored.** They are
-  reports from an agent the restored workspace has never heard from, and the
-  instance page reads both as measurements it took: a restored row showed a
-  last ping that never happened on this host and a version no agent here ever
-  sent — the same class of invented value a migration already clears for
-  enrolments that never reported. The association comes back with the switch
-  it had, no heartbeat and no version.
-* **A colliding archive is refused before it writes.** `hermes_skills.id` is
-  the primary key of the whole table and the name index is per node and
-  case-insensitive, so one id under two nodes, or two names differing only in
-  case, would have failed inside the restore transaction on a constraint error
-  naming nothing an operator can act on. Both are refused by validation, where
-  the message names the row.
-* **Four tests pin it**: an enrolled agent with two procedures survives a
-  round trip with the grant withheld; a second restore replaces what the target
-  held and does not accumulate; an archive written before agents were carried
-  still restores with neither field; and the two collisions, unreadable steps
-  and an unknown state are refused with nothing written. Reverted to an archive
-  that carries nothing, three of them fail; reverted to a restore that hands
-  the grant back, the round trip fails.
-
-### Closed in the seventy-fourth round
-
-* **A name collision told the agent to do something nothing can do.**
-  `propose_skill` answered a taken name with "ask the operator to reject the
-  one that exists", but `save_hermes_skill` refuses a name held by any stored
-  procedure whatever its state, a rejected one stays on record, and nothing
-  deletes a procedure — so the advice could never be followed, and an agent
-  retrying the same name would be told to ask for it again on every attempt.
-  The refusal now says what is true: a stored procedure keeps its name for as
-  long as it is on record, so rejecting the one that exists does not free it,
-  and the proposal needs another name.
-* **One test pins it**: a proposal is rejected by an operator, and the same
-  name proposed again is still refused — with the stored spelling named, no
-  advice to reject, and the statement that the name stays taken. Reverted to
-  the old sentence, it fails on the advice.
 
 ### Found in the thirty-fourth round, now fully closed
 

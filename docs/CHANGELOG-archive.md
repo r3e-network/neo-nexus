@@ -10,6 +10,145 @@ These entries were written for the unreleased line and moved here verbatim
 so [CHANGELOG.md](../CHANGELOG.md) stays within the maintenance-file size
 limit; the newest unreleased entries stay in that file.
 
+- **Stopping or restarting a selection of instances now reviews first.**
+  `POST /nodes/batch-action` took a stop or restart as a single form post, so
+  one click on the nodes page signalled every selected instance and nothing on
+  the page said what the selection would do. A batch stop or restart now
+  answers with a review page that names the instances and changes nothing until
+  the same post is repeated with `confirm=yes`. Starting a selection and the
+  read-only smoke sweep still run in one step, because neither takes anything
+  out of service.
+- **Stopping a private lab now reviews first.** The lab page's `Stop lab`
+  button took every validator in the lab out of service in one post, while the
+  assistant's own lab operation already reviewed the members it planned for.
+  The first post now answers with a review page naming every member and how many
+  are running, and signals nothing until it is confirmed. `Start stopped nodes`
+  still runs in one step, because it only brings members back up.
+- **A `node` parameter that names nothing no longer resolves to another
+  instance on `/plugins` and `/roles`.** Both pages fell back to the first
+  registered node when the parameter matched nothing — a stale bookmark, or a
+  link to an instance that has since been deleted — so the page showed another
+  instance's plugin toggles and a duty form already preset to it, under a URL
+  that named neither. One click then switched a plugin or assigned a duty on a
+  node nobody chose. An empty parameter still defaults to the first instance;
+  a parameter that names something now says so, names the instances that do
+  exist, and selects none. `/logs` already behaved this way.
+- **The federation table's headers name the columns they sit over.** `Status`
+  was printed over the profile's enabled badge and `Last probe` over the
+  probe's own status, so two columns were labelled with something they do not
+  contain and the enabled state had no header at all. They are now `Enabled`
+  and `Probe status`, in the order the cells are built.
+- **A node with RPC switched off is no longer told its RPC surface passes.**
+  The runtime checks emitted a green `RPC` pass for every neo-go and neo-rs
+  node regardless of `rpc_port`, and a neo-cli node was judged on its RpcServer
+  plugin alone — so a node with `rpc_port == 0`, which has no listener and
+  whose own console refuses queries for that reason, was reported as having a
+  working RPC surface in readiness, the fleet score and the Operations
+  findings. RPC off is now stated as a fact at info severity: it is a
+  deliberate setting, so it is neither a pass nor a fault, and it costs the
+  score nothing.
+- **Re-provisioning an instance's agent token now revokes the credential it
+  replaces.** Provisioning minted a fresh credential every time and left every
+  earlier one live, so the one control an operator would reach for after a leak
+  reported a rotation that never happened. It is now an atomic rotation: the
+  tokens that speak only for that instance are revoked and the replacement is
+  minted in the same transaction. A token that also carries a broader grant is
+  left alone, counted, journalled as a warning and named on the page.
+- **A runtime package's detached signature is now actually checked.** The
+  per-package Ed25519 path was unreachable: the only place a package manifest is
+  built hard-coded no signature and no key, so every installation was recorded as
+  unverified and the `Signature Verified` tile could never read anything but `0`.
+  A catalogue entry may now publish a `signature_url`, verified against the
+  catalogue's key over HTTPS, and the review states per release whether a
+  signature will be verified, refused for want of a key, or never published.
+- **The instance security tab no longer claims the workspace accepts no key
+  material.** `Zero Key Ingress` asserted that raw private keys, WIFs, NEP-2
+  payloads and passphrases are never accepted or persisted. Two of the four were
+  false: wallet validation *requires* an encrypted NEP-2 account key, and a
+  wallet's unlock password is written into the node's managed configuration file
+  because the client reads it from there. The row now states the real boundary —
+  what validation refuses, what a signer wallet must carry, and where the
+  password goes (owner-only file, never the workspace database).
+- **The "Test Ping" button is gone; it was manufacturing the green badge it
+  claimed to verify.** Pressing it wrote a heartbeat no agent had sent, and the
+  card then rendered `Hermes Guest Agent Active` over an agent that had never
+  connected — the same page also reported `is_alive: true` to the agent API.
+  The console cannot reach the agent at all: the agent reports in, and the
+  token it would need is shown once and cannot be replayed, so there is no
+  honest liveness control to keep. The card now says so and points at the MCP
+  curl, which is the only real check; the `/nodes/{id}/agent/test-ping` route
+  is removed with it.
+- **The configuration table no longer leads with a path that does not exist.**
+  The `Config file` column showed `/neo/fleet/{name}/config.json` as its
+  primary label. No route serves that path, no record carries that field and
+  nothing writes such a file, so an operator copying it into a script or a
+  ticket was chasing a fiction. The column now leads with the node's real
+  managed config path and names the node second.
+- **Two mechanical guards for the same class of defect.** The page-honesty
+  suite now rejects `Zero Key Ingress` as a verdict rendered from a literal,
+  and rejects `/neo/fleet/` as a path the workspace neither serves nor writes,
+  so neither wording can return unnoticed.
+- **A workspace configuration export belongs to the network its nodes run in.**
+  The export rendered every node from its duty alone, so a private lab validator
+  was written with the default private magic, no seed list, no standby committee
+  and no wallet — a different network from the one the node joins — while the
+  page said the export was the same file the CLI writes. It now resolves the lab
+  identity, committee and wallet a launch uses, and the signer context for a
+  signer-bound node, so the files it writes are the files a launch writes.
+  Because that is what those files are, a signer-bound node's exported file can
+  carry its wallet unlock password: the page says so, the directory is
+  owner-only, and it belongs with the node directory rather than in a shared
+  folder.
+- **Readiness and fleet diagnostics describe the configuration a launch writes.**
+  Every finding rendered the node from its definition alone, so the surfaces
+  agreed with themselves and with nothing else: a single-validator private lab
+  was reported on the default magic with an empty seed list and committee, and a
+  signer-bound node was validated as a plain relaying one. Launch and restart
+  readiness, the fleet score, the Operations findings, the readiness report, the
+  support bundle and `--workspace-readiness*` now resolve the same context a
+  launch uses, read-only, and report a node whose context cannot be resolved.
+- **Drift detection and "Put it back" no longer switch a signing duty off.**
+  The comparator, the reconciler, the preview and the assistant's
+  `check_config_drift` rendered the expected configuration without the node's
+  signer, so every signer-bound node read as permanently drifted and the repair
+  on offer rewrote the managed file with its Consensus/StateRoot/P2PNotary
+  sections disabled — then reported the file it had just written as matching.
+  All five paths now resolve the signer values a launch uses, read-only: no
+  lease is claimed, no process is spawned and no remote signer is contacted.
+- **A console query no longer pages anyone, and its journal entry is bounded.**
+  A refused read-only query was journalled as a warning, and the default alert
+  policy routes every warning to a webhook — so an operator exploring a node
+  from the console paged themselves for each mistyped method, each receipt that
+  was not found and each node that was still starting. Console entries are
+  informational now: the outcome of a question someone chose to ask belongs in
+  the journal, and a node that is actually in trouble is reported by the
+  observation layer, which measures it. The method is bounded and redacted the
+  same way the params already were, because the form takes free text and one
+  request could otherwise write megabytes into the event table. The recorded
+  size is the rendered answer's, and both the journal entry and the page say so
+  rather than claiming it is what the node returned.
+- **The plugin switch and the Hermes self-healing switch now say what they will
+  do, and refuse anything that does not.** Both controls read the current state
+  and flipped it, so a double click, a stale tab or a replayed form reversed the
+  change it was meant to make — under a success banner, with nothing in the
+  journal saying so. Every button now posts its intent, a submission without one
+  is refused, and pressing a button whose state is already in place is idempotent
+  and journals nothing.
+- **A plugin installation is no longer reported as failed after it succeeded.**
+  Once the new directory was in place, a failure to delete the backup directory
+  turned a completed install into an error, so an operator retried an install
+  that had already worked. That cleanup failure is now a warning in the log and
+  the install reports what actually happened.
+- **Turning a plugin off no longer reads as uninstalling it.** The badge said
+  "disabled", which an operator reads as "removed"; neo-cli loads a plugin by
+  whether its assembly directory exists, so the package is still on disk and
+  still loaded by the node it was installed for. The badge now states whether
+  the plugin is in the launch configuration, and the page and the toggle result
+  both say that the installed package stays on disk.
+- **The plugin install instructions no longer imply a publisher check.** The
+  page said the upload was verified against a signature; NeoNexus only checks
+  the SHA-256 digest the operator supplies, and verifies no publisher signature
+  at all. It now says exactly that.
 - **Two chain measurements that were computed are now exported.** The age of a
   node's own head block and the moment its newest sample was taken were read from
   the node, carried into the Prometheus row and then dropped at the exposition, so
