@@ -5,7 +5,9 @@ seventy-sixth round, moved here verbatim from
 [`NEONEXUS_GAP_REGISTER.md`](NEONEXUS_GAP_REGISTER.md) so that file stays inside
 the maintenance-file line limit the source-quality gate enforces. Nothing in
 this file is open work: the live register keeps the status table, the entries
-that are still open, and the closures from the seventy-seventh round onwards.
+that are still open, and the closures from the ninety-first round onwards; the
+seventy-seventh through ninetieth rounds are kept in
+[`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
 ### Closed in the thirty-second round
 
