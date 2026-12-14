@@ -165,6 +165,19 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
+            "name": "query_node_rpc",
+            "description": "Run one read-only JSON-RPC method against this node, from the same curated allowlist the node page console uses. Methods outside the allowlist are refused and nothing is signed or broadcast. Every call is journalled on this node as an agent console command, and the answer is clipped to 16 KiB with the size of the whole answer named.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "method": { "type": "string" },
+                    "params": { "type": "array", "default": [] }
+                },
+                "required": ["method"],
+                "additionalProperties": false
+            }
+        },
+        {
             "name":"get_upgrade_review",
             "description":"Read this node's latest scheduled upgrade acceptance and witness evidence. A hold placed by another node on the same network is reported without naming that node. Read only.",
             "inputSchema":{"type":"object","properties":{},"additionalProperties":false}
@@ -1512,6 +1525,117 @@ pub(super) async fn call(
                     "jsonrpc": "2.0",
                     "id": req.id,
                     "error": { "code": -32000, "message": format!("Mempool task failed: {err}") }
+                }))
+                .into_response(),
+            }
+        }
+        "query_node_rpc" => {
+            // The node page has a read-only JSON-RPC console, and an agent
+            // credentialed for this instance had no way to ask its own node
+            // the same question. The allowlist is the console's, so this adds
+            // no method an operator could not already run — and every call is
+            // journalled as an agent console command rather than arriving in
+            // this node's console history looking like the operator's own.
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let method = arguments
+                .get("method")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let params = arguments
+                .get("params")
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            let params_json = params.to_string();
+            let allowed = match node.node_type.family() {
+                crate::types::ChainFamily::NeoN3 => {
+                    crate::core::node_chain::NEO_N3_READ_ONLY_RPC_METHODS
+                }
+                crate::types::ChainFamily::NeoX => {
+                    crate::core::node_chain::NEOX_READ_ONLY_RPC_METHODS
+                }
+            };
+            // Refused before a request is spent, so a model that asked for a
+            // method this node does not accept is told which method rather
+            // than told the node is not running.
+            let refusal = if method.is_empty() {
+                Some(
+                    "query_node_rpc needs a method; the node page console lists the ones this node accepts"
+                        .to_string(),
+                )
+            } else if !allowed.contains(&method.as_str()) {
+                Some(format!(
+                    "method '{method}' is not permitted in the read-only RPC console"
+                ))
+            } else if !params.is_array() {
+                Some("JSON-RPC params must be a JSON array (e.g. [])".to_string())
+            } else if node.rpc_port == 0 {
+                Some("JSON-RPC is disabled for this node (rpc_port = 0)".to_string())
+            } else if !node.status.is_running() {
+                Some("Start this node before sending a read-only JSON-RPC query.".to_string())
+            } else {
+                None
+            };
+            let outcome: Result<String, String> = match refusal {
+                Some(reason) => Err(reason),
+                None => {
+                    let endpoint = crate::rpc_health::node_rpc_endpoint(node);
+                    let family = node.node_type.family();
+                    let method_for_task = method.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        crate::core::node_chain::call_read_only_rpc(
+                            &endpoint,
+                            family,
+                            &method_for_task,
+                            params,
+                            std::time::Duration::from_secs(3),
+                        )
+                        .map_err(|err| err.message().to_string())
+                    })
+                    .await
+                    {
+                        Ok(Ok(mut value)) => {
+                            crate::redaction::redact_rpc_result(&mut value);
+                            Ok(serde_json::to_string_pretty(&value)
+                                .unwrap_or_else(|_| value.to_string()))
+                        }
+                        Ok(Err(err)) => Err(crate::redaction::redact_sensitive_text(&err)),
+                        Err(err) => Err(format!("RPC console task failed: {err}")),
+                    }
+                }
+            };
+            // Journalled before the answer is clipped for the tool: the entry
+            // records the size of the rendered answer, which is the whole of it.
+            let _ = state
+                .commands
+                .record_event(crate::core::node_chain::console_event(
+                    node,
+                    "the Hermes agent",
+                    &method,
+                    &params_json,
+                    &outcome,
+                ));
+            match outcome {
+                Ok(body) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "result": {
+                        "content": [{
+                            "type": "text",
+                            "text": crate::core::node_chain::bounded_tool_output(&body)
+                        }]
+                    }
+                }))
+                .into_response(),
+                Err(error) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": error }
                 }))
                 .into_response(),
             }

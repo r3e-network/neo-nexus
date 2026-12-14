@@ -417,7 +417,13 @@ pub async fn execute_node_rpc(
     };
     // Journal what was asked before the answer is clipped for display: the entry
     // records the size of the rendered answer, which is the whole of it.
-    let event = crate::core::node_chain::console_event(&node, &method, &params_json, &output);
+    let event = crate::core::node_chain::console_event(
+        &node,
+        "the node page console",
+        &method,
+        &params_json,
+        &output,
+    );
     let output = match output {
         Ok(body) => Ok(crate::core::node_chain::bounded_console_output(&body)),
         Err(error) => Err(error),

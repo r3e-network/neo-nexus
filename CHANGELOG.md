@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An agent can ask its own node a read-only question the operator could
+  already ask.** The node page has a JSON-RPC console bounded to a curated
+  read-only allowlist, and a credential confined to one instance was offered
+  three fixed probes and a diagnosis instead — so a model asked what a
+  transaction says had nothing to read it with. `query_node_rpc` runs one
+  method from that same allowlist against this node, refuses anything outside
+  it by name before spending a request, journals every call as an agent
+  console command, and returns the answer clipped to 16 KiB with the size of
+  the whole answer named. The console history on the node page now says who
+  asked, so an agent's query cannot pass for the operator's own.
 - **An operator can write a procedure for a node, not only review the ones
   its agent proposes.** The skill model has always carried an operator origin
   and the instance panel has always rendered one, but nothing could write it:

@@ -78,6 +78,7 @@ pub(in crate::cli::actions) fn node_rpc_json_action(args: &[String]) -> Result<C
     // the same trace as one run from the page.
     let _ = repo.record_event(crate::core::node_chain::console_event(
         &node,
+        "--node-rpc-json",
         &args[4],
         params_text,
         &outcome,

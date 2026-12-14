@@ -207,6 +207,29 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the ninetieth round
+
+* **An agent could not ask its own node a question the operator could ask.**
+  The node page has a read-only JSON-RPC console bounded to a curated
+  allowlist, and a credential confined to one instance was offered three
+  fixed probes and a diagnosis instead. A model asked what a transaction
+  says had nothing to read it with, while the operator reading the same page
+  could. `query_node_rpc` runs one method from that same allowlist against
+  this node, so the tool adds no method an operator could not already run.
+* **The console history now says who asked.** An agent's query would
+  otherwise have been indistinguishable from the operator's own in the node
+  page's console history, so an autonomous agent could run queries that read
+  as the operator's. `console_event` carries the actor, and the page,
+  `--node-rpc-json` and the agent tool each name themselves.
+* **A tool answer is clipped smaller than a page answer, and says so.** A
+  page carries 64 KiB because a browser renders it; a model reads into a
+  context window one `getblock` reply would fill, so the tool returns 16 KiB
+  and names the size of the whole answer and a way out an agent can take.
+* **One test pins it**: the instance copilot is offered the tool, a method
+  outside the allowlist is refused by name, a stopped node is reported as
+  stopped, and both calls are journalled naming the agent. Reverted, it fails
+  on a catalogue without the tool.
+
 ### Closed in the eighty-ninth round
 
 * **A round that could not read the fleet's verdicts judged nothing and

@@ -13400,3 +13400,83 @@ fn the_skill_list_judges_runnability_by_the_credential_the_console_issues() {
         "the reason has to name the step the instance credential may not call: {body}"
     );
 }
+
+/// The node page has a read-only JSON-RPC console, and an agent credentialed
+/// for this instance had no way to ask its own node any of the questions that
+/// console answers. Three fixed probes and a diagnosis were the whole of it,
+/// so a model asked what a transaction says had nothing to read it with.
+#[test]
+fn an_agent_can_run_the_read_only_console_query_an_operator_can() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    Repository::open(&server.db_path)
+        .expect("workspace")
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("enrol the agent");
+
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(
+        listed.contains("query_node_rpc"),
+        "the instance copilot is not offered its own node's console: {listed}"
+    );
+
+    // A method outside the allowlist is refused by name, before anything is
+    // asked of the node, so a model is told which method rather than told the
+    // node is not running.
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"query_node_rpc","arguments":{"method":"sendrawtransaction","params":[]}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("sendrawtransaction")
+            && body.contains("not permitted in the read-only RPC console"),
+        "a method outside the allowlist was not refused by name: {body}"
+    );
+
+    // An allowed method against a node that is not running says so in the
+    // sentence the page console gives.
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"query_node_rpc","arguments":{"method":"getversion"}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("Start this node before sending a read-only JSON-RPC query"),
+        "a stopped node was not reported as stopped: {body}"
+    );
+
+    // Both are journalled on this node, and the entry says an agent asked, so
+    // the console history on the node page cannot pass them off as the
+    // operator's own queries.
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let events = repository
+        .list_events(
+            RuntimeEventFilter::of_kind(neo_nexus::events::EventKind::RpcConsoleCommand, 10)
+                .for_node(&node_a),
+        )
+        .expect("console events");
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(
+        events
+            .iter()
+            .all(|event| event.message.contains("the Hermes agent")),
+        "an agent's console command was journalled as somebody else's: {events:?}"
+    );
+}

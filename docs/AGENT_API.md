@@ -608,6 +608,7 @@ Nous Hermes AI Copilot Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for au
   - `get_plugin_state`: Which launch-configuration plugins apply to this node, which are enabled for its next launch, and which the runtime decides itself. Reads the workspace record, not the running process, so it does not prove that a running instance loaded what the record says
   - `get_peer_health`: Probe live P2P peer connectivity and sample peer addresses over local RPC
   - `get_mempool_status`: Probe live mempool depth and congestion classification over local RPC
+  - `query_node_rpc`: Run one curated read-only JSON-RPC method against this node, from the same allowlist the node page console uses. Journalled as an agent console command, clipped to 16 KiB
 - **Failure semantics**: a lifecycle action that did not happen comes back as a
   result carrying `isError: true`, so a model does not read a failed restart as
   a completed one. A workspace read that failed is a JSON-RPC error rather than
