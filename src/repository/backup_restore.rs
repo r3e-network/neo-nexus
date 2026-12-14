@@ -86,6 +86,8 @@ impl Repository {
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
+        Self::ensure_restored_ports_are_free_tx(&transaction, &data.nodes)?;
+
         let workspace_setting_count =
             Self::restore_workspace_settings_tx(&transaction, &data.workspace_settings)?;
 
@@ -226,6 +228,63 @@ impl Repository {
         })
     }
 
+    /// Refuse an archive that would give one port to two nodes.
+    ///
+    /// The archive validates uniqueness among its own nodes, but a restore
+    /// keeps the nodes the archive does not name, and both the node editor and
+    /// the network update path require ports to be unique across the whole
+    /// workspace. Restoring over such a target used to insert a second node on
+    /// a port an untouched node still holds. A port held by a node the archive
+    /// does replace does not count: that node is about to be rewritten, so two
+    /// restored nodes may swap ports.
+    fn ensure_restored_ports_are_free_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        restored: &[RestoredNodeBundle],
+    ) -> Result<()> {
+        let restored_ids: std::collections::BTreeSet<&str> = restored
+            .iter()
+            .map(|bundle| bundle.node.id.as_str())
+            .collect();
+        let mut statement =
+            transaction.prepare("SELECT id, name, rpc_port, p2p_port, ws_port FROM nodes")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, u16>(2)?,
+                row.get::<_, u16>(3)?,
+                row.get::<_, Option<u16>>(4)?,
+            ))
+        })?;
+        let mut claims: std::collections::BTreeMap<u16, (String, &'static str)> =
+            std::collections::BTreeMap::new();
+        for row in rows {
+            let (id, name, rpc_port, p2p_port, ws_port) = row?;
+            if restored_ids.contains(id.as_str()) {
+                continue;
+            }
+            for (label, port) in non_zero_node_ports(rpc_port, p2p_port, ws_port) {
+                // An untouched pair that already collides is not made worse by
+                // this restore; only a port a restored node would take matters.
+                claims.entry(port).or_insert((name.clone(), label));
+            }
+        }
+        for bundle in restored {
+            let node = &bundle.node;
+            for (label, port) in non_zero_node_ports(node.rpc_port, node.p2p_port, node.ws_port) {
+                if let Some((holder, holder_label)) =
+                    claims.insert(port, (node.name.clone(), label))
+                {
+                    anyhow::bail!(
+                        "cannot restore node {}: {label} port {port} is already reserved by {holder} ({holder_label}); a workspace has to keep ports unique across its nodes",
+                        node.name
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Replace a node's agent association and stored procedures.
     ///
     /// Whatever the target held for this node goes first, so a restore that
@@ -295,4 +354,18 @@ impl Repository {
         }
         Ok(())
     }
+}
+
+/// The ports a node binds, minus the zero sentinel an RPC-disabled node stores.
+fn non_zero_node_ports(
+    rpc_port: u16,
+    p2p_port: u16,
+    ws_port: Option<u16>,
+) -> Vec<(&'static str, u16)> {
+    let mut ports = vec![("RPC", rpc_port), ("P2P", p2p_port)];
+    if let Some(port) = ws_port {
+        ports.push(("WebSocket", port));
+    }
+    ports.retain(|(_, port)| *port != 0);
+    ports
 }

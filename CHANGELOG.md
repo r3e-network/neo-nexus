@@ -234,6 +234,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A restore no longer gives one port to two nodes.** The archive validates
+  ports among its own nodes, but a restore keeps the nodes the archive does
+  not name, and both the node editor and the network update path require ports
+  to be unique across the whole workspace. Restoring over a target that already
+  held a node on the same port inserted a second node on it and left the
+  workspace with two listeners that later probes and launches could not tell
+  apart. The restore transaction now compares the ports the archive claims with
+  every node it does not replace and refuses the import, naming both nodes and
+  the port; ports held by nodes the archive does replace do not count, so two
+  restored nodes may still swap ports.
+
 - **An archive of nodes with RPC disabled no longer fails its own validator.**
   A node records port `0` when RPC is switched off, and two such nodes both
   carry it. The backup validator inserted every RPC port into its uniqueness
