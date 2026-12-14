@@ -531,3 +531,12 @@ fn release_authenticity_does_not_call_a_signature_of_the_wrong_kind_missing() ->
     assert!(!message.contains("is missing"), "{message}");
     Ok(())
 }
+
+#[test]
+fn release_verifier_does_not_call_an_uninspectable_input_a_wrong_kind() {
+    let error = ReleasePackageVerifier::verify_integrity(std::path::Path::new("release\0dir"))
+        .expect_err("a path that cannot be inspected must be refused");
+    let message = error.to_string();
+    assert!(message.contains("could not be inspected"), "{message}");
+    assert!(!message.contains("must be a dist directory"), "{message}");
+}

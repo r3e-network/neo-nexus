@@ -28,8 +28,14 @@ pub(in crate::release_pack) fn require_regular_file(
 }
 
 pub(in crate::release_pack) fn resolve_release_manifest(input: &Path) -> Result<PathBuf> {
-    if input.is_dir() {
-        return resolve_manifest_from_directory(input);
+    match fs::metadata(input) {
+        Ok(metadata) if metadata.is_dir() => return resolve_manifest_from_directory(input),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => anyhow::bail!(
+            "release package input {} could not be inspected ({error})",
+            input.display()
+        ),
     }
 
     if is_release_manifest_path(input) {

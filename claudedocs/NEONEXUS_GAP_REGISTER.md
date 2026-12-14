@@ -466,6 +466,19 @@ Nothing in them is open work.
   backups disabled, and PermissionDenied with backups enabled to the helper and
   requires the skip, the skip and the error naming the path and reason.
   Reverted, the last case returns false.
+### Closed in the hundred and fiftieth round
+
+* **A release package input whose metadata could not be read was reported as a
+  wrong kind of input.** `resolve_release_manifest` asked `Path::is_dir()`
+  before deciding between a dist directory, a manifest path and an archive, so
+  a malformed or unreadable input fell through to the generic must-be-a-dist
+  message. A metadata read now classifies the input: a directory resolves as
+  before, an existing non-directory keeps the manifest and archive checks,
+  NotFound keeps the existing path handling, and any other failure names the
+  input and reason.
+* **One test pins it**: a unit test verifies a path with an embedded NUL and
+  requires the could-not-be-inspected message rather than the wrong-kind one.
+  Reverted, it says must be a dist directory.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

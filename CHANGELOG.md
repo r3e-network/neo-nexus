@@ -234,6 +234,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A release package input that cannot be inspected is no longer called a
+  wrong kind of input.** `resolve_release_manifest` asked `Path::is_dir()`
+  before deciding whether the input was a dist directory, manifest or archive,
+  so a malformed or unreadable path fell through to the generic must-be-a-dist
+  message. The input is now classified with `fs::metadata`: a directory is
+  resolved as before, an existing non-directory keeps the extension checks,
+  absence keeps the existing path checks, and any other failure stops
+  verification naming the input and reason.
 - **A configuration reconciliation no longer overwrites a drifted config
   without a backup when the file cannot be inspected.** The backup branch
   asked `Path::exists()` about the config before saving the copy, so a metadata
