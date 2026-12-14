@@ -9,14 +9,16 @@ use crate::{
 use super::{
     checks::{binary_checks, config_checks, plugin_checks, status_check, version_check},
     ports::port_checks,
-    CheckSeverity, DiagnosticCheck, DiagnosticResolution, FleetDiagnostics, NodeDiagnostics,
+    CheckSeverity, ConfigContextSource, DiagnosticCheck, DiagnosticResolution, FleetDiagnostics,
+    NodeDiagnostics,
 };
 
 pub fn evaluate_fleet(
     nodes: &[NodeConfig],
     plugin_states: &BTreeMap<String, Vec<PluginState>>,
+    source: &ConfigContextSource<'_>,
 ) -> FleetDiagnostics {
-    evaluate_fleet_inner(nodes, plugin_states, None, None)
+    evaluate_fleet_inner(nodes, plugin_states, source, None, None)
 }
 
 /// Evaluate the fleet including workspace-level role/runtime-root checks
@@ -26,13 +28,15 @@ pub fn evaluate_fleet_with_roles(
     plugin_states: &BTreeMap<String, Vec<PluginState>>,
     roles: &BTreeMap<String, NodeRole>,
     nodes_root: &Path,
+    source: &ConfigContextSource<'_>,
 ) -> FleetDiagnostics {
-    evaluate_fleet_inner(nodes, plugin_states, Some(roles), Some(nodes_root))
+    evaluate_fleet_inner(nodes, plugin_states, source, Some(roles), Some(nodes_root))
 }
 
 fn evaluate_fleet_inner(
     nodes: &[NodeConfig],
     plugin_states: &BTreeMap<String, Vec<PluginState>>,
+    source: &ConfigContextSource<'_>,
     roles: Option<&BTreeMap<String, NodeRole>>,
     nodes_root: Option<&Path>,
 ) -> FleetDiagnostics {
@@ -48,6 +52,7 @@ fn evaluate_fleet_inner(
                     .map_or(&[] as &[PluginState], Vec::as_slice),
                 role,
                 nodes_root,
+                source,
             )
         })
         .collect();
@@ -84,8 +89,9 @@ pub fn evaluate_node(
     node: &NodeConfig,
     all_nodes: &[NodeConfig],
     plugin_states: &[PluginState],
+    source: &ConfigContextSource<'_>,
 ) -> NodeDiagnostics {
-    evaluate_node_with_role(node, all_nodes, plugin_states, None, None)
+    evaluate_node_with_role(node, all_nodes, plugin_states, None, None, source)
 }
 
 pub fn evaluate_node_with_role(
@@ -94,12 +100,15 @@ pub fn evaluate_node_with_role(
     plugin_states: &[PluginState],
     role: Option<NodeRole>,
     nodes_root: Option<&Path>,
+    source: &ConfigContextSource<'_>,
 ) -> NodeDiagnostics {
     let mut checks = Vec::new();
     checks.extend(binary_checks(node));
     checks.extend(super::checks::chain_identity_checks(node));
     checks.extend(super::checks::managed_config_checks(node, None));
-    checks.extend(config_checks(node, plugin_states));
+    // The fleet view knows the workspace, not the launch plan, so the managed
+    // path is resolved from the workspace root the launcher writes under.
+    checks.extend(config_checks(node, plugin_states, source, None));
     checks.push(version_check(node));
     checks.push(status_check(node));
     checks.extend(port_checks(node, all_nodes));

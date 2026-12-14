@@ -9,11 +9,23 @@ const PERMISSION_MARKERS: &[&str] = &[
     "not executable",
 ];
 
+/// Phrases that mean a path or an executable is missing.
+///
+/// A bare `not found` is deliberately absent. Neo-go and neo-rs write it for
+/// ordinary lookups — a peer, a transaction, an account, a block — and a rule
+/// that matched it reported a Critical "Missing file or command" over a line
+/// that says nothing of the sort, with a recommendation to probe the binary
+/// path. A line that really is about a missing path says so in one of these
+/// forms.
 const MISSING_FILE_MARKERS: &[&str] = &[
     "no such file or directory",
     "cannot find the path",
+    "the system cannot find the file specified",
     "file not found",
-    "not found",
+    "path not found",
+    "command not found",
+    "executable not found",
+    "binary not found",
 ];
 
 const CONFIG_PARSE_MARKERS: &[&str] = &[

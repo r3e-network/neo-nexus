@@ -65,5 +65,15 @@ pub(in crate::repository::schema) fn create_indexes(connection: &Connection) -> 
          ON alert_deliveries (event_id)",
         [],
     )?;
+    // Two procedures with the same name on one node are two different things
+    // to the operator reading the list and to the agent choosing one by name,
+    // so the second is refused rather than shadowing the first. Compared
+    // without regard to case because a name that differs only in case reads
+    // as the same procedure.
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS hermes_skills_node_name
+         ON hermes_skills (node_id, name COLLATE NOCASE)",
+        [],
+    )?;
     Ok(())
 }

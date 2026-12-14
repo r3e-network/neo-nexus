@@ -14,7 +14,7 @@ pub async fn operations(
     axum::extract::RawQuery(flash): axum::extract::RawQuery,
 ) -> Response {
     let flash = html::flash(flash.as_deref());
-    match render(&state) {
+    match render(&state, &ReleaseVerifyDraft::default(), None) {
         Ok(body) => Html(html::layout("Operations", "operations", &flash, &body)).into_response(),
         Err(error) => Html(html::layout(
             "Operations",
@@ -26,7 +26,25 @@ pub async fn operations(
     }
 }
 
-fn render(state: &WebState) -> anyhow::Result<String> {
+/// What the operator typed into the release verification form.
+///
+/// Kept so a refusal comes back with the fields as posted: a path with a typo
+/// in it is the one thing a message cannot put back.
+#[derive(Debug, Clone, Default)]
+pub struct ReleaseVerifyDraft {
+    pub package_path: String,
+    pub trusted_public_key: String,
+    pub signature_path: String,
+}
+
+/// One verification attempt: what the verifier reported, or why it refused.
+pub type ReleaseVerifyOutcome = Result<crate::release_pack::ReleasePackageVerification, String>;
+
+pub(crate) fn render(
+    state: &WebState,
+    draft: &ReleaseVerifyDraft,
+    outcome: Option<&ReleaseVerifyOutcome>,
+) -> anyhow::Result<String> {
     let workspace = &state.workspace;
     let nodes = workspace.list_nodes()?;
     let roles: std::collections::BTreeMap<_, _> =
@@ -35,11 +53,17 @@ fn render(state: &WebState) -> anyhow::Result<String> {
     for node in &nodes {
         plugin_states.entry(node.id.clone()).or_default();
     }
+    let engine = state.engine_state();
+    let contexts = crate::diagnostics::ConfigContextSource::new(
+        &engine.repository,
+        Some(&engine.signer_registry),
+    );
     let diagnostics = evaluate_fleet_with_roles(
         &nodes,
         &plugin_states,
         &roles,
         &state.workspace_child_dir("nodes"),
+        &contexts,
     );
     let readiness = diagnostics_text(&diagnostics);
     let smoke_node_inputs = nodes
@@ -83,7 +107,7 @@ fn render(state: &WebState) -> anyhow::Result<String> {
             <form method="post" action="/nodes/batch-action" style="display: inline; margin: 0;">
                 <input type="hidden" name="action" value="smoke">
                 {smoke_node_inputs}
-                <button class="btn small" type="submit" title="Check every node's binary and RPC socket now"{smoke_disabled}>Check every node</button>
+                <button class="btn small" type="submit" title="Run bounded --version/--help probes on every node's installed binary; no RPC call is made"{smoke_disabled}>Probe every binary</button>
             </form>
             <a class="btn small" href="/api/fleet" download="fleet-inventory.json" title="Download the fleet inventory as JSON">Inventory (JSON)</a>
         </div>
@@ -99,12 +123,14 @@ fn render(state: &WebState) -> anyhow::Result<String> {
     );
 
     let opsitems_table = render_opsitems_table(&diagnostics);
+    let release_panel = release_panel(draft, outcome);
 
     Ok(format!(
         r#"{breadcrumb}
 {head}
 {stats}
 {ssm_bar}
+{release_panel}
 <section class="surface">
     <div class="section-head">
         <h2>Operational Findings</h2>
@@ -125,6 +151,7 @@ fn render(state: &WebState) -> anyhow::Result<String> {
             ("Critical findings", diagnostics.critical_count.to_string()),
         ]),
         ssm_bar = ssm_bar,
+        release_panel = release_panel,
         opsitems_table = opsitems_table,
         readiness = html::escape(readiness.trim_end()),
     ))
@@ -177,6 +204,16 @@ fn render_opsitems_table(diagnostics: &crate::diagnostics::FleetDiagnostics) -> 
     }
 
     if rows.is_empty() {
+        if diagnostics.nodes.is_empty() {
+            // Nothing was evaluated, so nothing can have passed. A workspace
+            // with no instances has no checks to fail, and printing a green
+            // "All Systems Operational" for it states the opposite of what
+            // the page did. The fleet overview already refuses this move.
+            return html::notice(
+                "warn",
+                "No instances are registered, so no status check or operational configuration was evaluated. This is not a clean bill of health: there is nothing to check yet.",
+            );
+        }
         r#"<div class="notice ok" role="status" style="margin: 12px 0;"><strong>All Systems Operational</strong> — All status checks and operational configurations pass. No open operational findings requiring remediation.</div>"#.to_string()
     } else {
         html::table(
@@ -217,4 +254,74 @@ fn diagnostics_text(diagnostics: &crate::diagnostics::FleetDiagnostics) -> Strin
         lines.push("every node is launch-ready".to_string());
     }
     lines.join("\n")
+}
+
+/// The release verification form, and whatever the last attempt reported.
+///
+/// Verifying a downloaded build was CLI-only, so the operator who had just
+/// downloaded one needed a shell on the host to find out whether it was intact.
+fn release_panel(draft: &ReleaseVerifyDraft, outcome: Option<&ReleaseVerifyOutcome>) -> String {
+    let open = if outcome.is_some() { " open" } else { "" };
+    let result = match outcome {
+        None => String::new(),
+        Some(Ok(verification)) => {
+            let authenticity = if verification.publisher_authenticated {
+                "the publisher signature was checked against the public key you supplied"
+            } else {
+                "integrity only — no publisher signature was checked"
+            };
+            let rows = [
+                ("What was checked", authenticity.to_string()),
+                ("Package id", verification.package_id.clone()),
+                ("Archive", verification.archive_path.display().to_string()),
+                ("Archive SHA-256", verification.archive_sha256.clone()),
+                ("Archive bytes", verification.archive_bytes.to_string()),
+                ("Binary", verification.binary_name.clone()),
+                ("Binary SHA-256", verification.binary_sha256.clone()),
+                ("Binary bytes", verification.binary_bytes.to_string()),
+                ("Manifest", verification.manifest_path.display().to_string()),
+                (
+                    "Checksum file",
+                    verification.checksum_path.display().to_string(),
+                ),
+            ]
+            .into_iter()
+            .map(|(label, value)| html::row(&[html::cell(label), html::cell(&value)]))
+            .collect::<Vec<_>>();
+            format!(
+                "{}{}",
+                html::notice(
+                    "ok",
+                    "The verifier finished and reported no difference between this package and its manifest."
+                ),
+                html::table(&["Field", "Value"], &rows),
+            )
+        }
+        Some(Err(message)) => {
+            html::notice("warn", &format!("This package did not verify: {message}"))
+        }
+    };
+    format!(
+        r#"<details{open} style="margin-top: 16px;">
+    <summary style="cursor: pointer; font-size: 12px; color: var(--muted);">Verify a release package</summary>
+    <div class="panel" style="margin-top: 10px; padding: 14px;">
+        <p class="muted" style="font-size: 12px; margin-top: 0;">Reads a package on this host — a dist directory, its .manifest.json, or its .zip — and checks the manifest encoding, the archive checksum and size, the checksum file, every ZIP entry name, and the binary's checksum and size. Nothing is written. Supply a trusted Ed25519 public key and a detached signature path to authenticate the publisher as well; leave both blank for integrity only.</p>
+        <form method="post" action="/operations/release-verify">
+            <div class="grid">
+                <label class="field"><span>Package path on this host</span><input class="mono" name="package_path" value="{package}" placeholder="/srv/dist/neo-nexus.manifest.json"></label>
+                <label class="field"><span>Trusted Ed25519 public key (base64, optional)</span><input class="mono" name="trusted_public_key" value="{key}"></label>
+                <label class="field"><span>Detached signature path (optional)</span><input class="mono" name="signature_path" value="{signature}" placeholder="/srv/dist/neo-nexus.manifest.json.sig"></label>
+            </div>
+            <div class="form-actions"><button class="btn small" type="submit">Verify package</button>{pending}</div>
+        </form>
+        {result}
+    </div>
+</details>"#,
+        open = open,
+        package = html::escape(&draft.package_path),
+        key = html::escape(&draft.trusted_public_key),
+        signature = html::escape(&draft.signature_path),
+        pending = html::pending_marker("Verifying…"),
+        result = result,
+    )
 }

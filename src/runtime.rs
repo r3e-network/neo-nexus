@@ -29,7 +29,7 @@ pub use self::types::{
 };
 pub use self::validation::{
     validate_download_request, validate_https_redirect, validate_runtime_manifest,
-    validate_runtime_signer_profile,
+    validate_runtime_signer_profile, validate_signature_url,
 };
 
 use self::clock::current_unix_time;

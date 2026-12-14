@@ -1,21 +1,22 @@
 //! Metrics exporter adapter for neo-cli
 //!
 //! neo-cli uses external prometheus-net-adapter library to expose metrics.
-//! This adapter manages the sidecar process and normalizes metrics output.
+//! This adapter describes that endpoint and normalizes metrics output; it
+//! does not own the sidecar process.
 
 use crate::supervisor::model::{
     FatalError, LogEntry, LogParserAdapter, MetricsExporterAdapter, SyncProgress,
 };
 use crate::types::NodeConfig;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-/// External process managing prometheus metrics for neo-cli
+/// The prometheus-net-adapter sidecar a neo-cli node is expected to run.
+///
+/// NeoNexus describes the endpoint and normalizes what it returns. It does
+/// not start or stop the sidecar, so nothing here owns a process.
 #[derive(Debug, Clone)]
 pub struct NeoCliMetricsExporter {
-    /// PID of the sidecar exporter process
-    pub pid: Option<u32>,
     /// Port where metrics are exposed
     pub port: u16,
     /// Path to the configuration file
@@ -27,47 +28,7 @@ impl NeoCliMetricsExporter {
         let port = 9090; // Default prometheus port for neo-cli
         let config_path = node_dir.join("prometheus.json");
 
-        Self {
-            pid: None,
-            port,
-            config_path,
-        }
-    }
-
-    /// Start the prometheus-net-adapter sidecar process
-    pub fn start_sidecar(&mut self, binary_path: &Path) -> Result<()> {
-        let mut command = Command::new(binary_path);
-        crate::child_environment::scrub_control_plane_environment(&mut command);
-        let cmd = command
-            .arg("--config")
-            .arg(&self.config_path)
-            .arg("--port")
-            .arg(self.port.to_string())
-            .spawn()
-            .context("Failed to start neo-cli prometheus sidecar")?;
-
-        self.pid = Some(cmd.id());
-        Ok(())
-    }
-
-    /// Stop the sidecar process gracefully
-    pub fn stop(&self) -> Result<()> {
-        if let Some(pid) = self.pid {
-            // Use taskkill on Windows, kill on Unix
-            #[cfg(windows)]
-            Command::new("taskkill")
-                .arg("/PID")
-                .arg(pid.to_string())
-                .arg("/F")
-                .output()?;
-
-            #[cfg(not(windows))]
-            Command::new("kill")
-                .arg("-TERM")
-                .arg(pid.to_string())
-                .output()?;
-        }
-        Ok(())
+        Self { port, config_path }
     }
 
     /// Fetch metrics from the sidecar endpoint

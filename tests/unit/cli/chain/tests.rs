@@ -56,6 +56,33 @@ fn an_unknown_role_lists_the_ones_that_exist() {
     }
 }
 
+/// Only a key that was compared and found absent fails the command.
+///
+/// With no public key the command answers "who holds this role", and nothing
+/// about this node was checked. Reporting that through the exit code as "not
+/// designated" asserts a verdict the chain read does not support, and a script
+/// gating on it would alarm on a node that may well be designated. The JSON
+/// field is nullable for the same reason.
+#[test]
+fn an_unchecked_key_does_not_fail_the_designation_command() {
+    use super::designation_exit_code;
+    use crate::core::node_chain::RoleDesignation;
+
+    let report = |includes_node_key| RoleDesignation {
+        role: ChainRole::Oracle,
+        designated: vec!["02aa".to_string()],
+        includes_node_key,
+    };
+
+    assert_eq!(designation_exit_code(&report(Some(true))), 0);
+    assert_eq!(designation_exit_code(&report(Some(false))), 1);
+    assert_eq!(
+        designation_exit_code(&report(None)),
+        0,
+        "nothing was compared, so nothing is refuted"
+    );
+}
+
 #[test]
 fn chain_family_parsing_supports_n3_and_neox() {
     use super::parse_chain_family;

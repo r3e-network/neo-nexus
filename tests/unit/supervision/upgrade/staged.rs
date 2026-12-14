@@ -112,7 +112,7 @@ fn signed_upgrade_reuses_verified_package_and_preserves_each_binding() -> Result
         assert_eq!(n.binary_path, new.binary_path);
         assert!(n.status.is_stopped());
         assert_eq!(n.args, ["--custom"]);
-        let h = crate::core::runtime_change::history(repo, &n)?;
+        let h = crate::core::runtime_change::history(repo, &n, false)?;
         assert_eq!(h["current"]["signature_verified"], false);
         assert_eq!(h["changes"][0]["operation"], "scheduled");
         assert_eq!(h["rollback_candidate"]["package_id"], "old-rs");
@@ -362,6 +362,27 @@ fn next_check_obeys_wave_delay_interval_and_cross_midnight_window() {
     assert_eq!(p.next_check_at(23 * hour), Some(24 * hour));
     p.last_checked_at_unix = Some(u64::MAX);
     assert_eq!(p.next_check_at(0), None);
+}
+
+/// Removing a registration is not only a bookkeeping change: the launch check
+/// resolves a node's recorded version switch against the registered packages,
+/// so a node bound to the removed package refuses to start until the release is
+/// registered again. The confirmation page asks this in advance.
+#[test]
+fn removing_a_registration_is_predicted_to_block_a_bound_node_start() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (state, _, _, _) = setup(root.path())?;
+    let repo = &state.repository;
+    let mut nodes = repo.list_nodes()?;
+    let unbound = nodes.remove(1);
+    let bound = nodes.remove(0);
+    Plan::prepare(repo, &bound, Some("new-rs"))?.apply(repo)?;
+    let bound = repo.node_by_name_or_id(&bound.id)?;
+    let refused = crate::core::runtime_change::start_would_be_refused_without;
+    assert!(refused(repo, &bound, "new-rs")?);
+    assert!(!refused(repo, &bound, "old-rs")?);
+    assert!(!refused(repo, &unbound, "new-rs")?);
+    Ok(())
 }
 
 #[test]

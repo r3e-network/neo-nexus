@@ -41,11 +41,20 @@ impl RpcHealthMonitorPolicy {
         None
     }
 
+    /// One line for the Settings page and the save confirmation.
+    ///
+    /// The disabled case has to say what stops: with the loop off, nothing
+    /// re-evaluates a node, so every chain-state verdict — on the console and in
+    /// the public status — keeps the value it held when monitoring was switched
+    /// off.
     pub fn describe(self) -> String {
         if self.enabled {
             format!("enabled every {}s", self.interval_seconds)
         } else {
-            format!("disabled; interval {}s", self.interval_seconds)
+            format!(
+                "disabled; interval {}s — chain-state verdicts keep their last value and are not refreshed until monitoring is switched on again",
+                self.interval_seconds
+            )
         }
     }
 }

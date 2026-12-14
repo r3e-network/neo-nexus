@@ -65,23 +65,23 @@ struct ConfigRow {
 }
 
 fn collect_rows(state: &WebState, nodes: &[NodeConfig]) -> anyhow::Result<Vec<ConfigRow>> {
-    let roles = state.workspace.list_node_roles().unwrap_or_default();
     let all_plugins = state.workspace.list_all_plugin_states()?;
+    let engine = state.engine_state();
     nodes
         .iter()
         .map(|node| {
             let plugins = all_plugins.get(&node.id).cloned().unwrap_or_default();
-            let role = roles.get(&node.id).copied();
-            let context = role.map_or_else(
-                crate::config::GenerationContext::default,
-                crate::config::GenerationContext::for_role,
-            );
             let managed_path =
                 ConfigExporter::managed_target_path(node_work_dir(state, node)?, node);
-            let context = state
-                .engine_state()
-                .repository
-                .lab_context(node, context, &managed_path);
+            // The expectation is the file a launch writes, signer included. A
+            // role-only context reported every signer-bound node as drifted and
+            // offered to "fix" it by writing the duty off.
+            let context = crate::core::node_signer::expected_config_context(
+                &engine.repository,
+                Some(&engine.signer_registry),
+                node,
+                &managed_path,
+            );
             // The page promised "configuration drift verification" and delivered
             // `Path::is_file()`. The real comparator hashes the rendered config
             // against the file and re-validates the file semantically; it was
@@ -266,7 +266,7 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], focused_query: &str) -> S
             &visible_rows.iter().map(|row| config_row(row)).collect::<Vec<_>>(),
         ),
         export_note = html::note(
-            "Export writes every node runtime config plus report files — the same artifact --export-node-configs produces.",
+            "Export writes every node runtime config plus report files — the same artifact --export-node-configs produces. Each file is the one a launch writes, so a signing node's file carries its wallet unlock password: the directory is written owner-only and should be kept as private as a node directory.",
         ),
         export_form = html::pending_control_form(
             "/config/export",
@@ -303,8 +303,11 @@ fn config_row(row: &ConfigRow) -> String {
         ),
         _ => String::new(),
     };
+    // The cell led with an invented `/neo/fleet/{name}/config.json` parameter
+    // path that exists nowhere in this product — not a route, not an API field,
+    // not a file. The managed path is the only identifier this workspace has.
     let param_key = format!(
-        r#"<div><span class="mono" style="font-weight: 600; color: var(--jade);">/neo/fleet/{name}/config.json</span></div><div class="muted mono" style="font-size: 11px;">{path}</div>"#,
+        r#"<div class="mono" style="font-weight: 600;">{path}</div><div class="muted" style="font-size: 11px;">{name}</div>"#,
         name = html::escape(&row.node.name),
         path = html::escape(&row.managed_path.display().to_string()),
     );
@@ -340,18 +343,18 @@ pub async fn export_all(State(state): State<WebState>) -> Response {
     crate::web::control::blocking(move || {
         let outcome = (|| -> anyhow::Result<String> {
             let nodes = state.workspace.list_nodes()?;
-            let roles = state.workspace.list_node_roles().unwrap_or_default();
             let rows = collect_rows(&state, &nodes)?;
             let paired = rows
                 .iter()
                 .map(|row| (row.node.clone(), row.plugins.clone()))
                 .collect::<Vec<_>>();
             let output = state.workspace_child_dir("export").join("configs");
-            let export = WorkspaceConfigExporter::write_with_roles(
+            let engine = state.engine_state();
+            let export = WorkspaceConfigExporter::write(
                 &output,
-                database_path(&state),
+                &engine.repository,
+                Some(&engine.signer_registry),
                 &paired,
-                &roles,
                 env!("CARGO_PKG_VERSION"),
             )?;
             let message = format!(
@@ -376,8 +379,4 @@ pub async fn export_all(State(state): State<WebState>) -> Response {
         Redirect::to(&flash.redirect("/config")).into_response()
     })
     .await
-}
-
-fn database_path(state: &WebState) -> PathBuf {
-    state.data_dir.join("neonexus.db")
 }

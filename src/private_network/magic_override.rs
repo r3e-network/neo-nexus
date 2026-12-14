@@ -393,36 +393,6 @@ impl ConsumedMagicOverride {
     }
 }
 
-/// Query API: Check what overrides are pending for a node
-pub fn list_pending_overrides_for_node(_node_id: &str) -> Vec<&'static str> {
-    // In real implementation, would query persistent store
-    // For now, return empty as we don't persist in-memory storage
-    vec![]
-}
-
-/// Audit API: Get all recently consumed overrides (for debugging/forensics)
-pub fn audit_recent_overrides(limit: usize) -> Vec<ConsumedMagicOverrideSummary> {
-    let storage = CONSUMED_TOKENS
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    // Convert to vector and take limit entries
-    storage
-        .consumed
-        .iter()
-        .take(limit)
-        .map(|(_, node_id, generation)| ConsumedMagicOverrideSummary {
-            node_id: node_id.clone(),
-            generation: *generation,
-        })
-        .collect()
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConsumedMagicOverrideSummary {
-    pub node_id: String,
-    pub generation: u64,
-}
-
 #[cfg(test)]
 #[path = "../../tests/unit/private_network/magic.rs"]
 mod tests;

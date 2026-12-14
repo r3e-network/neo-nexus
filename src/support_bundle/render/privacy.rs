@@ -21,8 +21,13 @@ const INCLUDED_LINES: &[&str] = &[
     "read-only SQLite integrity report",
     "system and managed node metrics snapshot",
     "bounded event journal report",
-    "redacted node inventory",
-    "redacted runtime log diagnosis summaries",
+    // Not fully redacted, and the recipient should know it before the bundle
+    // leaves the host: these carry absolute paths, which on Windows and macOS
+    // include the account name.
+    "node inventory with absolute host paths (which may contain a user name); \
+     arguments are redacted",
+    "runtime log diagnosis summaries with absolute log paths; excerpts are \
+     bounded and redacted",
 ];
 
 const EXCLUDED_LINES: &[&str] = &[

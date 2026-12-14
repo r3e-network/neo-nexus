@@ -1,5 +1,6 @@
 use super::{
-    keys::wallet_provisioning_sensitive_key, strings::wallet_provisioning_sensitive_string,
+    keys::wallet_provisioning_sensitive_key,
+    strings::{wallet_provisioning_key_shaped_string, wallet_provisioning_sensitive_string},
 };
 
 pub(super) fn collect_wallet_provisioning_secret_findings(
@@ -36,7 +37,9 @@ fn collect_array_findings(values: &[serde_json::Value], path: &str, findings: &m
 }
 
 fn collect_string_finding(text: &str, path: &str, findings: &mut Vec<String>) {
-    if wallet_provisioning_sensitive_string(text) {
+    if wallet_provisioning_sensitive_string(text)
+        || wallet_provisioning_key_shaped_string(text, path)
+    {
         push_secret_finding(findings, path.to_string());
     }
 }

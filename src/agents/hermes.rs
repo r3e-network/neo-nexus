@@ -11,22 +11,43 @@ pub struct HermesAgentAssociation {
     pub enabled: bool,
     pub autonomous_healing: bool,
     pub last_heartbeat_unix: Option<i64>,
+    /// The version the agent itself reported in a heartbeat, or empty when it
+    /// has never reported one.
+    ///
+    /// Never filled in from a default. The console cannot see what is deployed
+    /// on the agent host, so a version it invented is a measurement it never
+    /// took — and an operator reads this to decide whether the copilot they are
+    /// talking to is current.
     pub agent_version: String,
+    /// Whether the workspace actually holds this association.
+    ///
+    /// `false` only on the stand-in [`Self::unenrolled`] builds for an instance
+    /// with no association at all, so a renderer can tell "this instance has no
+    /// agent" from "this instance's agent has not reported yet". Derived from
+    /// the row's existence; never persisted.
+    #[serde(default)]
+    pub recorded: bool,
 }
 
 impl HermesAgentAssociation {
-    /// An enrolment the operator asked for, with autonomous healing granted.
+    /// The enrolment every path that turns an agent on creates: the copilot may
+    /// read, probe and report, and may not restart or stop the node.
     ///
-    /// Only for the paths where the operator explicitly opted in. To stand in
-    /// for an instance that has no association at all, use [`Self::unenrolled`]
-    /// — this one would claim two grants the workspace never recorded.
-    pub fn new(node_id: &str) -> Self {
+    /// Autonomous healing is a separate grant the instance page makes on its
+    /// own. This constructor used to set it, so the editor's pre-checked box
+    /// handed a machine the authority to restart a validator at the moment a
+    /// node was created — while provisioning a token on a node with no
+    /// association built the same record and then switched healing off, so one
+    /// enrolment granted different authority depending on which surface
+    /// performed it.
+    pub fn enrolled(node_id: &str) -> Self {
         Self {
             node_id: node_id.to_string(),
             enabled: true,
-            autonomous_healing: true,
+            autonomous_healing: false,
             last_heartbeat_unix: None,
-            agent_version: "0.5.0".to_string(),
+            agent_version: String::new(),
+            recorded: true,
         }
     }
 
@@ -39,13 +60,14 @@ impl HermesAgentAssociation {
             autonomous_healing: false,
             last_heartbeat_unix: None,
             agent_version: String::new(),
+            recorded: false,
         }
     }
 
-    /// Whether this instance has an agent association at all, as opposed to the
-    /// stand-in used when rendering one that does not.
+    /// Whether the workspace holds an association for this instance, as opposed
+    /// to the stand-in used when rendering one that does not.
     pub fn is_enrolled(&self) -> bool {
-        !self.agent_version.is_empty()
+        self.recorded
     }
 
     pub fn is_alive(&self, current_unix: i64) -> bool {
@@ -92,21 +114,44 @@ mcp_servers:
     connect_timeout: 10
     tool_timeout: 30
 
-# Capabilities granted to this agent, and to this instance only:
-# - get_node_status (real-time health, block height, peer count, sync status, signer lease)
-# - get_node_config (declarative IaC instance specification and role)
+# Capabilities granted to this agent. Scope of the credential is stated at the
+# bottom of this file — read it before reusing an existing token.
+# Reading this node:
+# - get_node_status (process, chain-health verdict, restart hold, ports, signer
+#   lease, RPC health and the block height the probe returned; peer count and
+#   sync progress are not measured here — use get_peer_health and diagnose_node)
+# - get_node_config (declarative specification, role, ports, storage engine)
 # - get_node_logs (this instance's observation tail)
-# - restart_node (self-healing recovery; needs the autonomous-healing grant, and
-#   is bounded by a circuit breaker at 5 restarts per hour)
-# - stop_node (gracefully stop instance process and release ports)
-# - start_node (supervised startup with launch barrier)
-# - smoke_test_node (SRE binary smoke sweep and health diagnostic checks)
-# - get_node_iac (export cloud launch template, K8s Pod YAML, or Docker spec)
+# - get_runtime_events (this instance's journal, including this agent's actions)
+# - diagnose_node (correlated evidence and next actions; changes nothing)
+# - get_peer_health, get_mempool_status (live local JSON-RPC probes)
+# - get_alert_status, get_consensus_monitor, inspect_node_identity,
+#   inspect_consensus_witnesses (alerting and chain-identity evidence)
+# - check_config_drift, get_node_iac (managed config and launch manifests)
+# - get_plugin_state (the plugin switches this workspace records for the node;
+#   read from the workspace, so it does not prove a running instance loaded them)
+# - get_upgrade_review, get_runtime_history, plan_runtime_change (this node's
+#   version state; read only, nothing is executed)
+# Acting on this node (all need the autonomous-healing grant):
+# - restart_node, start_node (refused while an operator holds automatic
+#   restarts of this node)
+# - stop_node (graceful stop; releases ports)
+# - smoke_test_node (bounded --version/--help probes on the installed binary, at
+#   most 10 per hour; the running instance and its RPC are not tested)
+# The three lifecycle tools share a budget of 5 actions per hour, counted from
+# this node's journal, so an operator's own restarts count towards it as well.
 #
 # Deliberately NOT granted: take_snapshot writes a whole-workspace backup
-# covering every other instance, so it stays an operator action. The token above
-# is refused on every route outside /api/nodes/{safe_url_comment}/, including other
-# instances' logs and the fleet-wide endpoints.
+# covering every other instance, so it stays an operator action, and the MCP
+# endpoint withholds every whole-workspace tool from a credential that is not an
+# operator session.
+#
+# Scope of the token above: a token holding ONLY this instance's agent grant is
+# refused on every route outside /api/nodes/{safe_url_comment}/, including other
+# instances' logs and the fleet-wide endpoints. A token that ALSO holds a
+# fleet-wide read grant is not confined — it can read /api/fleet and other
+# instances' log tails — so mint a dedicated instance token rather than reusing
+# one that was granted more.
 "#
     )
 }

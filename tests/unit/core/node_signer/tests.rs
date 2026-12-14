@@ -226,3 +226,57 @@ fn double_signing_hazard_fails_when_another_node_is_running_with_same_signer_key
         );
     }
 }
+
+/// The read-only counterpart to a launch must refuse rather than render a
+/// configuration with the signer left out: a wallet-less render is what let
+/// reconciliation switch a signing duty off.
+#[test]
+fn the_expected_config_context_refuses_instead_of_dropping_the_signer() {
+    let (directory, repository, node) = repository_node();
+    let config_path = directory.path().join("config.yml");
+    repository
+        .set_node_role(&node.id, Some(NodeRole::Consensus))
+        .unwrap();
+
+    let error = expected_config_context(&repository, None, &node, &config_path).unwrap_err();
+    assert!(
+        error.to_string().contains("no signer backend and key"),
+        "unexpected error: {error}"
+    );
+
+    repository
+        .set_node_signer_key(
+            &node.id,
+            Some(&SignerKeyRef::new("wallet", "validator-key").unwrap()),
+        )
+        .unwrap();
+    let error = expected_config_context(&repository, None, &node, &config_path).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("requires its configured signer registry"),
+        "unexpected error: {error}"
+    );
+}
+
+/// A dormant binding on a read-only duty never reaches a backend, so a
+/// comparison needs no registry at all.
+#[test]
+fn a_read_only_duty_resolves_an_inert_expected_context() {
+    let (directory, repository, node) = repository_node();
+    let config_path = directory.path().join("config.yml");
+    repository
+        .set_node_role(&node.id, Some(NodeRole::Observer))
+        .unwrap();
+    repository
+        .set_node_signer_key(
+            &node.id,
+            Some(&SignerKeyRef::new("offline", "key-1").unwrap()),
+        )
+        .unwrap();
+
+    let context = expected_config_context(&repository, None, &node, &config_path).unwrap();
+    assert_eq!(context.role, Some(NodeRole::Observer));
+    assert!(context.wallet.is_none());
+    assert!(context.consensus_signer.is_none());
+}

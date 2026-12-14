@@ -155,6 +155,9 @@ PublicStatus:
     - syncingNodes
     - errorNodes
     - nodesNeedingAttention
+    - monitoringEnabled
+    - chainStateAgeSeconds
+    - chainStateStale
     - timestamp
   properties:
     totalNodes:
@@ -182,6 +185,23 @@ PublicStatus:
     nodesNeedingAttention:
       type: integer
       example: 0
+    monitoringEnabled:
+      type: boolean
+      description: Whether the automatic chain observation is running
+      example: true
+    chainStateAgeSeconds:
+      type: integer
+      nullable: true
+      description: >-
+        Age in seconds of the newest chain-state verdict behind syncingNodes and
+        nodesNeedingAttention; null when no node has ever been evaluated
+      example: 12
+    chainStateStale:
+      type: boolean
+      description: >-
+        Whether that verdict is older than the monitoring interval promises, so
+        the chain-state counts are a frozen reading rather than a current one
+      example: false
     timestamp:
       type: integer
       format: int64

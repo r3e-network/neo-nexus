@@ -88,6 +88,95 @@ fn native_calls_match_neo_go_fixtures_and_approval_binds_route() -> Result<()> {
     }
     Ok(())
 }
+/// A node that refuses a transaction says why, and that reason is the only
+/// thing that tells the operator what to do next. It used to be discarded in
+/// favour of a guess that sent them hunting for a receipt the node never wrote.
+#[test]
+fn a_refused_submission_journals_the_nodes_own_reason() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let repo = Repository::open(dir.path().join("workspace.db"))?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let app = axum::Router::new().route(
+        "/",
+        axum::routing::post(|axum::Json(request): axum::Json<Value>| async move {
+            axum::Json(json!({
+                "jsonrpc": "2.0",
+                "id": request["id"],
+                "error": {"code": -500, "message": "Insufficient network fee"},
+                "result": Value::Null
+            }))
+        }),
+    );
+    let port = runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Ok::<u16, anyhow::Error>(port)
+    })?;
+    let mut subject = node(&repo)?;
+    subject.rpc_port = port;
+    subject.status = NodeStatus::Running;
+
+    let message = submission::submit_verified(&repo, &subject, "signed", "0xabc")?;
+    assert!(message.contains("Insufficient network fee"), "{message}");
+    assert!(!message.contains("可能已存在"), "{message}");
+    let journalled = repo
+        .list_recent_events(10)?
+        .into_iter()
+        .find(|event| event.message.contains("拒绝"))
+        .context("the refusal must be journalled")?;
+    assert_eq!(
+        journalled.kind,
+        crate::events::EventKind::TransactionSubmission
+    );
+    assert_eq!(journalled.severity, crate::events::EventSeverity::Warning);
+    Ok(())
+}
+
+/// A node that does not report its validity window has not said what it will
+/// accept. Treating the missing field as "no limit" removed the very check that
+/// refuses an unbounded expiry.
+#[test]
+fn a_node_that_reports_no_validity_window_is_refused() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let repo = Repository::open(dir.path().join("workspace.db"))?;
+    let mut subject = node(&repo)?;
+    let magic = crate::config::network_magic(subject.network);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let app = axum::Router::new().route(
+        "/",
+        axum::routing::post(move |axum::Json(request): axum::Json<Value>| async move {
+            let result = match request["method"].as_str() {
+                Some("getversion") => json!({"protocol": {"network": magic}}),
+                Some("getblockcount") => json!(10),
+                _ => Value::Null,
+            };
+            axum::Json(json!({"jsonrpc": "2.0", "id": request["id"], "result": result}))
+        }),
+    );
+    let port = runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Ok::<u16, anyhow::Error>(port)
+    })?;
+    subject.rpc_port = port;
+    subject.status = NodeStatus::Running;
+
+    let error = Plan::chain_window(&subject).expect_err("a missing window must not be a free pass");
+    assert!(error.to_string().contains("validity window"), "{error}");
+    Ok(())
+}
 
 #[test]
 fn invalid_intents_are_refused_without_echoing_unknown_data() -> Result<()> {
@@ -183,7 +272,12 @@ fn single_signature_witness_uses_the_bound_base64_wallet() -> Result<()> {
     let mock = std::thread::spawn(move || -> Result<()> {
         use std::io::{BufRead, BufReader, Read, Write};
         for (method, result) in [
-            ("getversion", json!({"protocol":{"network":1230000}})),
+            // A node that reports no window is refused, so the fixture states
+            // one wide enough for the intent it is asked to simulate.
+            (
+                "getversion",
+                json!({"protocol":{"network":1230000,"maxvaliduntilblockincrement":200}}),
+            ),
             ("getblockcount", json!(10)),
             (
                 "invokescript",
@@ -231,5 +325,71 @@ fn single_signature_witness_uses_the_bound_base64_wallet() -> Result<()> {
     let records = repo.list_recent_events(10)?;
     assert!(records.iter().any(|e| e.node_id.as_ref() == Some(&node.id)
         && e.message.contains("transaction signing allowed")));
+    Ok(())
+}
+
+#[test]
+fn candidate_calls_reach_the_neo_contract_with_one_argument() -> Result<()> {
+    // The NEO native contract hash in wire order, as System.Contract.Call
+    // expects it.
+    const NEO: [u8; 20] = [
+        0xf5, 0x63, 0xea, 0x40, 0xbc, 0x28, 0x3d, 0x4d, 0x0e, 0x05, 0xc4, 0x8e, 0xa3, 0x05, 0xb3,
+        0xf2, 0xa0, 0x73, 0x40, 0xef,
+    ];
+    let dir = tempfile::tempdir()?;
+    let repo = Repository::open(dir.path().join("workspace.db"))?;
+    let node = node(&repo)?;
+    let key = SignerKeyRef::new("first", "wallet")?;
+    let public = decode_request_hex(PUBLIC)?;
+    let mut seen = Vec::new();
+    for (kind, method) in [
+        ("register_candidate", &b"registerCandidate"[..]),
+        ("unregister_candidate", &b"unregisterCandidate"[..]),
+    ] {
+        let document = serde_json::to_vec(&intent(json!({"type": kind, "public_key": PUBLIC})))?;
+        let plan = Plan::prepare(node.clone(), key.clone(), &document)?;
+        let unsigned = &plan.unsigned;
+        // One argument — the candidate key — is the whole script argument
+        // list, so the key is pushed first and nothing precedes it.
+        assert_eq!(&unsigned[49..49 + 2], &[0x0c, 33]);
+        assert_eq!(&unsigned[51..51 + 33], public.as_slice());
+        let mut tail = vec![0x11, 0xc0, 0x1f, 0x0c, method.len() as u8];
+        tail.extend_from_slice(method);
+        tail.extend_from_slice(&[0x0c, 20]);
+        tail.extend_from_slice(&NEO);
+        tail.extend_from_slice(&[0x41, 0x62, 0x7d, 0x5b, 0x52, 0x39]);
+        assert!(
+            unsigned.ends_with(&tail),
+            "{kind} must call the NEO contract with one argument and assert success"
+        );
+        seen.push(plan.txid());
+    }
+    assert_ne!(seen[0], seen[1], "registering and unregistering differ");
+    Ok(())
+}
+
+#[test]
+fn candidate_calls_refuse_a_key_the_sender_does_not_own() -> Result<()> {
+    // A valid compressed key that belongs to another account.
+    const FOREIGN: &str = "036dc4bf8f0405dcf5d12a38487b359cb4bd693357a387d74fc438ffc7757948b0";
+    let dir = tempfile::tempdir()?;
+    let repo = Repository::open(dir.path().join("workspace.db"))?;
+    let node = node(&repo)?;
+    let key = SignerKeyRef::new("first", "wallet")?;
+    for kind in ["register_candidate", "unregister_candidate"] {
+        for public_key in [FOREIGN, "not-a-key"] {
+            let document =
+                serde_json::to_vec(&intent(json!({"type": kind, "public_key": public_key})))?;
+            let error = Plan::prepare(node.clone(), key.clone(), &document)
+                .err()
+                .expect("a candidate key the sender does not own is refused");
+            let message = format!("{error:#}");
+            assert!(
+                message.contains("compressed P-256 public key")
+                    || message.contains("must belong to the signing account"),
+                "{kind} refused for the wrong reason: {message}"
+            );
+        }
+    }
     Ok(())
 }

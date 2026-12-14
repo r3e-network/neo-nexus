@@ -8,6 +8,8 @@ Install a neo-go package for this host in **Runtimes**. Open **Private labs**, p
 | 4 | 4 | Local consensus and recovery tests |
 | 7 | 4 | RPC, state and indexer nodes using neo-go's built-in services |
 
+**Stop lab** takes every member out of service at once, so the first click only shows a review page naming the members and how many are running; nothing is signalled until that page is confirmed, and the confirmation is checked against the members that page listed — a lab that has changed since is refused rather than stopped. **Start stopped nodes** runs in one step.
+
 Each creation uses new committee keys, network magic and available loopback ports. The manager registers the topology in one SQLite transaction before launching. A partial launch leaves the lab available for inspection. Check **Logs**, resolve the reported cause, then select **Start stopped nodes**. Starting processes alone does not prove consensus. Confirm increasing heights and compare multiple peers.
 
 Validator wallets are encrypted NEP-6 files. **Treat the entire lab as disposable.** neo-go needs a local password in its managed configuration for unattended restart. Wallets and unlock files are owner-restricted, stored under each node directory and excluded from the management database. Never fund these accounts. Protect the whole workspace on disk. Retain the original workspace for restart. A portable inventory backup alone cannot reconstruct the private chain, validator wallets or read routes.

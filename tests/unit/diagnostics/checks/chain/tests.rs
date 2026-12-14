@@ -70,6 +70,73 @@ fn a_private_network_is_told_it_must_supply_its_own_genesis() {
     assert!(!genesis.detail.contains("0x"), "no anchor can be promised");
 }
 
+/// A private network's chain identity is the operator's chain spec. The readout
+/// used to pass on "chain id 1230000, 5s blocks, 1 dBFT consensus nodes" for a
+/// chain whose genesis this build explicitly refuses to generate.
+#[test]
+fn a_private_network_is_not_told_a_chain_id_nothing_computed() {
+    for node_type in [NodeType::NeoXGeth, NodeType::NeoXReth] {
+        let checks = chain_identity_checks(&node(node_type, Network::Private));
+        let identity = &checks[0];
+        assert_eq!(identity.title, "Chain identity");
+        assert_eq!(identity.severity, CheckSeverity::Info);
+        assert!(!identity.detail.contains("1230000"), "{}", identity.detail);
+        assert!(!identity.detail.contains("dBFT"), "{}", identity.detail);
+        assert!(
+            !identity.detail.contains("5s blocks"),
+            "{}",
+            identity.detail
+        );
+        assert!(
+            identity.detail.contains("generates no genesis"),
+            "{}",
+            identity.detail
+        );
+        assert!(
+            identity
+                .detail
+                .contains("name neither a chain id nor a chain spec"),
+            "{}",
+            identity.detail
+        );
+    }
+}
+
+/// What the node itself states is the one thing this check can repeat.
+#[test]
+fn a_private_network_reports_the_chain_its_own_arguments_name() {
+    let mut geth = node(NodeType::NeoXGeth, Network::Private);
+    geth.args = vec!["--networkid".to_string(), "99999".to_string()];
+    let geth_checks = chain_identity_checks(&geth);
+    let geth_identity = &geth_checks[0];
+    assert_eq!(geth_identity.severity, CheckSeverity::Info);
+    assert!(
+        geth_identity.detail.contains("99999"),
+        "{}",
+        geth_identity.detail
+    );
+    assert!(
+        !geth_identity.detail.contains("dBFT"),
+        "{}",
+        geth_identity.detail
+    );
+
+    let mut reth = node(NodeType::NeoXReth, Network::Private);
+    reth.args = vec!["--chain".to_string(), "/etc/neox/genesis.json".to_string()];
+    let reth_checks = chain_identity_checks(&reth);
+    let reth_identity = &reth_checks[0];
+    assert_eq!(reth_identity.severity, CheckSeverity::Info);
+    assert!(
+        reth_identity.detail.contains("/etc/neox/genesis.json"),
+        "{}",
+        reth_identity.detail
+    );
+    assert!(
+        !reth_identity.detail.contains("1230000"),
+        "{}",
+        reth_identity.detail
+    );
+}
 /// Both clients join the same chain, so both get the same identity.
 #[test]
 fn both_neox_clients_report_the_same_chain() {

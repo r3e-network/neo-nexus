@@ -66,18 +66,22 @@ impl Flow {
     ) -> Result<Option<Self>> {
         if !matches!(
             intent.action,
-            Action::Transfer | Action::Vote | Action::Unvote
+            Action::Transfer
+                | Action::Vote
+                | Action::Unvote
+                | Action::RegisterCandidate
+                | Action::UnregisterCandidate
         ) {
             return Ok(None);
         }
         ensure!(
             intent.value.is_empty(),
-            "请只输入「转账」「投票」或「撤票」，然后填写专用表单。"
+            "请只输入「转账」「投票」「撤票」「注册候选人」或「注销候选人」，然后填写专用表单。"
         );
         let node = node.context("请先选择目标节点。")?;
         ensure!(
             intent.action == Action::Transfer || node.node_type.family() == ChainFamily::NeoN3,
-            "治理投票和撤票仅支持 Neo N3。"
+            "治理投票、撤票和候选人注册仅支持 Neo N3。"
         );
         ensure!(
             state
@@ -146,6 +150,8 @@ impl Flow {
             Action::Transfer => "原生资产转账",
             Action::Vote => "治理投票",
             Action::Unvote => "撤销当前投票",
+            Action::RegisterCandidate => "注册候选人",
+            Action::UnregisterCandidate => "注销候选人",
             _ => return String::new(),
         };
         let (path, fields, button) = if let Some(quote) = &self.quote {
@@ -228,6 +234,14 @@ impl Flow {
                 }
                 Action::Vote => {
                     r#"<label class="field"><span>候选人压缩公钥（66 位十六进制）</span><input name="candidate" pattern="0[23][a-fA-F0-9]{64}" required></label>"#
+                }
+                Action::RegisterCandidate => {
+                    r#"<p>链上只接受候选人本人签名，公钥必须属于当前签名地址。注册价格由链上参数决定（默认 1000 GAS），计入系统费。</p>
+                    <label class="field"><span>候选人压缩公钥（66 位十六进制）</span><input name="candidate" pattern="0[23][a-fA-F0-9]{64}" required></label>"#
+                }
+                Action::UnregisterCandidate => {
+                    r#"<p>链上只接受候选人本人签名，公钥必须属于当前签名地址。注销后该公钥不再是候选人，票数清零且无法恢复。</p>
+                    <label class="field"><span>候选人压缩公钥（66 位十六进制）</span><input name="candidate" pattern="0[23][a-fA-F0-9]{64}" required></label>"#
                 }
                 _ => "<p>将预演从当前签名地址撤销投票。</p>",
             };
@@ -313,6 +327,12 @@ impl Draft {
                 candidate: self.candidate.trim().into(),
             }),
             Action::Unvote if !transfer && self.candidate.is_empty() => Ok(Payment::Unvote {}),
+            Action::RegisterCandidate if !transfer => Ok(Payment::RegisterCandidate {
+                public_key: self.candidate.trim().into(),
+            }),
+            Action::UnregisterCandidate if !transfer => Ok(Payment::UnregisterCandidate {
+                public_key: self.candidate.trim().into(),
+            }),
             _ => bail!("表单与操作不匹配。"),
         }
     }

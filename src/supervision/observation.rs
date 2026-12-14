@@ -23,6 +23,7 @@ pub(super) use consistency::advisor::Advisor as UpgradeAdvisor;
 mod evaluate;
 
 use std::{
+    collections::BTreeMap,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -33,7 +34,9 @@ use std::{
 
 use crate::{
     events::EventKind,
-    health_events::{rpc_health_event_severity, rpc_health_notice, should_record_rpc_health_event},
+    health_events::{
+        automatic_rpc_health_event_is_due, rpc_health_event_severity, rpc_health_notice,
+    },
     observe::{
         forget_missing, head_method, run_pass, NodeSample, ObservationPolicy, Scheduler,
         SAMPLES_KEPT_PER_NODE,
@@ -63,6 +66,11 @@ pub(super) struct ObservationState {
     health: HealthTracker,
     /// Node ids seen, so ones that disappear can be forgotten.
     known: Vec<String>,
+    /// The RPC status this loop last put in the journal for a node, so a round
+    /// that says the same thing writes nothing and a blip writes nothing at all.
+    /// Seeded from the stored row the first time a node is seen, so a restart
+    /// does not re-announce a node already known to be down.
+    announced_rpc_health: BTreeMap<String, Option<RpcHealthStatus>>,
     /// When the fleet's health was last judged. `None` until the first pass, so
     /// a freshly started workspace evaluates immediately rather than showing
     /// nothing for a monitoring interval.
@@ -95,6 +103,9 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
     // the process just because monitoring is switched off.
     forget_missing(&mut observation.scheduler, &nodes, &mut observation.known);
     observation.health.retain(&nodes);
+    observation
+        .announced_rpc_health
+        .retain(|id, _| nodes.iter().any(|node| &node.id == id));
 
     let running: Vec<NodeConfig> = nodes
         .iter()
@@ -110,7 +121,7 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
         let Some(node) = running.iter().find(|node| node.id == sample.node_id) else {
             continue;
         };
-        record(state, node, sample);
+        record(state, node, sample, observation);
     }
     if !round.samples.is_empty() {
         let _ = state
@@ -158,7 +169,12 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
     observation.consistency.poll(state, &nodes);
 }
 
-fn record(state: &EngineState, node: &NodeConfig, sample: &NodeSample) {
+fn record(
+    state: &EngineState,
+    node: &NodeConfig,
+    sample: &NodeSample,
+    observation: &mut ObservationState,
+) {
     if let Err(error) = state.repository.record_node_sample(sample) {
         log::warn!(
             "neo-nexus: failed to record sample for {}: {error}",
@@ -191,13 +207,24 @@ fn record(state: &EngineState, node: &NodeConfig, sample: &NodeSample) {
     let _ = state
         .repository
         .prune_rpc_health_keep_recent_per_node(super::probes::RPC_HEALTH_RETAIN_PER_NODE);
-    if should_record_rpc_health_event(previous, report.status) {
+    let announced = *observation
+        .announced_rpc_health
+        .entry(node.id.clone())
+        .or_insert(previous);
+    if automatic_rpc_health_event_is_due(
+        announced,
+        report.status,
+        observation.scheduler.consecutive_failures(&node.id),
+    ) {
         state.journal(
             node,
             EventKind::RpcHealthChecked,
             rpc_health_event_severity(report.status),
             format!("Automatic RPC health: {}", rpc_health_notice(&report)),
         );
+        observation
+            .announced_rpc_health
+            .insert(node.id.clone(), Some(report.status));
     }
 }
 

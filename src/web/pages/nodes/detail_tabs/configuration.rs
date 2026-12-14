@@ -10,7 +10,7 @@ use crate::{
         GovernanceSnapshot, MempoolTelemetry, PeerTelemetry, RoleDesignation,
         NEOX_READ_ONLY_RPC_METHODS, NEO_N3_READ_ONLY_RPC_METHODS,
     },
-    roles::NodeRole,
+    events::{EventKind, RuntimeEvent, RuntimeEventFilter},
     types::{node_workspace_path, ChainFamily, MAX_NODE_PORT, MIN_NODE_PORT},
     web::{html, WebState},
 };
@@ -35,15 +35,18 @@ pub struct LiveChainProbe {
 pub fn render_tab_config(
     state: &WebState,
     node: &NodeConfig,
-    role: Option<NodeRole>,
     plugins: &[crate::catalog::PluginState],
 ) -> String {
-    let context = role.map_or_else(GenerationContext::default, GenerationContext::for_role);
+    // The preview and the drift panel both describe the file a launch writes,
+    // so they resolve the same signer values the launch path uses. Without them
+    // a signer-bound node previewed as a relay and read as permanently drifted.
     let context =
         match node_workspace_path(state.workspace_child_dir("nodes"), &node.id).and_then(|dir| {
-            state.engine_state().repository.lab_context(
+            let engine = state.engine_state();
+            crate::core::node_signer::expected_config_context(
+                &engine.repository,
+                Some(&engine.signer_registry),
                 node,
-                context,
                 &ConfigExporter::managed_target_path(dir, node),
             )
         }) {
@@ -98,17 +101,33 @@ fn render_inline_plugins_panel(
             node_type = html::escape(&node.node_type.to_string()),
         );
     }
-    let installations = state
-        .workspace
-        .list_plugin_installations(&node.id)
-        .unwrap_or_default();
+    // A package list that could not be read says nothing about which packages
+    // are present, so it must not render as "none" beside a live toggle.
+    let installations = match state.workspace.list_plugin_installations(&node.id) {
+        Ok(installations) => installations,
+        Err(error) => {
+            return format!(
+                r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 16px;">
+            <div><strong>Plugins &amp; Sidecars</strong></div>
+            {}
+        </div>"#,
+                html::notice(
+                    "warn",
+                    &format!("Installed plugin packages could not be read: {error}")
+                ),
+            );
+        }
+    };
     let is_active = node.status.is_active() || node.pid.is_some();
     let rows = applicable
         .iter()
         .map(|def| {
-            let enabled = plugins
-                .iter()
-                .any(|p| p.plugin_id == def.id && p.enabled);
+            let toggles = crate::plugins::plugin_toggle_changes_launch(node.node_type, def.id);
+            let enabled = if toggles {
+                plugins.iter().any(|p| p.plugin_id == def.id && p.enabled)
+            } else {
+                node.rpc_port > 0
+            };
             let pkg = installations
                 .iter()
                 .find(|pkg| pkg.plugin_id == def.id)
@@ -119,27 +138,42 @@ fn render_inline_plugins_panel(
                         format!(r#"<span class="badge running">installed ({short})</span>"#)
                     },
                 );
-            let status = if enabled {
-                r#"<span class="badge running">enabled</span>"#
+            let status = if !toggles {
+                if node.rpc_port > 0 {
+                    format!(
+                        r#"<span class="badge running">served on port {}</span>"#,
+                        node.rpc_port
+                    )
+                } else {
+                    r#"<span class="badge stopped">off: no RPC port</span>"#.to_string()
+                }
+            } else if enabled {
+                r#"<span class="badge running">in launch configuration</span>"#.to_string()
             } else {
-                r#"<span class="badge stopped">off</span>"#
+                r#"<span class="badge stopped">not in launch configuration</span>"#.to_string()
             };
-            let btn = if is_active {
+            let btn = if !toggles {
+                format!(
+                    r#"<span class="muted">No switch: {} serves JSON-RPC whenever it has an RPC port.</span> <a class="btn small" href="/nodes/{enc_id}/edit">Change the RPC port</a>"#,
+                    html::escape(&node.node_type.to_string()),
+                )
+            } else if is_active {
                 format!(
                     r#"<button type="button" class="btn small" disabled title="Stop node before toggling plugins">{}</button>"#,
                     if enabled { "Disable" } else { "Enable" }
                 )
             } else {
                 format!(
-                    r#"<form method="post" action="/plugins/{enc_id}/toggle" style="display:inline;"><input type="hidden" name="plugin" value="{id}"><input type="hidden" name="return_to" value="/nodes/{enc_id}?tab=tab-storage"><button type="submit" class="btn small">{label}</button></form>"#,
+                    r#"<form method="post" action="/plugins/{enc_id}/toggle" style="display:inline;"><input type="hidden" name="plugin" value="{id}"><input type="hidden" name="enable" value="{intent}"><input type="hidden" name="return_to" value="/nodes/{enc_id}?tab=tab-storage"><button type="submit" class="btn small">{label}</button></form>"#,
                     id = html::escape(&def.id.to_string()),
+                    intent = if enabled { "false" } else { "true" },
                     label = if enabled { "Disable" } else { "Enable" },
                 )
             };
             html::row(&[
                 html::cell(def.name),
                 html::raw_cell(&pkg),
-                html::raw_cell(status),
+                html::raw_cell(&status),
                 html::raw_cell(&btn),
             ])
         })
@@ -148,7 +182,7 @@ fn render_inline_plugins_panel(
     format!(
         r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 16px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
-                <div><strong>Plugins &amp; Sidecars</strong><div class="muted" style="font-size: 12px;">Toggle launch plugins directly or upload signed ZIP assemblies.</div></div>
+                <div><strong>Plugins &amp; Sidecars</strong><div class="muted" style="font-size: 12px;">Toggle launch plugins directly or upload ZIP assemblies pinned to a SHA-256 digest.</div></div>
                 <a class="btn small" href="/plugins?node={enc_id}">Upload / Manage ZIP Packages</a>
             </div>
             {table}
@@ -242,19 +276,27 @@ fn render_drift_panel(
 ///
 /// What the table can state truthfully is what NeoNexus *asks for*, and where
 /// the client is free to ignore it.
+pub struct NetworkingFacts {
+    /// The private lab this node belongs to, when it belongs to one.
+    pub lab_magic: Option<u32>,
+    /// What the managed config asks the client to bind for P2P. `None` when the
+    /// stored lab profile could not be read, so the bind is unknown.
+    pub p2p_bind: Option<crate::config::P2pBind>,
+}
 pub fn render_tab_networking(
     state: &WebState,
     node: &NodeConfig,
     origin: Option<&str>,
     live_probe: Option<&LiveChainProbe>,
     rpc_console: Option<&RpcConsoleResult>,
-    lab_magic: Option<u32>,
+    facts: &NetworkingFacts,
     configured_peers: &[&NodeConfig],
 ) -> String {
-    let overridden = node
-        .args
-        .iter()
-        .any(|arg| arg == "--config" || arg.starts_with("--config=") || arg == "--config-file");
+    // The launcher's own rule, not a second one: a node whose arguments carry
+    // `-c` or `--config-path` is launched without a managed config, and a page
+    // that used a narrower rule told the operator NeoNexus was still asking for
+    // these binds.
+    let overridden = crate::launch::runtime_args_include_config(node.node_type, &node.args);
 
     let requested = |what: &str, port: Option<u16>, bind: &str, note: String| {
         html::row(&[
@@ -281,20 +323,38 @@ pub fn render_tab_networking(
             "loopback only; reachable from this host".to_string(),
         )
     };
-    let p2p_row = if let Some(magic) = lab_magic {
-        requested(
+    // The generator's own answer, not a second rule kept here. Only neo-go
+    // and Neo X Geth write a P2P bind at all; the other three clients carry a
+    // port and leave the bind to themselves, so "NeoNexus asks it to bind
+    // 0.0.0.0" would have claimed a setting the workspace never wrote.
+    let p2p_row = match facts.p2p_bind {
+        Some(crate::config::P2pBind::Loopback) => requested(
             "P2P",
             Some(node.p2p_port),
             "127.0.0.1",
-            format!("Local private lab with network magic {magic}"),
-        )
-    } else {
-        requested(
+            "loopback only; this private lab's seeds are all on this host".to_string(),
+        ),
+        Some(crate::config::P2pBind::AllInterfaces) => requested(
             "P2P",
             Some(node.p2p_port),
             "0.0.0.0",
             "all interfaces; peers must be able to reach it".to_string(),
-        )
+        ),
+        Some(crate::config::P2pBind::ClientDefault) => requested(
+            "P2P",
+            Some(node.p2p_port),
+            "not set by NeoNexus",
+            format!(
+                "NeoNexus writes only the port for {}; the bind address is that client's own default",
+                node.node_type
+            ),
+        ),
+        None => requested(
+            "P2P",
+            Some(node.p2p_port),
+            "unknown",
+            "the stored lab profile could not be read, so the bind this node asks for could not be determined".to_string(),
+        ),
     };
     let ws_row = match node.ws_port {
         // Honest about G23: a WS port is validated, reserved against other
@@ -331,9 +391,9 @@ pub fn render_tab_networking(
     let caveat = if overridden {
         html::notice(
             "warn",
-            "This node's arguments include --config, which makes the client read a file \
-             NeoNexus did not write. The binds above are what NeoNexus would have asked for; \
-             what the node is actually doing is in that file.",
+            "This node's arguments name a config file of its own, which makes the client \
+             read a file NeoNexus did not write. The binds above are what NeoNexus would have \
+             asked for; what the node is actually doing is in that file.",
         )
     } else {
         html::note(
@@ -348,11 +408,19 @@ pub fn render_tab_networking(
         origin,
         configured_peers,
         ws_is_requested(node),
+        facts.p2p_bind,
     );
-    let network_control = render_network_control_panel(node, lab_magic.is_some());
+    let network_control = render_network_control_panel(node, facts.lab_magic.is_some());
     let live_chain = render_live_chain_section(node, live_probe);
-    let rpc_panel = render_rpc_console(node, rpc_console);
-    let allow_transactions = node.node_type.family() == ChainFamily::NeoN3 && lab_magic.is_none();
+    let console_history = state
+        .workspace
+        .list_events(
+            RuntimeEventFilter::of_kind(EventKind::RpcConsoleCommand, 8).for_node(&node.id),
+        )
+        .unwrap_or_default();
+    let rpc_panel = render_rpc_console(node, rpc_console, &console_history);
+    let allow_transactions =
+        node.node_type.family() == ChainFamily::NeoN3 && facts.lab_magic.is_none();
     let cli_panel = render_cli_commands_card(state.workspace.db_path(), node, allow_transactions);
 
     format!(
@@ -655,7 +723,11 @@ fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainPro
     )
 }
 
-fn render_rpc_console(node: &NodeConfig, rpc_console: Option<&RpcConsoleResult>) -> String {
+fn render_rpc_console(
+    node: &NodeConfig,
+    rpc_console: Option<&RpcConsoleResult>,
+    history: &[RuntimeEvent],
+) -> String {
     let enc_id = html::urlencoding_lite(&node.id);
     let methods = match node.node_type.family() {
         ChainFamily::NeoN3 => NEO_N3_READ_ONLY_RPC_METHODS,
@@ -707,6 +779,24 @@ fn render_rpc_console(node: &NodeConfig, rpc_console: Option<&RpcConsoleResult>)
         },
         None => String::new(),
     };
+    let history_html = if history.is_empty() {
+        String::new()
+    } else {
+        let rows = history
+            .iter()
+            .map(|event| {
+                html::row(&[
+                    html::raw_cell(&crate::web::time::time_cell(Some(event.occurred_at_unix))),
+                    html::cell(&event.message),
+                ])
+            })
+            .collect::<Vec<_>>();
+        format!(
+            r#"<details style="margin-top: 10px;"><summary>Last {count} console command(s) journalled on this node</summary>{table}</details>"#,
+            count = history.len(),
+            table = html::table(&["When", "Command"], &rows),
+        )
+    };
     format!(
         r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
             <strong style="font-size: 14px;">Node JSON-RPC Console (Read-Only)</strong>
@@ -717,9 +807,11 @@ fn render_rpc_console(node: &NodeConfig, rpc_console: Option<&RpcConsoleResult>)
                 <button type="submit" class="btn small primary"{disabled_attr}>Run query</button>{hint}
             </form>
             {output_html}
+            {history_html}
         </div>"#,
         family = node.node_type.family(),
         params = html::escape(params_value),
+        history_html = history_html,
     )
 }
 
@@ -789,7 +881,7 @@ fn render_cli_commands_card(
             <p><a href="/assistant?node={assistant_node}">Review a transaction in AI assistant</a>. Choose Transfer, Vote or Unvote. The assistant can estimate fees and compare a second node before you approve signing. Submission requires a separate choice.</p>
             <p>Bind the account under Security &amp; Signer. Save the public transaction details in <code>intent.json</code> on the node host. Keep keys and passwords out of this file.</p>
             {preview}
-            <p>Review the network, sender, action, fees and expiry. To sign, use <code>--node-tx-sign-json</code> with the same arguments followed by the reviewed <code>approval_sha256</code>. The CLI verifies the witness and returns the signed transaction without broadcasting.</p>
+            <p>Review the network, sender, action, fees and expiry. To sign, use <code>--node-tx-sign-json</code> with the same arguments followed by the reviewed <code>approval_sha256</code>. The CLI verifies the witness and prints <code>signed_transaction_base64</code>; it has no broadcast step, so submit that transaction with a client you control. The console queries on this page are read-only and cannot send it.</p>
             </details>"#
         )
     } else if node.node_type.family() == ChainFamily::NeoX {
@@ -817,10 +909,10 @@ fn render_cli_commands_card(
 
 /// Whether any launch path for this client emits a WebSocket setting.
 ///
-/// neox-geth's generated config carries `ws_host`/`ws_port`, and the neo-cli
-/// sidecar derives one. Nothing else does, and no `--ws` flag exists anywhere
-/// in this repository — so for the remaining clients a configured WebSocket
-/// port is a reservation, not a listener.
+/// neox-geth's generated config carries `ws_host`/`ws_port`, neox-rs gets
+/// `--ws --ws.addr --ws.port --ws.api` from `launch::neox::reth_args`, and the
+/// neo-cli sidecar derives one. Nothing else does, so for the remaining
+/// clients a configured WebSocket port is a reservation, not a listener.
 fn ws_is_requested(node: &NodeConfig) -> bool {
     matches!(
         node.node_type,

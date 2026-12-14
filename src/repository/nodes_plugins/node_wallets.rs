@@ -21,6 +21,17 @@ impl Repository {
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
         Self::set_node_wallet_tx(&transaction, node_id, profile_id)?;
+        // Binding a profile to a node is the one moment this workspace puts a
+        // wallet to work, so it is what `last_used_at_unix` records. The stamp
+        // rides the same transaction: a lease committed without it would leave
+        // the column claiming a wallet that signs has never been used. A restore
+        // writes its rows through `set_node_wallet_tx` and is left alone.
+        if let Some(profile_id) = profile_id {
+            transaction.execute(
+                "UPDATE neo_wallet_profiles SET last_used_at_unix = ?1 WHERE id = ?2",
+                rusqlite::params![current_unix_time()?, profile_id],
+            )?;
+        }
         transaction.commit()?;
         Ok(())
     }

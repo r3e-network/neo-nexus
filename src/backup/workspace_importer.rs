@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::repository::Repository;
 
@@ -52,5 +52,36 @@ impl WorkspaceBackupImporter {
 
     pub fn latest_backup_path(input_dir: impl AsRef<Path>) -> Result<Option<PathBuf>> {
         discovery::latest_backup_path(input_dir)
+    }
+
+    /// Refuse to overwrite a workspace while one of its nodes is running.
+    ///
+    /// The CLI has always refused this; the console did not, so the same archive
+    /// could be applied over live nodes from a browser — rewriting the binary
+    /// path, arguments and ports of processes the supervisor is running, and
+    /// releasing the signer lease a running node holds. `workspace` names the
+    /// target in the refusal.
+    pub fn ensure_no_active_nodes(repository: &Repository, workspace: &str) -> Result<()> {
+        let nodes = repository
+            .list_nodes()
+            .with_context(|| format!("failed to inspect target workspace {workspace}"))?;
+        Self::refuse_active_nodes(&nodes, workspace)
+    }
+
+    /// The same refusal for a caller that already holds the node list, which is
+    /// what the console has: its workspace handle reads through a query facade.
+    pub fn refuse_active_nodes(nodes: &[crate::types::NodeConfig], workspace: &str) -> Result<()> {
+        if let Some(node) = nodes
+            .iter()
+            .find(|node| node.status.is_active() || node.pid.is_some())
+        {
+            anyhow::bail!(
+                "refusing to import backup into {workspace} while node {} is {} (pid {:?}); stop active nodes and confirm exit before importing",
+                node.name,
+                node.status,
+                node.pid
+            );
+        }
+        Ok(())
     }
 }

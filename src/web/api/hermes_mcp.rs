@@ -4,13 +4,14 @@
 //! Hermes Agent, strictly scoped to a single node instance.
 
 use axum::{
+    body::Bytes,
     extract::{Extension, Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{error::Category, json, Value};
 
 use crate::{
     wallet::TokenPermission,
@@ -26,6 +27,12 @@ pub struct McpRequest {
     #[serde(default)]
     pub params: Value,
 }
+
+/// The MCP revision this endpoint implements: `initialize`, `ping`,
+/// `tools/list`, `tools/call` carrying `structuredContent`, and notifications
+/// answered with `202`. A client that asks for another revision is told which one
+/// this server speaks rather than refused, as the specification requires.
+const PROTOCOL_VERSION: &str = "2025-06-18";
 
 #[derive(Deserialize)]
 pub struct HeartbeatPayload {
@@ -50,8 +57,48 @@ pub async fn mcp_endpoint(
     State(state): State<WebState>,
     Path(id): Path<String>,
     identity: Option<Extension<AuthIdentity>>,
-    Json(req): Json<McpRequest>,
+    body: Bytes,
 ) -> Response {
+    // Parsed here rather than through `Json<McpRequest>`: that rejection is an
+    // HTTP 422 carrying a text body, which a JSON-RPC client cannot read, and a
+    // malformed body is exactly when a client most needs an error code.
+    let req: McpRequest = match serde_json::from_slice(&body) {
+        Ok(req) => req,
+        Err(err) => {
+            let (code, message) = match err.classify() {
+                Category::Data => (-32600, "Invalid Request"),
+                _ => (-32700, "Parse error"),
+            };
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": { "code": code, "message": format!("{message}: {err}") }
+                })),
+            )
+                .into_response();
+        }
+    };
+    // An absent `jsonrpc` is read as the one revision this endpoint speaks, so a
+    // caller that never sent the field keeps working. A declared revision it does
+    // not speak is refused rather than answered in another dialect, and the echo
+    // is bounded because the field is whatever the caller sent.
+    if !req.jsonrpc.is_empty() && req.jsonrpc != "2.0" {
+        let declared: String = req.jsonrpc.chars().take(16).collect();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "jsonrpc": "2.0",
+                "id": req.id,
+                "error": {
+                    "code": -32600,
+                    "message": format!("This endpoint speaks JSON-RPC 2.0, not '{declared}'")
+                }
+            })),
+        )
+            .into_response();
+    }
     let auth = identity.as_ref().map(|ext| &ext.0);
     if !check_node_authorization(auth, &id) {
         return (
@@ -65,12 +112,25 @@ pub async fn mcp_endpoint(
             .into_response();
     }
 
-    let node = match state
-        .workspace
-        .list_nodes()
-        .ok()
-        .and_then(|nodes| nodes.into_iter().find(|n| n.id == id))
-    {
+    // A workspace that cannot be read does not mean the instance is not
+    // registered. Answering 404 here tells a caller its node is gone when
+    // the truth is that this process could not look.
+    let nodes = match state.workspace.list_nodes() {
+        Ok(nodes) => nodes,
+        Err(err) => {
+            log::error!("Hermes MCP could not list nodes: {err:#}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "Could not read the workspace" }
+                })),
+            )
+                .into_response();
+        }
+    };
+    let node = match nodes.into_iter().find(|n| n.id == id) {
         Some(n) => n,
         None => {
             return (
@@ -117,7 +177,28 @@ pub async fn mcp_endpoint(
             Some(AuthIdentity::Token(token)) if token.has_permission(&TokenPermission::AdminAll)
         );
 
+    // A JSON-RPC notification carries no id and must not be answered at all. A
+    // client following the MCP handshake sends `notifications/initialized` and
+    // reads any response body as a protocol error. An id-less request that is
+    // not a notification is still answered with a null id: it is not something
+    // the specification produces, and dropping the answer would hang a caller
+    // that has been relying on it.
+    if req.id.is_none() && req.method.starts_with("notifications/") {
+        return StatusCode::ACCEPTED.into_response();
+    }
+
     match req.method.as_str() {
+        "initialize" => Json(json!({
+            "jsonrpc": "2.0",
+            "id": req.id,
+            "result": {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": { "tools": { "listChanged": false } },
+                "serverInfo": { "name": "neonexus", "version": env!("CARGO_PKG_VERSION") }
+            }
+        }))
+        .into_response(),
+        "ping" => Json(json!({ "jsonrpc": "2.0", "id": req.id, "result": {} })).into_response(),
         "tools/list" => super::hermes_tools::list(&req, confined),
         "tools/call" => {
             super::hermes_tools::call(&state, &node, &req, confined, association.as_ref()).await
@@ -226,7 +307,14 @@ pub async fn agent_status(
         "enrolled": true,
         "enabled": assoc.enabled,
         "autonomous_healing": assoc.autonomous_healing,
-        "agent_version": assoc.agent_version,
+        // Null, not a version this console made up: the field is what the
+        // agent reported, and an agent that has never sent a heartbeat has
+        // reported nothing.
+        "agent_version": if assoc.agent_version.is_empty() {
+            Value::Null
+        } else {
+            Value::String(assoc.agent_version)
+        },
         "last_heartbeat_unix": assoc.last_heartbeat_unix,
         "is_alive": is_alive,
     }))
@@ -287,9 +375,35 @@ mod tests {
         assert!(snippet.contains("get_node_config"));
         assert!(snippet.contains("smoke_test_node"));
         assert!(snippet.contains("get_node_iac"));
+        assert!(snippet.contains("get_plugin_state"));
         // The snippet documents what this credential can do, and the endpoint
         // refuses a whole-workspace export to it. Listing the tool as granted
         // would send an operator looking for a capability that is not there.
         assert!(snippet.contains("Deliberately NOT granted: take_snapshot"));
+    }
+
+    /// The snippet is the operator's only statement of what the credential can
+    /// do, so it has to describe the rule the router actually applies.
+    ///
+    /// It used to say the token "is refused on every route outside
+    /// /api/nodes/{id}/", which is true only of a token that holds nothing
+    /// else: `AuthIdentity::confined_to_nodes` returns `None` as soon as the
+    /// token also carries a fleet-wide read grant, and the MCP endpoint uses a
+    /// second, stricter definition. One token alive with both grants and an
+    /// operator who believes the model is instance-scoped has handed it the
+    /// fleet's metrics and another instance's log tail.
+    #[test]
+    fn the_snippet_states_the_scope_rule_the_router_applies() {
+        let snippet = crate::agents::generate_hermes_config_snippet(
+            "node-abc-123",
+            "alpha",
+            "http://127.0.0.1:8080/api/nodes/node-abc-123/mcp",
+        );
+        assert!(snippet.contains("holding ONLY this instance's agent grant"));
+        assert!(snippet.contains("A token that ALSO holds a"));
+        assert!(
+            !snippet.contains("The token above"),
+            "the unconditional claim must be gone: {snippet}"
+        );
     }
 }

@@ -72,22 +72,21 @@ pub fn render_tab_health(
         });
 
     let requires_signer = role.is_some_and(|role| role.requires_signer());
+    // Read once, and keep the failure distinct: a stored lab profile that no
+    // longer parses says nothing about whether a validator wallet exists, and
+    // "cannot do its job without one" would be an accusation, not a fact.
+    let lab_key = state.engine_state().repository.lab_validator_key(&node.id);
     let signer_line = match signer {
         Some(key) => format!(
             "leased to {}/{}",
             html::escape(&key.backend_id),
             html::escape(&key.key_id)
         ),
-        None if requires_signer
-            && state
-                .engine_state()
-                .repository
-                .lab_validator_key(&node.id)
-                .ok()
-                .flatten()
-                .is_some() =>
-        {
+        None if requires_signer && matches!(lab_key, Ok(Some(_))) => {
             "Dedicated lab validator wallet".into()
+        }
+        None if requires_signer && lab_key.is_err() => {
+            "could not be read — the stored lab profile is invalid".into()
         }
         None if requires_signer => format!(
             "none bound, and {} cannot do its job without one",
@@ -145,10 +144,8 @@ pub fn render_tab_health(
         && node.status.is_running()
     {
         let path = crate::supervisor::log_path_for(state.workspace_child_dir("logs"), node);
-        crate::logs::LogReader::snapshot(path, 65536)
-            .ok()
-            .and_then(|s| crate::logs::consensus::latest(&s))
-            .map_or_else(
+        match crate::logs::LogReader::snapshot(path, 65536) {
+            Ok(snapshot) => crate::logs::consensus::latest(&snapshot).map_or_else(
                 || html::note("No dBFT round was found in the recent log."),
                 |round| {
                     html::notice(
@@ -156,7 +153,14 @@ pub fn render_tab_health(
                         &round.summary(),
                     )
                 },
-            )
+            ),
+            // A log that could not be opened says nothing about consensus. The
+            // sentence above is a factual claim about dBFT participation, and
+            // on a validator during an incident it reads as "not signing".
+            Err(error) => html::note(&format!(
+                "The recent log could not be read ({error}), so this page cannot say whether a dBFT round was found."
+            )),
+        }
     } else {
         String::new()
     };
@@ -187,7 +191,7 @@ pub fn render_tab_health(
 {quarantine}
 {restart_hold}
 <div style="margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap;">
-  <form method="post" action="/nodes/{enc_id}/smoke" style="display: inline;"><button type="submit" class="btn small primary" title="Check the binary and the RPC socket now, without waiting for the next pass">Check now</button></form>
+  <form method="post" action="/nodes/{enc_id}/smoke" style="display: inline;"><button type="submit" class="btn small primary" title="Run bounded --version/--help probes on the installed binary now; the running instance and its RPC are not tested">Probe the binary</button></form>
   <form method="post" action="/nodes/{enc_id}/restart" style="display: inline;"><button type="submit" class="btn small">Restart</button></form>
   <a href="/logs?node={enc_id}" class="btn small">Read the log</a>
 </div>
@@ -247,7 +251,7 @@ fn restart_hold_panel(state: &WebState, node: &NodeConfig) -> String {
   <strong>Automatic restart is held for this node.</strong>
   If it exits, NeoNexus will mark it stopped and leave it alone. The rest of the fleet is
   unaffected. Held {when}{because}.
-  <form method="post" action="/nodes/{enc_id}/restart-hold" style="margin-top: 8px;"><button type="submit" class="btn small">Let the watchdog manage it again</button></form>
+  <form method="post" action="/nodes/{enc_id}/restart-hold" style="margin-top: 8px;"><input type="hidden" name="hold" value="no"><button type="submit" class="btn small">Let the watchdog manage it again</button>{pending}</form>
 </div>"#,
             when = html::escape(&crate::web::time::relative(
                 at,
@@ -258,11 +262,16 @@ fn restart_hold_panel(state: &WebState, node: &NodeConfig) -> String {
             } else {
                 format!(" — {}", html::escape(reason.trim()))
             },
+            pending = html::pending_marker("Updating…"),
         ),
+        // Both forms state what they do. The handler used to flip whatever
+        // state it found, so a double click or a stale tab undid the change
+        // the operator had just made — under a success banner.
         None => format!(
             r#"<div style="margin-top: 16px;">
-  <form method="post" action="/nodes/{enc_id}/restart-hold" style="display: inline;"><button type="submit" class="btn small" title="Stop the watchdog relaunching this node while you work on it. The rest of the fleet keeps its policy.">Hold automatic restart for this node</button></form>
-</div>"#
+  <form method="post" action="/nodes/{enc_id}/restart-hold" style="display: inline;"><input type="hidden" name="hold" value="yes"><button type="submit" class="btn small" title="Stop the watchdog relaunching this node while you work on it. The rest of the fleet keeps its policy.">Hold automatic restart for this node</button>{pending}</form>
+</div>"#,
+            pending = html::pending_marker("Updating…"),
         ),
     }
 }

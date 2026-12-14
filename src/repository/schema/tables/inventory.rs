@@ -215,7 +215,23 @@ pub(super) fn create_inventory_tables(connection: &Connection) -> Result<()> {
             enabled INTEGER NOT NULL DEFAULT 1,
             autonomous_healing INTEGER NOT NULL DEFAULT 1,
             last_heartbeat INTEGER,
-            agent_version TEXT NOT NULL DEFAULT '0.5.0',
+            agent_version TEXT NOT NULL DEFAULT '',
+            FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS hermes_skills (
+            id TEXT PRIMARY KEY,
+            node_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL,
+            steps TEXT NOT NULL,
+            origin TEXT NOT NULL CHECK(origin IN ('operator','agent')),
+            state TEXT NOT NULL CHECK(state IN ('proposed','enabled','disabled','rejected')),
+            rationale TEXT NOT NULL DEFAULT '',
+            created_at_unix INTEGER NOT NULL,
+            updated_at_unix INTEGER NOT NULL,
+            use_count INTEGER NOT NULL DEFAULT 0,
+            helped_count INTEGER NOT NULL DEFAULT 0,
+            last_used_at_unix INTEGER,
             FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
         );
         CREATE TABLE IF NOT EXISTS plugin_states (

@@ -28,9 +28,6 @@ pub(crate) const GLOBAL_BUFFER_LIMIT: usize = 4 * 1024 * 1024; // 4 MiB
 /// Maximum total lines across all nodes before oldest entries are evicted
 pub(crate) const GLOBAL_LINE_LIMIT: usize = 8192;
 
-/// Maximum single line length before truncation occurs
-pub(crate) const MAX_LINE_LENGTH: usize = 64 * 1024; // 64 KiB
-
 /// Baseline read window size for first-time tails
 pub(crate) const BASELINE_READ_WINDOW: usize = 64 * 1024; // 64 KiB
 
@@ -184,10 +181,13 @@ impl CursorStore {
             .saturating_sub(self.pending_bytes)
             .min(requested_bytes)
             .min(NODE_BUFFER_LIMIT);
+        // Only the global line budget bounds this. There is no per-node
+        // line cap: one node's lines are already bounded by its byte
+        // allowance, and a byte constant must never be read as a line
+        // count.
         let allowed_lines = GLOBAL_LINE_LIMIT
             .saturating_sub(self.pending_lines)
-            .min(requested_lines)
-            .min(MAX_LINE_LENGTH);
+            .min(requested_lines);
 
         if allowed_bytes > 0 || allowed_lines > 0 {
             self.pending_bytes = self.pending_bytes.saturating_add(allowed_bytes);

@@ -37,6 +37,28 @@ fn wallet_profile_import_cli_validates_and_persists_encrypted_metadata() -> Resu
     let db_arg = db_path.display().to_string();
     let wallet_arg = wallet_path.display().to_string();
 
+    // A path that is not a workspace is refused rather than created: opening
+    // would build a fresh database, and the profile would be imported into a
+    // workspace the running console never reads — while the command reported
+    // success.
+    let missing = temp_dir.path().join("missing.db");
+    let missing_arg = missing.display().to_string();
+    let refused = action_from_args([
+        "neo-nexus",
+        "--import-wallet-profile",
+        &missing_arg,
+        &wallet_arg,
+        "validator-wallet-1",
+        "Validator wallet 1",
+    ]);
+    assert!(refused.is_err(), "a missing workspace must be refused");
+    assert!(
+        !missing.exists(),
+        "a refused import must not create a database"
+    );
+
+    Repository::open(&db_path)?;
+
     let action = action_from_args([
         "neo-nexus",
         "--import-wallet-profile",

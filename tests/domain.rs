@@ -19,10 +19,10 @@ use neo_nexus::{
         ConfigExporter, ConfigFormat, ConfigGenerator, ConfigValidationSeverity, ConfigValidator,
         GenerationContext, RuntimeConfigProfile, ServiceWallet, WorkspaceConfigExporter,
     },
-    dashboard::DashboardSummary,
     diagnostics::{
         evaluate_fleet, evaluate_launch_readiness, evaluate_launch_readiness_with_port_probe,
         evaluate_node, evaluate_restart_readiness_with_port_probe, CheckSeverity,
+        ConfigContextSource,
     },
     events::{EventKind, EventSeverity, NewRuntimeEvent},
     federation::{normalize_remote_base_url, parse_public_status, NewRemoteServerProfile},

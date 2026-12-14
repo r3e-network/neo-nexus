@@ -1,6 +1,6 @@
 # Review and sign Neo N3 and Neo X transactions
 
-The CLI supports NEO governance votes, withdrawing a vote and transferring native NEO or GAS from a single-signature account. It uses the selected node's exact signer binding. It returns signed bytes locally and never broadcasts. An isolated private lab's disposable validator keys are reserved for consensus.
+The CLI supports NEO governance votes, withdrawing a vote, transferring native NEO or GAS, and registering or unregistering the signing account itself as a governance candidate, all from a single-signature account. It uses the selected node's exact signer binding. It returns signed bytes locally and never broadcasts. An isolated private lab's disposable validator keys are reserved for consensus.
 
 ## Cross-check a workbench transaction
 
@@ -10,14 +10,14 @@ Inspect **Compare nodes** for unresolved monitoring records on this pair. Use **
 
 ## Neo N3 in the workbench
 
-Select a running N3 node in **AI assistant**. Send `transfer`, `vote` or `unvote` to open a blank form. Only the operator can fill in transaction details and approve a signature. The sender is the node's bound signer. An imported wallet profile alone does not grant signing authority. The form takes whole NEO or decimal GAS, with up to eight fractional digits.
+Select a running N3 node in **AI assistant**. Send `transfer`, `vote`, `unvote`, `register candidate` or `unregister candidate` (or `注册候选人` / `注销候选人`) to open a blank form. Only the operator can fill in transaction details and approve a signature. The sender is the node's bound signer. An imported wallet profile alone does not grant signing authority. The form takes whole NEO or decimal GAS, with up to eight fractional digits.
 
 Select an optional second node for a cross-check. Both nodes must agree on the chain, tip, block hash, state root, VM cost and estimated network fee. The check repeats before signing and also verifies the earlier checkpoint if the tip has advanced. Do not select a replica that shares the first client's RPC endpoint. Only the selected sender node receives a signed transaction if you submit it.
 
 Choose the delivery mode before simulation. Review the network, sender, destination or candidate, fees, expiry and transaction ID. Re-enter the total fee in GAS and the workbench operator token in the review form. Each step expires after two minutes. Never enter wallet credentials.
 
 - **Download** is the default. Keep the signed JSON file private.
-- **Submit** also requires entering the full transaction ID and pressing the submission button. The workbench makes one [sendrawtransaction](https://developers.neo.org/docs/n3/reference/rpc/sendrawtransaction) request to the selected local RPC. A matching acknowledgement is not a receipt. Use `receipt` and enter the public hash to inspect inclusion and execution. If the outcome is uncertain, check the journal, mempool and receipt before considering another transaction.
+- **Submit** also requires entering the full transaction ID and pressing the submission button. The workbench makes one [sendrawtransaction](https://developers.neo.org/docs/n3/reference/rpc/sendrawtransaction) request to the selected local RPC. A matching acknowledgement is not a receipt. Use `receipt` and enter the public hash to inspect inclusion and execution. If the node refuses the transaction, the outcome quotes the node's own refusal instead of guessing at a cause. If the outcome is uncertain, check the journal, mempool and receipt before considering another transaction.
 
 ## Neo X in the workbench
 
@@ -60,7 +60,16 @@ A candidate is a compressed P-256 public key. Use `{"type":"unvote"}` to withdra
 {"type":"transfer","asset":"GAS","recipient":"NepwUjd9GhqgNkrfXaxj9mmsFhFzGoFuWM","amount":128}
 ```
 
-NEO uses whole tokens. GAS and both fees use integer units of 0.00000001 GAS. The amount above is 0.00000128 GAS. Choose a fresh unsigned 32-bit nonce. Set expiry above the current height and within the node's validity window. Keep passwords, seeds and private keys out of the intent and command line.
+To register or unregister the signing account itself as a governance candidate, replace the action with one of the following. The key must be the compressed public key of the sender's own single-signature account; a key the sender does not own is refused before a transaction is built, because the chain only accepts a candidate's own witness.
+
+```json
+{"type":"register_candidate","public_key":"031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e"}
+{"type":"unregister_candidate","public_key":"031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e"}
+```
+
+Registration costs the chain's candidate register price — a committee-adjustable value, 1000 GAS by default — and that price is part of the simulated system fee, so it is burned even when the candidate is already registered. Unregistering drops the candidate's votes and cannot be undone. Neither call grants a validator or committee seat by itself; seats still follow the votes.
+
+NEO uses whole tokens. GAS and both fees use integer units of 0.00000001 GAS. The amount above is 0.00000128 GAS. Choose a fresh unsigned 32-bit nonce. Set expiry above the current height and within the node's validity window; a node that reports no usable window is refused rather than given an unbounded expiry. Keep passwords, seeds and private keys out of the intent and command line.
 
 ## Review, simulate and sign
 
@@ -75,7 +84,7 @@ neo-nexus --node-tx-sign-json neonexus.db NODE_ID intent.json APPROVAL_SHA256
 3. Sign repeats the simulation, verifies signer identity, asks the node to estimate the network fee with a placeholder witness, then checks the returned signature locally. Any change to the reviewed fields requires another preview. Approval binds the reviewed content and does not authenticate the operator. Configure access control in the signer itself.
 4. Protect the output. Anyone with `signed_transaction_base64` may submit it until expiry. Avoid shared terminals, CI logs and chat. No broadcast step is included.
 
-Currently supported scripts use `CalledByEntry` and assert success. Arbitrary VM instructions, multisignature witnesses, custom private magic and Neo X transactions are outside this CLI flow.
+Currently supported scripts use `CalledByEntry` and assert success. Arbitrary VM instructions, multisignature witnesses, committee-signed policy changes, custom private magic and Neo X transactions are outside this CLI flow.
 
 See the Neo references for [governance](https://developers.neo.org/docs/n3/reference/governance_api/index) and [network fee estimation](https://developers.neo.org/docs/n3/reference/rpc/calculatenetworkfee).
 

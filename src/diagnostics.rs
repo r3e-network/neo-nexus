@@ -1,6 +1,7 @@
 mod actions;
 mod check_filter;
 mod checks;
+mod config_context;
 mod fleet;
 mod model;
 mod port_matrix;
@@ -19,6 +20,7 @@ pub use self::{
         diagnostic_check_resolution_counts, diagnostic_check_severity_counts,
         filter_diagnostic_checks, DiagnosticCheckFilter,
     },
+    config_context::ConfigContextSource,
     fleet::{evaluate_fleet, evaluate_fleet_with_roles, evaluate_node, evaluate_node_with_role},
     model::{
         CheckSeverity, DiagnosticCheck, DiagnosticCheckKey, DiagnosticResolution, FleetDiagnostics,

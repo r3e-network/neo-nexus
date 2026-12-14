@@ -12,16 +12,27 @@ pub fn summary_banner(
     node: &NodeConfig,
     role: Option<NodeRole>,
     signer: Option<&SignerKeyRef>,
-    lab_validator: bool,
+    // `None` when the stored lab profile could not be read.
+    lab_validator: Option<bool>,
     restart_held: bool,
     quarantined: bool,
+    p2p_bind: Option<crate::config::P2pBind>,
 ) -> String {
     let rpc_text = if node.rpc_port == 0 {
         "Disabled".to_string()
     } else {
         format!("http://127.0.0.1:{}", node.rpc_port)
     };
-    let p2p_text = format!("127.0.0.1:{}", node.p2p_port);
+    let p2p_text = match p2p_bind {
+        Some(crate::config::P2pBind::Loopback) => format!("127.0.0.1:{}", node.p2p_port),
+        Some(crate::config::P2pBind::AllInterfaces) => {
+            format!(":{} (all interfaces)", node.p2p_port)
+        }
+        Some(crate::config::P2pBind::ClientDefault) => {
+            format!(":{} (client default bind)", node.p2p_port)
+        }
+        None => format!(":{} (bind unknown)", node.p2p_port),
+    };
     // `None` is not `Observer`. Observer is a real, separately selectable duty
     // with real plugin effects, and substituting it for "no duty assigned"
     // meant an operator who chose the "P2P Gossip Relay" preset — which
@@ -35,7 +46,10 @@ pub fn summary_banner(
     );
     let signer_text = match signer {
         Some(s) => format!("{}/{}", s.backend_id, s.key_id),
-        None if lab_validator => "Private lab validator wallet".to_string(),
+        None if lab_validator == Some(true) => "Private lab validator wallet".to_string(),
+        None if lab_validator.is_none() => {
+            "Could not be read — the stored lab profile is invalid".to_string()
+        }
         None => "Unassigned".to_string(),
     };
 
@@ -253,30 +267,51 @@ fn render_preflight_section(node: &NodeConfig) -> String {
 }
 
 fn render_runtime_switch_section(state: &WebState, node: &NodeConfig) -> String {
-    let all_installations = state
-        .workspace
-        .list_runtime_installations()
-        .unwrap_or_default();
+    // A failed read is not an empty list. The panel's own sentence — "no
+    // compatible runtime is installed" — would send an operator to reinstall
+    // a package that is already there, and the switch dropdown would vanish.
+    // The schedule note below already models the right answer for its own
+    // failed read.
+    let all_installations = match state.workspace.list_runtime_installations() {
+        Ok(installations) => installations,
+        Err(error) => {
+            return format!(
+                r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
+                <strong>Installed Runtimes</strong>
+                <div class="muted" style="font-size: 12px; margin-top: 4px;">{note}</div>
+            </div>"#,
+                note = html::notice(
+                    "warn",
+                    &format!(
+                        "The installed runtimes could not be read ({error}), so this panel cannot say which of them are compatible with this instance or offer to switch to one. It does not mean none is installed."
+                    ),
+                ),
+            );
+        }
+    };
     let platform = crate::runtime::RuntimePlatform::current();
     let upgrade_plan = crate::runtime::RuntimePackageManager::plan_node_upgrade(
         node,
         &all_installations,
         &platform,
     );
-    let mut policy_note = state
-        .workspace
-        .load_runtime_upgrade_policy()
-        .map_or_else(
-            |_| String::new(),
-            |policy| {
-                format!(
-                    r#"<div class="muted" style="font-size: 11px; margin-top: 6px;">Fleet upgrade schedule: {} · <a href="/settings">Settings</a> · <a href="/runtimes">Manage runtimes</a></div>"#,
-                    html::escape(&policy.describe())
-                )
-            },
-        );
+    // A schedule that could not be read is not an absent schedule: the note
+    // says so instead of rendering nothing.
+    let policy = state.workspace.load_runtime_upgrade_policy().ok();
+    let mut policy_note = policy.as_ref().map_or_else(
+        || {
+            r#"<div class="muted" style="font-size: 11px; margin-top: 6px;">Fleet upgrade schedule could not be read.</div>"#.to_string()
+        },
+        |policy| {
+            format!(
+                r#"<div class="muted" style="font-size: 11px; margin-top: 6px;">Fleet upgrade schedule: {} · <a href="/settings">Settings</a> · <a href="/runtimes">Manage runtimes</a></div>"#,
+                html::escape(&policy.describe())
+            )
+        },
+    );
     let repo = state.engine_state().repository;
-    match repo.upgrade_review(&node.id) {
+    let review = repo.upgrade_review(&node.id);
+    match &review {
         Ok(Some(review)) => policy_note.push_str(&format!(
             r#"<p role="status">{}</p>"#,
             html::escape(&review.summary())
@@ -284,7 +319,16 @@ fn render_runtime_switch_section(state: &WebState, node: &NodeConfig) -> String 
         Err(_) => policy_note.push_str("<p>Upgrade verification status unavailable.</p>"),
         Ok(None) => {}
     }
-    let (pin_label, pin_action, pin_button) = match repo.runtime_pin(&node.id) {
+    // An unfinished acceptance holds scheduled upgrades for the whole network,
+    // so the panel that reports the hold has to offer the way out of it too.
+    let awaiting = matches!(&review, Ok(Some(review)) if review.pending());
+    let abandon = if awaiting {
+        r#"<button class="btn small" name="question" value="abandon upgrade review">Abandon upgrade checks</button>"#
+    } else {
+        ""
+    };
+    let pin = repo.runtime_pin(&node.id);
+    let (pin_label, pin_action, pin_button) = match &pin {
         Ok(Some(_)) => (
             "Version pinned · excluded from scheduled upgrades",
             "unpin version",
@@ -300,15 +344,50 @@ fn render_runtime_switch_section(state: &WebState, node: &NodeConfig) -> String 
         <button class="btn small" name="question" value="version history">Version history</button>
         <button class="btn small" name="question" value="plan rollback">Preview rollback</button>
         <button class="btn small" name="question" value="{pin_action}">{pin_button}</button>
+        {abandon}
         </form><div class="muted">Review changes in Assistant. Downgrades and rollbacks pin the version. Switching binaries does not restore chain data.</div>"#,html::escape(&node.id)));
+    if awaiting {
+        policy_note.push_str(r#"<div class="muted">An unfinished acceptance holds scheduled upgrades for this network. Abandoning it releases that hold and keeps the evidence; it does not verify the new runtime.</div>"#);
+    }
+    // A newer compatible package being installed is a fact; that it will be
+    // applied is not. A pinned node, a node held back by another node's
+    // unfinished acceptance and a workspace with the schedule off all have the
+    // package and none of them will be upgraded, so the badge said the
+    // opposite of what the rest of this panel states.
+    let held = crate::core::chain_comparison::upgrade::report(&repo, node, false)
+        .ok()
+        .map(|report| report["network_hold"].is_object());
     let upgrade_banner = upgrade_plan
         .as_ref()
         .map_or_else(String::new, |plan| {
-            format!(
-                r#"<div style="margin-bottom: 8px;"><span class="badge running">Upgrade available: {} → {}</span></div>"#,
+            let versions = format!(
+                "{} → {}",
                 html::escape(&plan.from_version),
-                html::escape(&plan.to_version),
-            )
+                html::escape(&plan.to_version)
+            );
+            let why = match (&pin, held, policy.as_ref().map(|policy| policy.enabled)) {
+                (Ok(Some(_)), _, _) => Some(
+                    "This node's version is pinned, so no scheduled upgrade will apply it. Unpin it or switch the runtime yourself.",
+                ),
+                (_, Some(true), _) => Some(
+                    "Another node on this network has not finished its upgrade acceptance, so this node's scheduled upgrade is held back.",
+                ),
+                (_, _, Some(false)) => Some(
+                    "The fleet upgrade schedule is off, so nothing will apply it automatically.",
+                ),
+                (Err(_), _, _) | (_, None, _) | (_, _, None) => Some(
+                    "Whether a scheduled upgrade would apply it could not be determined.",
+                ),
+                _ => None,
+            };
+            match why {
+                Some(why) => format!(
+                    r#"<div style="margin-bottom: 8px;"><span class="badge">Newer package installed: {versions}</span><div class="muted" style="font-size: 11px; margin-top: 4px;">{why}</div></div>"#
+                ),
+                None => format!(
+                    r#"<div style="margin-bottom: 8px;"><span class="badge running">Upgrade available: {versions}</span></div>"#
+                ),
+            }
         });
     let compatible: Vec<_> = all_installations
         .into_iter()

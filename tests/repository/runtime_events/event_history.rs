@@ -105,3 +105,55 @@ fn filters_and_prunes_runtime_events() {
     assert_eq!(remaining[0].occurred_at_unix, 105);
     assert_eq!(remaining[1].occurred_at_unix, 104);
 }
+
+/// An archive carries the redacted message, so an entry whose stored text was
+/// redacted on the way out used to come back as a second row: restoring a
+/// workspace's own backup duplicated every event that mentioned a secret, and
+/// the copy carried a message the workspace never held.
+#[test]
+fn a_restored_event_matches_the_stored_one_it_was_redacted_from() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let repository = Repository::open(temp_dir.path().join("neonexus.db")).unwrap();
+    let stored = "started with --wallet-password hunter2";
+    repository
+        .record_event_at(
+            NewRuntimeEvent {
+                node_id: None,
+                node_name: None,
+                kind: EventKind::NodeStarted,
+                severity: EventSeverity::Info,
+                message: stored.to_string(),
+            },
+            500,
+        )
+        .unwrap();
+
+    let redacted = neo_nexus::redaction::redact_sensitive_text(stored);
+    assert_ne!(
+        redacted, stored,
+        "the fixture must be one the exporter actually redacts"
+    );
+
+    let restored = repository
+        .restore_runtime_events(&[neo_nexus::repository::RestoredRuntimeEvent {
+            occurred_at_unix: 500,
+            event: NewRuntimeEvent {
+                node_id: None,
+                node_name: None,
+                kind: EventKind::NodeStarted,
+                severity: EventSeverity::Info,
+                message: redacted,
+            },
+        }])
+        .unwrap();
+
+    assert_eq!(
+        restored, 0,
+        "the entry this archive was redacted from is already here"
+    );
+    assert_eq!(
+        repository.list_all_events().unwrap().len(),
+        1,
+        "a restore of a workspace's own backup must not duplicate its journal"
+    );
+}

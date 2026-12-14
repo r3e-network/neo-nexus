@@ -20,6 +20,14 @@ use super::{
     sample::NodeSample,
 };
 
+/// Consecutive liveness failures before a node is called unreachable.
+///
+/// A single round that got no answer is a blip — a busy host, a slow pause in
+/// the client — and must not page anyone. Every surface that turns a failed
+/// round into something an operator is told about reads this one number, so the
+/// journal and the state machine cannot drift apart.
+pub const UNREACHABLE_AFTER_FAILURES: u32 = 3;
+
 /// The thresholds the guard chain compares against.
 ///
 /// Derived from what the node reported wherever possible — `stall_seconds`
@@ -53,7 +61,7 @@ impl HealthPolicy {
         let interval = seconds.unwrap_or(15).max(1);
         Self {
             confirm_n: 2,
-            unreachable_after: 3,
+            unreachable_after: UNREACHABLE_AFTER_FAILURES,
             stall_seconds: (interval * 20).clamp(60, 900),
             sync_enter_lag: (120 / interval).max(10),
             stale_sample_seconds: 45,
@@ -249,11 +257,17 @@ pub fn classify(inputs: &HealthInputs<'_>) -> Verdict {
     if let Some(scope) = stall_scope(inputs) {
         let local = inputs.derived.height_unchanged_seconds.unwrap_or(0);
         let height = latest.block_height.value().copied().unwrap_or(0);
-        return Verdict::new(
-            HealthState::Stalled,
-            format!(
+        let reason = match scope {
+            StallScope::Chain => format!(
+                "height {height} has not advanced in {local}s, the node is still answering, and no node on this chain in this workspace is ahead of it — the chain is what stopped",
+            ),
+            StallScope::Node => format!(
                 "height {height} has not advanced in {local}s, and the node is still answering",
             ),
+        };
+        return Verdict::new(
+            HealthState::Stalled,
+            reason,
             evidence(Some(latest)),
             NextStep::here("Read the log", format!("/logs?node={node_id}")),
         )
@@ -324,9 +338,14 @@ fn stall_scope(inputs: &HealthInputs<'_>) -> Option<StallScope> {
         return None;
     }
 
-    // Scope: if the reference head has not moved either, the chain is stopped
-    // and restarting this node will not help.
-    Some(StallScope::Node)
+    // Scope: when this node holds the highest head this workspace can see and
+    // that head has not moved, the chain is what stopped and restarting this
+    // node will not help. Behind the reference, the stall is this node's own.
+    Some(if inputs.derived.head_lag == Some(0) {
+        StallScope::Chain
+    } else {
+        StallScope::Node
+    })
 }
 
 /// What the same round's evidence suggests is behind the stall.

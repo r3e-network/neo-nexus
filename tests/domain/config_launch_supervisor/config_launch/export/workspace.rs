@@ -43,7 +43,8 @@ fn workspace_config_exporter_keys_files_by_node_id() {
 
     let export = WorkspaceConfigExporter::write_at(
         temp_dir.path().join("bulk-configs"),
-        repo.db_path(),
+        &repo,
+        None,
         &nodes_with_plugins,
         "test",
         1_800_000_000,

@@ -1,11 +1,11 @@
 # Plugin Support Matrix
 
-This document provides a factual overview of plugin and configuration capabilities across all node runtime types managed by NeoNexus v4.3.1. It describes implemented behavior, not planned or aspirational features.
+This document provides a factual overview of plugin and configuration capabilities across all node runtime types managed by NeoNexus v4.4.0. It describes implemented behavior, not planned or aspirational features.
 
 **Verified capability summary:**
 
 - **NeoCli**: Managed C# DLL ZIP package installation via the Plugins page; catalog-driven launch configuration toggle for specific entries; all managed entries require restart; no hot reload is confirmed at runtime.
-- **NeoGo**: No DLL ZIP installer; JSON-RPC configuration is available through the catalog; other services are built-in; adding modules requires source integration, rebuild, deploy, restart.
+- **NeoGo**: No DLL ZIP installer; JSON-RPC follows the node's RPC port and has no separate switch; other services are built-in; adding modules requires source integration, rebuild, deploy, restart.
 - **NeoRs**: Runtime Cargo features are selected in the build workspace; NeoNexus does not rebuild features; toggles in the catalog return an error that names the manual path.
 - **NeoXGeth**: Built-in RPC/tooling options; no DLL package installer; source changes require rebuild/restart.
 - **NeoXReth**: Build-time Reth extensions/runtime options; no dynamic installer; restart required after any change.
@@ -16,9 +16,9 @@ This document provides a factual overview of plugin and configuration capabiliti
 
 1. **Unsupported operations fail before side effects.** Package eligibility, configuration applicability, and stopped-state checks run before creating files, updating the database, or recording events.
 2. **Missing or unimplemented configuration returns a clear error.** Placeholder mutation interfaces do not create `go.mod` edits, do not touch existing files, and do not report success when they cannot proceed.
-3. **Valid controls remain available.** The UI shows the full set of catalog entries applicable to each runtime, including NeoGo RPC configuration.
+3. **Valid controls remain available.** The UI shows the full set of catalog entries applicable to each runtime. An entry the runtime decides itself — NeoGo JSON-RPC, which follows the node's RPC port — is shown with the setting that decides it and no switch.
 4. **NoOp adapters fail explicitly.** Discovery and mutation methods return an actionable error rather than implying success.
-5. **Repository layer enforces rules directly.** The `set_plugin_enabled` method validates node type, status, PID, and catalog applicability inside a single database transaction.
+5. **Repository layer enforces rules directly.** The `set_plugin_enabled` method validates node type, status, PID, catalog applicability and whether the switch can change a launch at all, inside a single database transaction.
 
 ---
 
@@ -27,7 +27,7 @@ This document provides a factual overview of plugin and configuration capabiliti
 | Node Type | Package Installer (ZIP/DLL) | Catalog Configuration | Rebuild/Source Required | Restart Required | Notes |
 |-----------|----------------------------|----------------------|------------------------|------------------|-------|
 | NeoCli   | ✅ Yes                     | Partial              | ❌ No                  | ✅ Yes           | DLL packages write files; catalog entries apply at next launch |
-| NeoGo    | ❌ No                      | Yes (RPC only)       | ✅ Yes                 | ✅ Yes           | Adding Go modules needs source build; RPC config uses supported YAML paths |
+| NeoGo    | ❌ No                      | Read-only (RPC)      | ✅ Yes                 | ✅ Yes           | Adding Go modules needs source build; JSON-RPC follows the node's RPC port, so there is no switch |
 | NeoRs    | ❌ No                      | Yes (features list)  | ✅ Yes                 | ✅ Yes           | Feature toggles fail; instructions describe manual build path |
 | NeoXGeth | ❌ No                      | Limited              | ✅ Yes                 | ✅ Yes           | No managed package installer; external tooling may expose metrics |
 | NeoXReth | ❌ No                      | Limited              | ✅ Yes                 | ✅ Yes           | Build-time extensions only; no runtime module loader |
@@ -69,10 +69,11 @@ This document provides a factual overview of plugin and configuration capabiliti
 **Package installation:**
 - The shared `ensure_plugin_installable` check runs before any work.
 - It fails with explicit text that DLL ZIP packages are unsupported and NeoGo uses built-in services.
-- The catalog lists RPC configuration, which remains functional.
+- The catalog lists JSON-RPC as a capability of this runtime; it is shown with the RPC port that decides it, and no switch is offered.
 
 **Configuration toggle:**
-- Valid catalog entries (including RPC) pass `ensure_plugin_configuration_supported`.
+- Valid catalog entries pass `ensure_plugin_configuration_supported`.
+- JSON-RPC is refused by `ensure_plugin_toggle_supported`: the generated YAML decides RPC from `rpc_port` alone, so a switch could not change the next launch. The refusal names the RPC port and the node editor.
 - Invalid catalog ids return an error naming the runtime and pointing to the support matrix.
 - Generic module toggles delegate to `catalog/neo_go_modules.rs` functions.
 

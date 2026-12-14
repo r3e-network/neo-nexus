@@ -61,6 +61,29 @@ pub(in crate::repository::schema) fn apply_migrations(connection: &Connection) -
     enforce_signer_lease_exclusivity(connection)?;
     enforce_unique_node_names(connection)?;
     record_node_timestamps(connection)?;
+    clear_unreported_agent_versions(connection)?;
+    Ok(())
+}
+
+/// Stop reporting a version no agent ever sent.
+///
+/// `node_hermes_agents.agent_version` defaulted to `'0.5.0'`, so every
+/// enrolment that had never heard from its agent reported a version this
+/// console invented — and an operator reads that field to decide whether the
+/// copilot they are talking to is current. A row with no heartbeat cannot
+/// have reported anything, so its version is cleared.
+///
+/// Rows that did heartbeat keep theirs. A bare heartbeat used to write the
+/// same default over whatever had been reported before, and nothing in the
+/// row says whether that value was sent or assumed, so there is nothing here
+/// to correct — only the heartbeat path, which no longer overwrites, is.
+fn clear_unreported_agent_versions(connection: &Connection) -> Result<()> {
+    connection.execute(
+        "UPDATE node_hermes_agents
+            SET agent_version = ''
+          WHERE last_heartbeat IS NULL AND agent_version = '0.5.0'",
+        [],
+    )?;
     Ok(())
 }
 

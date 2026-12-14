@@ -88,6 +88,131 @@ fn delete_api_token() {
     assert!(list.is_empty());
 }
 
+/// Re-provisioning an instance's agent credential is how an operator
+/// responds to a leaked secret, so the token it replaces must stop working
+/// — and a token scoped to another instance must survive untouched.
+#[test]
+fn rotating_an_agent_token_revokes_only_the_one_it_replaces() {
+    let home = tempfile::tempdir().expect("temporary workspace");
+    let database = home.path().join("neonexus.db");
+    let repo = Repository::open(&database).expect("workspace opens");
+
+    let (_first, first_secret) = repo
+        .create_api_token(
+            "hermes-agent-node-1",
+            vec![TokenPermission::HermesAgent("node-1".to_string())],
+            None,
+        )
+        .expect("first token created");
+    let (_second, second_secret) = repo
+        .create_api_token(
+            "hermes-agent-node-1",
+            vec![TokenPermission::HermesAgent("node-1".to_string())],
+            None,
+        )
+        .expect("second token created");
+    let (_neighbour, neighbour_secret) = repo
+        .create_api_token(
+            "hermes-agent-node-10",
+            vec![TokenPermission::HermesAgent("node-10".to_string())],
+            None,
+        )
+        .expect("neighbour token created");
+    let (_fleet, fleet_secret) = repo
+        .create_api_token("metrics", vec![TokenPermission::ReadFleet], None)
+        .expect("fleet token created");
+    // Issued for something broader than this instance: revoking it here would
+    // silently break whatever else holds it, so it is counted, not deleted.
+    let (_shared, shared_secret) = repo
+        .create_api_token(
+            "shared-ci",
+            vec![
+                TokenPermission::HermesAgent("node-1".to_string()),
+                TokenPermission::ReadFleet,
+            ],
+            None,
+        )
+        .expect("shared token created");
+
+    let rotation = repo
+        .rotate_api_token_for_permission(
+            &TokenPermission::HermesAgent("node-1".to_string()),
+            "hermes-agent-node-1",
+            None,
+        )
+        .expect("rotation succeeds");
+    let rotated = rotation.token;
+    let rotated_secret = rotation.secret;
+
+    assert_eq!(
+        rotation.revoked, 2,
+        "both earlier credentials must be revoked"
+    );
+    assert_eq!(
+        rotation.retained, 1,
+        "the token that also carries a fleet grant must be reported, not deleted"
+    );
+    assert!(
+        repo.verify_token_secret(&shared_secret)
+            .expect("verify runs")
+            .is_some(),
+        "a token issued for something broader must keep working"
+    );
+    assert_eq!(
+        rotated.permissions,
+        vec![TokenPermission::HermesAgent("node-1".to_string())]
+    );
+    assert!(repo
+        .verify_token_secret(&first_secret)
+        .expect("verify runs")
+        .is_none());
+    assert!(repo
+        .verify_token_secret(&second_secret)
+        .expect("verify runs")
+        .is_none());
+    assert_eq!(
+        repo.verify_token_secret(&rotated_secret)
+            .expect("verify runs")
+            .map(|token| token.id),
+        Some(rotated.id)
+    );
+    assert!(
+        repo.verify_token_secret(&neighbour_secret)
+            .expect("verify runs")
+            .is_some(),
+        "a token scoped to another instance must not be revoked"
+    );
+    assert!(
+        repo.verify_token_secret(&fleet_secret)
+            .expect("verify runs")
+            .is_some(),
+        "an unrelated token must not be revoked"
+    );
+
+    // One credential that speaks only for this instance, plus the shared one
+    // the caller was told about.
+    let live = repo
+        .list_api_tokens()
+        .expect("tokens listed")
+        .into_iter()
+        .filter(|token| {
+            token
+                .permissions
+                .contains(&TokenPermission::HermesAgent("node-1".to_string()))
+        })
+        .count();
+    assert_eq!(live, 2);
+    let confined = repo
+        .list_api_tokens()
+        .expect("tokens listed")
+        .into_iter()
+        .filter(|token| {
+            token.permissions == vec![TokenPermission::HermesAgent("node-1".to_string())]
+        })
+        .count();
+    assert_eq!(confined, 1, "exactly one confined credential survives");
+}
+
 #[test]
 fn corrupted_token_records_fail_explicitly() {
     let home = tempfile::tempdir().expect("temporary workspace");

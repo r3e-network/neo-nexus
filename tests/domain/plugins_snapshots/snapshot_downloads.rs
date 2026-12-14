@@ -52,6 +52,42 @@ fn fast_sync_snapshot_download_rejects_insecure_urls_and_downgrade_redirects() {
         .contains("must stay on HTTPS"));
 }
 
+/// A credential in a URL is not a feature: it travels on every request, it
+/// lands in logs and referrers, and revoking it means rewriting the record
+/// that holds it. Every other URL surface in the product refuses one — alert
+/// webhooks, federation servers, signer endpoints, the web origin — and the
+/// snapshot downloader did not, so `https://user:token@host/chain.acc` was
+/// accepted, stored, rendered on a page and written into a portable backup.
+#[test]
+fn fast_sync_snapshot_download_rejects_urls_that_carry_credentials() {
+    let request = SnapshotDownloadRequest {
+        snapshot_id: "neo-rs-remote".to_string(),
+        url: "https://user:token@snapshots.example.com/neo-rs-testnet.acc".to_string(),
+        file_name: "neo-rs-testnet.acc".to_string(),
+        expected_sha256: "a".repeat(64),
+        max_bytes: 1024,
+    };
+    let current = url::Url::parse("https://snapshots.example.com/files/chain.acc").unwrap();
+
+    let error = validate_snapshot_download_request(&request).unwrap_err();
+    let redirect =
+        validate_snapshot_https_redirect(&current, "https://user:token@evil.example.com/chain.acc");
+
+    assert!(error.to_string().contains("must not include credentials"));
+    assert!(redirect
+        .unwrap_err()
+        .to_string()
+        .contains("must not include credentials"));
+
+    // A presigned object-storage URL is the ordinary way to publish a
+    // snapshot, and a query string is not a credential.
+    let presigned = SnapshotDownloadRequest {
+        url: "https://snapshots.example.com/neo-rs-testnet.acc?X-Amz-Signature=abc".to_string(),
+        ..request
+    };
+    assert!(validate_snapshot_download_request(&presigned).is_ok());
+}
+
 #[test]
 fn fast_sync_snapshot_download_rejects_hash_mismatch_without_publish() {
     let temp_dir = tempfile::tempdir().unwrap();

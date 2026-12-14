@@ -55,7 +55,13 @@ pub async fn export_readiness_report(State(state): State<WebState>) -> Response 
                 .list_all_plugin_states()?
                 .into_iter()
                 .collect();
-            let diagnostics = crate::core::operations::evaluate_fleet(&nodes, &plugin_states);
+            let engine = state_for_task.engine_state();
+            let contexts = crate::core::operations::ConfigContextSource::new(
+                &engine.repository,
+                Some(&engine.signer_registry),
+            );
+            let diagnostics =
+                crate::core::operations::evaluate_fleet(&nodes, &plugin_states, &contexts);
             let output = state_for_task
                 .workspace_child_dir("export")
                 .join("readiness");
@@ -155,9 +161,11 @@ pub async fn reconcile_node_config(
             )?;
             let target =
                 crate::core::workspace::ConfigExporter::managed_target_path(&work_dir, &node);
-            let report = state_for_task
-                .commands
-                .reconcile_node_config(&node, &target)?;
+            let report = state_for_task.commands.reconcile_node_config(
+                &node,
+                &target,
+                Some(&state_for_task.engine_state().signer_registry),
+            )?;
             Ok(if report.reconciled {
                 format!(
                     "{}: config rewritten ({} bytes){}; now {}",
@@ -195,40 +203,60 @@ pub async fn reconcile_all_configs(State(state): State<WebState>) -> Response {
     super::blocking(move || {
         let outcome = (|| -> anyhow::Result<String> {
             let nodes = state_for_task.workspace.list_nodes()?;
-            let roles = state_for_task
-                .workspace
-                .list_node_roles()
-                .unwrap_or_default();
             let all_plugins = state_for_task.workspace.list_all_plugin_states()?;
+            let engine = state_for_task.engine_state();
             let mut reconciled_count = 0usize;
             let mut failed = Vec::new();
             for node in &nodes {
-                let Ok(work_dir) = crate::types::node_workspace_path(
+                // A node this pass could not look at is reported, never
+                // skipped: a skipped node leaves the answer claiming the whole
+                // workspace was checked, and the config page still shows it as
+                // drifted.
+                let work_dir = match crate::types::node_workspace_path(
                     state_for_task.workspace_child_dir("nodes"),
                     &node.id,
-                ) else {
-                    continue;
+                ) {
+                    Ok(work_dir) => work_dir,
+                    Err(error) => {
+                        failed.push(format!("{}: {error}", node.name));
+                        continue;
+                    }
                 };
                 let target =
                     crate::core::workspace::ConfigExporter::managed_target_path(&work_dir, node);
                 let plugins = all_plugins.get(&node.id).cloned().unwrap_or_default();
-                let context = roles.get(&node.id).copied().map_or_else(
-                    crate::config::GenerationContext::default,
-                    crate::config::GenerationContext::for_role,
-                );
-                let context = state_for_task
-                    .engine_state()
-                    .repository
-                    .lab_context(node, context, &target)?;
-                let Ok(drift) = crate::config::ConfigDriftDetector::check_with_context(
+                // A node whose expected configuration cannot be resolved is
+                // reported, never skipped: skipping is how a signer-bound node
+                // keeps a file nobody compared against anything.
+                let context = match crate::core::node_signer::expected_config_context(
+                    &engine.repository,
+                    Some(&engine.signer_registry),
+                    node,
+                    &target,
+                ) {
+                    Ok(context) => context,
+                    Err(error) => {
+                        failed.push(format!("{}: {error}", node.name));
+                        continue;
+                    }
+                };
+                let drift = match crate::config::ConfigDriftDetector::check_with_context(
                     node, &plugins, &context, &target,
-                ) else {
-                    continue;
+                ) {
+                    Ok(drift) => drift,
+                    Err(error) => {
+                        failed.push(format!("{}: {error}", node.name));
+                        continue;
+                    }
                 };
                 if drift.status != crate::config::ConfigDriftStatus::Drifted {
                     continue;
                 }
-                match state_for_task.commands.reconcile_node_config(node, &target) {
+                match state_for_task.commands.reconcile_node_config(
+                    node,
+                    &target,
+                    Some(&engine.signer_registry),
+                ) {
                     Ok(report) if report.reconciled => reconciled_count += 1,
                     Ok(_) => {}
                     Err(error) => failed.push(format!("{}: {error}", node.name)),

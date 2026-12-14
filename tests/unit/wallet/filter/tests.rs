@@ -6,25 +6,30 @@ fn wallet_profile_filter_matches_operator_fields() {
         profile("validator-a", "Validator A", "AQLa", false),
         profile("backup-b", "Backup B", "AK2n", true),
     ];
+    let is_used = |profile: &NeoWalletProfile| profile.id == "backup-b";
 
     assert_ids(
         &profiles,
         NeoWalletProfileFilter::new(None, "validator"),
+        &is_used,
         &["validator-a"],
     );
     assert_ids(
         &profiles,
         NeoWalletProfileFilter::new(None, "AK2n"),
+        &is_used,
         &["backup-b"],
     );
     assert_ids(
         &profiles,
         NeoWalletProfileFilter::new(None, "PUBKEY-b"),
+        &is_used,
         &["backup-b"],
     );
     assert_ids(
         &profiles,
         NeoWalletProfileFilter::new(None, "unused"),
+        &is_used,
         &["validator-a"],
     );
 }
@@ -36,13 +41,47 @@ fn wallet_profile_filter_combines_usage_and_query() {
         profile("validator-b", "Validator B", "AK2n", false),
         profile("observer", "Observer", "Abcd", true),
     ];
+    let is_used = |profile: &NeoWalletProfile| profile.id != "validator-b";
     let filter = NeoWalletProfileFilter::new(Some(true), "validator");
 
-    assert_ids(&profiles, filter, &["validator-a"]);
+    assert_ids(&profiles, filter, &is_used, &["validator-a"]);
 }
 
-fn assert_ids(profiles: &[NeoWalletProfile], filter: NeoWalletProfileFilter, ids: &[&str]) {
-    let filtered = filter_neo_wallet_profiles(profiles, &filter);
+/// Usage is answered by the caller, not read from the stored column.
+///
+/// `last_used_at_unix` records when a profile was last bound. A wallet
+/// released since then is stamped and is not in use; a wallet bound now may
+/// carry no stamp at all. Reading the column instead called a wallet that was
+/// signing unused, and a wallet nobody had ever bound used.
+#[test]
+fn wallet_profile_usage_is_answered_by_the_caller_not_the_stored_column() {
+    let profiles = [
+        profile("released", "Released", "AQLa", true),
+        profile("leased", "Leased", "AK2n", false),
+    ];
+    let is_used = |profile: &NeoWalletProfile| profile.id == "leased";
+
+    assert_ids(
+        &profiles,
+        NeoWalletProfileFilter::new(Some(true), ""),
+        &is_used,
+        &["leased"],
+    );
+    assert_ids(
+        &profiles,
+        NeoWalletProfileFilter::new(Some(false), ""),
+        &is_used,
+        &["released"],
+    );
+}
+
+fn assert_ids(
+    profiles: &[NeoWalletProfile],
+    filter: NeoWalletProfileFilter,
+    is_used: &dyn Fn(&NeoWalletProfile) -> bool,
+    ids: &[&str],
+) {
+    let filtered = filter_neo_wallet_profiles(profiles, &filter, is_used);
     let actual = filtered
         .iter()
         .map(|profile| profile.id.as_str())

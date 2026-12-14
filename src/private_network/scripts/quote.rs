@@ -27,12 +27,47 @@ pub(super) fn sh_literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-pub(super) fn ps_array(values: &[String]) -> String {
+/// One Windows command line for `Start-Process -ArgumentList`.
+///
+/// `-ArgumentList` takes a single string and, given an array, joins the
+/// elements with a space without quoting any of them — so an argument holding
+/// a space (a `--config` path under `C:\Users\First Last`) reached the child
+/// process as two arguments. Each element is therefore quoted here, following
+/// the rules the child's own command-line parser applies: backslashes are
+/// doubled before a quote and before the closing quote.
+pub(super) fn ps_argument_line(values: &[String]) -> String {
     values
         .iter()
-        .map(|value| ps_literal(value))
+        .map(|value| ps_quoted_argument(value))
         .collect::<Vec<_>>()
-        .join(", ")
+        .join(" ")
+}
+
+fn ps_quoted_argument(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    let mut backslashes = 0usize;
+    for character in value.chars() {
+        if character == '\\' {
+            backslashes += 1;
+            continue;
+        }
+        let emit = if character == '"' {
+            backslashes * 2 + 1
+        } else {
+            backslashes
+        };
+        for _ in 0..emit {
+            quoted.push('\\');
+        }
+        backslashes = 0;
+        quoted.push(character);
+    }
+    for _ in 0..(backslashes * 2) {
+        quoted.push('\\');
+    }
+    quoted.push('"');
+    quoted
 }
 
 pub(super) fn ps_literal(value: &str) -> String {

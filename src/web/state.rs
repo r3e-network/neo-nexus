@@ -35,6 +35,20 @@ use crate::core::workspace_queries::WorkspaceQueries;
 
 const SIGNER_RELAY_CONCURRENCY: usize = 32;
 
+/// One public readiness answer, held briefly.
+///
+/// The probe is anonymous and its evaluation renders the expected
+/// configuration of every node in the fleet, so answering each request from
+/// scratch makes the cheapest thing an orchestrator does the most expensive
+/// thing this process does. The sample is per server state, never global: two
+/// workspaces in one process must not answer for each other.
+#[derive(Clone)]
+pub struct ReadinessSample {
+    answered_at: std::time::Instant,
+    pub(crate) status: axum::http::StatusCode,
+    pub(crate) payload: serde_json::Value,
+}
+
 #[derive(Clone)]
 pub struct WebState {
     repository: Repository,
@@ -59,6 +73,8 @@ pub struct WebState {
     /// Public caller traffic may wait on custody, but it may never grow an
     /// unbounded blocking-work queue in this process.
     signer_relay: Arc<Semaphore>,
+    /// The last answer `/ready` gave, for the length of one polling interval.
+    readiness: Arc<Mutex<Option<ReadinessSample>>>,
 }
 
 impl WebState {
@@ -108,7 +124,30 @@ impl WebState {
             conversations: Default::default(),
             custody: Custody::from_env()?,
             signer_relay: Arc::new(Semaphore::new(SIGNER_RELAY_CONCURRENCY)),
+            readiness: Arc::new(Mutex::new(None)),
         })
+    }
+
+    /// The last public readiness answer, when it is younger than `window`.
+    pub fn cached_readiness(&self, window: std::time::Duration) -> Option<ReadinessSample> {
+        let guard = self.readiness.lock().ok()?;
+        let sample = guard.as_ref()?;
+        if sample.answered_at.elapsed() < window {
+            Some(sample.clone())
+        } else {
+            None
+        }
+    }
+
+    /// Remember the answer the public probe just gave.
+    pub fn store_readiness(&self, status: axum::http::StatusCode, payload: serde_json::Value) {
+        if let Ok(mut guard) = self.readiness.lock() {
+            *guard = Some(ReadinessSample {
+                answered_at: std::time::Instant::now(),
+                status,
+                payload,
+            });
+        }
     }
 
     /// Install a signing backend the caller already resolved.

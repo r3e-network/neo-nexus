@@ -128,12 +128,23 @@ fn render_form(state: &WebState, form: &TokenCreateForm, reason: &str) -> Respon
 /// script; with scripting disabled the key was revoked on the first click, with
 /// nothing in between to read.
 pub async fn delete_form(State(state): State<WebState>, Path(token_id): Path<String>) -> Response {
-    let token = state.workspace.list_api_tokens().ok().and_then(|tokens| {
-        tokens
-            .into_iter()
-            .find(|token| token.id.to_string() == token_id)
-    });
-    let Some(token) = token else {
+    // `.ok()` collapsed a failed read into "no such key", which is the one
+    // sentence this page must not say by accident: the operator is here
+    // because a credential may be live, and a read that failed has not
+    // established that it is not.
+    let tokens = match state.workspace.list_api_tokens() {
+        Ok(tokens) => tokens,
+        Err(error) => {
+            let flash = html::Flash::danger(format!(
+                "The access keys could not be read ({error}), so this key was not confirmed to exist and nothing was revoked. Try again."
+            ));
+            return Redirect::to(&flash.redirect("/settings/api-tokens")).into_response();
+        }
+    };
+    let Some(token) = tokens
+        .into_iter()
+        .find(|token| token.id.to_string() == token_id)
+    else {
         let flash = html::Flash::danger(format!("no access key with id {token_id}"));
         return Redirect::to(&flash.redirect("/settings/api-tokens")).into_response();
     };

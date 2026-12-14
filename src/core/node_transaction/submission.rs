@@ -63,17 +63,23 @@ pub(super) fn submit_verified(
     // After this point a transport error may mean the node accepted it.
     // Do not turn an ambiguous outcome into an invitation to sign again.
     let (severity, state) = match send_once(node, signed, id) {
-        Ok(true) => (
+        Ok(Ack::Accepted) => (
             EventSeverity::Info,
-            "节点已返回匹配的交易哈希。仍需检查确认数和执行结果。",
+            "节点已返回匹配的交易哈希。仍需检查确认数和执行结果。".to_string(),
         ),
-        Ok(false) => (
+        // A JSON-RPC error with no result is the node refusing the transaction,
+        // and its own reason is the one fact that says what to do next. It used
+        // to be discarded in favour of a guess that sent the operator hunting
+        // for a receipt the node had never written.
+        Ok(Ack::Refused(reason)) => (
             EventSeverity::Warning,
-            "节点返回错误，交易可能已存在。请先查询回执。",
+            format!(
+                "节点拒绝了交易，未写入交易池：{reason}。请按该原因处理后重新预演，不要直接重发。"
+            ),
         ),
         Err(_) => (
             EventSeverity::Warning,
-            "提交结果未知。请核对回执和节点交易池，避免重复转账。",
+            "提交结果未知。请核对回执和节点交易池，避免重复转账。".to_string(),
         ),
     };
     let message = format!("{state}\n交易 {id}");
@@ -81,7 +87,15 @@ pub(super) fn submit_verified(
     Ok(message)
 }
 
-fn send_once(node: &NodeConfig, signed: &str, expected: &str) -> Result<bool> {
+/// What the node said about the transaction it was handed.
+enum Ack {
+    /// A matching hash came back: the node took it.
+    Accepted,
+    /// An error with no result: the node refused it, and this is its reason.
+    Refused(String),
+}
+
+fn send_once(node: &NodeConfig, signed: &str, expected: &str) -> Result<Ack> {
     let method = match node.node_type.family() {
         ChainFamily::NeoN3 => "sendrawtransaction",
         ChainFamily::NeoX => "eth_sendRawTransaction",
@@ -108,7 +122,16 @@ fn send_once(node: &NodeConfig, signed: &str, expected: &str) -> Result<bool> {
         "unexpected response id"
     );
     if reply["error"].is_object() && reply["result"].is_null() {
-        return Ok(false);
+        let message = reply["error"]["message"].as_str().unwrap_or("no message");
+        let reason: String = crate::redaction::redact_sensitive_text(message)
+            .chars()
+            .take(400)
+            .collect();
+        let reason = match reply["error"]["code"].as_i64() {
+            Some(code) => format!("{reason}（代码 {code}）"),
+            None => reason,
+        };
+        return Ok(Ack::Refused(reason));
     }
     ensure!(
         reply["error"].is_null()
@@ -120,5 +143,5 @@ fn send_once(node: &NodeConfig, signed: &str, expected: &str) -> Result<bool> {
             .is_some_and(|h| h.eq_ignore_ascii_case(expected)),
         "unverified acknowledgement"
     );
-    Ok(true)
+    Ok(Ack::Accepted)
 }

@@ -112,7 +112,7 @@ fn dual_identity_checks_full_membership_and_retains_disputes_until_reverified() 
     assert_eq!(check(1)["changed"], false);
     assert_eq!(status()["report"], first);
     assert!(chat.ask("诊断").contains("成员名单不一致"));
-    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::new(&id))
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&id))
         .unwrap();
     let token = repo
         .create_api_token(
@@ -248,7 +248,7 @@ fn independent_inspection_keeps_the_subject_and_refuses_a_different_chain() {
         .unwrap();
     act(bind);
     assert_eq!(source()["id"], peer);
-    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::new(&id))
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&id))
         .unwrap();
     let token = repo
         .create_api_token(

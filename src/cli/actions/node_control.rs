@@ -190,7 +190,16 @@ pub(super) fn version_action(args: &[String]) -> Result<CliAction> {
             let repo = open_workspace(&args[2])?;
             let node = node_by_name(&repo, &args[3])?;
             return Ok(CliAction::Print(serde_json::to_string_pretty(
-                &crate::core::chain_comparison::upgrade::report(&repo, &node)?,
+                &crate::core::chain_comparison::upgrade::report(&repo, &node, false)?,
+            )?));
+        }
+        if verb == "abandon-review" {
+            let repo = open_workspace(&args[2])?;
+            let node = node_by_name(&repo, &args[3])?;
+            crate::core::chain_comparison::upgrade::Abandonment::prepare(&repo, &node)?
+                .apply(&repo)?;
+            return Ok(CliAction::Print(serde_json::to_string_pretty(
+                &crate::core::chain_comparison::upgrade::report(&repo, &node, false)?,
             )?));
         }
         if matches!(verb.as_str(), "pin" | "unpin") {
@@ -207,7 +216,7 @@ pub(super) fn version_action(args: &[String]) -> Result<CliAction> {
         Some([])=>None,
         Some([verb]) if matches!(verb.as_str(),"plan-rollback"|"rollback")=>Some((verb=="rollback",None)),
         Some([verb,id]) if matches!(verb.as_str(),"plan"|"apply")=>Some((verb=="apply",Some(id.as_str()))),
-        _=>anyhow::bail!("usage: neo-nexus --node-version-json <neonexus.db> <node> [plan <package> | apply <package> | plan-rollback | rollback | pin | unpin | review]"),
+        _=>anyhow::bail!("usage: neo-nexus --node-version-json <neonexus.db> <node> [plan <package> | apply <package> | plan-rollback | rollback | pin | unpin | review | abandon-review]"),
     };
     let repo = open_workspace(&args[2])?;
     let node = node_by_name(&repo, &args[3])?;
@@ -219,7 +228,7 @@ pub(super) fn version_action(args: &[String]) -> Result<CliAction> {
             plan.preview()?
         }
     } else {
-        history(&repo, &node)?
+        history(&repo, &node, false)?
     };
     Ok(CliAction::Print(serde_json::to_string_pretty(&result)?))
 }
@@ -491,8 +500,8 @@ use crate::core::lifecycle::{
 use crate::core::node::node_workspace_path;
 use crate::core::node_signer::{node_signer_key, resolve_node_signer};
 use crate::core::operations::{
-    evaluate_launch_readiness, evaluate_restart_readiness, EventKind, EventSeverity,
-    NewRuntimeEvent,
+    evaluate_launch_readiness, evaluate_restart_readiness, ConfigContextSource, EventKind,
+    EventSeverity, NewRuntimeEvent,
 };
 use crate::core::workspace::ConfigExporter;
 use crate::launch::LaunchPlanner;
@@ -616,13 +625,26 @@ fn launch_node(
     let managed_config_path = ConfigExporter::managed_target_path(&work_dir, node);
     let log_path = log_path_for(workspace_child_dir(repository, "logs"), node);
 
+    // Readiness reads the same signer route this launch resolved, so its
+    // findings describe the file that is about to be written.
+    let contexts = ConfigContextSource::new(repository, signer_registry.as_ref());
     let readiness = match action {
-        LaunchAction::Start => {
-            evaluate_launch_readiness(node, &all_nodes, &plugins, &managed_config_path, &work_dir)
-        }
-        LaunchAction::Restart => {
-            evaluate_restart_readiness(node, &all_nodes, &plugins, &managed_config_path, &work_dir)
-        }
+        LaunchAction::Start => evaluate_launch_readiness(
+            node,
+            &all_nodes,
+            &plugins,
+            &managed_config_path,
+            &work_dir,
+            &contexts,
+        ),
+        LaunchAction::Restart => evaluate_restart_readiness(
+            node,
+            &all_nodes,
+            &plugins,
+            &managed_config_path,
+            &work_dir,
+            &contexts,
+        ),
     };
     if let Some(blocker) = readiness.blocking_summary() {
         return Ok(CliAction::PrintWithExitCode {

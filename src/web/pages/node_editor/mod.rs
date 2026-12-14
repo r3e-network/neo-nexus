@@ -306,10 +306,22 @@ fn submit(state: &WebState, form: NodeDraft, mode: &EditorMode) -> Response {
     // fleet and does the exclusion itself.
     match draft.validate(&context.fleet, mode.current_id()) {
         DraftOutcome::Invalid(errors) => render(&draft, mode, &errors, &context),
-        DraftOutcome::Valid(input) => match mode {
-            EditorMode::Create => save_new(state, draft, input, &context),
-            EditorMode::Edit { id } => save_edit(state, draft, id, input, &context),
-        },
+        DraftOutcome::Valid(input) => {
+            // The duty rides a hidden input, so every save re-posts it. Asking
+            // the same two gates `/roles` asks, before anything is written, is
+            // what stops an unrelated edit from persisting a duty the launch
+            // path refuses.
+            let prospective = prospective_node(mode, &input, &context.fleet);
+            if let Some(reason) = duty_refusal(state, &prospective, draft.resolved_role()) {
+                let mut errors = FieldErrors::new();
+                errors.insert(crate::web::form_state::GENERAL, reason);
+                return render(&draft, mode, &errors, &context);
+            }
+            match mode {
+                EditorMode::Create => save_new(state, draft, input, &context),
+                EditorMode::Edit { id } => save_edit(state, draft, id, input, &context),
+            }
+        }
     }
 }
 
@@ -324,9 +336,12 @@ fn save_new(
         Ok(node) => {
             let mut unapplied = apply_node_settings(state, &draft, &node);
 
-            // Persist Hermes Agent association if enabled.
+            // Persist Hermes Agent association if enabled. This enrols the
+            // copilot; it does not let a machine restart the node on its own.
+            // That grant belongs to the instance page, and it used to arrive
+            // here silently alongside a pre-checked box.
             if draft.is_hermes_enabled() {
-                let assoc = crate::agents::HermesAgentAssociation::new(&node.id);
+                let assoc = crate::agents::HermesAgentAssociation::enrolled(&node.id);
                 if let Err(error) = state.commands.save_hermes_agent(&assoc) {
                     unapplied.push(format!("guest agent not enabled: {error}"));
                 }
@@ -367,7 +382,7 @@ fn save_edit(
             let existing_hermes = state.workspace.load_hermes_agent(&node.id).ok().flatten();
             if draft.is_hermes_enabled() {
                 let mut assoc = existing_hermes
-                    .unwrap_or_else(|| crate::agents::HermesAgentAssociation::new(&node.id));
+                    .unwrap_or_else(|| crate::agents::HermesAgentAssociation::enrolled(&node.id));
                 assoc.enabled = true;
                 if let Err(error) = state.commands.save_hermes_agent(&assoc) {
                     unapplied.push(format!("guest agent not enabled: {error}"));
@@ -638,6 +653,77 @@ fn find_node(state: &WebState, id: &str) -> Option<NodeConfig> {
 
 fn redirect_to(id: &str, flash: &html::Flash) -> String {
     flash.redirect(&format!("/nodes/{}", html::urlencoding_lite(id)))
+}
+
+/// The node the save is about to write, as the launch gates will see it.
+///
+/// `node_launch_support` reads the client, the version, the listeners and the
+/// arguments, all of which this form is changing, so the gates are asked about
+/// the row that is about to exist rather than the one on disk.
+fn prospective_node(mode: &EditorMode, input: &NewNode, fleet: &[NodeConfig]) -> NodeConfig {
+    let existing = mode
+        .current_id()
+        .and_then(|id| fleet.iter().find(|node| node.id == id));
+    NodeConfig {
+        id: mode.current_id().unwrap_or_default().to_string(),
+        name: input.name.clone(),
+        node_type: input.node_type,
+        network: input.network,
+        binary_path: input.binary_path.clone(),
+        args: input.args.clone(),
+        runtime_version: input.runtime_version.clone(),
+        storage_engine: input.storage_engine,
+        rpc_port: input.rpc_port,
+        p2p_port: input.p2p_port,
+        ws_port: input.ws_port,
+        status: existing.map_or(crate::types::NodeStatus::Stopped, |node| node.status),
+        pid: existing.and_then(|node| node.pid),
+    }
+}
+
+/// The two gates `/roles` enforces, applied to a duty this form is about to
+/// write.
+///
+/// `role_availability` says what the client can do and `node_launch_support`
+/// says what this build can set up. `set_node_role` checks neither, so the
+/// editor could persist a duty the launch path refuses, and then persist it
+/// again on every later edit because the duty rides a hidden input.
+///
+/// A duty the node already holds is not re-gated: a node given an unsupported
+/// duty before this gate existed must stay editable in every other field, or
+/// the only way to fix it would be to delete the node. Clearing a duty is
+/// always allowed for the same reason.
+fn duty_refusal(
+    state: &WebState,
+    node: &NodeConfig,
+    requested: Option<crate::roles::NodeRole>,
+) -> Option<String> {
+    let role = requested?;
+    let current = state.workspace.load_node_role(&node.id).ok().flatten();
+    if current == requested {
+        return None;
+    }
+    let availability = crate::roles::role_availability(node.node_type, role);
+    if !availability.is_supported() {
+        return Some(format!(
+            "{} cannot perform {}: {}",
+            node.node_type,
+            role.label(),
+            availability.reason().unwrap_or("duty is unavailable")
+        ));
+    }
+    let launch = crate::roles::node_launch_support(node, role);
+    if !launch.is_launchable() {
+        return Some(format!(
+            "{} can perform {}, but NeoNexus cannot set it up: {}",
+            node.node_type,
+            role.label(),
+            launch
+                .reason()
+                .unwrap_or("the launch path has no route for it")
+        ));
+    }
+    None
 }
 
 /// The journal is an audit trail, not a precondition: a failed write must not

@@ -184,3 +184,61 @@ fn node_status_json_cli_prints_json_object() -> Result<()> {
     }
     Ok(())
 }
+/// A stored RPC verdict is published with the moment it was taken, in both
+/// variants. The row is read, never re-probed, so an undated "healthy" would
+/// read exactly like a fresh one.
+#[test]
+fn node_status_publishes_the_age_of_the_stored_rpc_probe() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let repository = Repository::open(&db_path)?;
+    let node = repository.create_node(NewNode {
+        name: "stale-probe".to_string(),
+        node_type: NodeType::NeoRs,
+        network: Network::Mainnet,
+        binary_path: "/opt/neo-node".into(),
+        args: Vec::new(),
+        runtime_version: "v0.8.0".to_string(),
+        storage_engine: StorageEngine::RocksDb,
+        rpc_port: 26742,
+        p2p_port: 26743,
+        ws_port: None,
+    })?;
+    repository.record_rpc_health_at(
+        &node,
+        &crate::rpc_health::RpcHealthReport {
+            endpoint: "http://127.0.0.1:26742".to_string(),
+            status: crate::rpc_health::RpcHealthStatus::Healthy,
+            version: Some("neo-rs-test".to_string()),
+            block_count: Some(42),
+            methods: Vec::new(),
+        },
+        1_700_000_000,
+    )?;
+    drop(repository);
+
+    let db_arg = db_path.display().to_string();
+    let action = action_from_args(["neo-nexus", "--node-status", &db_arg, "stale-probe"])?;
+    match action {
+        CliAction::PrintWithExitCode { text, exit_code } => {
+            assert_eq!(exit_code, 0);
+            assert!(
+                text.contains("stored probe from 1700000000"),
+                "the text report must date the verdict it publishes: {text}"
+            );
+        }
+        other => anyhow::bail!("expected PrintWithExitCode, got {other:?}"),
+    }
+
+    let json = action_from_args(["neo-nexus", "--node-status-json", &db_arg, "stale-probe"])?;
+    match json {
+        CliAction::PrintWithExitCode { text, exit_code } => {
+            assert_eq!(exit_code, 0);
+            let val: serde_json::Value = serde_json::from_str(&text)?;
+            assert_ne!(val["rpc_health"]["status"], "unchecked");
+            assert_eq!(val["rpc_health"]["checked_at_unix"], 1_700_000_000);
+        }
+        other => anyhow::bail!("expected PrintWithExitCode, got {other:?}"),
+    }
+    Ok(())
+}

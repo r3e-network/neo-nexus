@@ -3,6 +3,33 @@ use super::*;
 #[path = "export/source_workspace.rs"]
 mod source_workspace;
 
+/// A backup that carried only the newest events would be a silent loss of the
+/// audit journal: the file looks complete, and a restore replaces the target's
+/// history with the truncated one.
+#[test]
+fn a_backup_carries_the_whole_event_journal() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let repo = Repository::open(temp_dir.path().join("neonexus.db")).unwrap();
+    for index in 0..300_u64 {
+        repo.record_event_at(
+            NewRuntimeEvent {
+                node_id: None,
+                node_name: None,
+                kind: EventKind::BackupExported,
+                severity: EventSeverity::Info,
+                message: format!("event {index}"),
+            },
+            1_800_000_000 + index,
+        )
+        .unwrap();
+    }
+
+    let backup = WorkspaceBackupExporter::snapshot(&repo, "2.5.3-test", 1_800_001_000).unwrap();
+
+    assert_eq!(backup.events.len(), 300);
+    assert!(backup.events.iter().any(|event| event.message == "event 0"));
+}
+
 #[test]
 fn workspace_backup_exports_nodes_and_plugin_state() {
     let temp_dir = tempfile::tempdir().unwrap();

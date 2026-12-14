@@ -77,6 +77,12 @@ cargo run -- --export-support-bundle /path/to/neonexus.db /path/to/support_bundl
 ### Problem Description
 Manual edits to node configuration files on disk or external tooling modifications cause the node to diverge from the workspace golden specification. This leads to subtle state forks, missing RPC methods, or unexpected port bindings.
 
+The golden spec is the file a launch writes: the node's duty, its enabled
+plugins, its private-lab identity and its signer. A node with a signing duty
+whose signer backend or key cannot be resolved is refused with that reason
+rather than compared against a wallet-less render, so a refused comparison never
+turns into a repair that switches the duty off.
+
 ### Step 1: Detect Configuration Drift
 Run the drift auditor to compare the disk file with the database golden spec:
 

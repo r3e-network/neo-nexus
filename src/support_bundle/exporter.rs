@@ -11,7 +11,7 @@ use crate::{repository::Repository, snapshots::sha256_file};
 
 use super::{
     context::SupportBundleContext,
-    files::{publish_support_bundle_archive, write_support_bundle_directory},
+    files::{staged_archive_path, write_support_bundle_archive, write_support_bundle_directory},
     model::WorkspaceSupportBundleExport,
     render::bundle_status,
 };
@@ -65,15 +65,28 @@ impl WorkspaceSupportBundleExporter {
             format!("failed to create support bundle {}", staging_dir.display())
         })?;
 
+        let staged_archive = staged_archive_path(&archive_path);
+
         let write_result = (|| -> Result<(PathBuf, _, String, u64)> {
             let (staging_manifest_path, manifest) =
                 write_support_bundle_directory(&staging_dir, &context)?;
-            publish_support_bundle_archive(&staging_dir, &archive_path)?;
-            let (archive_sha256, archive_bytes) = sha256_file(&archive_path)?;
+            write_support_bundle_archive(&staging_dir, &staged_archive)?;
+            let (archive_sha256, archive_bytes) = sha256_file(&staged_archive)?;
+            // The directory first, then the archive that describes it. Publishing
+            // the archive first left a `.zip` describing a bundle that was never
+            // published whenever the digest or the directory rename failed, and
+            // `next_bundle_paths` skips any name that exists, so the orphan was
+            // never reused and never cleaned.
             fs::rename(&staging_dir, &bundle_dir).with_context(|| {
                 format!(
                     "failed to publish support bundle directory {}",
                     bundle_dir.display()
+                )
+            })?;
+            fs::rename(&staged_archive, &archive_path).with_context(|| {
+                format!(
+                    "failed to publish support bundle archive {}",
+                    archive_path.display()
                 )
             })?;
             let relative_manifest = staging_manifest_path
@@ -90,7 +103,11 @@ impl WorkspaceSupportBundleExporter {
         let (manifest_path, manifest, archive_sha256, archive_bytes) = match write_result {
             Ok(result) => result,
             Err(error) => {
+                // `next_bundle_paths` chose names nothing else holds, so anything
+                // at these paths was written by this call.
                 let _ = fs::remove_dir_all(&staging_dir);
+                let _ = fs::remove_dir_all(&bundle_dir);
+                let _ = fs::remove_file(&staged_archive);
                 return Err(error);
             }
         };

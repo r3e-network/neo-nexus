@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use url::Url;
 
-use crate::snapshots::normalize_sha256;
+use crate::{snapshots::normalize_sha256, utils::url_guard::ensure_no_credentials};
 
 use super::{
     io::safe_file_name, validate_ed25519_public_key, RuntimeDownloadRequest,
@@ -51,11 +51,28 @@ pub fn validate_download_request(request: &RuntimeDownloadRequest) -> Result<Url
     if url.host_str().is_none() {
         anyhow::bail!("runtime download URL must include a host");
     }
+    ensure_no_credentials(&url, "runtime download URL")?;
     safe_file_name(&request.file_name)?;
     normalize_sha256(&request.expected_sha256)?;
     if request.max_bytes == 0 {
         anyhow::bail!("runtime download size limit must be greater than 0");
     }
+    Ok(url)
+}
+
+/// A detached signature is fetched the way a package is — HTTPS only, with a
+/// host — so a catalogue cannot point the fetch at a local path or a plaintext
+/// URL. There is no expected digest for a signature: the key that verifies it
+/// is what authenticates it, and the downloader bounds its size.
+pub fn validate_signature_url(url: &str) -> Result<Url> {
+    let url = Url::parse(url.trim()).context("runtime signature URL is invalid")?;
+    if url.scheme() != "https" {
+        anyhow::bail!("runtime signature URL must use HTTPS");
+    }
+    if url.host_str().is_none() {
+        anyhow::bail!("runtime signature URL must include a host");
+    }
+    ensure_no_credentials(&url, "runtime signature URL")?;
     Ok(url)
 }
 
@@ -80,5 +97,6 @@ pub fn validate_https_redirect(current: &Url, location: &str) -> Result<Url> {
     if next.scheme() != "https" {
         anyhow::bail!("runtime download redirect must stay on HTTPS");
     }
+    ensure_no_credentials(&next, "runtime download redirect")?;
     Ok(next)
 }

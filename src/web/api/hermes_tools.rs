@@ -53,12 +53,12 @@ pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
         },
         {
             "name": "get_node_status",
-            "description": "Inspect real-time health, block height, peer count, and sync status for this node",
+            "description": "Inspect process status, chain health verdict, restart hold, ports, signer lease and RPC health for this node, with the block height the RPC probe returned. Peer count and sync progress are not measured by this tool: use get_peer_health and diagnose_node.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
             "name": "get_node_config",
-            "description": "Inspect declarative configuration, role, ports, network, storage engine, and signer lease for this node",
+            "description": "Inspect declarative configuration, role, ports, network, storage engine, and signer lease for this node. A credential confined to one instance receives the binary's file name, not its host path.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -72,8 +72,19 @@ pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
             }
         },
         {
+            "name": "get_runtime_events",
+            "description": "Read this node's recent journal entries, newest first, including the actions this agent took and the watchdog decisions it did not. Messages are redacted, and a credential confined to one instance does not see another instance named.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "restart_node",
-            "description": "Perform an autonomous safe restart of the node instance (requires autonomous healing)",
+            "description": "Perform an autonomous safe restart of the node instance. Requires the autonomous-healing grant, is refused while an operator holds automatic restarts of this node, and shares a budget of 5 lifecycle actions per hour.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -83,7 +94,7 @@ pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
         },
         {
             "name": "stop_node",
-            "description": "Gracefully stop this node instance (quiesce process and release ports)",
+            "description": "Gracefully stop this node instance (quiesce process and release ports). Requires the autonomous-healing grant and shares a budget of 5 lifecycle actions per hour.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -93,7 +104,7 @@ pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
         },
         {
             "name": "start_node",
-            "description": "Start this node instance with supervised monitoring",
+            "description": "Start this node instance with supervised monitoring. Requires the autonomous-healing grant, is refused while an operator holds automatic restarts of this node, and shares a budget of 5 lifecycle actions per hour.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -101,7 +112,7 @@ pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
         },
         {
             "name": "smoke_test_node",
-            "description": "Execute SRE binary smoke sweep and health diagnostic checks against this node instance",
+            "description": "Run bounded --version/--help probes against this node's installed binary. This does not call the node's RPC, does not check its ports and does not test the running instance — use get_node_status and diagnose_node for those. Limited to 10 sweeps per hour.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -127,6 +138,11 @@ pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
+            "name": "get_plugin_state",
+            "description": "Read which launch-configuration plugins apply to this node, which are enabled for its next launch, and which the runtime decides itself. This reads the workspace record, not the running process: it does not confirm that a running node loaded what the record says. Changes nothing.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
             "name": "get_peer_health",
             "description": "Probe live P2P peer connectivity and sample peer addresses via local JSON-RPC",
             "inputSchema": { "type": "object", "properties": {} }
@@ -135,17 +151,34 @@ pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
             "name": "get_mempool_status",
             "description": "Probe live mempool depth and transaction congestion via local JSON-RPC",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name":"get_upgrade_review",
+            "description":"Read this node's latest scheduled upgrade acceptance and witness evidence. A hold placed by another node on the same network is reported without naming that node. Read only.",
+            "inputSchema":{"type":"object","properties":{},"additionalProperties":false}
+        },
+        {
+            "name":"get_runtime_history",
+            "description":"Read up to 32 recent changes of this node's installed runtime and its prior package registration. Does not execute the binary.",
+            "inputSchema":{"type":"object","properties":{},"additionalProperties":false}
+        },
+        {
+            "name":"plan_runtime_change",
+            "description":"Check an installed package digest, compatibility and effects for this node. Pass package_id or rollback=true. Read only, no process start or database restore.",
+            "inputSchema":{"type":"object","properties":{"package_id":{"type":"string"},"rollback":{"type":"boolean"}},"additionalProperties":false}
         }
     ]);
     let mut tools = match tools {
         Value::Array(tools) => tools,
         other => vec![other],
     };
-    // `take_snapshot` writes a whole-workspace export — every instance's
-    // configuration, roles, wallet profiles and signer leases in one
-    // file. That is an operator action, not something one instance's
-    // copilot may trigger, so a confined credential is not offered it
-    // and is refused if it asks anyway.
+    // Everything below reads past this instance: another node's evidence, a
+    // workspace route, a network-wide checkpoint, or the workspace export
+    // itself. A credential confined to one instance is not offered them and is
+    // refused with the reason if it asks anyway. The node's own version,
+    // upgrade and runtime history are in the list above — they were withheld
+    // here too, which left the copilot unable to see whether its own node had
+    // an upgrade waiting.
     if !confined {
         tools.push(json!({
             "name":"verify_route_view",
@@ -166,21 +199,6 @@ pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
             "name":"get_route_incidents",
             "description":"List up to 128 unresolved response differences for a workspace route. Excludes RPC input and response payloads.",
             "inputSchema":{"type":"object","properties":{"route":{"type":"string"}},"required":["route"],"additionalProperties":false}
-        }));
-        tools.push(json!({
-            "name":"get_upgrade_review",
-            "description":"Read the current or latest scheduled upgrade acceptance, witness evidence and any pending upgrade on the same network. Read only.",
-            "inputSchema":{"type":"object","properties":{},"additionalProperties":false}
-        }));
-        tools.push(json!({
-            "name":"get_runtime_history",
-            "description":"Read up to 32 recent changes of the selected node's installed runtime and its prior package registration. Does not execute the binary.",
-            "inputSchema":{"type":"object","properties":{},"additionalProperties":false}
-        }));
-        tools.push(json!({
-            "name":"plan_runtime_change",
-            "description":"Check an installed package digest, compatibility and effects. Pass package_id or rollback=true. Read only, no process start or database restore.",
-            "inputSchema":{"type":"object","properties":{"package_id":{"type":"string"},"rollback":{"type":"boolean"}},"additionalProperties":false}
         }));
         tools.push(json!({
             "name":"get_replica_report",
@@ -237,7 +255,7 @@ pub(super) fn list(req: &McpRequest, confined: bool) -> Response {
         }));
         tools.push(json!({
             "name": "take_snapshot",
-            "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations",
+            "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted from this node's journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
         }));
     }
@@ -312,25 +330,11 @@ pub(super) async fn call(
             let route_view = tool_name == "verify_route_view";
             let handoff = tool_name == "plan_route_handoff";
             let incidents = tool_name == "get_route_incidents";
-            if (pair
-                || versions
-                || change
-                || handoff
-                || disputes
-                || progress
-                || overview
-                || cache
-                || review
-                || monitor
-                || source
-                || replica
-                || route_query
-                || route_view
-                || incidents)
-                && confined
-            {
-                return (StatusCode::FORBIDDEN, Json(json!({"jsonrpc":"2.0","id":req.id,
-                    "error":{"code":-32003,"message":"Comparing two nodes requires workspace access."}}))).into_response();
+            if confined {
+                if let Some(reason) = workspace_only_reason(tool_name) {
+                    return (StatusCode::FORBIDDEN, Json(json!({"jsonrpc":"2.0","id":req.id,
+                        "error":{"code":-32003,"message":format!("This tool {reason}, so a credential confined to one instance cannot call it.")}}))).into_response();
+                }
             }
             let arguments = req
                 .params
@@ -349,8 +353,8 @@ pub(super) async fn call(
                     let repo=state.engine_state().repository;
                     if versions {
                         anyhow::ensure!(arguments.as_object().is_some_and(|v|v.is_empty()),"This tool accepts no arguments");
-                        if acceptance{return crate::core::chain_comparison::upgrade::report(&repo,&node)}
-                        return history(&repo,&node);
+                        if acceptance{return crate::core::chain_comparison::upgrade::report(&repo,&node,confined)}
+                        return history(&repo,&node,confined);
                     }
                     #[derive(serde::Deserialize)]
                     #[serde(deny_unknown_fields)]
@@ -438,7 +442,9 @@ pub(super) async fn call(
                 if witnesses {
                     let arg=|key:&str| arguments.get(key).map(|v|v.as_u64().and_then(|x|u32::try_from(x).ok())
                         .ok_or_else(||anyhow::anyhow!("Expected a positive integer for {key}"))).transpose();
-                    let report=super::diagnosis::consensus_witnesses(&state,&node,arg("count")?.unwrap_or(8),arg("end_height")?)?;
+                    let count=arg("count")?.unwrap_or(8);
+                    anyhow::ensure!((1..=16).contains(&count),"count must be between 1 and 16");
+                    let report=super::diagnosis::consensus_witnesses(&state,&node,count,arg("end_height")?)?;
                     return Ok(inspection_view(serde_json::to_value(report)?,confined));
                 }
                 if progress {
@@ -532,7 +538,11 @@ pub(super) async fn call(
             Json(response).into_response()
         }
         "get_node_status" => {
-            let health = if node.rpc_port > 0 {
+            // Height, peers and sync are the three numbers a healing agent
+            // decides on, so each is reported as measured or named as not
+            // measured. An absent reading is never rendered as a zero: an
+            // agent told "0 peers" restarts a node that is only catching up.
+            let (health, height) = if node.rpc_port > 0 {
                 let node_for_probe = node.clone();
                 match tokio::task::spawn_blocking(move || {
                     crate::rpc_health::probe_node_rpc(
@@ -542,39 +552,48 @@ pub(super) async fn call(
                 })
                 .await
                 {
-                    Ok(report) => format!("{} ({})", report.status.label(), report.message()),
-                    Err(e) => format!("probe task failed ({e})"),
+                    Ok(report) => {
+                        let height = report
+                            .block_count
+                            .map_or_else(|| "unknown".to_string(), |value| value.to_string());
+                        (
+                            format!("{} ({})", report.status.label(), report.message()),
+                            height,
+                        )
+                    }
+                    Err(e) => (
+                        format!("probe task failed ({e})"),
+                        "unknown (the probe did not run)".to_string(),
+                    ),
                 }
             } else {
-                "p2p_only_hardened (RPC disabled)".to_string()
+                (
+                    "p2p_only_hardened (RPC disabled)".to_string(),
+                    "unknown (JSON-RPC is disabled)".to_string(),
+                )
             };
             let healing_status = association.is_some_and(|a| a.autonomous_healing);
-            let signer_binding = state
-                .workspace
-                .load_node_signer_key(&node.id)
-                .ok()
-                .flatten();
+            let signer_binding = match state.workspace.load_node_signer_key(&node.id) {
+                Ok(binding) => binding,
+                Err(err) => return read_failed(req.id.as_ref(), "the signer binding", &err),
+            };
             let signer_desc = signer_binding.map_or_else(
                 || "unbound".to_string(),
                 |k| format!("{}/{}", k.backend_id, k.key_id),
             );
-            let chain_health = state
-                .workspace
-                .list_node_health()
-                .ok()
-                .and_then(|rows| rows.into_iter().find(|h| h.node_id == node.id))
-                .map_or_else(
+            let chain_health = match state.workspace.list_node_health() {
+                Ok(rows) => rows.into_iter().find(|h| h.node_id == node.id).map_or_else(
                     || "not judged".to_string(),
                     |h| format!("{} ({})", h.state.label(), h.reason),
-                );
-            let restart_held = state
-                .workspace
-                .node_restart_hold(&node.id)
-                .ok()
-                .flatten()
-                .is_some();
+                ),
+                Err(err) => return read_failed(req.id.as_ref(), "the chain health verdict", &err),
+            };
+            let restart_held = match state.workspace.node_restart_hold(&node.id) {
+                Ok(hold) => hold.is_some(),
+                Err(err) => return read_failed(req.id.as_ref(), "the restart hold", &err),
+            };
             let status_text = format!(
-                "Node: {}\nStatus: {}\nChain Health: {}\nRestart Held: {}\nClient: {}\nNetwork: {}\nP2P Port: {}\nRPC Port: {}\nRPC Health: {}\nPID: {:?}\nSigner Lease: {}\nAutonomous Self-Healing: {}",
+                "Node: {}\nStatus: {}\nChain Health: {}\nRestart Held: {}\nClient: {}\nNetwork: {}\nP2P Port: {}\nRPC Port: {}\nRPC Health: {}\nBlock Height: {}\nPeers / Sync: not measured by this tool; call get_peer_health for live peer connectivity and diagnose_node for block progress\nPID: {:?}\nSigner Lease: {}\nAutonomous Self-Healing: {}",
                 node.name,
                 node.status.label(),
                 chain_health,
@@ -584,6 +603,7 @@ pub(super) async fn call(
                 node.p2p_port,
                 if node.rpc_port == 0 { "disabled".to_string() } else { node.rpc_port.to_string() },
                 health,
+                height,
                 node.pid,
                 signer_desc,
                 healing_status,
@@ -598,13 +618,18 @@ pub(super) async fn call(
             .into_response()
         }
         "get_node_config" => {
-            let role = state.workspace.load_node_role(&node.id).ok().flatten();
-            let signer = state
-                .workspace
-                .load_node_signer_key(&node.id)
-                .ok()
-                .flatten();
-            let assoc = state.workspace.load_hermes_agent(&node.id).ok().flatten();
+            let role = match state.workspace.load_node_role(&node.id) {
+                Ok(role) => role,
+                Err(err) => return read_failed(req.id.as_ref(), "the node duty", &err),
+            };
+            let signer = match state.workspace.load_node_signer_key(&node.id) {
+                Ok(signer) => signer,
+                Err(err) => return read_failed(req.id.as_ref(), "the signer binding", &err),
+            };
+            let assoc = match state.workspace.load_hermes_agent(&node.id) {
+                Ok(assoc) => assoc,
+                Err(err) => return read_failed(req.id.as_ref(), "the agent enrolment", &err),
+            };
             let config_json = serde_json::json!({
                 "id": node.id,
                 "name": node.name,
@@ -630,9 +655,27 @@ pub(super) async fn call(
                 "hermes_copilot": assoc.map(|a| serde_json::json!({
                     "enabled": a.enabled,
                     "autonomous_healing": a.autonomous_healing,
-                    "agent_version": a.agent_version,
+                    // Null, not a version this console made up: the field
+                    // is what the agent reported in a heartbeat.
+                    "agent_version": if a.agent_version.is_empty() {
+                        serde_json::Value::Null
+                    } else {
+                        serde_json::Value::String(a.agent_version)
+                    },
                 })),
-                "binary_path": node.binary_path.display().to_string(),
+                // A credential confined to one instance is the one handed
+                // to a third-party model, and the host path of a binary
+                // names the console's user, install layout and directory
+                // structure. It gets the file name; an operator session or
+                // admin_all token still sees where the file lives.
+                "binary_path": if confined {
+                    node.binary_path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "unknown".to_string())
+                } else {
+                    node.binary_path.display().to_string()
+                },
                 // A copilot needs to know how the node is launched, not
                 // what secret is on its command line.
                 "args": crate::redaction::redact_sensitive_args(&node.args),
@@ -658,45 +701,74 @@ pub(super) async fn call(
                 .clamp(1, 500) as usize;
             let log_dir = state.workspace_child_dir("logs");
             let log_path = crate::core::runtime::log_path_for(log_dir, node);
-            let node_id = node.id.clone();
-            let text = tokio::task::spawn_blocking(move || {
-                match crate::logs::LogReader::snapshot(&log_path, 64 * 1024) {
-                    Ok(snapshot) => {
-                        let lines: Vec<String> = snapshot
-                            .lines
-                            .iter()
-                            .rev()
-                            .take(max_lines)
-                            .rev()
-                            .cloned()
-                            .collect();
-                        if lines.is_empty() {
-                            "No recent log output recorded for this node.".to_string()
-                        } else {
-                            // Goes to a third-party model. Redact as the
-                            // support bundle and the logs page do.
-                            crate::redaction::redact_multiline(&lines.join("\n"))
-                        }
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+                let snapshot = crate::logs::LogReader::snapshot(&log_path, 64 * 1024)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                let lines: Vec<String> = snapshot
+                    .lines
+                    .iter()
+                    .rev()
+                    .take(max_lines)
+                    .rev()
+                    .cloned()
+                    .collect();
+                Ok(if lines.is_empty() {
+                    // A window that ends inside a line is not a node that
+                    // wrote nothing. The CLI, the page and the diagnosis all
+                    // separate the two; this tool did not, and `diagnose()`
+                    // offers it as the next step — so a model could restart a
+                    // node that is printing one very long line.
+                    if snapshot.holds_no_complete_line() {
+                        format!(
+                            "No complete line in the last {} bytes of this node's log: the window ends inside a line that has no newline yet. The node is writing; this window cannot show it.",
+                            64 * 1024
+                        )
+                    } else {
+                        "No log output recorded for this node.".to_string()
                     }
-                    Err(e) => format!("Could not read logs for {node_id}: {e}"),
-                }
+                } else {
+                    // Goes to a third-party model. Redact as the
+                    // support bundle and the logs page do.
+                    crate::redaction::redact_multiline(&lines.join("\n"))
+                })
             })
-            .await
-            .unwrap_or_else(|e| format!("Failed to read logs for {}: {e}", node.id));
-            Json(json!({
-                "jsonrpc": "2.0",
-                "id": req.id,
-                "result": {
-                    "content": [{ "type": "text", "text": text }]
-                }
-            }))
-            .into_response()
+            .await;
+            match outcome {
+                Ok(Ok(text)) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "result": {
+                        "content": [{ "type": "text", "text": text }]
+                    }
+                }))
+                .into_response(),
+                // A log file that could not be read used to come back as
+                // ordinary output, so an agent read "Could not read logs" as
+                // something the node had printed.
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "this node's log file", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "log read task unavailable" }
+                }))
+                .into_response(),
+            }
         }
         "restart_node" => {
             if let Some(refused) = require_autonomous_healing(req.id.as_ref(), association) {
                 return refused;
             }
-            if let Some(tripped) = check_restart_circuit_breaker(state, node, req.id.as_ref()) {
+            if let Some(held) = check_restart_hold(state, node, req.id.as_ref()) {
+                return held;
+            }
+            if let Some(tripped) = check_action_budget(
+                state,
+                node,
+                req.id.as_ref(),
+                LIFECYCLE_KINDS,
+                LIFECYCLE_LIMIT,
+                "restarts, starts and stops",
+            ) {
                 return tripped;
             }
 
@@ -741,7 +813,11 @@ pub(super) async fn call(
                 "jsonrpc": "2.0",
                 "id": req.id,
                 "result": {
-                    "content": [{ "type": "text", "text": format!("Autonomous restart outcome: {msg} ({reason})") }]
+                    "content": [{ "type": "text", "text": format!("Autonomous restart outcome: {msg} ({reason})") }],
+                    // A failed action used to come back as an ordinary
+                    // result, so a model reading the text as success planned
+                    // its next step on a restart that never happened.
+                    "isError": !is_ok
                 }
             }))
             .into_response()
@@ -749,6 +825,16 @@ pub(super) async fn call(
         "stop_node" => {
             if let Some(refused) = require_autonomous_healing(req.id.as_ref(), association) {
                 return refused;
+            }
+            if let Some(tripped) = check_action_budget(
+                state,
+                node,
+                req.id.as_ref(),
+                LIFECYCLE_KINDS,
+                LIFECYCLE_LIMIT,
+                "restarts, starts and stops",
+            ) {
+                return tripped;
             }
             let reason = req
                 .params
@@ -764,7 +850,7 @@ pub(super) async fn call(
             .await
             .map_err(|e| anyhow::anyhow!("stop task failed: {e}"))
             .and_then(|res| res);
-            let msg = match outcome {
+            let (is_ok, msg) = match outcome {
                 Ok(m) => {
                     let _ = state.commands.record_event(NewRuntimeEvent {
                         node_id: Some(node.id.clone()),
@@ -773,18 +859,33 @@ pub(super) async fn call(
                         severity: EventSeverity::Info,
                         message: format!("Hermes Agent executed stop: {reason} — {m}"),
                     });
-                    m
+                    (true, m)
                 }
                 Err(e) => {
+                    // Journalled as itself. It used to be reported to the
+                    // caller and logged and nothing else, so an operator
+                    // auditing what this credential did to the node saw its
+                    // restarts and starts but not a stop that failed.
+                    // `NodeExited` would claim an exit that did not happen,
+                    // so this is its own kind. It leaves the node as it was,
+                    // so it spends no lifecycle budget.
+                    let _ = state.commands.record_event(NewRuntimeEvent {
+                        node_id: Some(node.id.clone()),
+                        node_name: Some(node.name.clone()),
+                        kind: EventKind::AgentActionFailed,
+                        severity: EventSeverity::Critical,
+                        message: format!("Hermes Agent stop failed: {reason} — {e}"),
+                    });
                     log::warn!("Hermes Agent stop_node failed for {}: {e:#}", node.id);
-                    e.to_string()
+                    (false, e.to_string())
                 }
             };
             Json(json!({
                 "jsonrpc": "2.0",
                 "id": req.id,
                 "result": {
-                    "content": [{ "type": "text", "text": format!("Autonomous stop outcome: {msg} ({reason})") }]
+                    "content": [{ "type": "text", "text": format!("Autonomous stop outcome: {msg} ({reason})") }],
+                    "isError": !is_ok
                 }
             }))
             .into_response()
@@ -793,7 +894,17 @@ pub(super) async fn call(
             if let Some(refused) = require_autonomous_healing(req.id.as_ref(), association) {
                 return refused;
             }
-            if let Some(tripped) = check_restart_circuit_breaker(state, node, req.id.as_ref()) {
+            if let Some(held) = check_restart_hold(state, node, req.id.as_ref()) {
+                return held;
+            }
+            if let Some(tripped) = check_action_budget(
+                state,
+                node,
+                req.id.as_ref(),
+                LIFECYCLE_KINDS,
+                LIFECYCLE_LIMIT,
+                "restarts, starts and stops",
+            ) {
                 return tripped;
             }
             let engine_state = state.engine_state();
@@ -831,7 +942,8 @@ pub(super) async fn call(
                 "jsonrpc": "2.0",
                 "id": req.id,
                 "result": {
-                    "content": [{ "type": "text", "text": format!("Autonomous start outcome: {msg}") }]
+                    "content": [{ "type": "text", "text": format!("Autonomous start outcome: {msg}") }],
+                    "isError": !is_ok
                 }
             }))
             .into_response()
@@ -850,6 +962,21 @@ pub(super) async fn call(
                     })),
                 )
                     .into_response();
+            }
+            // Every other mutating tool here sits under a journal-counted
+            // breaker. This one writes a full plaintext workspace export —
+            // every node's configuration, API-token digests and signer
+            // bindings — takes no arguments and needs no confirmation, so a
+            // retry loop on an operator credential could fill the disk.
+            if let Some(tripped) = check_action_budget(
+                state,
+                node,
+                req.id.as_ref(),
+                SNAPSHOT_KINDS,
+                SNAPSHOT_LIMIT,
+                "workspace exports",
+            ) {
+                return tripped;
             }
             let backup_dir = state.workspace_child_dir("export").join("backup");
             let workspace = state.workspace.clone();
@@ -871,15 +998,24 @@ pub(super) async fn call(
                 ),
                 Err(e) => (false, format!("Failed to create safety snapshot: {e}")),
             };
-            if is_ok {
-                let _ = state.commands.record_event(NewRuntimeEvent {
-                    node_id: Some(node.id.clone()),
-                    node_name: Some(node.name.clone()),
-                    kind: EventKind::BackupExported,
-                    severity: EventSeverity::Info,
-                    message: format!("Hermes Agent executed safety snapshot: {msg}"),
-                });
-            }
+            // The failure is journalled too. Recording only the success left
+            // a run of failed exports with no trace at all, in a journal whose
+            // whole purpose is to say what this credential did.
+            let _ = state.commands.record_event(NewRuntimeEvent {
+                node_id: Some(node.id.clone()),
+                node_name: Some(node.name.clone()),
+                kind: if is_ok {
+                    EventKind::BackupExported
+                } else {
+                    EventKind::AgentActionFailed
+                },
+                severity: if is_ok {
+                    EventSeverity::Info
+                } else {
+                    EventSeverity::Critical
+                },
+                message: format!("Hermes Agent executed safety snapshot: {msg}"),
+            });
             Json(json!({
                 "jsonrpc": "2.0",
                 "id": req.id,
@@ -890,6 +1026,16 @@ pub(super) async fn call(
             .into_response()
         }
         "smoke_test_node" => {
+            if let Some(tripped) = check_action_budget(
+                state,
+                node,
+                req.id.as_ref(),
+                SMOKE_KINDS,
+                SMOKE_LIMIT,
+                "smoke sweeps",
+            ) {
+                return tripped;
+            }
             let node_config = node.clone();
             let report = tokio::task::spawn_blocking(move || {
                 crate::runtime_smoke::smoke_node_binary(
@@ -900,6 +1046,7 @@ pub(super) async fn call(
             .await
             .map_err(|e| anyhow::anyhow!("smoke task failed: {e}"));
 
+            let task_failed = report.is_err();
             let (status, msg) = match report {
                 Ok(r) => (r.status, r.message),
                 Err(e) => (
@@ -929,19 +1076,27 @@ pub(super) async fn call(
                 "jsonrpc": "2.0",
                 "id": req.id,
                 "result": {
-                    "content": [{ "type": "text", "text": text }]
+                    "content": [{ "type": "text", "text": text }],
+                    // A sweep that ran and reported a failing binary is a
+                    // result; a sweep that could not run at all is an error.
+                    "isError": task_failed
                 }
             }))
             .into_response()
         }
         "get_node_iac" => {
-            let role = state.workspace.load_node_role(&node.id).ok().flatten();
-            let signer = state
-                .workspace
-                .load_node_signer_key(&node.id)
-                .ok()
-                .flatten();
-            let assoc = state.workspace.load_hermes_agent(&node.id).ok().flatten();
+            let role = match state.workspace.load_node_role(&node.id) {
+                Ok(role) => role,
+                Err(err) => return read_failed(req.id.as_ref(), "the node duty", &err),
+            };
+            let signer = match state.workspace.load_node_signer_key(&node.id) {
+                Ok(signer) => signer,
+                Err(err) => return read_failed(req.id.as_ref(), "the signer binding", &err),
+            };
+            let assoc = match state.workspace.load_hermes_agent(&node.id) {
+                Ok(assoc) => assoc,
+                Err(err) => return read_failed(req.id.as_ref(), "the agent enrolment", &err),
+            };
             let format_arg = req
                 .params
                 .get("arguments")
@@ -962,8 +1117,21 @@ pub(super) async fn call(
                     .into_response();
                 }
             };
+            // The JSON spec prints the binary's host path, which names the
+            // console's user and install layout. A credential confined to one
+            // instance is the one handed to a third-party model, so it receives
+            // the file name — the same boundary get_node_config draws.
+            let node_for_spec = if confined {
+                let mut copy = node.clone();
+                if let Some(name) = copy.binary_path.file_name().map(std::path::PathBuf::from) {
+                    copy.binary_path = name;
+                }
+                copy
+            } else {
+                node.clone()
+            };
             let (spec, _, _) = crate::web::pages::nodes::generate_node_iac(
-                node,
+                &node_for_spec,
                 role,
                 signer.as_ref(),
                 assoc.as_ref(),
@@ -985,7 +1153,6 @@ pub(super) async fn call(
                 let plugins = state_for_task
                     .workspace
                     .list_plugin_states(&node_for_task.id)?;
-                let role = state_for_task.workspace.load_node_role(&node_for_task.id)?;
                 let work_dir = crate::types::node_workspace_path(
                     state_for_task.workspace_child_dir("nodes"),
                     &node_for_task.id,
@@ -994,16 +1161,11 @@ pub(super) async fn call(
                     &work_dir,
                     &node_for_task,
                 );
-                let mut context = role.map_or_else(
-                    crate::config::GenerationContext::default,
-                    crate::config::GenerationContext::for_role,
-                );
-                if let Some(parent) = target.parent() {
-                    context = context.with_node_dir(parent);
-                }
-                let context = state_for_task.engine_state().repository.lab_context(
+                let engine = state_for_task.engine_state();
+                let context = crate::core::node_signer::expected_config_context(
+                    &engine.repository,
+                    Some(&engine.signer_registry),
                     &node_for_task,
-                    context,
                     &target,
                 )?;
                 let report = crate::config::ConfigDriftDetector::check_with_context(
@@ -1012,7 +1174,16 @@ pub(super) async fn call(
                     &context,
                     &target,
                 )?;
-                Ok(serde_json::to_string_pretty(&report)?)
+                let mut view = serde_json::to_value(&report)?;
+                if confined {
+                    // The managed config's host path names the console's user
+                    // and directory layout; a credential confined to one
+                    // instance receives the file name.
+                    if let Some(name) = report.config_path.file_name() {
+                        view["config_path"] = json!(name.to_string_lossy());
+                    }
+                }
+                Ok(serde_json::to_string_pretty(&view)?)
             })
             .await;
             match result {
@@ -1032,6 +1203,85 @@ pub(super) async fn call(
                     "jsonrpc": "2.0",
                     "id": req.id,
                     "error": { "code": -32000, "message": format!("Drift check task failed: {err}") }
+                }))
+                .into_response(),
+            }
+        }
+        "get_plugin_state" => {
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let state = state.clone();
+            let node = node.clone();
+            let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+                anyhow::ensure!(
+                    arguments.as_object().is_some_and(|v| v.is_empty()),
+                    "This tool accepts no arguments"
+                );
+                let states = state.workspace.list_plugin_states(&node.id)?;
+                let entries: Vec<Value> = crate::catalog::PluginCatalog
+                    .for_node_type(node.node_type)
+                    .into_iter()
+                    .map(|definition| {
+                        // An entry the runtime decides itself is answered by the
+                        // setting that decides it, not by a stored row nothing
+                        // reads — the same rule the Plugins page applies, so the
+                        // copilot and the console cannot disagree about a neo-go
+                        // node's JSON-RPC entry.
+                        let decided_by_runtime = !crate::plugins::plugin_toggle_changes_launch(
+                            node.node_type,
+                            definition.id,
+                        );
+                        let enabled = if decided_by_runtime {
+                            node.rpc_port > 0
+                        } else {
+                            states
+                                .iter()
+                                .any(|state| state.plugin_id == definition.id && state.enabled)
+                        };
+                        json!({
+                            "id": definition.id.to_string(),
+                            "name": definition.name,
+                            "category": definition.category.to_string(),
+                            "description": definition.description,
+                            "enabled": enabled,
+                            "decided_by": if decided_by_runtime {
+                                "the runtime, from this node's RPC port"
+                            } else {
+                                "this node's launch configuration"
+                            },
+                            "requires_restart": definition.requires_restart,
+                        })
+                    })
+                    .collect();
+                Ok(serde_json::to_string_pretty(&json!({
+                    "node_id": node.id,
+                    "node_type": node.node_type.to_string(),
+                    "rpc_port": node.rpc_port,
+                    "guidance": crate::plugins::plugin_support_guidance(node.node_type),
+                    "plugins": entries,
+                }))?)
+            })
+            .await;
+            match result {
+                Ok(Ok(text)) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "result": { "content": [{ "type": "text", "text": text }] }
+                }))
+                .into_response(),
+                Ok(Err(err)) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": format!("Plugin state read failed: {err:#}") }
+                }))
+                .into_response(),
+                Err(err) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": format!("Plugin state task failed: {err}") }
                 }))
                 .into_response(),
             }
@@ -1126,6 +1376,77 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_runtime_events" => {
+            let limit = match req.params.get("arguments").and_then(|a| a.get("limit")) {
+                None => 50usize,
+                Some(value) => match value
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| (1..=100).contains(n))
+                {
+                    Some(n) => n,
+                    None => {
+                        return Json(json!({
+                            "jsonrpc": "2.0",
+                            "id": req.id,
+                            "error": { "code": -32602, "message": "limit must be an integer between 1 and 100" }
+                        }))
+                        .into_response();
+                    }
+                },
+            };
+            let workspace = state.workspace.clone();
+            let node_id = node.id.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Value>> {
+                let events = workspace.list_events(
+                    crate::core::operations::RuntimeEventFilter::new(None, "", limit)
+                        .for_node(&node_id),
+                )?;
+                let others: Vec<NodeConfig> = if confined {
+                    workspace
+                        .list_nodes()?
+                        .into_iter()
+                        .filter(|n| n.id != node_id)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                Ok(events
+                    .into_iter()
+                    .map(|e| {
+                        json!({
+                            "occurred_at_unix": e.occurred_at_unix,
+                            "kind": e.kind.label(),
+                            "severity": e.severity.label(),
+                            "message": confine_message(&e.message, &others),
+                        })
+                    })
+                    .collect())
+            })
+            .await;
+            match outcome {
+                Ok(Ok(rows)) => {
+                    let text =
+                        serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": { "events": rows }
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "this node's journal", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "journal read task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         other => Json(json!({
             "jsonrpc": "2.0",
             "id": req.id,
@@ -1133,6 +1454,52 @@ pub(super) async fn call(
         }))
         .into_response(),
     }
+}
+
+/// A workspace read that failed while a tool was answering.
+///
+/// These tools report absence as a fact — "unbound", "not judged", a null
+/// duty — so a failed read has to be an error. An agent told that a signer is
+/// unbound because the database could not be read acts on something nobody
+/// observed, and the detail of the failure is kept out of the answer because
+/// the caller may be a third-party model.
+fn read_failed(id: Option<&Value>, subject: &str, err: &anyhow::Error) -> Response {
+    log::error!("Hermes tool could not read {subject}: {err:#}");
+    Json(json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": -32000, "message": format!("Could not read {subject}") }
+    }))
+    .into_response()
+}
+
+/// Why a tool is not offered to a credential confined to one instance.
+///
+/// The reason travels with the refusal. One sentence — "comparing two nodes
+/// requires workspace access" — used to answer fifteen tools, most of which
+/// compare nothing, so an agent read a scope boundary as a missing permission
+/// and asked the operator for a broader credential instead of understanding
+/// what it was not allowed to see.
+fn workspace_only_reason(tool: &str) -> Option<&'static str> {
+    Some(match tool {
+        "compare_chain_state" => "reads another node's chain state",
+        "list_chain_disputes" => "reads monitoring records that involve other nodes",
+        "get_audit_progress" => "reads cross-client sampling across the workspace",
+        "get_consensus_overview" => "reads the other validators of a private lab",
+        "get_block_cache" => "reads a network-wide checkpoint and its witnesses",
+        "get_block_cache_review" => "reads a network-wide conflict review",
+        "get_identity_monitor" => "reads workspace watch identifiers",
+        "get_inspection_source" => "names the other nodes that supply chain evidence",
+        "get_replica_report" | "plan_verified_replica" => {
+            "compares this node's replica against another node's cache"
+        }
+        "query_read_route" | "verify_route_view" => {
+            "reads a named workspace route, which may point at another node"
+        }
+        "plan_route_handoff" => "previews switching a workspace route to another node",
+        "get_route_incidents" => "reads response differences recorded for a workspace route",
+        _ => return None,
+    })
 }
 
 fn require_autonomous_healing(
@@ -1155,40 +1522,112 @@ fn require_autonomous_healing(
     )
 }
 
-fn check_restart_circuit_breaker(
+/// Every lifecycle transition this node's journal recorded in the window.
+///
+/// Counted from the journal rather than from a tally kept beside the tool, so
+/// an operator's own restarts count too: the limit is on how often the node is
+/// bounced, not on who asked. A start and a stop used to be invisible here,
+/// which let an agent loop stop and start forever without tripping anything.
+const LIFECYCLE_KINDS: &[EventKind] = &[
+    EventKind::NodeRestarted,
+    EventKind::NodeStarted,
+    EventKind::NodeStopped,
+    EventKind::NodeStartFailed,
+];
+
+/// How many lifecycle actions one node may take in an hour.
+pub(crate) const LIFECYCLE_LIMIT: usize = 5;
+
+const SMOKE_KINDS: &[EventKind] = &[EventKind::RuntimeSmokeTested];
+const SMOKE_LIMIT: usize = 10;
+
+/// Whole-workspace exports, and how many one node's journal may carry in an
+/// hour. Counted from the journal, so an operator's own `/backup` export
+/// counts against the same budget the agent's tool is held to.
+const SNAPSHOT_KINDS: &[EventKind] = &[EventKind::BackupExported];
+const SNAPSHOT_LIMIT: usize = 3;
+
+/// What the lifecycle breaker says about this node right now.
+///
+/// One rule, read by the tools that enforce it and by the page that describes
+/// it. The badge used to count two kinds over the newest fifty events while
+/// enforcement counted four over two thousand rows, so a tripped breaker could
+/// read as armed, and a journal that could not be read rendered green.
+pub(crate) enum LifecycleBudget {
+    /// The journal could not be read, so the breaker state is unknown. Not
+    /// "armed": the tools refuse to act in exactly this case.
+    Unknown,
+    Counted {
+        recent: usize,
+        limit: usize,
+    },
+}
+
+pub(crate) fn lifecycle_budget(state: &WebState, node: &NodeConfig) -> LifecycleBudget {
+    match count_recent_actions(state, node, LIFECYCLE_KINDS) {
+        Ok(recent) => LifecycleBudget::Counted {
+            recent,
+            limit: LIFECYCLE_LIMIT,
+        },
+        Err(_) => LifecycleBudget::Unknown,
+    }
+}
+
+/// How many of `kinds` this node's journal holds in the last hour.
+///
+/// The read covers the window rather than the last screenful of events: a node
+/// that logs heavily used to push its own restarts out of the 100 rows fetched
+/// here, so the breaker counted fewer actions than had happened. A journal that
+/// cannot be read refuses the action instead of waving it through.
+fn count_recent_actions(
     state: &WebState,
     node: &NodeConfig,
-    id: Option<&Value>,
-) -> Option<Response> {
+    kinds: &[EventKind],
+) -> anyhow::Result<usize> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let recent_restarts = state
-        .workspace
-        .list_events(
-            crate::core::operations::RuntimeEventFilter::new(None, "", 100).for_node(&node.id),
-        )
-        .unwrap_or_default()
+    let events = state.workspace.list_events(
+        crate::core::operations::RuntimeEventFilter::new(None, "", 2000).for_node(&node.id),
+    )?;
+    Ok(events
         .into_iter()
-        .filter(|e| {
-            matches!(
-                e.kind,
-                EventKind::NodeRestarted | EventKind::NodeStartFailed
-            ) && now.saturating_sub(e.occurred_at_unix) < 3600
-        })
-        .count();
+        .filter(|e| kinds.contains(&e.kind) && now.saturating_sub(e.occurred_at_unix) < 3600)
+        .count())
+}
 
-    if recent_restarts < 5 {
+/// The refusal once `kinds` reaches `limit` in the last hour.
+///
+/// The refusal is journalled as itself. It used to borrow the kind of the
+/// action it was refusing — `NodeStartFailed` for a lifecycle tool, and
+/// `RuntimeSmokeTested` for a sweep — so the journal stated that a start had
+/// failed when nothing had been attempted, the entry was counted by the very
+/// filter that produced it, and a model retrying against the refusal appended
+/// another one: a routable Critical alert on every retry, and a budget that
+/// could never recover on its own.
+fn check_action_budget(
+    state: &WebState,
+    node: &NodeConfig,
+    id: Option<&Value>,
+    kinds: &[EventKind],
+    limit: usize,
+    what: &str,
+) -> Option<Response> {
+    let recent = match count_recent_actions(state, node, kinds) {
+        Ok(recent) => recent,
+        Err(err) => return Some(read_failed(id, "this node's action history", &err)),
+    };
+    if recent < limit {
         return None;
     }
     let _ = state.commands.record_event(NewRuntimeEvent {
         node_id: Some(node.id.clone()),
         node_name: Some(node.name.clone()),
-        kind: EventKind::NodeStartFailed,
-        severity: EventSeverity::Critical,
+        kind: EventKind::AgentActionRefused,
+        severity: EventSeverity::Warning,
         message: format!(
-            "Hermes autonomous lifecycle tripped circuit breaker: exceeded budget ({recent_restarts}/5 restarts or failed starts in last hour)"
+            "Hermes autonomous action refused by its rate limit: {recent}/{limit} {what} in the last hour"
         ),
     });
     Some(
@@ -1198,12 +1637,70 @@ fn check_restart_circuit_breaker(
             "error": {
                 "code": -32000,
                 "message": format!(
-                    "Circuit breaker active: restart rate limit exceeded ({recent_restarts}/5 in the last hour). Manual operator investigation required."
+                    "Circuit breaker active: {recent}/{limit} {what} recorded for this node in the last hour. Operator investigation is required before this tool will act again."
                 )
             }
         }))
         .into_response(),
     )
+}
+
+/// An operator's hold on automatic restarts of this node.
+///
+/// The watchdog already refuses to relaunch a held node. The agent's own
+/// restart and start tools did not, so `get_node_status` could tell a model
+/// "Restart Held: true" and the model's next call restarted the node anyway —
+/// an operator's "leave this alone while I edit it" that the tool surface did
+/// not enforce.
+fn check_restart_hold(state: &WebState, node: &NodeConfig, id: Option<&Value>) -> Option<Response> {
+    match state.workspace.node_restart_hold(&node.id) {
+        Ok(None) => None,
+        Ok(Some((until, reason))) => {
+            let reason = crate::redaction::redact_sensitive_text(&reason);
+            let because = if reason.trim().is_empty() {
+                String::new()
+            } else {
+                format!(": {reason}")
+            };
+            Some(
+                Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": {
+                        "code": -32002,
+                        "message": format!(
+                            "An operator is holding automatic restarts of this node, placed at unix {until}{because}. The hold has no expiry and this tool does not lift it; ask the operator to release it."
+                        )
+                    }
+                }))
+                .into_response(),
+            )
+        }
+        Err(err) => Some(read_failed(id, "the restart hold", &err)),
+    }
+}
+
+/// A journal message with every other instance's identifiers removed.
+///
+/// The journal is node-scoped but its messages are not: a watchdog or
+/// upgrade-hold entry names the peer it acted with. A credential confined to
+/// one instance is the one handed to a third-party model, so the peer's id and
+/// name are replaced — every one of them, however short.
+///
+/// A name shorter than four characters used to be left alone, on the grounds
+/// that it was as likely to be an ordinary word as an identifier. That is
+/// exactly how a peer called `db1`, `rpc` or `n1` walked out through a tool
+/// whose own description promises a confined credential will not see another
+/// instance named. A short name that also happens to be a common word now
+/// mangles a sentence; that costs an operator a little readability, while the
+/// leak costs the confinement its meaning.
+fn confine_message(message: &str, others: &[NodeConfig]) -> String {
+    let mut text = crate::redaction::redact_sensitive_text(message);
+    for other in others {
+        text = text.replace(other.id.as_str(), "another node");
+        text = text.replace(other.name.as_str(), "another node");
+    }
+    text
 }
 
 /// Node-scoped tools may report the subject's public chain evidence without

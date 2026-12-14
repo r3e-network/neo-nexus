@@ -16,7 +16,7 @@ use super::{fleet::Fleet, WebState};
 
 pub(crate) mod diagnosis;
 pub mod hermes_mcp;
-mod hermes_tools;
+pub(crate) mod hermes_tools;
 pub mod iac;
 pub mod jobs;
 pub mod readiness;
@@ -106,12 +106,23 @@ pub struct FleetPayload {
 }
 
 pub async fn fleet(State(state): State<WebState>) -> Response {
-    let all_signers = state
-        .workspace
-        .list_all_signer_bindings()
-        .unwrap_or_default();
-    let all_hermes = state.workspace.list_hermes_agents().unwrap_or_default();
-    let all_roles = state.workspace.list_node_roles().unwrap_or_default();
+    // Three reads decide whether a node is reported as having a duty, a signer
+    // and a live agent. A failed read is not an absent one: a monitor polling
+    // this endpoint through a database stall would otherwise raise "signer
+    // lost" and "every agent offline" for the whole fleet at once, for a
+    // condition none of its nodes has.
+    let all_signers = match state.workspace.list_all_signer_bindings() {
+        Ok(bindings) => bindings,
+        Err(error) => return error_response(&error),
+    };
+    let all_hermes = match state.workspace.list_hermes_agents() {
+        Ok(agents) => agents,
+        Err(error) => return error_response(&error),
+    };
+    let all_roles = match state.workspace.list_node_roles() {
+        Ok(roles) => roles,
+        Err(error) => return error_response(&error),
+    };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -186,11 +197,17 @@ pub fn fleet_diagnostics(state: &WebState) -> anyhow::Result<crate::diagnostics:
     let roles: std::collections::BTreeMap<_, _> =
         repository.list_node_roles()?.into_iter().collect();
     let nodes_root = state.workspace_child_dir("nodes");
+    let engine = state.engine_state();
+    let contexts = crate::core::operations::ConfigContextSource::new(
+        &engine.repository,
+        Some(&engine.signer_registry),
+    );
     Ok(crate::core::operations::evaluate_fleet_with_roles(
         &nodes,
         &plugin_states,
         &roles,
         &nodes_root,
+        &contexts,
     ))
 }
 

@@ -67,7 +67,7 @@ NeoNexus enforces strict defense-in-depth authentication. Unauthenticated reques
 
 ### Session Cookie Authentication
 
-Browser-based requests use encrypted, short-lived HTTP session cookies:
+Browser-based requests use an opaque, short-lived session identifier carried in an HTTP cookie. The value is a random handle with nothing in it — it is neither signed nor encrypted — and the session it names is held server-side, so a copied cookie is usable until that session expires or is deleted:
 - **Cookie Name**: `neonexus_session`
 - **Flags**: `HttpOnly; SameSite=Strict; Path=/` (plus `Secure` when HTTPS origin is configured)
 - **TTL**: 12-hour idle TTL (`SESSION_TTL`), 24-hour absolute max lifetime (`SESSION_MAX_LIFETIME`), max 1,024 active sessions (`MAX_SESSIONS`)
@@ -89,7 +89,7 @@ Authorization: Bearer <HEX_ENCODED_32_BYTE_SECRET>
 | `read_fleet` | `/api/fleet`, `/api/jobs`, `/api/logs`, `/api/plugins`, `/api/metrics-prometheus`, `/public-metrics`, `/api/nodes/{id}/{metrics,logs/tail,iac}`, `/api/fleet/iac` | Prometheus scrapers, Grafana dashboards |
 | `read_readiness` | `/api/readiness` | Deployment gates, pre-flight sanity checks |
 | `admin_all` | All API endpoints and headless token operations | Orchestration systems, automated operators |
-| `hermes_agent:<node-id>` | **Only** `/api/nodes/<node-id>/*` | One instance's guest copilot |
+| `hermes_agent:<node-id>` | `/api/nodes/<node-id>/mcp`, `/api/nodes/<node-id>/agent`, `/api/nodes/<node-id>/agent/heartbeat` | One instance's guest copilot |
 
 #### Instance Confinement
 
@@ -103,6 +103,18 @@ later is confined by default rather than reachable until it is explicitly gated.
 Adding any fleet-wide grant (`read_fleet`, `read_readiness`, `admin_all`) to the
 same token removes the confinement — the operator asked for something broader
 and gets it.
+
+A token holding agent grants for two different instances is confined to both of
+them and to nothing else; it is not treated as unconfined.
+
+The node's own REST reads — `/api/nodes/<node-id>/metrics`,
+`/api/nodes/<node-id>/logs/tail` and `/api/nodes/<node-id>/iac` — are gated on
+`read_fleet`, which a confined token by definition cannot hold, so a confined
+credential gets `403` on them. The same data is reachable through the MCP tool
+surface (`get_node_status`, `get_node_logs`, `get_node_iac`) on
+`/api/nodes/<node-id>/mcp`. Do not answer that `403` by asking the operator for
+`read_fleet`: adding it is precisely the escalation the confinement exists to
+prevent.
 
 > 🔒 **Security Guarantee**: NeoNexus never persists plaintext tokens. Only the SHA-256 cryptographic digest is stored in the workspace database. The plaintext secret is displayed **exactly once** upon creation.
 
@@ -232,6 +244,9 @@ Inventory-minimized public status endpoint for load balancers.
     "totalBlocks": null,
     "totalPeers": null,
     "nodesNeedingAttention": 0,
+    "monitoringEnabled": true,
+    "chainStateAgeSeconds": 12,
+    "chainStateStale": false,
     "timestamp": 1760000000000
   }
 }
@@ -239,6 +254,12 @@ Inventory-minimized public status endpoint for load balancers.
 
 `totalBlocks` and `totalPeers` are always `null`: detailed chain state is not
 published here, and a `0` would be a different statement from "not published".
+
+`syncingNodes` and `nodesNeedingAttention` are read from stored chain-state
+verdicts, which stop moving when the monitoring loop is switched off. Read
+`monitoringEnabled`, `chainStateAgeSeconds` and `chainStateStale` beside them:
+`nodesNeedingAttention: 0` with `chainStateStale: true` means nobody is looking,
+not that nobody needs attention.
 
 ---
 
@@ -409,7 +430,43 @@ neonexus_node_rpc_latency_seconds{node_id="node-a1b2",node_name="rpc-1",client="
 
 Also published per node: `neonexus_node_header_height`,
 `neonexus_node_peers_connected`, `neonexus_node_head_lag_blocks`,
-`neonexus_node_seconds_since_height_changed`.
+`neonexus_node_seconds_since_height_changed`,
+`neonexus_node_seconds_since_head_block` and
+`neonexus_node_sampled_at_unix`.
+
+The two staleness witnesses answer different questions, and a rule written
+against one is wrong against the other.
+`neonexus_node_seconds_since_height_changed` cannot tell a stuck node from a
+halted chain, and is blind for the first stall window after a fresh start.
+`neonexus_node_seconds_since_head_block` is the age of the node's own head
+block, so it fires on a node's very first sample — but it depends on the
+local clock, and is absent rather than zero when the clock looks wrong.
+`neonexus_node_sampled_at_unix` is an absolute timestamp rather than an age,
+because the exposition has no clock of its own: write
+`time() - neonexus_node_sampled_at_unix > 120` for "this node has not been
+sampled for two minutes".
+
+Also published:
+
+- **Workspace** (no labels): `neonexus_workspace_status`,
+  `neonexus_metrics_captured_at_unix`,
+  `neonexus_workspace_node_processes`,
+  `neonexus_workspace_missing_processes`.
+- **Host** (no labels): `neonexus_system_cpu_usage_percent`,
+  `neonexus_system_memory_usage_percent`,
+  `neonexus_system_total_memory_bytes`,
+  `neonexus_system_used_memory_bytes`,
+  `neonexus_system_available_memory_bytes`, `neonexus_system_processes`.
+- **Managed node process** (labelled by node and pid):
+  `neonexus_node_process_cpu_usage_percent`,
+  `neonexus_node_process_memory_bytes`,
+  `neonexus_node_process_virtual_memory_bytes`,
+  `neonexus_node_process_uptime_seconds`.
+- **Supervised node whose process is gone**: `neonexus_node_missing_process`,
+  one sample per node marked running that has no process.
+
+Every family the endpoint publishes is named in this section, and the build
+fails when the two disagree in either direction.
 
 **A value that was not read produces no series.** Prometheus has no null, and a
 missing series is how it says "no data" — so a node whose client does not
@@ -514,29 +571,48 @@ Inspects Hermes guest agent association status (`GET /api/nodes/{id}/agent`) or 
 Nous Hermes AI Copilot Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for autonomous node supervision and self-healing.
 
 - **Auth**: Bearer token with `hermes_agent:<node-id>` or active session
-- **Protocol**: MCP JSON-RPC 2.0 (`tools/list`, `tools/call`)
+- **Protocol**: MCP JSON-RPC 2.0, revision `2025-06-18` — `initialize`, `ping`, `tools/list`, `tools/call`, and `notifications/*` acknowledged with `202` and no body. A client that asks for another revision is told which one this server speaks rather than refused
 - **Precondition**: the instance must have an **enabled** agent association.
   Holding a credential is not enrolment — an instance whose operator has not
   switched the copilot on exposes no tool surface and answers `403` with
   JSON-RPC error `-32002`. Provisioning a scoped token from the instance page
-  enrols the agent (with autonomous healing left off).
+  enrols the agent, and switches back on one the operator had disabled —
+  otherwise the rotation would report success and hand back a dead secret.
+  Autonomous healing is a separate grant made on the instance page; neither the
+  node editor nor this control grants it.
 - **Available Autonomous Tools**:
-  - `get_node_status`: Inspect real-time health, height, peers, and sync progress
+  - `get_node_status`: Inspect process status, chain health verdict, restart hold, ports, signer lease and the block height the RPC probe returned. Peer count and sync progress are **not** measured by this tool — an absent reading is named as absent rather than reported as zero. Use `get_peer_health` for live peer connectivity and `diagnose_node` for block progress
   - `get_node_config`: Inspect declarative role, network, and signer lease
-  - `get_node_logs`: Stream recent log observation tail
+  - `get_node_logs`: Stream recent log observation tail. A log file that
+    cannot be read is an error, not output
+  - `get_runtime_events`: This instance's journal, newest first, `limit` 1–100
+    (default 50). Messages are redacted, and a confined credential does not see
+    another instance named in them
   - `restart_node`: Self-healing restart. Requires the **autonomous healing**
-    grant on the association — a missing association is not consent — and is
-    bounded by a circuit breaker at 5 restarts/hour. `403` / `-32001` otherwise.
-  - `stop_node`: Gracefully quiesce process and release ports
-  - `start_node`: Supervised instance launch
+    grant on the association — a missing association is not consent — is refused
+    while an operator holds automatic restarts of this node (`-32002`), and
+    shares a budget of 5 lifecycle actions per hour counted from this node's
+    journal. `403` / `-32001` without the grant
+  - `stop_node`: Gracefully quiesce process and release ports. Same grant, same
+    budget. A stop that fails is journalled as `agent-action-failed`, leaves the
+    node as it was, and spends no budget
+  - `start_node`: Supervised instance launch. Same grant, same hold, same budget
   - `smoke_test_node` runs bounded binary probes. A review result requires manual identification. For a direct neo-node 0.24.0 binary, an isolated read-only check distinguishes a missing RocksDB provider from an absent test database.
   - `get_node_iac`: Export cloud launch template, Kubernetes Pod YAML, or Docker run script
   - `check_config_drift`: Compare on-disk managed configuration and neo-cli sidecars against workspace expectations
+  - `get_plugin_state`: Which launch-configuration plugins apply to this node, which are enabled for its next launch, and which the runtime decides itself. Reads the workspace record, not the running process, so it does not prove that a running instance loaded what the record says
   - `get_peer_health`: Probe live P2P peer connectivity and sample peer addresses over local RPC
   - `get_mempool_status`: Probe live mempool depth and congestion classification over local RPC
+- **Failure semantics**: a lifecycle action that did not happen comes back as a
+  result carrying `isError: true`, so a model does not read a failed restart as
+  a completed one. A workspace read that failed is a JSON-RPC error rather than
+  an answer reporting absence.
 - **Operator-only tool**: `take_snapshot` writes a whole-workspace backup
   covering every instance, so it is neither listed for nor callable by a
-  confined credential (`403` / `-32003`). A session or `admin_all` token gets it.
+  confined credential (`403` / `-32003`). A session or `admin_all` token gets it,
+  at most 3 per hour counted from this node's journal — so an operator's own
+  `/backup` export spends the same budget. A failed export is journalled as
+  `agent-action-failed`.
 
 ---
 
@@ -554,9 +630,9 @@ node even when an independent N3 reader supplies public chain evidence.
 | `inspect_consensus_witnesses` | Node | N3 witnesses or public Neo X dBFT seals. Optional `count` from 1 to 16 defaults to 8. Optional `end_height` must be positive |
 | `get_consensus_monitor` | Node | Last automatic result, freshness, most recent verified window and unresolved failures |
 | `get_alert_status` | Node | Read delivery coverage, queue depth, receiver cooldown, next retry and latest outcomes by event ID. Confined tokens see only their node. No destination, payload or response body is returned. |
-| `get_upgrade_review` | Workspace | Latest scheduled restart review for this node and any pending hold from a peer on this network. No arguments. Read-only |
-| `get_runtime_history` | Workspace | Current registration, pin, schedule enablement, undo candidate and up to 32 changes. No arguments. Registration alone does not verify the on-disk file |
-| `plan_runtime_change` | Workspace | Check target size, SHA-256, platform, network and role constraints. Supply `{"package_id":"local-rs"}` or `{"rollback":true}`. Returns `requires_stop`, `pinned_after` and dependency counts. Read only |
+| `get_upgrade_review` | Node | Latest scheduled restart review for this node and any pending hold from a peer on this network. No arguments. Read-only. A confined credential is told a peer is holding without being told which |
+| `get_runtime_history` | Node | Current registration, pin, schedule enablement, undo candidate and up to 32 changes. No arguments. Registration alone does not verify the on-disk file |
+| `plan_runtime_change` | Node | Check target size, SHA-256, platform, network and role constraints. Supply `{"package_id":"local-rs"}` or `{"rollback":true}`. Returns `requires_stop`, `pinned_after` and dependency counts. Read only |
 | `get_identity_monitor` | Workspace | N3 watch IDs, retained membership results, freshness, outstanding failures and history reviews |
 | `get_inspection_source` | Workspace | Selected N3 reader, optional identity witness, candidates, and nodes that depend on the subject for inspection |
 
@@ -682,9 +758,10 @@ neo-nexus --node-version-json neonexus.db NODE
 neo-nexus --node-version-json neonexus.db NODE review
 neo-nexus --node-version-json neonexus.db NODE plan PACKAGE_ID
 neo-nexus --node-version-json neonexus.db NODE plan-rollback
+neo-nexus --node-version-json neonexus.db NODE abandon-review
 ```
 
-The first command reads history. The second returns `review` and `network_hold`. A null review indicates no stored online acceptance for this node. Check `active_witness` before interpreting a verified result. A null value means only local continuity was checked. `baseline.witness` preserves the original selection even if the operator later replaces an unavailable witness. Compare `checked_version` with `sequence` to identify a subsequent rebind. The last two commands verify a proposed target without switching it. Use `apply PACKAGE_ID` or `rollback` after the process has stopped. Both leave it stopped and retain the data directory. Check database compatibility before restarting. A rollback, downgrade or recovery pins that node against scheduled upgrades. The `pin` and `unpin` commands change this setting without stopping the node. These CLI writes apply immediately. Browser chat requires a separate confirmation.
+The first command reads history. The second returns `review` and `network_hold`. A null review indicates no stored online acceptance for this node. Check `active_witness` before interpreting a verified result. A null value means only local continuity was checked. `baseline.witness` preserves the original selection even if the operator later replaces an unavailable witness. Compare `checked_version` with `sequence` to identify a subsequent rebind. The last two commands verify a proposed target without switching it. Use `apply PACKAGE_ID` or `rollback` after the process has stopped. Both leave it stopped and retain the data directory. Check database compatibility before restarting. A rollback, downgrade or recovery pins that node against scheduled upgrades. The `pin` and `unpin` commands change this setting without stopping the node. The `abandon-review` command closes an acceptance that cannot complete: it keeps the evidence, releases the network hold, and never reports the runtime as verified. These CLI writes apply immediately. Browser chat requires a separate confirmation.
 
 ### Fleet & Node Lifecycle Supervision
 
@@ -771,7 +848,9 @@ cargo run -- --mempool-status-json 127.0.0.1:8545 neo-x
 
 ### Configuration Drift Detection & Reconciliation
 
-Audits configuration divergence between disk files and workspace golden records, and performs atomic, zero-loss reconciliation with automated backups:
+Audits configuration divergence between disk files and workspace golden records, and performs atomic, zero-loss reconciliation with automated backups.
+
+The golden record is the file a launch writes — duty, plugins, private-lab identity and the node's signer included — so a signer-bound node compares equal to the file its own start produced. A signing node whose backend or key cannot be resolved is refused with that reason; it is never compared against, or reconciled into, a configuration without its signer.
 
 #### Check Configuration Drift
 ```bash
@@ -840,7 +919,7 @@ cargo run -- --import-backup-json /path/to/target.db /path/to/backups/neonexus-b
 ### Workspace Readiness & Integrity Probes
 
 #### Workspace Readiness Check
-Evaluates port conflicts across P2P, RPC, and sidecars, verifies runtime presence, and identifies configuration flaws:
+Evaluates port conflicts across P2P, RPC, and sidecars, verifies runtime presence, and identifies configuration flaws. Configuration findings are computed against the file a launch would write for that node — its duty, lab identity and signer included — so a node whose signer route cannot be resolved is reported as such instead of being scored against a plain relaying render:
 ```bash
 cargo run -- --workspace-readiness-json /path/to/neonexus.db
 ```
@@ -863,7 +942,7 @@ HTTP API errors return a JSON object with a single descriptive `error` message:
 ```
 
 Two specialized surfaces use their own structured envelopes:
-- **MCP (`/api/nodes/{id}/mcp`)**: JSON-RPC 2.0 `{ "jsonrpc": "2.0", "id": ..., "error": { "code": -32001, "message": "..." } }`.
+- **MCP (`/api/nodes/{id}/mcp`)**: JSON-RPC 2.0 `{ "jsonrpc": "2.0", "id": ..., "error": { "code": -32001, "message": "..." } }`. A body that is not JSON answers `400` with `-32700`; a JSON body that is not a request object, or one declaring another JSON-RPC revision, answers `400` with `-32600`; an unknown method answers `-32601`.
 - **Signer Relay (`/signer/api/v1/*`)**: Refusal body `{ "allowed": false, "code": "...", "message": "..." }`.
 
 ### Common HTTP Status Codes

@@ -28,6 +28,11 @@ pub(super) struct RuntimeReleaseDto {
     expected_sha256: String,
     #[serde(default)]
     max_bytes: Option<u64>,
+    /// Optional detached signature for this package. The catalogue's own
+    /// key is what verifies it, so an entry that publishes one is asking for
+    /// the package to be authenticated rather than only digest-matched.
+    #[serde(default)]
+    signature_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +68,10 @@ impl TryFrom<RuntimeReleaseDto> for RuntimeRelease {
             max_bytes: value
                 .max_bytes
                 .unwrap_or(RuntimePackageManager::DEFAULT_DOWNLOAD_MAX_BYTES),
+            signature_url: value
+                .signature_url
+                .map(|url| url.trim().to_string())
+                .filter(|url| !url.is_empty()),
         })
     }
 }

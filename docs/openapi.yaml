@@ -45,6 +45,16 @@ tags:
     description: Instance-scoped Hermes guest agent MCP and heartbeat endpoints
   - name: Lifecycle Operations
     description: Browser-form node control operations (session cookie required). Not REST API endpoints — use HTML form POST.
+  - name: Signer Relay
+    description: |
+      Caller-facing signing relay. The workbench requires no operator session
+      here and decides nothing: the caller's own bearer credential or Ed25519
+      workload proof is forwarded verbatim, and the custody service
+      authenticates the caller, checks that it is granted the key it names and
+      that the key's boundary permits the bytes, and writes the audit row. A
+      request carrying no credential the service accepts is refused there, not
+      here — so `security: []` below means "no workbench credential", never
+      "no authentication".
 
 paths:
   /api/fleet:
@@ -476,6 +486,9 @@ paths:
                   totalBlocks: null
                   totalPeers: null
                   nodesNeedingAttention: 0
+                  monitoringEnabled: true
+                  chainStateAgeSeconds: 12
+                  chainStateStale: false
                   timestamp: 1760000000000
 
   /api/metrics-prometheus:
@@ -597,7 +610,11 @@ paths:
       description: |
         Requires an active browser session, an `admin_all` Bearer token, or an
         instance-confined `hermes_agent:<node-id>` Bearer token, with guest
-        agent association enabled on the target node.
+        agent association enabled on the target node. Speaks MCP revision
+        `2025-06-18`: `initialize`, `ping`, `tools/list`, `tools/call`, and
+        `notifications/*` acknowledged with `202` and no body. A client that
+        asks for another revision is told which one this server speaks rather
+        than refused.
       security:
         - bearerAuth:
             - hermes_agent:<node-id>
@@ -610,7 +627,13 @@ paths:
             type: string
       responses:
         "200":
-          description: JSON-RPC tool response
+          description: JSON-RPC response — initialize, ping, tools/list or tools/call
+        "202":
+          description: A JSON-RPC notification was accepted; no body is returned
+        "400":
+          description: Parse error (-32700), or a body that is not a request object or declares another JSON-RPC revision (-32600)
+        "403":
+          description: The credential is not scoped to this instance, or the guest agent is not enabled for it (-32002)
 
   /api/nodes/{id}/agent:
     get:
@@ -653,7 +676,7 @@ paths:
   /signer/api/v1/sign/transaction:
     post:
       tags:
-        - Fleet Management
+        - Signer Relay
       summary: Relay Neo N3 or Neo X transaction signing request to custody service
       security: []
       responses:
@@ -663,7 +686,7 @@ paths:
   /signer/api/v1/sign/consensus:
     post:
       tags:
-        - Fleet Management
+        - Signer Relay
       summary: Relay Neo N3 dBFT consensus payload signing request to custody service
       security: []
       responses:
@@ -673,7 +696,7 @@ paths:
   /signer/api/v1/sign/eip191-fulfillment:
     post:
       tags:
-        - Fleet Management
+        - Signer Relay
       summary: Relay Neo X EIP-191 personal message signing request to custody service
       security: []
       responses:
@@ -683,7 +706,7 @@ paths:
   /signer/api/v1/sign/raw:
     post:
       tags:
-        - Fleet Management
+        - Signer Relay
       summary: Relay raw digest signing request to custody service
       security: []
       responses:
@@ -693,7 +716,7 @@ paths:
   /signer/api/v1/keys/{id}:
     get:
       tags:
-        - Fleet Management
+        - Signer Relay
       summary: Inspect signer key public metadata via custody relay
       security: []
       parameters:

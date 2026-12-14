@@ -40,33 +40,6 @@ impl NeoGoMetricsAdapter {
         let response = client.get(&url).send()?;
         Ok(response.text()?)
     }
-
-    /// Add Neo-specific labels to metric families
-    pub fn add_labels(&self, metrics: String, node_id: &str) -> String {
-        let mut labeled = String::new();
-
-        for line in metrics.lines() {
-            // Skip help and type comments
-            if line.starts_with("#") {
-                labeled.push_str(line);
-                labeled.push('\n');
-                continue;
-            }
-
-            // Add neo_node_id label to counter/gauge metrics
-            if !line.is_empty() && !line.contains(" ") {
-                labeled.push_str(line);
-                labeled.push_str("{neo_node_id=\"");
-                labeled.push_str(node_id);
-                labeled.push_str("\"} ");
-            } else {
-                labeled.push_str(line);
-                labeled.push('\n');
-            }
-        }
-
-        labeled
-    }
 }
 
 impl Adapter for NeoGoMetricsAdapter {

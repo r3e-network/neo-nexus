@@ -41,7 +41,6 @@ mod workspace_lock;
 
 // ── 4. Observability, Metrics & Diagnostics ─────────────────────────────────
 pub mod alerts;
-pub mod dashboard;
 pub mod diagnostics;
 pub mod event_journal_report;
 pub mod events;

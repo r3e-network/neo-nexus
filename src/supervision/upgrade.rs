@@ -181,7 +181,7 @@ fn run(state: &EngineState, policy: &RuntimeUpgradePolicy, stop: &AtomicBool) ->
             );
             lab_guard(state, node)?;
             repo.allow_upgrade(node)?;
-            let package = stage(state, &candidate.release)?;
+            let package = stage(state, &candidate.release, &profile)?;
             apply_staged(state, node, &package, policy, &profile, stop)
         })();
         match result {
@@ -253,7 +253,11 @@ fn lab_guard(state: &EngineState, node: &NodeConfig) -> Result<()> {
     Ok(())
 }
 
-fn stage(state: &EngineState, release: &RuntimeRelease) -> Result<RuntimeInstallation> {
+fn stage(
+    state: &EngineState,
+    release: &RuntimeRelease,
+    profile: &RuntimeCatalogProfile,
+) -> Result<RuntimeInstallation> {
     let repo = &state.repository;
     let sha = crate::snapshots::normalize_sha256(&release.expected_sha256)?;
     if let Some(p) = repo
@@ -275,7 +279,24 @@ fn stage(state: &EngineState, release: &RuntimeRelease) -> Result<RuntimeInstall
         &release.download_request(),
         state.workspace_child_dir("runtimes/downloads"),
     )?;
-    let manifest = release.manifest_for_source(&download.path);
+    // An entry that publishes a signature is asking for its package to be
+    // authenticated; an unattended upgrade has no operator to ask, so a
+    // signature with no key to check it against stops the run.
+    let signature = match release.signature_url.as_deref() {
+        Some(url) => {
+            let public_key = profile.ed25519_public_key.as_deref().context(
+                "This release publishes a detached signature, but the catalogue profile has no Ed25519 public key to verify it with.",
+            )?;
+            let path = RuntimePackageManager::download_signature_https(
+                url,
+                state.workspace_child_dir("runtimes/downloads"),
+                &release.file_name,
+            )?;
+            Some((path, public_key.to_string()))
+        }
+        None => None,
+    };
+    let manifest = release.manifest_for_source(&download.path, signature);
     // A fleet shares one immutable install per digest. Per-node directories
     // used to overwrite the one catalogue registration for the same ID.
     let root = state
@@ -347,7 +368,20 @@ fn apply_staged(
             EventSeverity::Critical,
             message.clone(),
         );
-        crate::core::runtime_change::PinChange::prepare(repo, &stopped, true)?.apply(repo)?;
+        // Pinning is a consequence of the unclean shutdown, not the conclusion.
+        // A pin that cannot be written used to replace the Critical reason the
+        // node was left stopped on its original runtime, so the caller was told
+        // about a pin and not about the shutdown.
+        if let Err(pin_error) =
+            crate::core::runtime_change::PinChange::prepare(repo, &stopped, true)
+                .and_then(|pin| pin.apply(repo))
+        {
+            log::error!(
+                "Could not pin {} after an unclean shutdown: {pin_error:#}",
+                node.id
+            );
+            anyhow::bail!("{message} The version could also not be pinned: {pin_error:#}")
+        }
         anyhow::bail!("{message}")
     }
     activate_staged(state, &plan, &prior, Some(&baseline), authorize)

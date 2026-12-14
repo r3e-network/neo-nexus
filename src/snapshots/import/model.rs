@@ -11,6 +11,15 @@ pub struct SnapshotApplication {
     pub sha256: String,
     pub bytes: u64,
     pub applied_at_unix: u64,
+    /// Why NeoNexus's own record of this apply could not be written, when the
+    /// archive is in the node's data directory but the manifest is not on disk.
+    ///
+    /// This is deliberately not an error. By the time the manifest is written
+    /// the archive has already been published into the node's chain data
+    /// directory, and a caller that reported the apply as failed would be
+    /// telling the operator to do it again — and the second apply is refused,
+    /// because the entries the first one published are already there.
+    pub manifest_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -437,8 +437,10 @@ fn live_seven_node_chat_lab_restarts_and_resumes_a_common_chain() {
     assert!(witnesses.contains("首块不统计出块间隔"));
     let overview = chat.ask("共识概览");
     assert!(overview.contains("验证人进程 4/4") && overview.contains("门槛 3"));
-    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::new(&chat.id))
-        .unwrap();
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &chat.id,
+    ))
+    .unwrap();
     let token = repo
         .create_api_token("reviewer", vec![TokenPermission::AdminAll], None)
         .unwrap()

@@ -67,13 +67,22 @@ pub async fn node_iac(
         None => IacFormat::Json,
     };
 
-    let role = state.workspace.load_node_role(&node.id).ok().flatten();
-    let signer = state
-        .workspace
-        .load_node_signer_key(&node.id)
-        .ok()
-        .flatten();
-    let assoc = state.workspace.load_hermes_agent(&node.id).ok().flatten();
+    // A duty, a signer and an enrolment that failed to read are not a node
+    // that has none of them. Swallowing the error here hands an operator a
+    // 200 with an attachment whose validator carries no duty and no signer,
+    // and the only sign that anything went wrong is in this process's log.
+    let role = match state.workspace.load_node_role(&node.id) {
+        Ok(role) => role,
+        Err(err) => return read_failure("the node duty for IaC export", &err),
+    };
+    let signer = match state.workspace.load_node_signer_key(&node.id) {
+        Ok(signer) => signer,
+        Err(err) => return read_failure("the node signer binding for IaC export", &err),
+    };
+    let assoc = match state.workspace.load_hermes_agent(&node.id) {
+        Ok(assoc) => assoc,
+        Err(err) => return read_failure("the node agent enrolment for IaC export", &err),
+    };
 
     let (content, mime, ext) =
         generate_node_iac(&node, role, signer.as_ref(), assoc.as_ref(), format);
@@ -136,7 +145,10 @@ pub async fn fleet_iac(
                 .into_response();
         }
     };
-    let roles = state.workspace.list_node_roles().unwrap_or_default();
+    let roles = match state.workspace.list_node_roles() {
+        Ok(roles) => roles,
+        Err(err) => return read_failure("the fleet duties for IaC export", &err),
+    };
 
     match format_lower.as_str() {
         "k8s" | "kubernetes" | "yaml" => attachment_response(
@@ -160,6 +172,20 @@ pub async fn fleet_iac(
             "docker-compose.yml",
         ),
     }
+}
+
+/// A workspace read that failed while a manifest was being generated.
+///
+/// The caller is about to download a file that describes a fleet, so the
+/// answer has to be an error rather than a manifest with the unread part
+/// silently missing.
+fn read_failure(subject: &str, err: &anyhow::Error) -> Response {
+    log::error!("Failed to load {subject}: {err:#}");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(serde_json::json!({ "error": "internal server error" })),
+    )
+        .into_response()
 }
 
 fn attachment_response(content: String, mime: &str, filename: &str) -> Response {

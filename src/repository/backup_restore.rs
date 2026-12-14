@@ -53,6 +53,29 @@ impl Repository {
         let workspace_setting_count =
             Self::restore_workspace_settings_tx(&transaction, &data.workspace_settings)?;
 
+        // Release old leases held by the nodes being restored before any profile
+        // is written and before restored leases are assigned, so swaps between
+        // restored nodes do not collide while non-restored nodes' exclusivity
+        // remains enforced.
+        //
+        // The order also decides whether a wallet profile's identity is restored:
+        // `upsert_neo_wallet_profile_on` refuses to change one while a node holds
+        // it, and refuses silently — its `WHERE` simply matches no row, so the
+        // upsert reports success while the target's identity stays. Writing the
+        // profiles first left a restore that reported success and kept the old
+        // wallet digest, address and path. A profile a node outside this archive
+        // still holds is still protected, and nothing reports that either.
+        for bundle in &data.nodes {
+            transaction.execute(
+                "DELETE FROM node_wallets WHERE node_id = ?1",
+                params![&bundle.node.id],
+            )?;
+            transaction.execute(
+                "DELETE FROM node_signer_bindings WHERE node_id = ?1",
+                params![&bundle.node.id],
+            )?;
+        }
+
         for profile in &data.remote_servers {
             Self::upsert_remote_server_profile_on(&transaction, profile)?;
         }
@@ -93,20 +116,6 @@ impl Repository {
             if bundle.role.is_some() {
                 role_count += 1;
             }
-        }
-
-        // Release old leases held by the nodes being restored before assigning
-        // restored leases so swaps between restored nodes do not collide while
-        // non-restored nodes' exclusivity remains enforced.
-        for bundle in &data.nodes {
-            transaction.execute(
-                "DELETE FROM node_wallets WHERE node_id = ?1",
-                params![&bundle.node.id],
-            )?;
-            transaction.execute(
-                "DELETE FROM node_signer_bindings WHERE node_id = ?1",
-                params![&bundle.node.id],
-            )?;
         }
 
         for bundle in &data.nodes {

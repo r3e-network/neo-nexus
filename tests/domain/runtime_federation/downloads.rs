@@ -14,6 +14,68 @@ fn runtime_download_cache_rejects_non_https_urls() {
     assert!(error.to_string().contains("must use HTTPS"));
 }
 
+/// A signature is fetched the same way a package is. Refusing a plaintext URL
+/// before any request leaves the host is what keeps a catalogue from
+/// downgrading the one check that is supposed to authenticate the package.
+#[test]
+fn runtime_signature_download_rejects_non_https_urls_without_touching_the_network() {
+    let temp_dir = tempfile::tempdir().unwrap();
+
+    let error = RuntimePackageManager::download_signature_https(
+        "http://downloads.example.com/neo-node.sig",
+        temp_dir.path(),
+        "neo-node",
+    )
+    .unwrap_err();
+
+    assert!(error.to_string().contains("must use HTTPS"));
+    assert!(
+        std::fs::read_dir(temp_dir.path()).unwrap().next().is_none(),
+        "a refused signature must leave nothing behind"
+    );
+}
+
+/// The package URL, the signature URL and the redirect target all carry the
+/// same rule as every other URL this product is handed: no credential in the
+/// userinfo. A signature URL with a password in it was fetched with that
+/// password on every attempt and echoed in the failure message.
+#[test]
+fn runtime_downloads_reject_urls_that_carry_credentials() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let request = RuntimeDownloadRequest {
+        url: "https://user:token@downloads.example.com/neo-node".to_string(),
+        file_name: "neo-node".to_string(),
+        expected_sha256: "a".repeat(64),
+        max_bytes: 1024,
+    };
+    let current = url::Url::parse("https://downloads.example.com/releases/neo-node").unwrap();
+
+    let error = validate_download_request(&request).unwrap_err();
+    let redirect = validate_https_redirect(
+        &current,
+        "https://user:token@downloads.example.com/neo-node",
+    );
+    let signature = RuntimePackageManager::download_signature_https(
+        "https://user:token@downloads.example.com/neo-node.sig",
+        temp_dir.path(),
+        "neo-node",
+    );
+
+    assert!(error.to_string().contains("must not include credentials"));
+    assert!(redirect
+        .unwrap_err()
+        .to_string()
+        .contains("must not include credentials"));
+    assert!(signature
+        .unwrap_err()
+        .to_string()
+        .contains("must not include credentials"));
+    assert!(
+        std::fs::read_dir(temp_dir.path()).unwrap().next().is_none(),
+        "a refused signature must leave nothing behind"
+    );
+}
+
 #[test]
 fn runtime_download_redirect_policy_allows_only_https_targets() {
     let current = url::Url::parse("https://downloads.example.com/releases/neo-node").unwrap();

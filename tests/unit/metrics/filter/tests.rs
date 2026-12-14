@@ -41,6 +41,53 @@ fn filter_process_rows_applies_state_pressure_and_query_filters() {
     assert_eq!(missing[0].node_id(), "missing-rpc");
 }
 
+/// A node scope is exact, and it survives whatever else is filtered on.
+///
+/// The page used to scope itself by putting the node name into the search box,
+/// which is a substring match over names, ids and every reading in the row: a
+/// node named `rpc-1` was matched by a search for `rpc`, and typing any search
+/// at all widened the table back out to the whole host.
+#[test]
+fn a_node_scope_is_exact_and_survives_a_search() {
+    let observed_rows = [
+        observed("rpc-1", "RPC One", 10.0, 256),
+        observed("rpc-2", "RPC Two", 20.0, 256),
+        observed("cold", "Cold Node", 4.0, 128),
+    ];
+    let missing_rows = [missing("rpc-1", "RPC One")];
+
+    let scoped = filter_process_rows(
+        &observed_rows,
+        &missing_rows,
+        &ProcessFilter::default().scoped_to("rpc-1"),
+    );
+    assert_eq!(
+        scoped.len(),
+        2,
+        "one observed row and one missing row: {scoped:?}"
+    );
+    assert!(scoped.iter().all(|row| row.node_id() == "rpc-1"));
+
+    // A search that matches the other nodes too must not widen the scope.
+    let searched = filter_process_rows(
+        &observed_rows,
+        &missing_rows,
+        &ProcessFilter::new(None, false, false, "rpc").scoped_to("rpc-1"),
+    );
+    assert_eq!(searched.len(), 2, "{searched:?}");
+    assert!(searched.iter().all(|row| row.node_id() == "rpc-1"));
+
+    let partial = filter_process_rows(
+        &observed_rows,
+        &missing_rows,
+        &ProcessFilter::default().scoped_to("rpc"),
+    );
+    assert!(
+        partial.is_empty(),
+        "a node scope is not a substring match: {partial:?}"
+    );
+}
+
 fn observed(id: &str, name: &str, cpu: f32, memory_mib: u64) -> NodeProcessMetrics {
     NodeProcessMetrics {
         node_id: id.to_string(),

@@ -17,9 +17,7 @@ pub use activity::instance_activity_card;
 pub(crate) use binding::{plan_signer_binding, plan_wallet_binding};
 pub use binding::{save_signer_binding, save_wallet_binding, SignerBindingForm, WalletBindingForm};
 pub use delete::{delete, delete_form};
-pub use detail::{
-    execute_node_rpc, node_detail, provision_hermes_token, test_hermes_ping, toggle_hermes_healing,
-};
+pub use detail::{execute_node_rpc, node_detail, provision_hermes_token, toggle_hermes_healing};
 pub(crate) use iac_spec::sanitize_k8s_slug;
 pub use iac_spec::{
     generate_fleet_cloudformation, generate_fleet_cloudformation_with_roles,

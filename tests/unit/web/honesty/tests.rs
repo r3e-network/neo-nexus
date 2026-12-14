@@ -22,7 +22,7 @@ use std::{fs, path::Path};
 
 /// Status words that assert a verdict. Rendering one from a literal means the
 /// verdict was decided at compile time.
-const VERDICT_WORDS: [&str; 15] = [
+const VERDICT_WORDS: [&str; 16] = [
     "● OK",
     "In Sync",
     "passed</span>",
@@ -52,6 +52,13 @@ const VERDICT_WORDS: [&str; 15] = [
     // An availability zone on a product that runs every node as a local child
     // process.
     "nexus-az-",
+    // "Zero Key Ingress" on the instance security tab: the row asserted that
+    // raw private keys, WIFs, NEP-2 payloads and passphrases are never accepted
+    // or persisted. A signer wallet must carry an encrypted NEP-2 account key
+    // to pass validation, and a wallet's unlock password is accepted for a node
+    // that signs with it and written into that node's managed configuration,
+    // because the client reads it from there. Two of the four claims were false.
+    "Zero Key Ingress",
 ];
 
 /// A page that names one of these has invented a measurement: no code path in
@@ -112,6 +119,16 @@ fn page_sources() -> Vec<(String, String)> {
 /// the word "probe" was attributed to the AI agent; every agent action whose
 /// message did not was attributed to the operator.
 const INVENTED_IDENTITIES: [&str; 2] = ["arn:neo:iam::nexus:operator", "arn:neo:agent::hermes-ai"];
+
+/// A parameter or file path no route, field or file in this workspace backs.
+///
+/// The configuration table led with `/neo/fleet/{name}/config.json` as the
+/// primary label of its "Config file" column. No route serves that path, no
+/// record carries that field and nothing writes such a file; the real location
+/// is the node's managed config path inside the workspace. An operator who
+/// copied it into a script or a ticket would have been chasing a path that
+/// does not exist, so the literal must not return.
+const INVENTED_PATHS: [&str; 1] = ["/neo/fleet/"];
 
 /// Comment lines are how a fix records what it removed, so they are not
 /// evidence of the defect returning.
@@ -181,6 +198,26 @@ fn no_page_attributes_an_action_to_an_actor_the_journal_never_recorded() {
         violations.is_empty(),
         "a page names an actor for an event. `RuntimeEvent` has no actor field: \
          record one, or say nothing:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// A path the router does not serve and nothing writes must not be printed as
+/// a fact about a node.
+#[test]
+fn no_page_names_a_path_that_does_not_exist() {
+    let mut violations = Vec::new();
+    for (path, text) in page_sources() {
+        for invented in INVENTED_PATHS {
+            for (line_number, line) in offending_lines(&text, invented) {
+                violations.push(format!("{path}:{line_number} — {invented:?} in: {line}"));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "a page prints a path this workspace neither serves nor writes. Show the real \
+         managed location, or print nothing:\n{}",
         violations.join("\n")
     );
 }

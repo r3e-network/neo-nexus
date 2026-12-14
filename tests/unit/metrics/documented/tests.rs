@@ -81,3 +81,33 @@ fn every_documented_metric_is_actually_exposed() {
         missing.join("\n  ")
     );
 }
+
+/// The other direction, which is how a family comes to exist undocumented.
+///
+/// A name nobody writes down is a name nobody alerts on and nobody reviews: the
+/// workspace, host and per-process families had been published for as long as
+/// the endpoint has existed while the documentation described only the chain
+/// ones. An operator reading the page had no way to learn the rest were there.
+#[test]
+fn every_published_metric_is_documented() {
+    let snapshot =
+        MetricsCollector::new(std::time::Duration::ZERO).refresh(&[], std::time::Instant::now());
+    let text = exposition(&snapshot, &[fully_populated_row()]);
+    let documented = documented_names();
+
+    let undocumented: Vec<String> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("# TYPE "))
+        .filter_map(|rest| rest.split_whitespace().next())
+        .filter(|name| name.starts_with("neonexus_"))
+        .filter(|name| !documented.contains(*name))
+        .map(str::to_string)
+        .collect();
+
+    assert!(
+        undocumented.is_empty(),
+        "the exposition publishes metrics docs/AGENT_API.md never names. \
+         Document them, or stop publishing them:\n  {}",
+        undocumented.join("\n  ")
+    );
+}

@@ -7,7 +7,7 @@ fn neofs_background_assessment_only_sends_metrics_and_records_advice() {
     const CHILD: &str = "NEONEXUS_TEST_FS_INCIDENT";
     if let Ok(port) = std::env::var(CHILD) {
         let server = spawn_server();
-        let chat = Chat::new(&server, "");
+        let chat = Chat::patient(&server, "");
         act(
             &chat,
             &format!("添加 NeoFS 监控 private-store storage {port}"),
@@ -128,8 +128,8 @@ fn act(chat: &Chat, command: &str) -> String {
 #[test]
 fn neofs_chat_binds_approval_to_config_and_process_and_stops_with_missing_files() {
     let server = spawn_server();
-    let chat = Chat::new(&server, "");
-    let other = Chat::new(&server, "");
+    let chat = Chat::patient(&server, "");
+    let other = Chat::patient(&server, "");
     let dir = register(
         &server,
         &chat,
@@ -187,7 +187,7 @@ fn neofs_chat_binds_approval_to_config_and_process_and_stops_with_missing_files(
 #[test]
 fn neofs_inner_ring_rejects_a_watch_only_consensus_identity() {
     let server = spawn_server();
-    let chat = Chat::new(&server, "");
+    let chat = Chat::patient(&server, "");
     let dir = register(
         &server,
         &chat,
@@ -231,7 +231,7 @@ fn neofs_auto_recovery_respects_operator_stop_and_drift() {
         Duration::from_secs(2),
     ))
     .unwrap();
-    let chat = Chat::new(&server, "");
+    let chat = Chat::patient(&server, "");
     let dir = register(
         &server,
         &chat,
@@ -267,7 +267,7 @@ fn neofs_auto_recovery_respects_operator_stop_and_drift() {
 #[test]
 fn neofs_shutdown_leaves_external_services_alone_and_prevents_duplicate_wallets() {
     let server = spawn_server();
-    let chat = Chat::new(&server, "");
+    let chat = Chat::patient(&server, "");
     let binary = stub_runtime::neofs_binary();
     register(&server, &chat, &binary, "store", false);
     let second = register(&server, &chat, &binary, "other", false);
@@ -298,7 +298,7 @@ fn neofs_crash_retries_have_a_finite_budget() {
         Duration::from_secs(1),
     ))
     .unwrap();
-    let chat = Chat::new(&server, "");
+    let chat = Chat::patient(&server, "");
     let dir = register(
         &server,
         &chat,
@@ -334,7 +334,7 @@ fn neofs_no_recovery_after_explicit_cancellation() {
         Duration::from_secs(4),
     ))
     .unwrap();
-    let chat = Chat::new(&server, "");
+    let chat = Chat::patient(&server, "");
     let dir = register(
         &server,
         &chat,
@@ -362,7 +362,7 @@ fn neofs_no_recovery_after_explicit_cancellation() {
 fn live_neofs_profiles_check_native_binaries_without_starting_network_services() {
     let root = PathBuf::from(std::env::var_os("NEONEXUS_TEST_NEOFS").unwrap());
     let server = spawn_server();
-    let mut chat = Chat::new(&server, "");
+    let mut chat = Chat::patient(&server, "");
     chat.http = AgentBuilder::new()
         .redirects(0)
         .timeout(Duration::from_secs(90))
@@ -411,7 +411,7 @@ fn live_unavailable_chain(ir: bool) {
     )));
     let root = PathBuf::from(std::env::var_os("NEONEXUS_TEST_NEOFS").unwrap());
     let server = spawn_supervised_server();
-    let mut chat = Chat::new(&server, "");
+    let mut chat = Chat::patient(&server, "");
     chat.http = AgentBuilder::new()
         .redirects(0)
         .timeout(Duration::from_secs(90))

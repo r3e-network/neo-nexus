@@ -129,7 +129,17 @@ pub async fn save_catalog(
     };
     match state.commands.upsert_runtime_catalog_profile(&profile) {
         Ok(()) => {
-            let flash = html::Flash::ok(format!("catalog \"{}\" saved", profile.label));
+            let message = format!("catalog \"{}\" saved", profile.label);
+            // A catalogue is the trust anchor that decides which binaries this
+            // workspace may install, so registering one has to leave a trace.
+            let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
+                node_id: None,
+                node_name: None,
+                kind: crate::events::EventKind::RuntimeCatalogProfileUpdated,
+                severity: crate::events::EventSeverity::Info,
+                message: message.clone(),
+            });
+            let flash = html::Flash::ok(message);
             Redirect::to(&flash.redirect("/runtimes")).into_response()
         }
         // The domain states what a usable catalogue is — a source it can read, a
@@ -148,7 +158,7 @@ pub async fn delete_catalog(State(state): State<WebState>, Path(id): Path<String
             let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
                 node_id: None,
                 node_name: None,
-                kind: crate::events::EventKind::RuntimeUpgradePolicyUpdated,
+                kind: crate::events::EventKind::RuntimeCatalogProfileUpdated,
                 severity: crate::events::EventSeverity::Info,
                 message: message.clone(),
             });
@@ -157,6 +167,257 @@ pub async fn delete_catalog(State(state): State<WebState>, Path(id): Path<String
         Err(error) => html::Flash::danger(format!("catalog not removed: {error:#}")),
     };
     Redirect::to(&flash.redirect("/runtimes")).into_response()
+}
+
+/// GET /runtimes/installations/{package_id}/delete — the confirmation step.
+///
+/// A record is what makes a package a registered runtime: it is what an install
+/// refuses to duplicate, what a new node is created against, and what releases
+/// an upgrade hold. Removing one is destructive even though no file is deleted,
+/// so it gets a page rather than a scripted prompt — with scripting disabled a
+/// one-click button would remove it with nothing in between to read.
+pub async fn delete_installation_form(
+    State(state): State<WebState>,
+    Path(package_id): Path<String>,
+) -> Response {
+    let installation = match state.workspace.list_runtime_installations() {
+        Ok(list) => list
+            .into_iter()
+            .find(|installation| installation.package_id == package_id),
+        Err(error) => {
+            let flash = html::Flash::danger(format!(
+                "runtime installations could not be read: {error:#}"
+            ));
+            return Redirect::to(&flash.redirect("/runtimes")).into_response();
+        }
+    };
+    let Some(installation) = installation else {
+        let flash = html::Flash::danger(format!("no installation record with id {package_id}"));
+        return Redirect::to(&flash.redirect("/runtimes")).into_response();
+    };
+    let nodes = match state.workspace.list_nodes() {
+        Ok(nodes) => nodes,
+        Err(error) => {
+            let flash = html::Flash::danger(format!("node list could not be read: {error:#}"));
+            return Redirect::to(&flash.redirect("/runtimes")).into_response();
+        }
+    };
+    let affected = nodes_using(&installation, &nodes);
+    let encoded = html::urlencoding_lite(&installation.package_id);
+    let detail = "Removing this record takes the package out of this workspace's list of \
+                  installed runtimes. No file is deleted: the binary stays where it is, and a \
+                  node that is running it keeps running. What changes is that the workspace no \
+                  longer registers the package — the same release can be installed again from a \
+                  catalogue, a new node can no longer be created against this package, and a \
+                  node that matches it stops reading as a registered runtime, so an upgrade hold \
+                  waiting on that registration cannot be released. A stopped node whose \
+                  recorded version switch points at this package will also refuse to start until \
+                  the release is registered again. This cannot be undone from the console; \
+                  installing the release again recreates the record.";
+    let disk = if installation.binary_path.is_file() {
+        html::note(
+            "The recorded binary is present on disk, and removing the record leaves it there.",
+        )
+    } else {
+        html::notice(
+            "warn",
+            "The recorded binary is not on disk any more, so this record describes a package this \
+             host no longer has.",
+        )
+    };
+    // Removing the record can do more than drop a registration: a node whose
+    // current version switch points at this package can no longer resolve it,
+    // and the launch check cancels the start. Say so before the removal rather
+    // than after the node refuses to come up.
+    let mut blocked: Vec<&crate::types::NodeConfig> = Vec::new();
+    let mut unreadable = false;
+    for node in &affected {
+        match crate::core::runtime_change::start_would_be_refused_without(
+            &state.engine_state().repository,
+            node,
+            &installation.package_id,
+        ) {
+            Ok(true) => blocked.push(*node),
+            Ok(false) => {}
+            Err(_) => unreadable = true,
+        }
+    }
+    let consequence = if blocked.is_empty() && !unreadable {
+        String::new()
+    } else if blocked.is_empty() {
+        html::notice(
+            "warn",
+            "The version history of the matching nodes could not be read, so this page cannot \
+             say whether their next start would be refused.",
+        )
+    } else {
+        html::notice(
+            "danger",
+            &format!(
+                "{} node(s) will refuse to start once this record is gone: their recorded \
+                 version switch can no longer be resolved to a registered package, and the \
+                 launch check cancels a start it cannot resolve. Install the release again to \
+                 register it before starting them.",
+                blocked.len()
+            ),
+        )
+    };
+    let affected_table = if affected.is_empty() {
+        html::note(
+            "No node in this workspace matches this record, so no node loses its registration.",
+        )
+    } else {
+        let rows = affected
+            .iter()
+            .map(|node| {
+                html::row(&[
+                    html::raw_cell(&format!(
+                        r#"<a href="/nodes/{}">{}</a>"#,
+                        html::urlencoding_lite(&node.id),
+                        html::escape(&node.name),
+                    )),
+                    html::cell(&node.status.to_string()),
+                    html::cell(&node.binary_path.display().to_string()),
+                    html::cell(if blocked.iter().any(|b| b.id == node.id) {
+                        "refused until the release is registered again"
+                    } else {
+                        "unaffected"
+                    }),
+                ])
+            })
+            .collect::<Vec<_>>();
+        format!(
+            "{}{}",
+            html::notice(
+                "warn",
+                &format!(
+                    "{} node(s) match this record and stop reading as registered runtimes.",
+                    affected.len()
+                ),
+            ),
+            html::table(&["Node", "Status", "Binary", "Next start"], &rows),
+        )
+    };
+    let body = format!(
+        r#"{breadcrumb}
+{head}
+{detail}
+{disk}
+<dl class="token-meta" style="display: grid; grid-template-columns: 160px 1fr; gap: 8px; font-size: 13px;">
+    <dt class="muted">Package id</dt>
+    <dd class="mono">{package}</dd>
+    <dt class="muted">Label</dt>
+    <dd>{label}</dd>
+    <dt class="muted">Runtime</dt>
+    <dd>{runtime} {version} ({platform})</dd>
+    <dt class="muted">Binary</dt>
+    <dd class="mono">{binary}</dd>
+    <dt class="muted">SHA-256</dt>
+    <dd class="mono">{digest}</dd>
+    <dt class="muted">Recorded size</dt>
+    <dd>{size}</dd>
+    <dt class="muted">Installed</dt>
+    <dd>{installed}</dd>
+</dl>
+{affected}
+{consequence}
+<form method="post" action="/runtimes/installations/{encoded}/delete">
+<div class="form-actions">
+<button class="danger" type="submit">Remove this record</button>
+<a class="btn" href="/runtimes">Cancel</a>
+</div>
+</form>"#,
+        breadcrumb = html::breadcrumb(&[
+            ("NeoNexus", "/"),
+            ("Runtimes", "/runtimes"),
+            ("Remove record", ""),
+        ]),
+        head = html::page_head(
+            &format!(
+                "Remove {} {}?",
+                installation.node_type, installation.version
+            ),
+            "This forgets the installation record. The files stay on disk.",
+            "",
+        ),
+        detail = html::notice("danger", detail),
+        disk = disk,
+        package = html::escape(&installation.package_id),
+        label = html::escape(&installation.label),
+        runtime = html::escape(&installation.node_type.to_string()),
+        version = html::escape(&installation.version),
+        platform = html::escape(&installation.platform.to_string()),
+        binary = html::escape(&installation.binary_path.display().to_string()),
+        digest = html::escape(&installation.sha256),
+        size = format_bytes(installation.bytes),
+        installed = time::time_cell(Some(installation.installed_at_unix)),
+        affected = affected_table,
+        consequence = consequence,
+        encoded = encoded,
+    );
+    Html(html::layout(
+        "Remove installation record",
+        "runtimes",
+        html::Flash::default(),
+        &body,
+    ))
+    .into_response()
+}
+
+/// POST /runtimes/installations/{package_id}/delete — forget the record.
+pub async fn delete_installation(
+    State(state): State<WebState>,
+    Path(package_id): Path<String>,
+) -> Response {
+    // An install job writes its record when it finishes, so removing one while
+    // the lane is busy would race that write and leave a record the operator
+    // was just told was gone.
+    if let Some(job) = running_runtime_job(&state) {
+        let flash = html::Flash::danger(format!(
+            "not removed: {} is still running. Wait for it to finish.",
+            job.description
+        ));
+        return Redirect::to(&flash.redirect("/runtimes")).into_response();
+    }
+    let flash = match state.commands.delete_runtime_installation(&package_id) {
+        Ok(0) => html::Flash::danger(format!("no installation record with id {package_id}")),
+        Ok(_) => {
+            let message =
+                format!("installation record {package_id} removed; the files stay on disk");
+            let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
+                node_id: None,
+                node_name: None,
+                kind: crate::events::EventKind::RuntimeInstallationRemoved,
+                severity: crate::events::EventSeverity::Info,
+                message: message.clone(),
+            });
+            html::Flash::ok(message)
+        }
+        Err(error) => html::Flash::danger(format!("installation record not removed: {error:#}")),
+    };
+    Redirect::to(&flash.redirect("/runtimes")).into_response()
+}
+
+/// The nodes this record registers a runtime for.
+///
+/// The same rule the runtime-change ledger applies: the node's client, version
+/// and binary path must all match the record, and the record must be for this
+/// host. Anything else was never registered by this record.
+fn nodes_using<'a>(
+    installation: &RuntimeInstallation,
+    nodes: &'a [crate::types::NodeConfig],
+) -> Vec<&'a crate::types::NodeConfig> {
+    if installation.platform != RuntimePlatform::current() {
+        return Vec::new();
+    }
+    nodes
+        .iter()
+        .filter(|node| {
+            node.node_type == installation.node_type
+                && node.binary_path == installation.binary_path
+                && node.runtime_version == installation.version
+        })
+        .collect()
 }
 
 /// The page again, with the catalogue form as posted and the reason it was
@@ -301,6 +562,20 @@ fn render_body(
         .iter()
         .filter(|installation| installation.signature_verified)
         .count();
+    // A record says what was installed; the disk says whether it still is. The
+    // tiles and the table report the second, because "Installed AMIs 2" over a
+    // binary that was deleted by hand tells the operator something this host
+    // does not agree with.
+    let present = installations
+        .iter()
+        .filter(|installation| installation.binary_path.is_file())
+        .count();
+    let missing = installations.len() - present;
+    let present_bytes: u64 = installations
+        .iter()
+        .filter(|installation| installation.binary_path.is_file())
+        .map(|installation| installation.bytes)
+        .sum();
     // The runtime lane serialises fetch and install together, so one running
     // job means every install/download control on this page must wait.
     let busy_job = running_runtime_job(state);
@@ -327,6 +602,7 @@ fn render_body(
     <span class="muted" style="font-size: 12px;">Local cached and verified executable runtimes</span>
 </div>
 {installations}
+{missing}
 <div class="section-head" style="margin-top: 20px;">
     <h2>Catalogues</h2>
     <span class="muted" style="font-size: 12px;">Where this workspace may install runtimes from</span>
@@ -337,22 +613,15 @@ fn render_body(
         breadcrumb = breadcrumb,
         head = head,
         tiles = html::cards(&[
-            ("Installed AMIs", installations.len().to_string()),
+            ("Installed AMIs", present.to_string()),
             ("Signature Verified", verified.to_string()),
             ("Catalogs", profiles.len().to_string()),
-            (
-                "On Disk Storage",
-                format_bytes(
-                    installations
-                        .iter()
-                        .map(|installation| installation.bytes)
-                        .sum(),
-                ),
-            ),
+            ("On Disk Storage", format_bytes(present_bytes)),
         ]),
         callout = callout,
         jobs = job_panel(state),
         installations = installation_table(&installations),
+        missing = missing_notice(missing),
         profiles = profile_table(&profiles),
         catalog_form = catalog_form(refused),
         staged = catalogue_section(state, params, &profiles, busy_job.is_some()),
@@ -454,17 +723,24 @@ fn catalogue_section(
         return html::note("That catalog profile no longer exists.");
     };
     let header = format!("<h2>Catalogue: {}</h2>", html::escape(&profile.label));
-    let Ok(load) = RuntimePackageManager::load_release_catalog(&profile.load_request()) else {
-        return format!(
-            "{header}\n{}",
-            html::notice(
-                "danger",
-                &format!(
-                    "The catalogue at {} could not be read. Nothing was downloaded.",
-                    profile.source
-                )
-            ),
-        );
+    // A catalogue that could not be read has a cause — a refused signature, an
+    // unreachable source, a file that is not JSON — and the operator cannot
+    // tell which from a bare "could not be read".
+    let load = match RuntimePackageManager::load_release_catalog(&profile.load_request()) {
+        Ok(load) => load,
+        Err(error) => {
+            return format!(
+                "{header}\n{}",
+                html::notice(
+                    "danger",
+                    &format!(
+                        "The catalogue at {} could not be read, so nothing was downloaded: {}",
+                        profile.source,
+                        crate::redaction::redact_sensitive_text(&format!("{error:#}"))
+                    )
+                ),
+            );
+        }
     };
     let platform = RuntimePlatform::current();
     let compatible = load.catalog.compatible_releases(&platform);
@@ -574,8 +850,11 @@ fn review_panel(staged: &runtime_ops::Staged, profile_id: &str, busy: bool) -> S
             &label,
         )
     };
+    // The signature line used to promise a check that no install path could
+    // perform. It now names what is actually checked, and says that the
+    // signature check happens only for an entry that publishes one.
     let note = html::note(
-        "The package is downloaded, its digest and signature checked, and only then copied into the workspace. A verification failure writes nothing.",
+        "The package is downloaded and its digest checked against the catalogue. When the entry publishes a detached signature, that signature is downloaded too and verified against the catalogue key. Only then is the package copied into the workspace. A verification failure writes nothing.",
     );
     format!("<h2>Review</h2>\n{facts}\n<div class=\"actions\">{control}</div>\n{note}")
 }
@@ -592,6 +871,10 @@ fn installation_table(installations: &[RuntimeInstallation]) -> String {
     let rows = installations
         .iter()
         .map(|installation| {
+            let remove = format!(
+                r#"<a class="btn small danger" href="/runtimes/installations/{}/delete">Remove</a>"#,
+                html::urlencoding_lite(&installation.package_id),
+            );
             html::row(&[
                 html::cell(&installation.label),
                 html::cell(&installation.node_type.to_string()),
@@ -600,8 +883,10 @@ fn installation_table(installations: &[RuntimeInstallation]) -> String {
                 html::cell(&installation.binary_path.display().to_string()),
                 html::cell(&short_hash(&installation.sha256)),
                 html::raw_cell(&verification_badge(installation.signature_verified)),
+                html::raw_cell(&disk_badge(installation.binary_path.is_file())),
                 html::cell(&format_bytes(installation.bytes)),
                 html::raw_cell(&time::time_cell(Some(installation.installed_at_unix))),
+                html::raw_cell(&remove),
             ])
         })
         .collect::<Vec<_>>();
@@ -613,11 +898,42 @@ fn installation_table(installations: &[RuntimeInstallation]) -> String {
             "Platform",
             "Binary",
             "SHA-256",
-            "Signature",
-            "Size",
+            "Package signature",
+            "On disk",
+            "Recorded size",
             "Installed",
+            "Actions",
         ],
         &rows,
+    )
+}
+
+/// Whether the binary this record names is still where the record says it is.
+///
+/// The record is written once, at install time, and nothing re-checks it. A
+/// directory removed by hand leaves a row that reads as an installed runtime
+/// over a package this host no longer has.
+fn disk_badge(present: bool) -> String {
+    let (class, label) = if present {
+        ("badge running", "on disk")
+    } else {
+        ("badge error", "missing on disk")
+    };
+    format!(r#"<span class="{class}">{label}</span>"#)
+}
+
+/// Records whose binary is gone are stated rather than counted as installed.
+fn missing_notice(missing: usize) -> String {
+    if missing == 0 {
+        return String::new();
+    }
+    html::notice(
+        "warn",
+        &format!(
+            "{missing} recorded installation(s) no longer have their binary at the path recorded \
+             for them. The counts above count what is on disk; remove the record when the package \
+             is gone for good."
+        ),
     )
 }
 
@@ -671,8 +987,12 @@ fn profile_table(profiles: &[RuntimeCatalogProfile]) -> String {
     )
 }
 
+/// What the installation record actually holds: whether a detached signature
+/// was fetched and verified for this package. `false` covers both a failed
+/// check and an entry that published none, so the label says the check did
+/// not happen rather than implying a signature was rejected.
 fn verification_badge(verified: bool) -> String {
-    badge(verified, "verified", "unverified")
+    badge(verified, "verified", "not checked")
 }
 
 fn enabled_badge(enabled: bool) -> String {

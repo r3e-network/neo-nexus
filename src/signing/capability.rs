@@ -1,5 +1,3 @@
-use crate::signing::SignerBackendKind;
-
 /// Capabilities are data, not guesses made by individual pages or callers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignerCapabilities {
@@ -64,14 +62,6 @@ impl SignerCapabilities {
             caller_administration: false,
             durable_audit: false,
             public_relay: false,
-        }
-    }
-
-    pub fn for_kind(kind: SignerBackendKind) -> Self {
-        match kind {
-            SignerBackendKind::LocalWallet => Self::local_wallet(true, false, false),
-            SignerBackendKind::LocalSigner => Self::local_signer(),
-            SignerBackendKind::NeoOsService => Self::service(),
         }
     }
 }

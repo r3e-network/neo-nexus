@@ -46,6 +46,20 @@ pub(super) fn assert_unix_scripts(
     assert!(health_unix.contains("wait_node 'neo-rs-validator-1'"));
     assert!(health_unix.contains("30332 30333 30334"));
     assert!(health_unix.contains("Health check failed"));
+    // One budget per member. A deadline computed once at the top let the first
+    // signer consume the whole timeout, so every later member was failed
+    // without ever being given any time to become healthy.
+    assert_eq!(
+        health_unix
+            .matches("deadline=$(( $(date +%s) + timeout ))")
+            .count(),
+        2,
+        "each wait function must set its own deadline: {health_unix}"
+    );
+    assert!(
+        health_unix.find("wait_signer() {").unwrap() < health_unix.find("deadline=").unwrap(),
+        "the deadline must not be shared across members: {health_unix}"
+    );
     let start_unix = std::fs::read_to_string(&export.start_unix_path).unwrap();
     assert!(start_unix.contains("#!/usr/bin/env sh"));
     assert!(start_unix.contains("./preflight-unix.sh"));
@@ -162,20 +176,36 @@ pub(super) fn assert_windows_scripts(
     assert!(health_windows.contains("Wait-NeoNexusNode -Name 'neo-rs-validator-1'"));
     assert!(health_windows.contains("-RpcPort 30332 -P2pPort 30333 -WsPort 30334"));
     assert!(health_windows.contains("Health check failed"));
+    assert_eq!(
+        health_windows
+            .matches("$Deadline = (Get-Date).AddSeconds($TimeoutSeconds)")
+            .count(),
+        2,
+        "each wait function must set its own deadline: {health_windows}"
+    );
+    assert!(
+        health_windows.find("function Wait-NeoNexusSigner").unwrap()
+            < health_windows.find("$Deadline =").unwrap(),
+        "the deadline must not be shared across members: {health_windows}"
+    );
     let start_windows = std::fs::read_to_string(&export.start_windows_path).unwrap();
     assert!(start_windows.contains("Start-Process"));
     assert!(start_windows.contains("preflight-windows.ps1"));
     assert!(start_windows.contains("health-windows.ps1"));
     assert!(start_windows.contains("NEONEXUS_SKIP_PREFLIGHT"));
     assert!(start_windows.contains("NEONEXUS_SKIP_HEALTH"));
+    // `Start-Process -ArgumentList` joins an array with spaces and quotes
+    // nothing, so an argument holding a space reached the child process as two
+    // arguments. The script passes one pre-quoted command line instead.
     assert!(start_windows.contains(
-        "Start-NeoNexusSigner -Label 'committee-signer-1' -Binary 'neo-signer' -Args @('--wallet'"
+        "Start-NeoNexusSigner -Label 'committee-signer-1' -Binary 'neo-signer' -ArgLine '\"--wallet\""
     ));
     assert!(!start_windows.contains("-FilePath 'powershell'"));
-    assert!(start_windows.contains("Start-Process -FilePath $Binary -ArgumentList $Args"));
+    assert!(start_windows.contains("Start-Process -FilePath $Binary -ArgumentList $ArgLine"));
+    assert!(!start_windows.contains("-ArgumentList $Args"));
     assert!(start_windows.contains("Start-NeoNexusNode -Name 'neo-rs-validator-1'"));
     assert!(start_windows.contains("-Binary '/opt/neo-rs/neo-node'"));
-    assert!(start_windows.contains("-Args @('--config'"));
+    assert!(start_windows.contains("-ArgLine '\"--config\""));
     let stop_windows = std::fs::read_to_string(&export.stop_windows_path).unwrap();
     assert!(stop_windows.contains("Stop-Process"));
     assert!(stop_windows.contains("Stop-NeoNexusSigner -Label 'committee-signer-1'"));

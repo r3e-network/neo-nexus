@@ -70,13 +70,22 @@ pub(in crate::private_network) fn deployment_sidecar_processes(
     committee
         .signers
         .iter()
-        .filter_map(|signer| {
-            signer
-                .signer_command_plan
-                .as_ref()
-                .map(|plan| (signer, plan))
+        .map(|signer| {
+            let Some(plan) = signer.signer_command_plan.as_ref() else {
+                // Dropping this signer would report a pack that declares a
+                // sidecar as one that needs none, while `--validate-launch-pack`
+                // fails the very same state. Two answers to one fact.
+                if signer.signer_command.is_some() {
+                    anyhow::bail!(
+                        "committee signer {} declares a sidecar command but no argv execution plan; run --validate-launch-pack and rebuild the pack",
+                        signer.label
+                    );
+                }
+                return Ok(None);
+            };
+            deployment_signer_sidecar_process(root_path, signer, plan).map(Some)
         })
-        .map(|(signer, plan)| deployment_signer_sidecar_process(root_path, signer, plan))
+        .filter_map(Result::transpose)
         .collect()
 }
 

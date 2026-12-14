@@ -37,12 +37,15 @@ fn launch_readiness_blocks_active_port_conflicts_before_start() {
     };
     let nodes = vec![active, candidate.clone()];
 
+    let repo = create_repo();
+    let contexts = ConfigContextSource::new(&repo, None);
     let readiness = evaluate_launch_readiness(
         &candidate,
         &nodes,
         &[],
         temp_dir.path().join("candidate.toml"),
         temp_dir.path().join("candidate-work"),
+        &contexts,
     );
 
     assert_eq!(readiness.status_label(), "blocked");
@@ -74,12 +77,15 @@ fn launch_readiness_blocks_localhost_port_listeners_before_start() {
         pid: None,
     };
 
+    let repo = create_repo();
+    let contexts = ConfigContextSource::new(&repo, None);
     let readiness = evaluate_launch_readiness_with_port_probe(
         &node,
         std::slice::from_ref(&node),
         &[],
         temp_dir.path().join("generated.toml"),
         temp_dir.path().join("work"),
+        &contexts,
         |port| port != 10332,
     );
 
@@ -114,12 +120,15 @@ fn restart_readiness_allows_current_node_localhost_ports_before_restart() {
         pid: Some(4242),
     };
 
+    let repo = create_repo();
+    let contexts = ConfigContextSource::new(&repo, None);
     let readiness = evaluate_restart_readiness_with_port_probe(
         &node,
         std::slice::from_ref(&node),
         &[],
         temp_dir.path().join("generated.toml"),
         temp_dir.path().join("work"),
+        &contexts,
         |_| false,
     );
 
@@ -173,12 +182,15 @@ fn restart_readiness_blocks_other_active_node_port_conflicts() {
     };
     let nodes = vec![active, restarting.clone()];
 
+    let repo = create_repo();
+    let contexts = ConfigContextSource::new(&repo, None);
     let readiness = evaluate_restart_readiness_with_port_probe(
         &restarting,
         &nodes,
         &[],
         temp_dir.path().join("generated.toml"),
         temp_dir.path().join("work"),
+        &contexts,
         |_| true,
     );
 

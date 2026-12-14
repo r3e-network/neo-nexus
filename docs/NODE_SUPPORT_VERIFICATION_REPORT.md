@@ -42,7 +42,7 @@
   - **NeoCli**：由于监督器在后台无交互式终端，官方 `neo-cli` 遇到 EOF 默认退出。`LaunchPlanner` 自动补全 `--background`，确保后台长久常驻。
   - **NeoGo**：运行依赖 `neo-go node` 子命令和 `--config-file` 参数，规划器自动补齐。
   - **NeoXGeth**：Geth 默认将数据写入操作系统的 `~/.ethereum`。如果多节点运行将互相踩踏。NeoNexus 强制将 `--datadir` 锁定至工作区节点的专属目录 `<workspace>/nodes/<id>/data`。
-  - **NeoXReth (neox-rs)**：Reth 绝大部分核心网络参数仅接受命令行标志传入（TOML 仅负责 tuning）。`LaunchPlanner` 自动装配 `--chain neox-mainnet/testnet`、`--http --http.addr 127.0.0.1 --http.port <rpc_port>`、`--port <p2p_port>`，并在私有网络下强制开启 `--disable-discovery` 防止 UDP 广播泄露。
+  - **NeoXReth (neox-rs)**：Reth 绝大部分核心网络参数仅接受命令行标志传入（TOML 仅负责 tuning）。`LaunchPlanner` 自动装配 `--chain neox-mainnet/testnet`、`--http --http.addr 127.0.0.1 --http.port <rpc_port>`、`--port <p2p_port>`，在配置了 WebSocket 端口时追加 `--ws --ws.addr 127.0.0.1 --ws.port <ws_port> --ws.api eth,net,web3,txpool`，并在私有网络下强制开启 `--disable-discovery` 防止 UDP 广播泄露。
 - **安全停止与防僵尸进程 (`supervisor::termination`)**：
   - 发送终止信号前，核对正在运行进程的 `name_matches_binary`，防止 PID 复用导致误杀系统其它无关进程。
   - 强制等待进程彻底退出（Settled）后才翻转数据库状态，杜绝状态漂移。

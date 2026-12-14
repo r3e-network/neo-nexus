@@ -46,21 +46,42 @@ pub async fn federation(
 
 fn render_body(state: &WebState, params: &FederationQuery) -> anyhow::Result<String> {
     let profiles = state.workspace.list_remote_servers()?;
-    let mut latest_probes = std::collections::HashMap::with_capacity(profiles.len());
+    // The stored record is history: it stops being a statement about the peer
+    // the moment the peer is switched off, its URL changes, the monitor stops,
+    // or it simply ages out. Reading it as the peer's status would call a host
+    // nobody is polling "healthy".
+    let policy = state
+        .workspace
+        .load_remote_federation_monitor_policy()?
+        .normalized();
+    let now_unix = time::now_unix();
+    let mut readings = std::collections::HashMap::with_capacity(profiles.len());
     for profile in &profiles {
-        if let Some(probe) = state.workspace.latest_remote_server_probe(&profile.id)? {
-            latest_probes.insert(profile.id.clone(), probe);
-        }
+        let record = state.workspace.latest_remote_server_probe(&profile.id)?;
+        readings.insert(
+            profile.id.clone(),
+            read_probe(profile, record, policy, now_unix),
+        );
     }
     let filter = RemoteServerProfileFilter::new(tri_state(&params.enabled), params.q.trim());
     let visible = filter_remote_server_profiles(&profiles, &filter);
     Ok(format!(
         r#"<h1>Federation</h1>
+{monitor_note}
 {tiles}
 {filters}
 {table}
 {add_form}"#,
         add_form = add_form(),
+        monitor_note = if policy.enabled {
+            String::new()
+        } else {
+            html::notice(
+                "warn",
+                "The federation monitor is off, so no peer is being polled. What is shown \
+                 below is the last thing recorded for each peer, not its state now.",
+            )
+        },
         tiles = html::cards(&[
             ("Servers", profiles.len().to_string()),
             (
@@ -73,11 +94,31 @@ fn render_body(state: &WebState, params: &FederationQuery) -> anyhow::Result<Str
             ),
             (
                 "Healthy",
-                count_status(&latest_probes, RemoteProbeStatus::Healthy),
+                count_current(&readings, RemoteProbeStatus::Healthy)
             ),
             (
                 "Unreachable",
-                count_status(&latest_probes, RemoteProbeStatus::Unreachable),
+                count_current(&readings, RemoteProbeStatus::Unreachable),
+            ),
+            // A peer with no record at all is not a stale reading, it is
+            // the absence of one: counting it under "Not current" put a
+            // server nobody had ever polled next to a server whose last
+            // answer had aged out.
+            (
+                "Not current",
+                readings
+                    .values()
+                    .filter(|reading| reading.not_current.is_some())
+                    .count()
+                    .to_string(),
+            ),
+            (
+                "Never probed",
+                readings
+                    .values()
+                    .filter(|reading| reading.record.is_none())
+                    .count()
+                    .to_string(),
             ),
         ]),
         filters = html::typed_filter_form(
@@ -85,7 +126,9 @@ fn render_body(state: &WebState, params: &FederationQuery) -> anyhow::Result<Str
             &[],
             &[
                 html::FilterControl::Select {
-                    label: "Status",
+                    // This filters the profile switch, not the probe
+                    // status the column beside it shows.
+                    label: "Enabled",
                     name: "enabled",
                     selected: &params.enabled,
                     options: &[("", "All servers"), ("yes", "Enabled"), ("no", "Disabled")],
@@ -98,24 +141,82 @@ fn render_body(state: &WebState, params: &FederationQuery) -> anyhow::Result<Str
                 },
             ],
         ),
-        table = profile_table(&visible, &latest_probes),
+        table = profile_table(&visible, &readings),
     ))
 }
 
-fn count_status(
-    probes: &std::collections::HashMap<String, crate::federation::RemoteServerProbeRecord>,
+/// A peer's newest stored probe, and whether it still describes the peer.
+struct ProbeReading {
+    record: Option<crate::federation::RemoteServerProbeRecord>,
+    /// Set when the record is not a statement about the peer as configured now.
+    not_current: Option<&'static str>,
+}
+
+impl ProbeReading {
+    fn is_current(&self) -> bool {
+        self.record.is_some() && self.not_current.is_none()
+    }
+}
+
+/// Why the stored record cannot stand in for the peer's state.
+fn read_probe(
+    profile: &RemoteServerProfile,
+    record: Option<crate::federation::RemoteServerProbeRecord>,
+    policy: crate::federation::RemoteFederationMonitorPolicy,
+    now_unix: u64,
+) -> ProbeReading {
+    let Some(record) = record else {
+        return ProbeReading {
+            record: None,
+            not_current: None,
+        };
+    };
+    // Three intervals: one missed probe is jitter, three is nobody polling.
+    let stale_after = policy.interval_seconds.saturating_mul(3);
+    let not_current = if !profile.enabled {
+        Some("Disabled")
+    } else if !policy.enabled {
+        Some("Monitor off")
+    } else if record.base_url != profile.base_url {
+        Some("Old URL")
+    } else if now_unix.saturating_sub(record.checked_at_unix) > stale_after {
+        Some("Stale")
+    } else {
+        None
+    };
+    ProbeReading {
+        record: Some(record),
+        not_current,
+    }
+}
+
+fn count_current(
+    readings: &std::collections::HashMap<String, ProbeReading>,
     wanted: RemoteProbeStatus,
 ) -> String {
-    probes
+    readings
         .values()
-        .filter(|probe| probe.status == wanted)
+        .filter(|reading| reading.is_current())
+        .filter(|reading| {
+            reading
+                .record
+                .as_ref()
+                .is_some_and(|record| record.status == wanted)
+        })
         .count()
         .to_string()
 }
 
+fn reason_badge(reason: &str) -> String {
+    format!(
+        r#"<span class="badge stopped">{}</span>"#,
+        html::escape(reason)
+    )
+}
+
 fn profile_table(
     profiles: &[RemoteServerProfile],
-    probes: &std::collections::HashMap<String, crate::federation::RemoteServerProbeRecord>,
+    readings: &std::collections::HashMap<String, ProbeReading>,
 ) -> String {
     if profiles.is_empty() {
         return html::empty_state(
@@ -128,35 +229,48 @@ fn profile_table(
     let rows = profiles
         .iter()
         .map(|profile| {
-            let probe = probes.get(&profile.id);
+            let reading = readings.get(&profile.id);
+            let record = reading.and_then(|reading| reading.record.as_ref());
+            let not_current = reading.and_then(|reading| reading.not_current);
             let enc_id = html::urlencoding_lite(&profile.id);
+            // A record that no longer describes the peer keeps its own status
+            // badge - it is still what was recorded - but carries a second badge
+            // saying why it cannot be read as the peer's state now.
+            let status = match (not_current, record) {
+                (Some(reason), Some(record)) => {
+                    format!("{} {}", status_badge(record.status), reason_badge(reason))
+                }
+                (Some(reason), None) => reason_badge(reason),
+                (None, Some(record)) => status_badge(record.status),
+                (None, None) => html::status_badge("Unknown"),
+            };
+            let message = match (not_current, record) {
+                (Some(reason), Some(record)) => format!(
+                    "Not current ({reason}). Last recorded message: {}",
+                    record.message
+                ),
+                (_, Some(record)) => record.message.clone(),
+                (_, None) => String::new(),
+            };
             html::row(&[
                 html::cell(&profile.name),
                 html::cell(&profile.base_url),
                 html::raw_cell(&enabled_badge(profile.enabled)),
-                html::raw_cell(
-                    &probe
-                        .map(|record| status_badge(record.status))
-                        .unwrap_or_else(|| html::status_badge("Unknown")),
-                ),
-                html::raw_cell(&time::time_cell(probe.map(|record| record.checked_at_unix))),
+                html::raw_cell(&status),
+                html::raw_cell(&time::time_cell(record.map(|record| record.checked_at_unix))),
                 html::cell(
-                    &probe
+                    &record
                         .and_then(|record| record.total_nodes)
                         .map(|nodes| nodes.to_string())
                         .unwrap_or_else(|| "—".to_string()),
                 ),
                 html::cell(
-                    &probe
+                    &record
                         .and_then(|record| record.running_nodes)
                         .map(|nodes| nodes.to_string())
                         .unwrap_or_else(|| "—".to_string()),
                 ),
-                html::cell(
-                    &probe
-                        .map(|record| record.message.clone())
-                        .unwrap_or_default(),
-                ),
+                html::cell(&message),
                 html::raw_cell(&toggle_form(profile)),
                 html::raw_cell(&format!(
                     r#"<a class="btn small" href="/federation/{id}/edit">Edit</a> <a class="btn small" href="/federation/{id}/probes">History</a> <a class="btn small danger" href="/federation/{id}/delete" title="Remove this server and its probe history">Remove</a>"#,
@@ -165,12 +279,16 @@ fn profile_table(
             ])
         })
         .collect::<Vec<_>>();
+    // The headers used to read "Status" over the profile's enabled badge and
+    // "Last probe" over the probe's own status, so two columns were labelled
+    // with something they do not contain and the enabled state had no header
+    // at all. They now name the cells in order.
     html::table(
         &[
             "Server",
             "Base URL",
-            "Status",
-            "Last probe",
+            "Enabled",
+            "Probe status",
             "Checked",
             "Nodes",
             "Running",
@@ -533,12 +651,19 @@ fn edit_form_from_form(id: &str, form: &RemoteServerForm) -> String {
 /// but the history cannot be recovered, and readding the peer means typing its
 /// name and base URL again.
 pub async fn delete_form(State(state): State<WebState>, Path(id): Path<String>) -> Response {
-    let profile = state
-        .workspace
-        .list_remote_servers()
-        .ok()
-        .and_then(|profiles| profiles.into_iter().find(|profile| profile.id == id));
-    let Some(profile) = profile else {
+    // Every other consumer of this read in this file propagates with `?`.
+    // `.ok()` collapsed a failed read into "no longer configured", which
+    // would tell an operator a peer is gone when this process could not look.
+    let profiles = match state.workspace.list_remote_servers() {
+        Ok(profiles) => profiles,
+        Err(error) => {
+            let flash = html::Flash::danger(format!(
+                "The federation servers could not be read ({error}), so {id} was not confirmed to exist and nothing was removed. Try again."
+            ));
+            return Redirect::to(&flash.redirect("/federation")).into_response();
+        }
+    };
+    let Some(profile) = profiles.into_iter().find(|profile| profile.id == id) else {
         let flash = html::Flash::danger(format!("federation server {id} is no longer configured"));
         return Redirect::to(&flash.redirect("/federation")).into_response();
     };
@@ -628,6 +753,10 @@ fn journal(state: &WebState, kind: crate::events::EventKind, message: String) {
         message,
     });
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/web/federation/tests.rs"]
+mod tests;
 
 fn redirect(outcome: anyhow::Result<String>) -> Response {
     let flash = match outcome {

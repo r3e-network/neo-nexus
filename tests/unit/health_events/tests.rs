@@ -5,8 +5,9 @@ use crate::{
     events::EventSeverity,
     federation::RemoteProbeStatus,
     health_events::{
-        exit_notice, exit_was_clean, remote_probe_event_severity, rpc_health_event_severity,
-        should_record_remote_probe_event, should_record_rpc_health_event,
+        automatic_rpc_health_event_is_due, exit_notice, exit_was_clean,
+        remote_probe_event_severity, rpc_health_event_severity, should_record_remote_probe_event,
+        should_record_rpc_health_event,
     },
     rpc_health::RpcHealthStatus,
     supervisor::ProcessExit,
@@ -75,6 +76,51 @@ fn a_federation_peer_that_cannot_be_reached_outranks_one_that_is_disabled() {
         remote_probe_event_severity(RemoteProbeStatus::Unreachable),
         EventSeverity::Critical
     );
+}
+
+/// The automatic loop writes a compatibility row every round, so "the status
+/// changed" on its own announced a Critical failure on the first round a node
+/// missed — while the health state machine was still waiting for three
+/// consecutive failures before it would call that node unreachable.
+#[test]
+fn one_missed_reply_is_not_news_but_a_sustained_outage_is() {
+    use crate::observe::UNREACHABLE_AFTER_FAILURES;
+
+    // A blip: the node has not failed long enough to be called unreachable.
+    assert!(!automatic_rpc_health_event_is_due(
+        Some(RpcHealthStatus::Healthy),
+        RpcHealthStatus::Unreachable,
+        1,
+    ));
+    assert!(!automatic_rpc_health_event_is_due(
+        Some(RpcHealthStatus::Healthy),
+        RpcHealthStatus::Unreachable,
+        UNREACHABLE_AFTER_FAILURES - 1,
+    ));
+    // The same threshold the state machine uses.
+    assert!(automatic_rpc_health_event_is_due(
+        Some(RpcHealthStatus::Healthy),
+        RpcHealthStatus::Unreachable,
+        UNREACHABLE_AFTER_FAILURES,
+    ));
+    // A node already announced as down is not announced again.
+    assert!(!automatic_rpc_health_event_is_due(
+        Some(RpcHealthStatus::Unreachable),
+        RpcHealthStatus::Unreachable,
+        UNREACHABLE_AFTER_FAILURES + 4,
+    ));
+    // Recovery is written because the outage was.
+    assert!(automatic_rpc_health_event_is_due(
+        Some(RpcHealthStatus::Unreachable),
+        RpcHealthStatus::Healthy,
+        0,
+    ));
+    // And the first round a workspace ever sees is still worth one entry.
+    assert!(automatic_rpc_health_event_is_due(
+        None,
+        RpcHealthStatus::Healthy,
+        0,
+    ));
 }
 
 #[test]

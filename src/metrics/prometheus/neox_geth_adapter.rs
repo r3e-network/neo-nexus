@@ -43,55 +43,6 @@ impl NeoXGethMetricsAdapter {
         let response = client.get(self.metrics_url()).send()?;
         Ok(response.text()?)
     }
-
-    /// Add Neo X chain labels to EVM metrics
-    pub fn add_chain_labels(&self, metrics: String, node_id: &str) -> String {
-        let mut labeled = String::new();
-        let chain_label = "neo_x";
-
-        for line in metrics.lines() {
-            // Skip help comments
-            if line.starts_with("# HELP") || line.starts_with("# TYPE") {
-                labeled.push_str(line);
-                labeled.push('\n');
-                continue;
-            }
-
-            // Check if this is a real metric line
-            if line.is_empty() || line.starts_with('#') {
-                labeled.push_str(line);
-                labeled.push('\n');
-                continue;
-            }
-
-            // Add neo_node_id and neo_chain labels
-            if !line.contains("{") && !line.contains("}") {
-                // No existing labels - add them
-                labeled.push_str(line);
-                labeled.push_str("{neo_node_id=\"");
-                labeled.push_str(node_id);
-                labeled.push_str("\",neo_chain=\"");
-                labeled.push_str(chain_label);
-                labeled.push_str("\"} ");
-            } else {
-                // Has existing labels - insert after opening brace
-                let Some(insert_pos) = line.find('{').map(|position| position + 1) else {
-                    labeled.push_str(line);
-                    labeled.push('\n');
-                    continue;
-                };
-                labeled.push_str(&line[..insert_pos]);
-                labeled.push_str("neo_node_id=\"");
-                labeled.push_str(node_id);
-                labeled.push_str("\",neo_chain=\"");
-                labeled.push_str(chain_label);
-                labeled.push_str("\",");
-                labeled.push_str(&line[insert_pos..]);
-            }
-        }
-
-        labeled
-    }
 }
 
 impl Adapter for NeoXGethMetricsAdapter {

@@ -27,11 +27,18 @@ pub fn custody_notice(custody: &Custody) -> String {
     let client = match custody.client() {
         Ok(client) => client,
         Err(problem) => {
-            return format!(
-                "{}{}",
-                registry,
-                custody_band("danger", "Custody is not configured", &problem.to_string())
-            )
+            let mut band =
+                custody_band("danger", "Custody is not configured", &problem.to_string());
+            // With no profile at all, the band names a mechanism the operator
+            // cannot reach from here. Say where the answer actually lives: the
+            // manager's own environment, before it starts.
+            if custody.profiles().next().is_none() {
+                band.push_str(&html::notice(
+                    "warn",
+                    "NeoNexus reads signer backends from its own process environment when it starts, and this console cannot add one. Declare the backends the manager should load — a TOML registry pointed at by NEONEXUS_SIGNER_PROFILES_FILE is the recommended form — then restart NeoNexus.",
+                ));
+            }
+            return format!("{registry}{band}");
         }
     };
     let config = client.config();

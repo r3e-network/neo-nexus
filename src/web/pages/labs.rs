@@ -9,7 +9,7 @@ use crate::{
 use anyhow::{ensure, Context, Result};
 use axum::{
     extract::{Form, RawQuery, State},
-    response::{Html, Redirect},
+    response::{Html, IntoResponse, Redirect, Response},
 };
 use std::collections::BTreeMap;
 
@@ -181,22 +181,147 @@ pub struct Request {
     pub(super) action: String,
     pub(super) package: Option<String>,
     pub(super) magic: Option<u32>,
+    /// Present only on the second post of a stop, after the review page.
+    #[serde(default)]
+    pub(super) confirm: Option<String>,
+    /// The members the review page listed, comma separated. A confirmed stop is
+    /// checked against them, so the button cannot act on a lab that changed
+    /// between the review and the click.
+    #[serde(default)]
+    pub(super) reviewed: Option<String>,
 }
 
-pub async fn apply(State(state): State<WebState>, Form(req): Form<Request>) -> Redirect {
-    let result = tokio::task::spawn_blocking(move || operate(&state, req))
-        .await
-        .unwrap_or_else(|_| {
-            Err(anyhow::anyhow!(
-                "Lab operation failed. Check the node list."
-            ))
-        });
+pub async fn apply(State(state): State<WebState>, Form(req): Form<Request>) -> Response {
+    // Stopping a lab takes every validator in it out of service at once, so the
+    // first post answers with a review page and changes nothing. The assistant
+    // already reviews a lab operation against the members it planned for; the
+    // page button had no such step, and a prompt drawn by the bundled script
+    // would not appear at all under this content security policy.
+    if req.action == "stop" && req.confirm.as_deref() != Some("yes") {
+        let magic = req.magic;
+        let body = tokio::task::spawn_blocking(move || review_stop(&state, magic))
+            .await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("Unable to load the lab")))
+            .unwrap_or_else(|error| html::notice("danger", &error.to_string()));
+        return Html(html::layout("Private labs", "labs", "", &body)).into_response();
+    }
+    let result = tokio::task::spawn_blocking(move || {
+        // A confirmed stop is pinned to the members the review page showed. The
+        // assistant already plans against the members it proposed; the page
+        // button used to stop whatever the lab happened to contain when the
+        // click arrived.
+        let expected = if req.action == "stop" {
+            Some(reviewed_members(&state, req.reviewed.as_deref())?)
+        } else {
+            None
+        };
+        operate_reviewed(&state, req, expected, None)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(anyhow::anyhow!(
+            "Lab operation failed. Check the node list."
+        ))
+    });
     let flash = result.map_or_else(|e| html::Flash::danger(e.to_string()), html::Flash::ok);
-    Redirect::to(&flash.redirect("/private-network"))
+    Redirect::to(&flash.redirect("/private-network")).into_response()
 }
 
-pub(super) fn operate(state: &WebState, req: Request) -> Result<String> {
-    operate_reviewed(state, req, None, None)
+/// What stopping this lab would do, and the only button that does it.
+fn review_stop(state: &WebState, magic: Option<u32>) -> Result<String> {
+    let magic = magic.context("Select a lab")?;
+    let repository = &state.engine_state().repository;
+    let groups = repository.lab_groups()?;
+    let mut members = repository
+        .list_nodes()?
+        .into_iter()
+        .filter(|node| groups.get(&node.id) == Some(&magic))
+        .collect::<Vec<_>>();
+    members.sort_by(|left, right| left.id.cmp(&right.id));
+    ensure!(!members.is_empty(), "Lab was not found");
+    let running = members
+        .iter()
+        .filter(|node| node.status.is_active() || node.pid.is_some())
+        .count();
+    let rows = members
+        .iter()
+        .map(|node| {
+            html::row(&[
+                html::cell(&node.name),
+                html::cell(&node.node_type.to_string()),
+                html::cell(node.status.label()),
+                html::cell(
+                    &node
+                        .pid
+                        .map_or_else(|| "no process".to_string(), |pid| pid.to_string()),
+                ),
+            ])
+        })
+        .collect::<Vec<_>>();
+    let reviewed = members
+        .iter()
+        .map(|node| node.id.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(format!(
+        r#"{breadcrumb}
+{head}
+{consequence}
+{table}
+<form method="post" action="/private-network">
+<input type="hidden" name="action" value="stop">
+<input type="hidden" name="confirm" value="yes">
+<input type="hidden" name="magic" value="{magic}">
+<input type="hidden" name="reviewed" value="{reviewed}">
+<div class="form-actions">
+<button class="danger" type="submit">Stop this lab</button>
+<a class="btn" href="/private-network">Cancel</a>
+{pending}
+</div>
+</form>"#,
+        breadcrumb = html::breadcrumb(&[("Private labs", "/private-network"), ("Stop lab", "")]),
+        head = html::page_head("Stop this lab?", "Nothing has been changed yet.", ""),
+        consequence = html::notice(
+            "danger",
+            &format!(
+                "{running} of {} members are running and will be signalled to stop. The lab's chain stops advancing while they are down; the stores stay on disk and nothing is deleted. Members that are already stopped are left alone.",
+                members.len()
+            )
+        ),
+        table = html::table(&["Member", "Client", "State", "Process"], &rows),
+        reviewed = html::escape(&reviewed),
+        pending = html::pending_marker("Stopping…"),
+    ))
+}
+
+/// The members the review page listed, re-read so the stop is checked against
+/// what the operator actually confirmed.
+fn reviewed_members(
+    state: &WebState,
+    reviewed: Option<&str>,
+) -> Result<Vec<crate::types::NodeConfig>> {
+    let ids: Vec<&str> = reviewed
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .collect();
+    ensure!(
+        !ids.is_empty(),
+        "This stop was not confirmed from a review page. Start again from the lab page."
+    );
+    let mut members: Vec<_> = state
+        .workspace
+        .list_nodes()?
+        .into_iter()
+        .filter(|node| ids.contains(&node.id.as_str()))
+        .collect();
+    ensure!(
+        members.len() == ids.len(),
+        "私链成员或进程状态已变化，请重新确认。"
+    );
+    members.sort_by(|left, right| left.id.cmp(&right.id));
+    Ok(members)
 }
 
 pub(super) fn operate_reviewed(

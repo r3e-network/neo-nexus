@@ -135,17 +135,19 @@ impl WorkspaceCommands {
         &self,
         node: &NodeConfig,
         config_path: &std::path::Path,
+        registry: Option<&crate::signing::SignerRegistry>,
     ) -> Result<crate::config::ConfigReconciliationReport> {
         let plugins = self.repository.list_plugin_states(&node.id)?;
-        let role = self.repository.load_node_role(&node.id)?;
-        let mut context = role.map_or_else(
-            crate::config::GenerationContext::default,
-            crate::config::GenerationContext::for_role,
-        );
-        if let Some(parent) = config_path.parent() {
-            context = context.with_node_dir(parent);
-        }
-        let context = self.repository.lab_context(node, context, config_path)?;
+        // The file this writes has to be the one a launch writes, signer
+        // included. A role-only context here rewrote signer-bound nodes with
+        // their signing sections disabled and then reported the result as
+        // matching.
+        let context = crate::core::node_signer::expected_config_context(
+            &self.repository,
+            registry,
+            node,
+            config_path,
+        )?;
         crate::config::ConfigReconciler::reconcile_with_context(
             node,
             &plugins,
@@ -206,6 +208,18 @@ impl WorkspaceCommands {
             .create_api_token(name, permissions, expires_at)
     }
 
+    /// Replace the tokens that hold `permission` and nothing else with a
+    /// freshly minted one, reporting what was revoked and what was left.
+    pub fn rotate_api_token_for_permission(
+        &self,
+        permission: &crate::wallet::TokenPermission,
+        name: &str,
+        expires_at: Option<i64>,
+    ) -> Result<crate::repository::ApiTokenRotation> {
+        self.repository
+            .rotate_api_token_for_permission(permission, name, expires_at)
+    }
+
     pub fn delete_api_token(&self, id: &str) -> Result<usize> {
         self.repository.delete_api_token(id)
     }
@@ -241,6 +255,12 @@ impl WorkspaceCommands {
         installation: &crate::plugins::PluginInstallation,
     ) -> Result<()> {
         self.repository.upsert_plugin_installation(installation)
+    }
+
+    /// Forget one plugin installation record; the files are not touched.
+    pub fn delete_plugin_installation(&self, node_id: &str, plugin_id: &str) -> Result<usize> {
+        self.repository
+            .delete_plugin_installation(node_id, plugin_id)
     }
 
     pub fn apply_node_role_plan(&self, node_id: &str, plan: &crate::roles::RolePlan) -> Result<()> {
@@ -329,6 +349,11 @@ impl WorkspaceCommands {
         self.repository.upsert_runtime_installation(installation)
     }
 
+    /// Forget one runtime installation record; the files stay on disk.
+    pub fn delete_runtime_installation(&self, package_id: &str) -> Result<usize> {
+        self.repository.delete_runtime_installation(package_id)
+    }
+
     pub fn set_node_signer_key(
         &self,
         node_id: &str,
@@ -360,5 +385,34 @@ impl WorkspaceCommands {
     ) -> Result<bool> {
         self.repository
             .record_hermes_heartbeat(node_id, agent_version)
+    }
+
+    pub fn save_hermes_skill(
+        &self,
+        skill: &crate::agents::hermes_skill::HermesSkill,
+    ) -> Result<crate::agents::hermes_skill::HermesSkillSave> {
+        self.repository.save_hermes_skill(skill)
+    }
+
+    pub fn set_hermes_skill_state(
+        &self,
+        node_id: &str,
+        skill_id: &str,
+        state: crate::agents::hermes_skill::HermesSkillState,
+        at_unix: i64,
+    ) -> Result<bool> {
+        self.repository
+            .set_hermes_skill_state(node_id, skill_id, state, at_unix)
+    }
+
+    pub fn record_hermes_skill_outcome(
+        &self,
+        node_id: &str,
+        skill_id: &str,
+        helped: bool,
+        at_unix: i64,
+    ) -> Result<Option<(i64, i64)>> {
+        self.repository
+            .record_hermes_skill_outcome(node_id, skill_id, helped, at_unix)
     }
 }

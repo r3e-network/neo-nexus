@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::redaction::redact_sensitive_text;
+
 pub(super) fn check_committee_signer(
     checks: &mut Vec<LaunchPackValidationCheck>,
     root_path: &Path,
@@ -84,7 +86,10 @@ fn check_signer_sidecar(
         } else {
             LaunchPackValidationStatus::Fail
         },
-        command.to_string(),
+        // The report is a file the operator keeps and shares. A command that
+        // failed validation is exactly the one that may carry a secret, so it
+        // is printed through the same redaction the sidecar report uses.
+        redact_sensitive_text(command),
     );
     add_check(
         checks,
@@ -129,6 +134,6 @@ fn check_signer_sidecar_template(
         } else {
             LaunchPackValidationStatus::Fail
         },
-        template.to_string(),
+        redact_sensitive_text(template),
     );
 }

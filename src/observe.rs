@@ -39,7 +39,7 @@ mod sample;
 pub(crate) use sample::carry_forward;
 mod schedule;
 
-pub use classify::{classify, HealthInputs, HealthPolicy};
+pub use classify::{classify, HealthInputs, HealthPolicy, UNREACHABLE_AFTER_FAILURES};
 pub use derive::{derive, Derived, ReferenceHead};
 pub use evidence::{Evidence, NotSampled, Observation};
 pub use fleet::reference_heads;

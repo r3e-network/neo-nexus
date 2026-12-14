@@ -148,8 +148,15 @@ impl Monitor {
         {
             return;
         }
-        let Ok(sources) = repo.cache_sources() else {
-            return;
+        let sources = match repo.cache_sources() {
+            Ok(sources) => sources,
+            Err(error) => {
+                // Nothing below can run without the source list, and saying
+                // nothing leaves the last journal entry claiming the cache is
+                // healthy at a height nobody has checked since.
+                log::warn!("Cannot read N3 cache sources: {error:#}");
+                return;
+            }
         };
         self.prior.retain(|_, (p, _)| sources.contains(p));
         if let Some(task) = self.worker.take() {
@@ -195,9 +202,37 @@ impl Monitor {
                                 log::warn!("Cache health event failed: {e}");
                             }
                         }
+                    } else {
+                        log::warn!(
+                            "Automatic N3 caching result for network {} was not adopted: its source node is not running",
+                            p.magic
+                        );
                     }
                 }
-                Ok(_) => {}
+                Ok((p, _)) => {
+                    // The policy changed while the worker ran, so its result
+                    // describes a source set this workspace no longer has. It is
+                    // not adopted — and saying nothing left the last journal
+                    // entry claiming the cache was healthy.
+                    log::warn!(
+                        "Automatic N3 caching result for network {} was not adopted: the cache sources changed while it ran",
+                        p.magic
+                    );
+                    if let Some(node) = nodes.iter().find(|n| n.id == p.node_id) {
+                        if let Err(e) = repo.record_event(NewRuntimeEvent {
+                            node_id: Some(node.id.clone()),
+                            node_name: Some(node.name.clone()),
+                            kind: EventKind::BlockCacheHealthChanged,
+                            severity: EventSeverity::Warning,
+                            message: format!(
+                                "自动缓存结果未采纳：缓存来源或策略在本次运行期间已变化（网络 {}）。本轮结果已丢弃，下一轮按新配置重试。",
+                                p.magic
+                            ),
+                        }) {
+                            log::warn!("Cache health event failed: {e}");
+                        }
+                    }
+                }
                 Err(_) => log::warn!("Automatic N3 caching worker stopped unexpectedly"),
             }
         }
@@ -231,3 +266,7 @@ impl Monitor {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/core/block_cache_follow.rs"]
+mod tests;

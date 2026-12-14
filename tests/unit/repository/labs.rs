@@ -283,3 +283,183 @@ fn private_lab_persists_only_public_identity_and_refuses_replaced_wallets() -> R
     assert_eq!(repo.list_nodes()?.len(), 2);
     Ok(())
 }
+
+/// Readiness has to describe the file a launch writes, not a plain node.
+///
+/// Diagnostics rendered every node from its definition alone, so a lab
+/// validator was reported on the default private magic with an empty seed list
+/// and an empty committee - a network it does not join - and carried two
+/// warnings no operator could clear while the file on disk held its own magic
+/// and its own committee.
+#[test]
+fn readiness_describes_the_lab_network_a_launch_writes() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("nodes");
+    let repo = Repository::open(temp.path().join("test.db"))?;
+    let binary = temp.path().join("fixture");
+    let bytes = b"fixture";
+    fs::write(&binary, bytes)?;
+    let runtime = RuntimeInstallation {
+        package_id: "test".into(),
+        label: "fixture".into(),
+        version: "0.122".into(),
+        node_type: NodeType::NeoGo,
+        platform: crate::runtime::RuntimePlatform::current(),
+        binary_path: binary.clone(),
+        bytes: bytes.len() as u64,
+        sha256: crate::snapshots::sha256_bytes(bytes),
+        signature_verified: false,
+        signer_public_key: None,
+        installed_at_unix: 1,
+    };
+    let solo = repo.create_private_lab(&root, PrivateNetworkTemplate::SingleValidator, &runtime)?;
+    let node = solo[0].clone();
+    let dir = root.join(&node.id);
+    let managed = crate::config::ConfigExporter::managed_target_path(&dir, &node);
+    let contexts = crate::diagnostics::ConfigContextSource::new(&repo, None);
+    let readiness =
+        crate::diagnostics::evaluate_launch_readiness(&node, &solo, &[], &managed, &dir, &contexts);
+
+    let magic = repo.lab_groups()?[&node.id];
+    assert!(
+        readiness.checks.iter().any(|check| {
+            check.title == "Config network" && check.detail.contains(&magic.to_string())
+        }),
+        "readiness validated the default private magic instead of the lab's: {:?}",
+        readiness.checks
+    );
+    assert!(
+        !readiness.checks.iter().any(|check| {
+            check.severity == crate::diagnostics::CheckSeverity::Warning
+                && (check.title == "Config seeds" || check.title == "Config consensus")
+        }),
+        "a single-validator lab still carries a finding it cannot clear: {:?}",
+        readiness.checks
+    );
+    Ok(())
+}
+
+/// An exported configuration has to belong to the network the node runs in.
+///
+/// The workspace export rendered every node from its duty alone, so a lab
+/// validator was exported with the default magic, no seeds and no committee -
+/// a different network from the one it runs in, while the page said the export
+/// was the same artifact the CLI writes.
+#[test]
+fn a_workspace_config_export_carries_the_lab_identity() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("nodes");
+    let repo = Repository::open(temp.path().join("test.db"))?;
+    let binary = temp.path().join("fixture");
+    let bytes = b"fixture";
+    fs::write(&binary, bytes)?;
+    let runtime = RuntimeInstallation {
+        package_id: "test".into(),
+        label: "fixture".into(),
+        version: "0.122".into(),
+        node_type: NodeType::NeoGo,
+        platform: crate::runtime::RuntimePlatform::current(),
+        binary_path: binary.clone(),
+        bytes: bytes.len() as u64,
+        sha256: crate::snapshots::sha256_bytes(bytes),
+        signature_verified: false,
+        signer_public_key: None,
+        installed_at_unix: 1,
+    };
+    let solo = repo.create_private_lab(&root, PrivateNetworkTemplate::SingleValidator, &runtime)?;
+    let node = solo[0].clone();
+    let magic = repo.lab_groups()?[&node.id];
+    let key = repo.lab_validator_key(&node.id)?.expect("a validator key");
+
+    let export = crate::config::WorkspaceConfigExporter::write(
+        temp.path().join("export"),
+        &repo,
+        None,
+        &[(node.clone(), Vec::new())],
+        "test",
+    )?;
+    let text = fs::read_to_string(&export.report.nodes[0].path)?;
+
+    assert!(
+        text.contains(&magic.to_string()),
+        "the export lost the lab magic:\n{text}"
+    );
+    assert!(
+        text.to_ascii_lowercase()
+            .contains(&key.to_ascii_lowercase()),
+        "the export lost the committee key:\n{text}"
+    );
+    assert!(
+        text.contains("lab-wallet.json"),
+        "the export lost the validator wallet:\n{text}"
+    );
+    Ok(())
+}
+
+/// A lab member's network, peers and managed configuration are fixed, and the
+/// workspace refuses the change rather than letting the frozen seed list keep
+/// dialling a port nothing listens on.
+///
+/// The detail page renders the P2P port `readonly`, which is presentation. The
+/// rule lives in the schema (`protect_lab_network`), so a forged form, the node
+/// editor and the assistant's listener operation are refused in the same place.
+/// Nothing pinned it: dropping the trigger would have broken every lab quietly.
+#[test]
+fn a_lab_member_cannot_change_its_network_or_p2p_port() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("nodes");
+    let repo = Repository::open(temp.path().join("test.db"))?;
+    let binary = temp.path().join("fixture");
+    let bytes = b"fixture";
+    fs::write(&binary, bytes)?;
+    let runtime = RuntimeInstallation {
+        package_id: "test".into(),
+        label: "fixture".into(),
+        version: "0.122".into(),
+        node_type: NodeType::NeoGo,
+        platform: crate::runtime::RuntimePlatform::current(),
+        binary_path: binary.clone(),
+        bytes: bytes.len() as u64,
+        sha256: crate::snapshots::sha256_bytes(bytes),
+        signature_verified: false,
+        signer_public_key: None,
+        installed_at_unix: 1,
+    };
+    let solo = repo.create_private_lab(&root, PrivateNetworkTemplate::SingleValidator, &runtime)?;
+    let node = solo[0].clone();
+    let input = |p2p_port: u16, rpc_port: u16| NewNode {
+        name: node.name.clone(),
+        node_type: node.node_type,
+        network: node.network,
+        binary_path: node.binary_path.clone(),
+        args: node.args.clone(),
+        runtime_version: node.runtime_version.clone(),
+        storage_engine: node.storage_engine,
+        rpc_port,
+        p2p_port,
+        ws_port: node.ws_port,
+    };
+
+    let moved = repo
+        .update_node_network(&node, &input(node.p2p_port + 1, node.rpc_port))
+        .expect_err("a lab member's P2P port is fixed");
+    assert!(
+        moved.to_string().contains("Private lab members"),
+        "the refusal has to say what stopped it: {moved}"
+    );
+    assert_eq!(repo.node_by_name_or_id(&node.id)?.p2p_port, node.p2p_port);
+
+    // The editor writes the whole row and is refused by the same rule.
+    assert!(repo
+        .update_node(&node.id, input(node.p2p_port + 1, node.rpc_port))
+        .is_err());
+    assert_eq!(repo.node_by_name_or_id(&node.id)?.p2p_port, node.p2p_port);
+
+    // RPC and WebSocket are the two listeners a lab member may still move.
+    repo.update_node_network(&node, &input(node.p2p_port, node.rpc_port + 100))?;
+    assert_eq!(
+        repo.node_by_name_or_id(&node.id)?.rpc_port,
+        node.rpc_port + 100
+    );
+    Ok(())
+}

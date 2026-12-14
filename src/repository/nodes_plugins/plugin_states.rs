@@ -23,7 +23,7 @@ impl Repository {
                 },
             )
             .with_context(|| format!("node {node_id} was not found"))?;
-        crate::plugins::ensure_plugin_configuration_supported(
+        crate::plugins::ensure_plugin_toggle_supported(
             NodeType::from_str(&node_type_raw)?,
             plugin_id,
         )?;

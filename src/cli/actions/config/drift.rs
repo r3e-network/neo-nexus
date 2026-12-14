@@ -121,15 +121,36 @@ fn load_node_context(
     crate::core::workspace::GenerationContext,
 )> {
     let plugins = repository.list_plugin_states(&node.id)?;
-    let role = repository.load_node_role(&node.id)?;
-    let mut context = role.map_or_else(
-        crate::core::workspace::GenerationContext::default,
-        crate::core::workspace::GenerationContext::for_role,
-    );
-    if let Some(parent) = config_path.parent() {
-        context = context.with_node_dir(parent);
-    }
-    Ok((plugins, repository.lab_context(node, context, config_path)?))
+    // The expectation is the file a launch writes, signer included: comparing a
+    // signer-bound node against a wallet-less render reported drift that never
+    // existed, and reconciling it wrote the duty off.
+    let registry = signer_registry_for(repository, node)?;
+    let context = crate::core::node_signer::expected_config_context(
+        repository,
+        registry.as_ref(),
+        node,
+        config_path,
+    )?;
+    Ok((plugins, context))
+}
+
+/// The registry a signing node needs, loaded only when it needs one.
+fn signer_registry_for(
+    repository: &Repository,
+    node: &NodeConfig,
+) -> Result<Option<crate::signing::SignerRegistry>> {
+    signer_registry_for_any(repository, std::iter::once(node))
+}
+
+/// The same for a set of nodes: one registry covers every node that needs one.
+///
+/// The rule itself lives with the signer dispatch, because drift, export and
+/// diagnostics all have to agree on which nodes sign.
+pub(super) fn signer_registry_for_any<'a>(
+    repository: &Repository,
+    nodes: impl IntoIterator<Item = &'a NodeConfig>,
+) -> Result<Option<crate::signing::SignerRegistry>> {
+    crate::core::node_signer::signer_registry_for_any(repository, nodes)
 }
 
 fn open_workspace(db_path: &str) -> Result<Repository> {

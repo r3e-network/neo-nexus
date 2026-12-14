@@ -33,7 +33,7 @@ pub(in crate::config::validation) fn validate_neo_rs_config(
 
     network::check(node, profile, report, &value);
     storage::check(node, report, &value);
-    p2p::check(node, profile, report, &value);
+    p2p::check(node, profile, context, report, &value);
     rpc::check(node, report, &value);
     consensus::check(profile, context, report, &value);
     blockchain::check(node, report, &value);

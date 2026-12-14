@@ -1,5 +1,7 @@
 use super::super::*;
 
+use crate::redaction::redact_sensitive_text;
+
 pub(in crate::private_network) fn validate_signer_command(value: &str) -> Result<String> {
     let command = value.trim();
     if command.is_empty() {
@@ -17,7 +19,41 @@ pub(in crate::private_network) fn validate_signer_command(value: &str) -> Result
     if command.contains('|') {
         anyhow::bail!("signer sidecar command must not contain pipe separators");
     }
+    // The command is copied into the manifest, the runbook, the wallet
+    // provisioning document and the validation report, and the pack states
+    // that it carries references only. A command whose own redaction changes
+    // it contradicts the pack it is written into, so it is refused here rather
+    // than copied into four files and flagged after the fact.
+    if command_carries_secret_material(command) {
+        anyhow::bail!(
+            "signer sidecar command must not carry a password, token or other secret; the launch pack holds references only — have the sidecar read its own configuration"
+        );
+    }
     Ok(command.to_string())
+}
+
+/// Whether redacting the command changes any of its tokens.
+///
+/// Compared token by token, because redaction also normalises whitespace and
+/// a command with two spaces between arguments is not carrying a secret. A
+/// `{placeholder}` that redaction masks is a reference, not a secret: it is
+/// substituted from the signer's own fields before the command runs.
+fn command_carries_secret_material(command: &str) -> bool {
+    let tokens = command.split_whitespace().collect::<Vec<_>>();
+    let redacted = redact_sensitive_text(command);
+    let redacted = redacted.split_whitespace().collect::<Vec<_>>();
+    redacted.len() != tokens.len()
+        || tokens.iter().zip(&redacted).any(|(token, masked)| {
+            token != masked && !(token.starts_with('{') && token.ends_with('}'))
+        })
+}
+
+fn plan_carries_secret_material(plan: &SignerCommandPlan) -> bool {
+    let joined = std::iter::once(plan.binary.as_str())
+        .chain(plan.arguments.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ");
+    command_carries_secret_material(&joined)
 }
 
 pub(in crate::private_network) fn parse_signer_command_plan(
@@ -92,6 +128,13 @@ pub(in crate::private_network) fn validate_signer_command_plan(
     validate_signer_command_token(&plan.binary, "binary")?;
     for (index, argument) in plan.arguments.iter().enumerate() {
         validate_signer_command_token(argument, &format!("argument {}", index + 1))?;
+    }
+    // A plan read back from a manifest on disk was never checked as a whole
+    // command, and the sidecar report prints its arguments verbatim.
+    if plan_carries_secret_material(plan) {
+        anyhow::bail!(
+            "signer sidecar command plan must not carry a password, token or other secret"
+        );
     }
     Ok(())
 }

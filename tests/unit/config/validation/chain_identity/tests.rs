@@ -181,6 +181,7 @@ fn a_committee_too_small_for_its_validator_count_is_critical() {
             validators_count: Some(4),
             committee_is_expressible: true,
         },
+        false,
     );
     let committee = report
         .checks
@@ -214,6 +215,7 @@ fn an_absent_key_is_critical_where_an_empty_one_is_only_a_warning() {
             validators_count: None,
             committee_is_expressible: true,
         },
+        false,
     );
     assert!(absent
         .checks
@@ -230,9 +232,63 @@ fn an_absent_key_is_critical_where_an_empty_one_is_only_a_warning() {
             validators_count: Some(0),
             committee_is_expressible: true,
         },
+        false,
     );
     assert!(empty
         .checks
         .iter()
         .all(|check| check.severity == ConfigValidationSeverity::Warning));
+}
+
+/// A single-validator private chain has no peers by construction.
+///
+/// The node holds the consensus duty and its own key is the whole standby
+/// committee, so an empty seed list is the shape of the network. Warning about
+/// it leaves an operator with an open finding they cannot clear and no way to
+/// tell it from the node that really is stranded at height zero.
+#[test]
+fn a_node_that_is_its_own_chain_is_not_faulted_for_having_no_seeds() {
+    let mut report = empty_report(NodeType::NeoGo);
+    check_chain_identity(
+        &mut report,
+        &node(NodeType::NeoGo, Network::Private),
+        &ChainIdentity {
+            seed_count: Some(0),
+            committee_count: Some(1),
+            validators_count: Some(1),
+            committee_is_expressible: true,
+        },
+        true,
+    );
+    let seeds = report
+        .checks
+        .iter()
+        .find(|check| check.title == "Seed list")
+        .expect("the seed list is checked");
+    assert_eq!(seeds.severity, ConfigValidationSeverity::Pass);
+    assert!(seeds.detail.contains("only member of its private chain"));
+}
+
+/// The exemption is narrow: a duty that does not sign, or a committee with
+/// anyone else in it, still has to reach somebody.
+#[test]
+fn only_a_single_validator_consensus_node_produces_its_own_blocks() {
+    let profile = crate::config::RuntimeConfigProfile {
+        network_magic: 1,
+        seed_nodes: Vec::new(),
+        committee_public_keys: vec!["02ab".to_string()],
+        validators_count: 1,
+        consensus_enabled: true,
+    };
+    let consensus = crate::config::GenerationContext::for_role(crate::roles::NodeRole::Consensus);
+    assert!(produces_own_blocks(Some(&profile), &consensus));
+    assert!(!produces_own_blocks(None, &consensus));
+    assert!(!produces_own_blocks(
+        Some(&profile),
+        &crate::config::GenerationContext::default()
+    ));
+    let mut two = profile.clone();
+    two.committee_public_keys.push("02cd".to_string());
+    two.validators_count = 2;
+    assert!(!produces_own_blocks(Some(&two), &consensus));
 }

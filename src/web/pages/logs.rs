@@ -3,7 +3,7 @@
 //! files requires a deliberate POST with explicit confirmation.
 
 use axum::{
-    extract::{Query, RawQuery, State},
+    extract::{Path, Query, RawQuery, State},
     http::{header, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
 };
@@ -76,7 +76,7 @@ pub async fn download_logs(
         return (StatusCode::NOT_FOUND, format!("node {id} was not found")).into_response();
     };
     let log_path = log_path_for(state.workspace_child_dir("logs"), selected);
-    let snapshot = match LogReader::snapshot(&log_path, READ_BUDGET_BYTES) {
+    let snapshot = match LogReader::snapshot_with_file_positions(&log_path, READ_BUDGET_BYTES) {
         Ok(snapshot) => snapshot,
         Err(error) => {
             return (
@@ -86,9 +86,17 @@ pub async fn download_logs(
                 .into_response();
         }
     };
-    let visible = visible_lines(&params.lines);
-    let (_, shown) = matching_tail(&snapshot, &params, visible);
-    let body = numbered_lines(&shown);
+    // A download is not the page: the operator asked for the log, so the whole
+    // read window is written unless they narrowed it themselves. `lines` still
+    // caps it when they did, and the header says which of the two happened.
+    let visible = if params.lines.trim().is_empty() {
+        usize::MAX
+    } else {
+        visible_lines(&params.lines)
+    };
+    let (matching, shown) = matching_tail(&snapshot, &params, visible);
+    let mut body = download_header(selected, &snapshot, &params, matching, shown.len());
+    body.push_str(&numbered_lines(&shown));
 
     let slug = super::nodes::sanitize_k8s_slug(&selected.name);
     let filename = format!("node-{slug}.log");
@@ -102,6 +110,60 @@ pub async fn download_logs(
         headers.insert(header::CONTENT_DISPOSITION, val);
     }
     response
+}
+
+/// What the downloaded file says about itself.
+///
+/// A download used to be the page's 200-line window with nothing said about
+/// it, so a complete log file arrived as a truncated one and the reader had no
+/// way to know. Every limit that applies is stated here. The search pattern is
+/// named rather than echoed: it is what the operator typed, and it may be the
+/// very secret they were checking for.
+fn download_header(
+    node: &NodeConfig,
+    snapshot: &LogSnapshot,
+    params: &LogQuery,
+    matching: usize,
+    shown: usize,
+) -> String {
+    let window = if snapshot.truncated {
+        format!("the last {READ_BUDGET_BYTES} bytes of the file, complete lines only")
+    } else {
+        "the whole file".to_string()
+    };
+    let mut filters = Vec::new();
+    if !params.query.trim().is_empty() {
+        filters.push("a search pattern".to_string());
+    }
+    if !params.level.trim().is_empty() {
+        // The two levels the form offers are named; anything else is a value
+        // somebody typed, and this file is meant to be shared.
+        filters.push(match params.level.trim() {
+            level @ ("warn" | "error") => format!("level {level}"),
+            _ => "a level filter".to_string(),
+        });
+    }
+    let filters = if filters.is_empty() {
+        "none".to_string()
+    } else {
+        filters.join(", ")
+    };
+    let numbers = if snapshot.numbers_are_file_positions() {
+        "# line numbers are positions in the log file\n"
+    } else {
+        "# line numbers count from the first line shown; the log before this window was not read\n"
+    };
+    let mut header = format!(
+        "# NeoNexus log export\n# node: {}\n# file: {}\n# window: {window}\n# filters: {filters}\n# lines: {shown} of {matching} matching lines in that window\n{numbers}# secrets are masked before export\n",
+        node.name,
+        snapshot.path.display()
+    );
+    if shown < matching {
+        header.push_str(&format!(
+            "# truncated: this file holds the last {shown} matching lines of the {matching} in the window. Ask for more with ?lines=N (up to {MAX_VISIBLE_LINES}), or read the log file on the node host.\n"
+        ));
+    }
+    header
 }
 
 /// The confirmation page for the one destructive action on this page.
@@ -126,6 +188,112 @@ pub async fn clear_logs_confirmation(
     let selected = pick_node(&nodes, &params.node);
     let body = clear_logs_confirmation_page(selected);
     Html(html::layout("Clear logs", "logs", "", &body)).into_response()
+}
+
+/// The confirmation step before one node's log is truncated.
+///
+/// The control used to post straight to the truncation with a `data-confirm`
+/// attribute, which is behaviour of the bundled script: with scripting
+/// disabled, the first click truncated the file with nothing in between to
+/// read. Truncation cannot be undone, so it gets a page of its own.
+pub async fn clear_node_logs_confirmation(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let nodes = match state.workspace.list_nodes() {
+        Ok(nodes) => nodes,
+        Err(error) => {
+            let body = html::notice("danger", &format!("failed to load nodes: {error}"));
+            return Html(html::layout("Clear log", "logs", "", &body)).into_response();
+        }
+    };
+    let Some(node) = nodes.into_iter().find(|node| node.id == id) else {
+        let body = html::notice(
+            "danger",
+            "That node no longer exists, so there is no log of its own to clear.",
+        );
+        return Html(html::layout("Clear log", "logs", "", &body)).into_response();
+    };
+    let log_path = log_path_for(state.workspace_child_dir("logs"), &node);
+    let size = std::fs::metadata(&log_path).map(|meta| meta.len());
+    let enc_id = html::urlencoding_lite(&node.id);
+    let monitoring = format!("/nodes/{enc_id}?tab=tab-monitoring");
+    // Only the one return path this control defines is carried through. An
+    // arbitrary value in the query is not echoed into the form, so the page
+    // cannot be used to post somewhere else.
+    let return_to =
+        html::query_value(query.as_deref(), "return_to").filter(|value| *value == monitoring);
+    let name = html::escape(&node.name);
+    let size_text = match size {
+        Ok(bytes) => format_bytes(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            "no log file exists yet, so clearing it creates an empty one".to_string()
+        }
+        // This is the one sentence on a destructive confirmation page that
+        // changes the decision. A stat that failed for any other reason —
+        // permissions, a lock, a busy volume — does not mean there is nothing
+        // to lose.
+        Err(error) => format!(
+            "the size could not be read ({error}); the file may still hold content, so download it before clearing"
+        ),
+    };
+    let process = if node.status.is_running() {
+        "running — it is still writing to this file"
+    } else {
+        "not running"
+    };
+    let hidden = return_to.as_ref().map_or_else(String::new, |value| {
+        format!(
+            r#"<input type="hidden" name="return_to" value="{}">"#,
+            html::escape(value)
+        )
+    });
+    let cancel = return_to.unwrap_or_else(|| format!("/logs?node={enc_id}"));
+    let detail = format!(
+        "This truncates {name}'s log file to zero bytes. What it holds cannot be recovered from \
+         the console — download the log first if you may need it. A running node keeps writing \
+         to the same file and its open handle stays valid; nothing else in the workspace is \
+         touched."
+    );
+    let body = format!(
+        r#"{breadcrumb}
+{head}
+{detail}
+<dl class="token-meta" style="display: grid; grid-template-columns: 140px 1fr; gap: 8px; font-size: 13px;">
+    <dt class="muted">Node</dt>
+    <dd>{name}</dd>
+    <dt class="muted">Log file</dt>
+    <dd class="mono">{path}</dd>
+    <dt class="muted">Size now</dt>
+    <dd>{size}</dd>
+    <dt class="muted">Process</dt>
+    <dd>{process}</dd>
+</dl>
+<form method="post" action="/nodes/{enc_id}/logs/clear">
+{hidden}
+<div class="form-actions">
+<button class="danger" type="submit">Truncate {name}'s log</button>
+<a class="btn" href="{cancel}">Cancel</a>
+</div>
+</form>"#,
+        breadcrumb =
+            html::breadcrumb(&[("NeoNexus", "/"), ("Logs", "/logs"), ("Clear one log", ""),]),
+        head = html::page_head(
+            &format!("Clear {}'s log?", node.name),
+            "This truncates the file. It cannot be undone.",
+            "",
+        ),
+        detail = html::notice("danger", &detail),
+        name = name,
+        path = html::escape(&log_path.display().to_string()),
+        size = size_text,
+        process = process,
+        hidden = hidden,
+        cancel = html::escape(&cancel),
+        enc_id = enc_id,
+    );
+    Html(html::layout("Clear log", "logs", "", &body)).into_response()
 }
 
 fn render_body(state: &WebState, nodes: &[NodeConfig], params: &LogQuery) -> String {
@@ -187,8 +355,11 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], params: &LogQuery) -> Str
     let download_link = format!(
         r#"<a class="btn" href="/nodes/{enc_id}/logs/download{dl_suffix}" download>Download log</a>"#
     );
+    // A link to a confirmation page rather than a form that truncates on the
+    // first click: `data-confirm` is behaviour of the bundled script, and with
+    // scripting disabled there is nothing between the click and the loss.
     let clear_node_form = format!(
-        r#"<form method="post" action="/nodes/{enc_id}/logs/clear" data-confirm="Clear the log file for this node? This cannot be undone." style="display:inline;"><button class="btn danger" type="submit">Clear this node's log</button></form>"#
+        r#"<a class="btn danger" href="/nodes/{enc_id}/logs/clear">Clear this node's log</a>"#
     );
     format!(
         r#"{breadcrumb}
@@ -318,7 +489,7 @@ fn render_log(
     params: &LogQuery,
     visible: usize,
 ) -> String {
-    let snapshot = match LogReader::snapshot(log_path, READ_BUDGET_BYTES) {
+    let snapshot = match LogReader::snapshot_with_file_positions(log_path, READ_BUDGET_BYTES) {
         Ok(snapshot) => snapshot,
         Err(error) => {
             return html::note(&format!("failed to read {}: {error}", log_path.display()))
@@ -351,7 +522,13 @@ fn render_log(
             ("Diagnosis", diagnosis.status.label().to_string()),
         ]),
         diagnosis = diagnosis_panel(&diagnosis),
-        body = log_body(node, &shown, snapshot.truncated, params),
+        body = log_body(
+            node,
+            &shown,
+            snapshot.truncated,
+            snapshot.numbers_are_file_positions(),
+            params,
+        ),
     )
 }
 
@@ -379,7 +556,7 @@ fn matching_tail(
         matching += 1;
         if shown.len() < visible {
             shown.push(LogLine {
-                number: index + 1,
+                number: snapshot.line_number(index),
                 text,
             });
         }
@@ -395,17 +572,39 @@ fn numbered_lines(lines: &[LogLine]) -> String {
         .collect()
 }
 
-fn log_body(node: &NodeConfig, lines: &[LogLine], truncated: bool, params: &LogQuery) -> String {
+fn log_body(
+    node: &NodeConfig,
+    lines: &[LogLine],
+    truncated: bool,
+    file_positions: bool,
+    params: &LogQuery,
+) -> String {
     if lines.is_empty() {
         // Two different empties: the instance has written nothing, or the
         // search matched nothing. The second has a way out the first does not.
         let (title, body, actions) =
             if params.query.trim().is_empty() && params.level.trim().is_empty() {
-                (
-                    "No log output yet",
-                    format!("{} has not written anything to its log yet.", node.name),
-                    String::new(),
-                )
+                if truncated {
+                    // The file has bytes in it; the window simply ends inside a
+                    // line, so there is no whole line to show. Saying the node
+                    // wrote nothing would be a claim about the file that the
+                    // window cannot support.
+                    (
+                        "No complete line in this window",
+                        format!(
+                            "{}'s log is larger than the window read here, and that window ends \
+                             inside a line with no newline yet, so no whole line can be shown.",
+                            node.name
+                        ),
+                        String::new(),
+                    )
+                } else {
+                    (
+                        "No log output yet",
+                        format!("{} has not written anything to its log yet.", node.name),
+                        String::new(),
+                    )
+                }
             } else {
                 (
                     "No matching lines",
@@ -419,22 +618,25 @@ fn log_body(node: &NodeConfig, lines: &[LogLine], truncated: bool, params: &LogQ
         return format!(
             "{}\n{}",
             html::empty_state(title, &body, &actions),
-            truncation_note(truncated)
+            truncation_note(truncated, file_positions)
         );
     }
     let text = numbered_lines(lines);
     format!(
         "{}\n{}",
         html::text_block(&text),
-        truncation_note(truncated)
+        truncation_note(truncated, file_positions)
     )
 }
 
-fn truncation_note(truncated: bool) -> String {
-    if truncated {
-        html::note("Only complete lines from the last 256 KiB are shown. Read the log file on the node host for older entries.")
+fn truncation_note(truncated: bool, file_positions: bool) -> String {
+    if !truncated {
+        return String::new();
+    }
+    if file_positions {
+        html::note("Only complete lines from the last 256 KiB are shown; the numbers beside them are their positions in the log file. Read the log file on the node host for older entries.")
     } else {
-        String::new()
+        html::note("Only complete lines from the last 256 KiB are shown, and the log before that window was too large to count, so the numbers beside them count from the first line shown rather than from the start of the file. Read the log file on the node host for older entries.")
     }
 }
 

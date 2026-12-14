@@ -49,16 +49,19 @@ impl Repository {
             .context("failed to load plugin installations")
     }
 
-    pub fn replace_plugin_installations(
-        &self,
-        node_id: &str,
-        installations: &[PluginInstallation],
-    ) -> Result<()> {
-        let mut connection = self.connection()?;
-        let transaction = connection.transaction()?;
-        Self::replace_plugin_installations_tx(&transaction, node_id, installations)?;
-        transaction.commit()?;
-        Ok(())
+    /// Forget one installation record. The files it names are not touched: the
+    /// caller decides what it says about them, and nothing here deletes a
+    /// directory a running client may still hold.
+    ///
+    /// Returns the number of rows removed so a caller can tell a record that
+    /// was never there from a delete that failed.
+    pub fn delete_plugin_installation(&self, node_id: &str, plugin_id: &str) -> Result<usize> {
+        let connection = self.connection()?;
+        let deleted = connection.execute(
+            "DELETE FROM plugin_installations WHERE node_id = ?1 AND plugin_id = ?2",
+            params![node_id, plugin_id],
+        )?;
+        Ok(deleted)
     }
 
     pub(in crate::repository) fn replace_plugin_installations_tx(

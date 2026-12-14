@@ -119,6 +119,28 @@ fn short_reason(reason: &str) -> &str {
 
 fn role_planner(nodes: &[NodeConfig], params: &RoleQuery) -> String {
     let Some(node) = pick_node(nodes, &params.node) else {
+        if !params.node.trim().is_empty() {
+            let links = nodes
+                .iter()
+                .map(|node| {
+                    format!(
+                        r#"<a class="btn small" href="/roles?node={}">{}</a>"#,
+                        html::urlencoding_lite(&node.id),
+                        html::escape(&node.name)
+                    )
+                })
+                .collect::<String>();
+            return format!(
+                "<h2>Role planner</h2>\n<nav class=\"actions\" aria-label=\"Select a node for duty planning\">{links}</nav>\n{}",
+                html::notice(
+                    "warn",
+                    &format!(
+                        "No instance named {} is registered in this workspace. It may have been deleted, or the link may be out of date. Nothing was selected for you: choose an instance above.",
+                        params.node.trim()
+                    )
+                )
+            );
+        }
         return html::empty_state(
             "No instances registered",
             "Register a node instance to plan what adopting a duty would change.",
@@ -349,12 +371,22 @@ fn planner_form(nodes: &[NodeConfig], selected_node: &NodeConfig, selected_role:
     )
 }
 
+/// The node the planner is about.
+///
+/// An empty parameter means no choice has been made yet, so the first
+/// instance is a reasonable default. A parameter that names nothing is a
+/// different case — a stale bookmark, or a link to an instance that has
+/// since been deleted — and substituting another instance there presets the
+/// apply form to a node the URL never named, where one click assigns a duty
+/// to it. Nothing is selected on the operator's behalf.
 fn pick_node<'a>(nodes: &'a [NodeConfig], wanted: &str) -> Option<&'a NodeConfig> {
     let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return nodes.first();
+    }
     nodes
         .iter()
-        .find(|node| !wanted.is_empty() && (node.name == wanted || node.id == wanted))
-        .or_else(|| nodes.first())
+        .find(|node| node.name == wanted || node.id == wanted)
 }
 
 /// Accept both the human label used by the planner form and the stable key used

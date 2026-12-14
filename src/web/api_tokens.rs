@@ -25,40 +25,37 @@ pub enum AuthIdentity {
 }
 
 impl AuthIdentity {
-    /// The single node this identity is confined to, if it is confined at all.
+    /// The instances this identity is confined to, if it is confined at all.
     ///
     /// A guest agent token is issued to one instance and speaks only for that
     /// instance, the way a cloud instance profile does. A token that also holds
     /// a fleet-wide grant is not confined — the operator asked for something
     /// broader and got it — so confinement is the absence of any other grant,
     /// not merely the presence of this one.
-    pub fn confined_to_node(&self) -> Option<&str> {
+    ///
+    /// A token carrying agent grants for two different instances is confined to
+    /// both of them and to nothing else. It used to read as unconfined, which
+    /// dropped the namespace check entirely and left the "a route added later
+    /// is denied by default" guarantee resting on every future route
+    /// remembering to carry a permission layer of its own.
+    pub fn confined_to_nodes(&self) -> Option<Vec<&str>> {
         let Self::Token(token) = self else {
             return None;
         };
-        let mut confined: Option<&str> = None;
+        let mut confined: Vec<&str> = Vec::new();
         for permission in &token.permissions {
             match permission {
                 TokenPermission::HermesAgent(node_id) => {
-                    // Two different instances on one token is not a confinement
-                    // this model can express, so it is not treated as one.
-                    if confined.is_some_and(|seen| seen != node_id.as_str()) {
-                        return None;
+                    if !confined.contains(&node_id.as_str()) {
+                        confined.push(node_id.as_str());
                     }
-                    confined = Some(node_id.as_str());
                 }
                 TokenPermission::ReadFleet
                 | TokenPermission::ReadReadiness
                 | TokenPermission::AdminAll => return None,
             }
         }
-        confined
-    }
-
-    /// Whether this identity may address `node_id` at all.
-    pub fn may_access_node(&self, node_id: &str) -> bool {
-        self.confined_to_node()
-            .is_none_or(|confined| confined == node_id)
+        (!confined.is_empty()).then_some(confined)
     }
 }
 

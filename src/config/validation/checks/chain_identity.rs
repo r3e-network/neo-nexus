@@ -89,9 +89,30 @@ pub(in crate::config::validation) fn check_chain_identity(
     report: &mut ConfigValidationReport,
     node: &NodeConfig,
     identity: &ChainIdentity,
+    produces_own_blocks: bool,
 ) {
-    check_seeds(report, node, identity.seed_count);
+    check_seeds(report, node, identity.seed_count, produces_own_blocks);
     check_committee(report, node, identity);
+}
+
+/// Whether this node is the whole chain it is configured for.
+///
+/// A single-validator private chain has no peers by construction: the node
+/// holds the consensus duty and its own key is the entire standby committee,
+/// so an empty seed list is the shape of the network rather than a missing
+/// setting. Reporting that as a finding leaves the operator with an open item
+/// they cannot clear and no way to tell it from the node that really is
+/// stranded at height zero.
+pub(in crate::config::validation) fn produces_own_blocks(
+    profile: Option<&crate::config::RuntimeConfigProfile>,
+    context: &crate::config::GenerationContext,
+) -> bool {
+    context.role == Some(crate::roles::NodeRole::Consensus)
+        && profile.is_some_and(|profile| {
+            profile.consensus_enabled
+                && profile.committee_public_keys.len() == 1
+                && usize::from(profile.validators_count) == 1
+        })
 }
 
 /// A node with no seeds and no peers has nowhere to get blocks from.
@@ -109,11 +130,22 @@ pub(in crate::config::validation) fn check_chain_identity(
 ///
 /// The distinction matters because a critical finding stops the config being
 /// written at all.
-fn check_seeds(report: &mut ConfigValidationReport, node: &NodeConfig, seed_count: Option<usize>) {
+fn check_seeds(
+    report: &mut ConfigValidationReport,
+    node: &NodeConfig,
+    seed_count: Option<usize>,
+    produces_own_blocks: bool,
+) {
     match seed_count {
         Some(count) if count > 0 => report.pass(
             "Seed list",
             format!("{count} seed node(s) to synchronise from."),
+        ),
+        Some(_) if produces_own_blocks => report.pass(
+            "Seed list",
+            "The seed list is empty because this node is the only member of its private chain: it holds \
+             the consensus duty and its own key is the whole standby committee, so it produces the \
+             blocks itself and has nothing to synchronise from.",
         ),
         Some(_) if node.network == Network::Private => report.warning(
             "Seed list",

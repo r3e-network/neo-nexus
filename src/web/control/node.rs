@@ -144,9 +144,12 @@ pub(crate) fn load_node(
 pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): RawForm) -> Response {
     let mut action_slug = String::new();
     let mut node_ids = Vec::new();
+    let mut confirmed = false;
     for (name, value) in url::form_urlencoded::parse(&body) {
         if name == "action" {
             action_slug = value.trim().to_ascii_lowercase();
+        } else if name == "confirm" {
+            confirmed = value.trim() == "yes";
         } else if name == "node_ids" {
             for part in value.split(',') {
                 let trimmed = part.trim();
@@ -181,6 +184,15 @@ pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): Raw
                 .into_response();
             }
         };
+    // Stopping and restarting take instances out of service, and the batch bar
+    // applies the selection in one click. The first POST therefore answers with
+    // a review page and changes nothing; only the second carries `confirm`.
+    // Start and the diagnostics sweep are not held up: one adds a process the
+    // operator asked for, the other only reads.
+    if matches!(action_slug.as_str(), "stop" | "restart") && !confirmed {
+        return batch_review(&action_slug, &node_ids, &nodes_by_id).into_response();
+    }
+
     let mut successes = 0;
     let mut failures = 0;
     for id in &node_ids {
@@ -267,6 +279,112 @@ pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): Raw
     Redirect::to(&flash.redirect("/nodes")).into_response()
 }
 
+/// The review step for a batch stop or restart: what is about to happen, to
+/// which instances, and the only button that does it.
+///
+/// This is a page rather than a script prompt for the reason the log-clear
+/// confirmation is one: the content security policy pins `script-src` to a
+/// hash of the bundled script with no `'unsafe-inline'`, so a prompt drawn by
+/// a handler would simply not appear, and a fleet control that takes every
+/// selected validator out of service must not depend on scripting at all.
+fn batch_review(
+    action: &str,
+    node_ids: &[String],
+    nodes_by_id: &std::collections::HashMap<String, NodeConfig>,
+) -> axum::response::Html<String> {
+    let known = node_ids
+        .iter()
+        .filter_map(|id| nodes_by_id.get(id))
+        .collect::<Vec<_>>();
+    let missing = node_ids.len() - known.len();
+    let (title, consequence, button) = match action {
+        "stop" => (
+            "Stop the selected instances?",
+            "Each process is signalled and given its termination grace period. An instance that is signing stops producing blocks until it is started again, and anything reading it over RPC loses its connection.",
+            "Stop these instances",
+        ),
+        _ => (
+            "Restart the selected instances?",
+            "Each running process is stopped and started again. An instance that is signing misses the blocks produced while it is down, and the restart can be refused by readiness checks.",
+            "Restart these instances",
+        ),
+    };
+    let rows = known
+        .iter()
+        .map(|node| {
+            html::row(&[
+                html::cell(&node.name),
+                html::cell(&node.node_type.to_string()),
+                html::cell(&node.network.to_string()),
+                html::cell(node.status.label()),
+                html::cell(if node.pid.is_some() {
+                    "running"
+                } else {
+                    "no process"
+                }),
+            ])
+        })
+        .collect::<Vec<_>>();
+    let carried = node_ids
+        .iter()
+        .map(|id| {
+            format!(
+                r#"<input type="hidden" name="node_ids" value="{}">"#,
+                html::escape(id)
+            )
+        })
+        .collect::<String>();
+    let missing_note = if missing == 0 {
+        String::new()
+    } else {
+        html::notice(
+            "warn",
+            &format!(
+                "{missing} of the selected identifiers are no longer registered and will be counted as failures."
+            ),
+        )
+    };
+    let body = format!(
+        r#"{breadcrumb}
+{head}
+{consequence}
+{missing_note}
+{table}
+<form method="post" action="/nodes/batch-action">
+<input type="hidden" name="action" value="{action}">
+<input type="hidden" name="confirm" value="yes">
+{carried}
+<div class="form-actions">
+<button class="danger" type="submit">{button}</button>
+<a class="btn" href="/nodes">Cancel</a>
+{pending}
+</div>
+</form>"#,
+        breadcrumb = html::breadcrumb(&[("Nodes", "/nodes"), (title, "")]),
+        head = html::page_head(title, "Nothing has been changed yet.", ""),
+        consequence = html::notice("danger", consequence),
+        missing_note = missing_note,
+        table = html::table(
+            &["Instance", "Client", "Network", "State", "Process"],
+            &rows,
+        ),
+        action = html::escape(action),
+        carried = carried,
+        button = html::escape(button),
+        pending = html::pending_marker("Working…"),
+    );
+    axum::response::Html(html::layout("Nodes", "nodes", "", &body))
+}
+
+/// What the restart-hold button on the node page posts.
+#[derive(Default, serde::Deserialize)]
+pub struct RestartHoldForm {
+    /// What the button asked for: `yes` holds the watchdog off this node,
+    /// `no` lets it manage the node again.
+    #[serde(default)]
+    pub hold: String,
+}
+
 /// Stop — or resume — automatic restart for one node.
 ///
 /// There is one workspace watchdog policy, read for every node, so the only way
@@ -277,22 +395,31 @@ pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): Raw
 pub async fn toggle_restart_hold(
     State(state): State<WebState>,
     Path(node_id): Path<String>,
+    axum::extract::Form(input): axum::extract::Form<RestartHoldForm>,
 ) -> Response {
+    let requested = input.hold;
     let outcome = (|| -> anyhow::Result<String> {
         let node = load_node(&state.workspace, &node_id)?;
         let held = state.workspace.node_restart_hold(&node.id)?.is_some();
-        if held {
-            state.commands.release_node_restarts(&node.id)?;
-            journal_hold(
-                &state,
-                &node,
-                format!("automatic restart resumed for {}", node.name),
-            );
-            Ok(format!(
-                "{} follows the workspace restart policy again",
-                node.name
-            ))
-        } else {
+        // A control that carries no intent can only flip whatever state the
+        // server happens to be in, so a double click or a stale tab undoes the
+        // change it was meant to make — under a success banner. The page states
+        // what the button does; this refuses anything that does not.
+        let wanted = match requested.trim().to_ascii_lowercase().as_str() {
+            "yes" | "1" | "true" | "on" => true,
+            "no" | "0" | "false" | "off" => false,
+            _ => anyhow::bail!(
+                "This control was submitted without saying what it should do. Use the button on the node page."
+            ),
+        };
+        if wanted == held {
+            return Ok(if wanted {
+                format!("{} already has automatic restart held", node.name)
+            } else {
+                format!("{} already follows the workspace restart policy", node.name)
+            });
+        }
+        if wanted {
             state.commands.hold_node_restarts(
                 &node.id,
                 "held from the node page",
@@ -307,6 +434,17 @@ pub async fn toggle_restart_hold(
                 ),
             );
             Ok(format!("{} will not be restarted automatically", node.name))
+        } else {
+            state.commands.release_node_restarts(&node.id)?;
+            journal_hold(
+                &state,
+                &node,
+                format!("automatic restart resumed for {}", node.name),
+            );
+            Ok(format!(
+                "{} follows the workspace restart policy again",
+                node.name
+            ))
         }
     })();
     let flash = match outcome {

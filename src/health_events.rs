@@ -10,6 +10,7 @@
 use crate::{
     events::EventSeverity,
     federation::RemoteProbeStatus,
+    observe::UNREACHABLE_AFTER_FAILURES,
     rpc_health::{RpcHealthReport, RpcHealthStatus},
     supervisor::ProcessExit,
 };
@@ -68,6 +69,25 @@ pub fn should_record_rpc_health_event(
     current: RpcHealthStatus,
 ) -> bool {
     previous != Some(current)
+}
+
+/// Whether an automatic round is worth a journal entry.
+///
+/// The compatibility row is written every round, so "the status changed" on
+/// its own put a Critical entry in the timeline — and a webhook in someone's
+/// inbox — for the first round a node failed to answer, while the health state
+/// machine was still waiting for [`UNREACHABLE_AFTER_FAILURES`] consecutive
+/// failures before it would call that node unreachable. A failure is journalled
+/// only once it has lasted that long, and the recovery that follows is
+/// journalled only because the failure was.
+pub fn automatic_rpc_health_event_is_due(
+    announced: Option<RpcHealthStatus>,
+    current: RpcHealthStatus,
+    consecutive_failures: u32,
+) -> bool {
+    should_record_rpc_health_event(announced, current)
+        && (current != RpcHealthStatus::Unreachable
+            || consecutive_failures >= UNREACHABLE_AFTER_FAILURES)
 }
 
 pub fn should_record_remote_probe_event(

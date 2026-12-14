@@ -8,16 +8,24 @@ The entries below are kept as written, as the record of what was found. **Status
 
 ## Status
 
-**Closed — 34 of 47.**
+**Closed — 37 of 47.** The ten still open are listed below with what
+remains; most of them are partly closed, and the register used to describe them
+as if nothing had moved.
 
 | Theme | Closed | Open |
 |---|---|---|
 | 1 — Fabricated state | G1–G10 | — |
-| 2 — No chain observation | G11, G14, G15, G17 | G12, G13, G16 |
-| 3 — Unusable configs | G18, G21 | G19, G20, G22, G23, G24 |
-| 4 — Unreachable capability | G25, G26, G27, G29, G31, G32, G33 | G28, G30 (partly) |
+| 2 — No chain observation | G11, G12, G13, G14, G15, G17 | G16 |
+| 3 — Unusable configs | G18, G21 | G19, G20, G22, G23, G24 (each partly) |
+| 4 — Unreachable capability | G25, G26, G27, G29, G30, G31, G32, G33 | G28 (partly) |
 | 5 — Data model | G35, G36, G37, G38, G41 | G34, G39, G40 |
-| 6 — IA and terminology | G42, G43, G44, G45, G47 | G46 (partly) |
+| 6 — IA and terminology | G42, G43, G44, G45, G46, G47 | — |
+
+G12, G13, G30 and G46 closed since the last revision; G29 was already closed. The
+per-item entries further down cite a pre-restructure tree — `web/pages/nodes/detail_tabs.rs`
+is now `web/pages/nodes/detail_tabs/`, `src/supervisor/*` is `src/supervision/*`,
+and the observation logic lives in `src/observe/` — so read their paths and line
+numbers as the record of what was found, not as a map of the current code.
 
 **Root cause R1** — the AWS costume rendered as literals — is closed. Every
 fabricated value named in Theme 1 is gone, and four gates keep it that way: no
@@ -37,24 +45,459 @@ is the fourth: *core capability ⇒ declared surfaces*.
 
 ### What is still open, and why
 
-* **G12, G13, G16** — peer endpoint detail, designation persistence, and the
-  unwired metrics adapters. The adapters are largely superseded: the chain
+* **G16** — the unwired metrics adapters. Largely superseded: the chain
   metrics they were meant to supply now come from the observation layer
   directly.
-* **G19, G20, G22–G24** — private-network authoring and the Neo X/neo-cli
-  configuration gaps. G18 closed the part that shipped unusable nodes; these are
-  the remaining per-client correctness items.
-* **G28** — registering a signer backend from the console. Needs a profile
-  table and a form; the binding side already works.
-* **G30** — the snapshot catalogue browse, the wallet validation report and
-  release verification remain CLI-only. The incident artifacts — support bundle,
-  readiness report, integrity check, journal export, config reconcile — are
-  reachable.
+* **G19** — partly. A private lab is authored, stored and launched from the
+  console now. What remains is launch-pack generation and export:
+  `PrivateNetworkDeploymentExporter::write` still has no production caller, and
+  `PrivateNetworkMaterialized` / `PrivateNetworkLaunchPackExported` are still
+  never emitted.
+* **G20** — partly. Auto-verify and auto-start are derived from duty and signing
+  material instead of hardcoded. The oracle still emits `"Nodes": []`, and no
+  peers can be handed to a child process at all.
+* **G22** — partly. The chain spec is read instead of ignored, and the private
+  "Chain identity" readout no longer passes on numbers nothing computed: it now
+  repeats only what the node's own arguments name and says that block period and
+  validator count belong to a chain spec NeoNexus neither generates nor reads.
+  What remains is that the generator, the validator and the readiness readout all
+  call `neox_chain_id` with no profile when the node is not part of a private
+  lab, so a standalone private Neo X node gets the same `1230000` default in all
+  three — consistent, but an arbitrary number that is persisted nowhere.
+* **G23** — partly. WebSocket is now actually requested for Neo X geth. Peer
+  lists are still empty, `NodeConfig` still has no peer field, and reth gets no
+  WebSocket or API flags.
+* **G24** — partly. The neo-cli runtime-root gate runs in readiness. Nothing in
+  the console places a per-node neo-cli runtime tree, so the refusal still has no
+  in-console remedy.
+* **G28** — partly. Backends load from a registry document, key ids are shown,
+  and single-key backends fill themselves in. What remains is registering a
+  backend from the console: no route creates a `SignerBackendProfile`, and the
+  registry is still read only at startup. The two places that used to dead-end on
+  this — the node's signer binding and `/signer` itself — now say that the
+  console cannot add a backend and name `NEONEXUS_SIGNER_PROFILES_FILE` as the
+  setting that declares one.
 * **G34, G39, G40** — a node cannot express where it runs, how it is grouped, or
   where its data lives. These are schema changes with a form and a migration
   each.
-* **G46** — `/monitor`, `/snapshots` and `/alerts` still drop per-node context.
-  `/events` takes `?node=` now and the node page's link is fixed.
+
+### Deferred from the twenty-seventh round
+
+These were found and judged real, and are recorded here rather than left in a
+transcript. None of them is a fabricated value; each is a capability the console
+does not offer. The runtime installation record — which could not be removed,
+could not be reinstalled, and was rendered without re-checking the disk — was
+on this list and is closed: `/runtimes` now links each row to a confirmation
+page that forgets the record, and the table and the tiles report whether the
+recorded binary is still on disk. So is the installed plugin package: `/plugins`
+links each package to a confirmation page that deletes it, and refuses while the
+node is running, while the plugin is still in the launch configuration, and
+while an install job for that node is in flight.
+
+* **The headless transaction path cannot broadcast.** `--node-tx-sign-json`
+  prints a signed transaction and stops; the page now says so and names what to
+  submit, but no NeoNexus command sends it.
+
+### Deferred from the twenty-ninth round
+
+* **A registered snapshot cannot be removed from the workspace.**
+  `src/repository/runtime_assets/snapshots.rs` has upsert, list and two mark
+  operations, so a manifest registered by mistake — or a catalogue entry whose
+  source is gone — stays in the inventory for the life of the database. The
+  apply path now says what it will do before it does it, but there is still no
+  way to forget a snapshot.
+* **`/api/fleet` reports a sizing `flavor` that no host was measured for.**
+  The field is a per-duty reference string ("8 vCPU · 32 GB RAM · 1 Gbps"), and
+  `docs/openapi/schemas.yaml` describes it as a sizing profile summary for the
+  assigned duty, so it is documented as advice rather than as a fact about the
+  machine. It is kept for now because removing a documented field is a breaking
+  change to a published schema; if the intent was ever "this node's actual
+  specification", the field should go rather than be reworded.
+* **The unwired metrics adapters publish values they did not measure.** This is
+  G16's other half. `src/metrics/prometheus/*_adapter.rs` implements
+  `LogParserAdapter` for five adapters that are never registered — the live
+  registry uses `src/supervisor/model/log_parsers.rs` — and their
+  `extract_sync_progress` invents a mainnet target height for neo-cli and a
+  zero peer count for four of the five. Nothing reaches an operator today
+  because nothing constructs them; wiring them, which G16 proposes, would put
+  those numbers on a page.
+
+Closed in the same round, for the record: the node page's P2P bind now comes
+from `config::requested_p2p_bind`, which mirrors each generator (only neo-go
+and Neo X Geth write a bind at all), and the upgrade badge states a newer
+package as installed rather than as an available upgrade while the version is
+pinned, held by another node's acceptance, or unscheduled. `plan_node_upgrade`
+itself stays policy-free on purpose: it answers whether a newer compatible
+package is installed, and the caller adds what would happen to it.
+
+### Closed in the thirty-second round
+
+* **A pending upgrade hold could be entered but never left.** A scheduled
+  acceptance that stopped verifying held its whole scope back until it verified,
+  and the only ways out were waiting or deleting the node. `Status::Abandoned`
+  now closes it: `放弃升级验收` / `abandon upgrade review` in the assistant and
+  `--node-version-json … abandon-review` on the CLI keep the baseline, the
+  progress and every recorded conflict, release the hold, and say plainly that
+  this is not a verification — a closed review used to be summarised as
+  `验收通过` for any non-pending row. The node page offers the action only while
+  an acceptance is pending. The exit is operator-only: no agent tool can release
+  a network-wide hold.
+
+### Closed in the thirty-third round
+
+* **The MCP endpoint was not a spec-compliant server.** It answered `tools/list`
+  and `tools/call` only, so a client that follows the handshake — `initialize`,
+  then `notifications/initialized`, then `ping` — could not connect at all. It
+  now speaks revision `2025-06-18`: `initialize` returns the protocol version,
+  the `tools` capability and the server name and version, `ping` answers an
+  empty result, and a notification is acknowledged with `202` and no body,
+  because a JSON-RPC notification must not be answered. The envelope is
+  JSON-RPC end to end as well: a body that is not JSON answers `-32700` and one
+  that is not a request object answers `-32600`, where the extractor used to
+  answer an HTTP 422 carrying text no client can read. An absent `jsonrpc`
+  field is still read as 2.0 so an existing caller keeps working, and a declared
+  revision this endpoint does not speak is refused rather than answered in
+  another dialect. Parsing the body in the handler rather than through `Json`
+  did not widen the browser boundary: `require_session` is what enforces the
+  Origin proof on every state-changing request.
+
+### Closed in the thirty-fourth round
+
+* **The exposition dropped two chain measurements it had already computed.**
+  `seconds_since_head_block` — the age of a node's own head block — and
+  `sampled_at_unix` were read from the observation layer, carried across
+  `ChainMetricRow`, and never published by `push_chain_metrics`, so a scraper
+  could not tell a three-day-old head block from a current one, nor a fresh
+  sample from a stale one, while the row claimed to carry both. They are now
+  `neonexus_node_seconds_since_head_block` and
+  `neonexus_node_sampled_at_unix`; the second is an absolute timestamp because
+  the exposition has no clock of its own. Two gates keep the class closed:
+  every value that was read must reach the exposition, and every published
+  family must be named in `docs/AGENT_API.md`. The second direction is new, and
+  closed the fifteen workspace, host, process and missing-process families the
+  page never mentioned.
+* **The OpenAPI description implied the signer relay authenticates nothing.**
+  `security: []` on `/signer/api/v1/*` means no workbench credential, not no
+  authentication: the relay forwards the caller's own bearer token or Ed25519
+  workload proof to the hosted service. Those paths now carry a `Signer Relay`
+  tag whose description says so, and the MCP path documents its `202`, `400`
+  and `403` answers instead of `200` alone.
+
+### Closed in the thirty-fifth round
+
+* **A refused agent action was journalled as `NodeStartFailed`, and counted
+  toward the budget that refused it.** The refusal borrowed the kind of the
+  action it was refusing — `NodeStartFailed` for a lifecycle tool and
+  `RuntimeSmokeTested` for a sweep — and both are in the filter that produced
+  the refusal. So the journal stated that a start had failed when nothing had
+  been attempted, the entry was counted, and a model retrying against the
+  refusal appended another one: a routable Critical alert on every retry, and a
+  budget that could never recover. A new `agent-action-refused` kind is
+  journalled at Warning and is in neither counted set.
+* **The node page's breaker badge was computed by a different rule than the
+  breaker.** It counted two kinds over the newest fifty events while
+  enforcement counts four over two thousand rows, said "autonomous recovery
+  permitted" beside "Autonomous Self-Healing: Off", and turned a failed
+  journal read into green. `lifecycle_budget` is now the one rule both read: it
+  reports `Unknown` when the journal cannot be read, and the badge is not
+  rendered at all when healing is off.
+* **The generated Hermes snippet stated the credential's scope as absolute.**
+  `AuthIdentity::confined_to_node()` returns `None` as soon as the token also
+  holds a fleet grant, and `mcp_endpoint` uses a second, stricter definition, so
+  one token could be told it was instance-scoped while reading the fleet. The
+  snippet now states which case it is describing.
+* **`smoke_test_node` promised instance and RPC health checks it never ran.**
+  The tool description, four buttons and `docs/web.md` all claimed the RPC
+  socket; the handler runs `--version` / `--help` probes only. All of them now
+  say what is probed, and the tool points at `get_node_status` and
+  `diagnose_node` for the running instance.
+* **`get_node_logs` reported "no log output" for a window with no complete
+  line.** The CLI, the page and the diagnosis separate the two; the agent tool
+  now does too, because `diagnose()` offers it as the next step and a model told
+  the node wrote nothing may restart a node that is printing one very long line.
+
+### Closed in the thirty-sixth round
+
+* **A snapshot download URL could carry credentials.** The downloader checked
+  scheme and host only, so `https://user:token@host/x.acc` was accepted, stored,
+  rendered on `/snapshots`, written into a portable workspace backup and echoed
+  in download errors — and neither redirect validator re-checked. Alert webhooks,
+  federation servers, signer endpoints, the web origin and the local signer all
+  refused such a URL already. `utils::url_guard` is now the one rule, applied to
+  the snapshot URL, the runtime package URL, the runtime signature URL, both
+  redirect validators and the catalogue source. A presigned query string is still
+  accepted: that is how a snapshot is published, and refusing it would remove the
+  feature rather than protect it.
+* **The launch-pack secret boundary could not see a bare private key.** It decided
+  by whether redaction would change the string, so a WIF or a raw 64-character hex
+  key in a free-text field passed a check that then printed "no private keys,
+  wallet passwords, mnemonics, seeds, tokens, or inline sensitive argv material".
+  It now applies the same shape test the NEP-6 boundary already uses, with a
+  `0x` prefix accepted; a field whose name says it is a digest is exempt, because
+  a hex digest has the same shape as a hex key and `wallet_digest` is a digest.
+
+### Closed in the thirty-seventh round
+
+* **A downloaded log said nothing about itself and truncated in silence.** The
+  download was the page's 200-line window, and the only note it carried
+  appeared when the file exceeded the read budget — which most node logs do
+  not — so a complete log arrived as a truncated one with nothing to say so.
+  It now writes the whole read window unless the operator narrowed it, and
+  every file opens with a header naming the node, the path, the window, the
+  filters and how many of the matching lines are in it. The search pattern is
+  named rather than echoed: it may be the secret the operator was checking for,
+  and the export is taken from the masked text.
+* **`--node-status` published a stored verdict as though it were a probe.** The
+  row has no freshness filter and `checked_at_unix` was printed in neither
+  variant, so a three-day-old "healthy" read exactly like a fresh one. The
+  text report now says the probe is stored and how long ago it was taken, and
+  the JSON carries `checked_at_unix`.
+* **The node editor wrote a duty with neither gate the other writers enforce.**
+  `set_node_role` checks neither `role_availability` nor `node_launch_support`,
+  so `POST /nodes/{id}/edit` persisted a duty the launch path refuses, and
+  persisted it again on every unrelated edit because the duty rides a hidden
+  input. The editor now asks both gates about the row it is about to write and
+  redraws the form with the reason instead of saving. A duty the node already
+  holds is not re-gated, so a node given an unsupported one before this gate
+  existed stays editable in every other field.
+
+### Refuted in the thirty-seventh round
+
+* **A neox-rs node was reported as listening on a WebSocket port nothing
+  opens.** The source says the opposite: `launch::neox::reth_args`
+  (`src/launch/neox.rs:86-92`) pushes `--ws`, `--ws.addr 127.0.0.1`,
+  `--ws.port <ws_port>` and `--ws.api eth,net,web3,txpool` for `NeoXReth`
+  whenever a WebSocket port is configured, so `ws_is_requested` is right to
+  include it. What was wrong is the comment above that function, which claimed
+  "no `--ws` flag exists anywhere in this repository"; it now names the path
+  that emits them. Whether the fork accepts the flags is a claim about an
+  external binary, and the module documents that it was checked against the
+  fork's own `RpcServerArgs`.
+
+### Closed in the thirty-eighth round
+
+* **`/wallets` called a wallet that was signing unused.** "In use" read
+  `last_used_at_unix`, a column with no production writer, so the usage filter
+  and a search for "used" both answered from a value nothing had ever set, and
+  a filter that matched nothing claimed the workspace had never validated a
+  wallet while the tiles above it counted three. The filter now answers from the
+  workspace's leases — a wallet is in use while a node holds it — and drops the
+  usage question when the leases cannot be read rather than answering it with a
+  guess. An empty result says the filter matched nothing. Binding a profile to
+  a node now stamps `last_used_at_unix`, in the same transaction as the lease.
+
+### Refuted in the thirty-eighth round
+
+* **A private-lab member's P2P port was said to be "fixed" only in HTML.** The
+  enforcement is in the schema: `protect_lab_network`
+  (`src/repository/schema/tables/inventory.rs:285`) aborts any `UPDATE nodes`
+  that changes a lab member's network, client, arguments, P2P port or storage
+  engine, so `update_node_network`, the node editor and the assistant's listener
+  operation are refused by the same rule and the change does not succeed. What
+  was missing is a test: nothing pinned the trigger, so a refactor that dropped
+  it would have broken every lab quietly. A regression test now pins the
+  refusal, the unchanged port, and the two listeners a member may still move.
+
+### Closed in the thirty-ninth round
+
+* **The `JSON-RPC API` plugin toggle was inert on a neo-go node.** The row
+  persisted, the page said "in launch configuration", and the toggle reported
+  that it would take effect on the next launch — while the generated YAML
+  decides RPC from `rpc_port` alone, so that launch was identical. The catalog
+  entry stays, because it names a real capability, but the row now states
+  whether RPC is served and links to the port that decides it; the repository,
+  the Plugins page, the node page and the assistant refuse the switch and name
+  the setting. This was the last open item of the thirty-fourth round's audits.
+  The direction was taken from the automatic timeout of a questionnaire the
+  operator did not answer, not from the operator: making the switch real would
+  have needed a data migration for every neo-go node, while refusing it changes
+  no node's configuration.
+* **A support bundle failed whole when one node's log could not be read.** One
+  unreadable log — a locked file, a permission, a directory where the log
+  belongs — aborted the export, so the operator who needed the rest of the
+  workspace got nothing. That node is now an entry with status `unreadable`,
+  the reason and no findings; it is counted separately from warnings, critical
+  findings and missing logs, and the bundle's status cannot read `ok` over
+  evidence it never saw.
+* **The log collector's line allowance was capped by a byte constant.**
+  `MAX_LINE_LENGTH` — 64 KiB of one line — was applied as a line count in
+  `acquire_budget`. It capped nothing, because the remaining global budget is
+  always smaller, and it claimed a limit that did not exist. The allowance is
+  now bounded by the global line budget alone; the constant is gone, since
+  nothing truncates a line by length.
+* **The fleet summary had no reader.** `DashboardSummary` was computed by no
+  surface — console, CLI, API or agent tool — and its only query read plugin
+  state once per node while a batch query sat beside it. Its
+  `rpc_enabled_nodes` counted plugin rows, which for a neo-go node meant
+  nothing. The module, its `WorkspaceQueries` wrapper and its test are removed.
+
+### Closed in the fortieth round
+
+* **The alert preview showed the saved policy, not the form.** "Show what
+  would be sent" read what was stored, so a new webhook URL, a different
+  provider or a lower severity floor was answered with the old policy's
+  request — and the one thing the preview exists to catch, a target that does
+  not fit the selected provider, was exactly what it could not see. The button
+  is now a second submit on the routing form itself; the preview builds from
+  the submitted values, saves nothing, and reports the verdict a save would
+  give them.
+* **The host-health banner claimed a scope the table did not have.** The node
+  was injected as a search string, which is a substring match over names, ids
+  and every reading in the row, and any typed search widened the table back to
+  the whole host; a `node` parameter that named nothing fell through silently.
+  `ProcessFilter` now carries an exact node id that survives every other
+  filter, and an unresolved node says so instead of showing the host.
+* **Three pages stated a scope or a verdict they had not computed.** `/alerts`
+  said chain health is evaluated for every node while the observation loop
+  returns before evaluating anything when the RPC health monitor is off;
+  `/compare` divided the matching heights by the whole range, so heights nobody
+  had examined read as disagreement; `/federation` counted a peer that had
+  never been probed under "Not current" and labelled its enabled filter
+  "Status". Each now says what it computed, and the alerts queue note states
+  which tiles cover the latest N delivery attempts and which is the whole
+  outbox.
+* **Fourteen groups of unreferenced code are gone.** The generic form `Draft`
+  and its builder, the NeoGo and NeoRs catalog data and the build-instruction
+  helper, two `AlertProvider` target accessors, the `AuthMode` enum, two neo-rs
+  config entry points, three metric label helpers,
+  `replace_plugin_installations`, the magic-override query API,
+  `ApiToken::with_expiration` and five accessors — each re-checked for a caller
+  in `src/` and `tests/` before it was removed. The neo-cli metrics adapter lost
+  its sidecar lifecycle with them: nothing started the sidecar, so `stop` could
+  only ever read a pid that was never set, and both are gone. G16 stays open —
+  the substantive adapters are still never constructed.
+
+### Closed in the forty-first round
+
+Three read-only audits: the guest-agent tool surface, the web layer's read
+failures, and backup restore. Every claim was re-read in the source before it
+was acted on, and two were refuted that way.
+
+* **Enrolling a guest agent could grant it the right to restart a node on its
+  own.** The editor's pre-checked box wrote an association with autonomous
+  healing on, so creating a node handed a machine the authority to restart a
+  validator — while provisioning a token on a node with no association built the
+  same record and switched healing off. One enrolment, two different grants,
+  decided by which surface performed it, and the box was already ticked. Every
+  registration path now records the association with healing off; the instance
+  page is the only place that grants it, and a grant already made survives an
+  edit.
+* **An agent that had never sent a heartbeat was shown as `0.5.0`.** The column
+  default was a version nothing had read, and a bare heartbeat overwrote a
+  version the agent had actually reported. The column is empty until a heartbeat
+  carries one, the page says `version not reported`, a heartbeat without a
+  version leaves the last reported one alone, and schema 22 clears the rows that
+  never heartbeat — rows that did heartbeat keep their value, because nothing can
+  tell a reported `0.5.0` from an assumed one.
+* **A credential scoped to several instances was treated as unrestricted.** A
+  grant naming two nodes passed the namespace check for any node, so a token
+  limited to two instances could address a path the router adds later. It is now
+  confined to the instances it names, and the refusal says which.
+* **Fifteen places turned a read failure into an empty, healthy fleet.**
+  `/monitor` (the node list and the restart ledger), `/nodes` (roles, agents,
+  signers, the chain view and the held nodes), `/operations`, `/alerts`, the
+  activity, health and summary tabs, `/logs` and the API-key and federation
+  delete forms each rendered an unreadable workspace as nothing to report — the
+  same green an empty fleet earns. Each now names what could not be read, and a
+  delete form that cannot confirm the row exists revokes nothing.
+* **Provisioning a guest-agent token could mint against state nobody had read.**
+  A failed read of the node list or the association was swallowed and the handler
+  redirected as though it had succeeded. A read failure now returns before any
+  token is minted or revoked, and a disabled agent is re-enabled with the healing
+  grant it already held rather than re-registered from scratch.
+* **A confined credential could name another instance by a short name.**
+  Messages were redacted only for peer names of four characters or more, so a
+  three-character instance name reached a credential the tool descriptions and
+  `docs/AGENT_API.md` both promise will never see one. Every other name is
+  replaced now; a short name that is also an ordinary word costs the sentence
+  some readability, which the doc comment says.
+* **`take_snapshot` spent no budget, and a failed stop or export left no
+  trace.** The export is journalled and limited to three an hour, counted from
+  the node's own journal so an operator's own exports count too, and a failure is
+  recorded as the new `agent-action-failed` rather than as an exit that did not
+  happen.
+* **Diagnosis reported a check that had not run as a clean result.** A
+  cache-conflict or identity read that failed was answered as no conflict and no
+  identity; both now carry a flag saying the check was not completed.
+* **Two audited claims were refuted by the source and left alone.**
+  `independent_source: true` is accurate: the inspection refuses a peer that is
+  the node itself, so the reader is never the node being read. The other, a
+  check-then-act race in the agent action budget, was marked unverified by its
+  own audit and has not been reproduced; it stays open.
+
+Not yet acted on, from the backup-restore audit: a destructive import behind a
+`window.confirm` and nothing else, an export with no read transaction across its
+6N+8 reads, a restore that drops a snapshot's verification columns, a wallet
+upsert ordered before the lease release, events deduplicated by message text,
+settings keys the archive does not carry, a support bundle that publishes its zip
+before the directory rename, a `replace_file` that deletes before it renames, and
+a web import missing the CLI's no-active-node check.
+
+### Closed in the forty-second round
+
+The backup-restore audit's nine findings, each read in the source first. Six
+are closed here; the other three are below with what closing them would take.
+
+* **A console import was one click from overwriting the workspace.** The button
+  posted straight to the restore behind a `data-confirm`, which is behaviour of
+  the bundled script: with scripting disabled the first click replaced the
+  workspace with nothing to read. Its sentence also named four kinds of row while
+  a restore writes twelve, so even the prompt understated what it was about to do.
+  A write now takes two requests, and the first answers with a page that lists
+  what the archive holds and what it would overwrite.
+* **The console did not refuse an import over running nodes.** The CLI has always
+  refused it and `docs/operator-benchmarks.md` states it as a safety pattern, but
+  the console's handler never looked: the same archive could be applied from a
+  browser over live nodes, rewriting the binary path, arguments and ports of
+  processes the supervisor is running and releasing the signer lease a running
+  node holds. One guard now serves both surfaces.
+* **A restore silently kept the target's wallet identity.** The profile upsert
+  refuses to change a wallet's digest, address and path while any node holds it,
+  and refuses silently — its `WHERE` matches no row and the statement reports
+  success. The restore wrote profiles before releasing the leases those nodes
+  held, so an archive that changed a wallet's identity was applied and the old
+  identity stayed. Leases are released first now.
+* **Restoring a workspace's own backup duplicated its journal.** An archive
+  carries the redacted message, so an entry whose stored text mentioned a secret
+  never matched itself on the way back in and came back as a second row holding a
+  message the workspace never had. An entry already present is recognised by what
+  it would have exported as.
+* **A support bundle could leave an orphan archive.** The `.zip` was published
+  before the bundle directory was renamed into place, and the name chooser skips
+  any name that exists — so a failure in the digest or the rename left a published
+  archive describing a bundle that was never published, forever. The directory is
+  published first and the archive second, and a failure removes both.
+* **Replacing a cached snapshot destroyed the file it was replacing.** The move
+  deleted the target before renaming onto it, so a failed move left neither the
+  verified archive nor the new one at its published name. `fs::rename` already
+  replaces an existing file atomically on both platforms, so nothing is deleted
+  first.
+
+Still open from the same audit:
+
+* **The export takes 6N+8 independent reads with no transaction.** A concurrent
+  write between two of them produces an archive that contradicts itself, and the
+  restore is transactional, so the failure surfaces as a restore that refuses —
+  on the one artefact whose whole purpose is to restore. Closing it means read
+  variants that take a connection, the shape the write side already has, for
+  every reader the snapshot uses.
+* **A wallet profile a node outside the archive still holds keeps its target
+  identity, and nothing says so.** The guard is right — a live binding should not
+  have the wallet swapped under it — but the restore reports success either way.
+  It needs the upsert to report whether it applied, and the counts to carry it.
+* **An archive carries neither a snapshot's cached file and verification nor the
+  alert routing policy.** A restore therefore clears the first and keeps the
+  target's second. The review page now says both before anything is written;
+  carrying them is a separate decision, because the cached path is host-specific
+  and the webhook URL is a secret the archive would have to hold in plaintext.
+
+### Found in the thirty-fourth round, now fully closed
+
+Four read-only audits of the capability surfaces. Ranked by operator harm;
+none of it has been run, so every claim is from source reading. Twelve of the
+fourteen are closed above and two were refuted when the source was read again;
+the last open item, the inert neo-go toggle, was closed in the thirty-ninth
+round.
 
 ---
 

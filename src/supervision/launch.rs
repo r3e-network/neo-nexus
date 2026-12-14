@@ -10,7 +10,7 @@ use crate::{
         lifecycle::{execute_node_launch, stop_node_runtime, LaunchAction, NodeLaunchRequest},
         node::NodeConfig,
         node_signer::{check_neo_cli_signing_runtime_root, resolve_node_signer},
-        operations::{evaluate_launch_readiness, evaluate_restart_readiness},
+        operations::{evaluate_launch_readiness, evaluate_restart_readiness, ConfigContextSource},
     },
     events::{EventKind, EventSeverity},
     launch::LaunchPlanner,
@@ -37,13 +37,26 @@ pub fn launch_node(
     let managed_config_path = ConfigExporter::managed_target_path(&work_dir, node);
     let log_path = log_path_for(state.workspace_child_dir("logs"), node);
 
+    // Readiness validates the file this launch is about to write, so it needs
+    // the same duty, lab identity and signer the launch resolves.
+    let contexts = ConfigContextSource::new(&state.repository, Some(&state.signer_registry));
     let readiness = match action {
-        LaunchAction::Start => {
-            evaluate_launch_readiness(node, &all_nodes, &plugins, &managed_config_path, &work_dir)
-        }
-        LaunchAction::Restart => {
-            evaluate_restart_readiness(node, &all_nodes, &plugins, &managed_config_path, &work_dir)
-        }
+        LaunchAction::Start => evaluate_launch_readiness(
+            node,
+            &all_nodes,
+            &plugins,
+            &managed_config_path,
+            &work_dir,
+            &contexts,
+        ),
+        LaunchAction::Restart => evaluate_restart_readiness(
+            node,
+            &all_nodes,
+            &plugins,
+            &managed_config_path,
+            &work_dir,
+            &contexts,
+        ),
     };
     if let Some(blocker) = readiness.blocking_summary() {
         anyhow::bail!("readiness blocked — {blocker}");

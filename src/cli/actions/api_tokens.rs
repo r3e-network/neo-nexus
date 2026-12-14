@@ -95,7 +95,19 @@ pub(in crate::cli::actions) fn create_api_token_action(args: &[String]) -> Resul
         );
     }
 
-    let repository = Repository::open(PathBuf::from(&args[2]))
+    // Opening creates the database when the path does not exist, so a
+    // mistyped path would otherwise mint a token into a brand-new workspace
+    // that the running console never reads. Every other token command refuses
+    // a path that is not there; this one has to as well, because it hands out
+    // a credential the operator is about to trust.
+    let db_path = PathBuf::from(&args[2]);
+    if !db_path.is_file() {
+        anyhow::bail!(
+            "workspace database {} does not exist; pass an existing neonexus.db",
+            db_path.display()
+        );
+    }
+    let repository = Repository::open(db_path)
         .with_context(|| format!("failed to open workspace database {}", args[2]))?;
 
     let name = args[3].trim();

@@ -95,7 +95,7 @@ impl ConfigValidator {
 
         match node.node_type {
             NodeType::NeoCli => validate_neo_cli_config(node, text, profile, context, &mut report),
-            NodeType::NeoGo => validate_neo_go_config(node, text, profile, &mut report),
+            NodeType::NeoGo => validate_neo_go_config(node, text, profile, context, &mut report),
             NodeType::NeoRs => validate_neo_rs_config(node, text, profile, context, &mut report),
             NodeType::NeoXGeth | NodeType::NeoXReth => {
                 validate_neox_config(node, text, profile, &mut report)

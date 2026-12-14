@@ -71,6 +71,21 @@ pub fn resolve_node_data_dir(node: &NodeConfig, node_workspace: &Path) -> PathBu
     }
 }
 
+/// Whether the directory this node keeps its chain data in is one NeoNexus
+/// can resolve.
+///
+/// A node whose arguments carry a config file NeoNexus did not write may keep
+/// its data anywhere that file says, so the managed path would be a guess.
+/// Neo X is the exception when `--datadir` is on the command line: there the
+/// flag decides the directory whatever the file says.
+pub fn node_data_dir_is_known(node: &NodeConfig) -> bool {
+    if !crate::launch::runtime_args_include_config(node.node_type, &node.args) {
+        return true;
+    }
+    matches!(node.node_type, NodeType::NeoXGeth | NodeType::NeoXReth)
+        && extract_datadir_arg(&node.args).is_some()
+}
+
 fn extract_datadir_arg(args: &[String]) -> Option<&str> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {

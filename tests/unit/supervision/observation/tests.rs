@@ -5,7 +5,7 @@ use std::{
 
 use super::*;
 use crate::{
-    observe::{NotSampled, Observation},
+    observe::{NotSampled, Observation, SampleClass},
     repository::Repository,
     rpc_health::RpcHealthMonitorPolicy,
     signing::SignerRegistry,
@@ -217,6 +217,81 @@ fn a_node_with_no_rpc_port_is_recorded_without_being_called_unreachable() {
             .is_none(),
         "an RPC-less node must not appear in the RPC health table at all"
     );
+}
+
+/// One round that got no answer is a blip. It used to write a Critical journal
+/// entry — and reach a webhook — while the health state machine was still
+/// waiting for three consecutive failures before it would call the node
+/// unreachable, so the two surfaces disagreed about the same moment.
+#[test]
+fn a_blip_is_not_journalled_but_a_sustained_outage_is_announced_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let node = running_node(&state, "n3-1", NodeType::NeoGo, 1, 10333);
+    let down = || {
+        NodeSample::unreachable(
+            &node.id,
+            1_770_000_000,
+            format!("http://127.0.0.1:{}", node.rpc_port),
+            NotSampled::CallFailed {
+                method: head_method(node.node_type.family()),
+                detail: "connection refused".to_string(),
+            },
+        )
+    };
+    let journalled = |state: &EngineState| {
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::RpcHealthChecked)
+            .collect::<Vec<_>>()
+    };
+
+    let mut observation = ObservationState::default();
+    let now = Instant::now();
+    observation
+        .scheduler
+        .record(&node.id, &[SampleClass::Head], now, false);
+    record(&state, &node, &down(), &mut observation);
+
+    assert!(
+        journalled(&state).is_empty(),
+        "a single failed round must not reach the journal"
+    );
+    assert!(
+        state
+            .repository
+            .latest_rpc_health(&node.id)
+            .unwrap()
+            .is_some(),
+        "the compatibility row is still written every round"
+    );
+
+    // The outage persists.
+    observation
+        .scheduler
+        .record(&node.id, &[SampleClass::Head], now, false);
+    observation
+        .scheduler
+        .record(&node.id, &[SampleClass::Head], now, false);
+    record(&state, &node, &down(), &mut observation);
+
+    let events = journalled(&state);
+    assert_eq!(
+        events.len(),
+        1,
+        "a sustained outage is announced: {events:?}"
+    );
+    assert_eq!(events[0].severity, crate::events::EventSeverity::Critical);
+
+    // ...and not on every later round.
+    observation
+        .scheduler
+        .record(&node.id, &[SampleClass::Head], now, false);
+    record(&state, &node, &down(), &mut observation);
+    assert_eq!(journalled(&state).len(), 1);
 }
 
 /// Turning monitoring off in Settings has to actually stop the traffic. A

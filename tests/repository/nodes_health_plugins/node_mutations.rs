@@ -292,3 +292,34 @@ fn refuses_plugin_configuration_changes_until_runtime_is_settled() {
         .unwrap();
     assert_eq!(repository.list_plugin_states(&node.id).unwrap().len(), 1);
 }
+
+#[test]
+fn refuses_a_switch_that_cannot_change_a_neo_go_launch() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let repository = Repository::open(temp_dir.path().join("neonexus.db")).unwrap();
+    let node = repository
+        .create_node(NewNode {
+            name: "neo-go rpc".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Private,
+            binary_path: "/usr/local/bin/neo-go".into(),
+            args: Vec::new(),
+            runtime_version: "v0.117.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 17332,
+            p2p_port: 17333,
+            ws_port: None,
+        })
+        .unwrap();
+
+    let error = repository
+        .set_plugin_enabled(&node.id, neo_nexus::catalog::PluginId::RpcServer, false)
+        .expect_err("a switch that changes nothing must not report success");
+    assert!(error.to_string().contains("RPC port"), "{error}");
+    assert!(repository.list_plugin_states(&node.id).unwrap().is_empty());
+
+    let other = repository
+        .set_plugin_enabled(&node.id, neo_nexus::catalog::PluginId::DBFTPlugin, true)
+        .expect_err("a neo-cli plugin does not apply to a neo-go node");
+    assert!(other.to_string().contains("does not apply"), "{other}");
+}

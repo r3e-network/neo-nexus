@@ -10,6 +10,8 @@ mod settings;
 
 mod artifacts;
 
+mod release;
+
 use axum::response::{IntoResponse, Response};
 
 pub use artifacts::{
@@ -24,6 +26,7 @@ pub use node::{
     batch_node_action, node_restart, node_start, node_stop, rebind_node_runtime, smoke_test_node,
     toggle_restart_hold, update_node_network, NodeNetworkForm, RebindRuntimeForm,
 };
+pub use release::{verify_release_package, ReleaseVerifyForm};
 pub use settings::{
     preview_alert_routing, save_alert_routing, save_density, save_federation_monitor,
     save_rpc_health_monitor, save_runtime_upgrade_policy, save_watchdog, AlertRoutingForm,

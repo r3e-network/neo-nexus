@@ -108,6 +108,7 @@ fn log_diagnosis_reports_quiet_logs_without_findings() {
         exists: true,
         bytes: 0,
         truncated: false,
+        first_line_number: Some(1),
         lines: Vec::new(),
     };
 
@@ -168,12 +169,121 @@ fn log_diagnosis_reports_generic_runtime_warnings() {
     assert!(diagnosis.recommendations[0].contains("RPC Health"));
 }
 
+#[test]
+fn diagnosis_numbers_a_finding_by_its_position_in_the_file() {
+    let mut snapshot = snapshot_with_lines([
+        "INFO booting",
+        "ERROR bind 127.0.0.1:10332: address already in use",
+    ]);
+    snapshot.first_line_number = Some(41);
+
+    let diagnosis = LogReader::diagnose(&snapshot);
+
+    assert_eq!(diagnosis.findings[0].label, "Port binding failure");
+    assert_eq!(diagnosis.findings[0].line_number, 42);
+}
+
+/// A lookup that found nothing is not a missing file.
+///
+/// neo-go and neo-rs write "not found" for peers, transactions, accounts and
+/// blocks. A rule matching the bare phrase reported a Critical "Missing file or
+/// command" over those lines — with a recommendation to probe the binary path —
+/// and, because it was evaluated before the crash and lock rules, it could also
+/// hide the real cause on a line that mentioned both.
+#[test]
+fn a_lookup_that_found_nothing_is_not_reported_as_a_missing_file() {
+    let snapshot = snapshot_with_lines([
+        "INFO peer not found, retrying",
+        "WARN transaction not found in pool",
+    ]);
+
+    let diagnosis = LogReader::diagnose(&snapshot);
+
+    assert!(
+        diagnosis
+            .findings
+            .iter()
+            .all(|finding| finding.label != "Missing file or command"),
+        "{:?}",
+        diagnosis.findings
+    );
+    assert_ne!(diagnosis.status, LogDiagnosisStatus::Critical);
+}
+
+#[test]
+fn a_path_that_really_is_missing_is_still_reported() {
+    let snapshot =
+        snapshot_with_lines(["ERROR open /opt/neo/config.json: no such file or directory"]);
+
+    let diagnosis = LogReader::diagnose(&snapshot);
+
+    assert_eq!(diagnosis.findings[0].label, "Missing file or command");
+}
+
+/// The number in the summary is the number of patterns the window holds, not
+/// the number of rows shown.
+///
+/// Findings are one per kind and capped at five, so "Found 5" over thirteen
+/// matching lines reads as a total.
+#[test]
+fn the_summary_counts_every_match_and_says_how_many_it_shows() {
+    let snapshot = snapshot_with_lines([
+        "warning: peer retry scheduled",
+        "warning: peer retry scheduled again",
+        "panic: duplicate crash detail",
+    ]);
+
+    let diagnosis = LogReader::diagnose(&snapshot);
+
+    assert_eq!(diagnosis.findings.len(), 2);
+    assert!(
+        diagnosis
+            .summary
+            .contains("Found 3 actionable log pattern(s) in 2 kind(s)"),
+        "{}",
+        diagnosis.summary
+    );
+    assert!(
+        diagnosis.summary.contains("showing the 2 most severe"),
+        "{}",
+        diagnosis.summary
+    );
+}
+
+/// A window that holds no newline is not a log that was never written.
+///
+/// The file has bytes in it; the window simply ends inside a line. Telling an
+/// operator the node wrote nothing sends them looking for the wrong problem.
+#[test]
+fn a_window_that_holds_no_complete_line_is_not_reported_as_an_empty_log() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("node.log");
+    std::fs::write(&path, "x".repeat(4096)).expect("write log");
+
+    let snapshot = LogReader::snapshot(&path, 512).expect("snapshot");
+
+    assert!(snapshot.lines.is_empty());
+    assert!(snapshot.truncated);
+    assert!(snapshot.holds_no_complete_line());
+
+    let diagnosis = LogReader::diagnose(&snapshot);
+
+    assert_eq!(diagnosis.status, LogDiagnosisStatus::Quiet);
+    assert!(
+        diagnosis.summary.contains("no complete line"),
+        "{}",
+        diagnosis.summary
+    );
+    assert!(!diagnosis.summary.contains("no retained runtime output"));
+}
+
 fn snapshot_with_lines<const N: usize>(lines: [&str; N]) -> LogSnapshot {
     LogSnapshot {
         path: PathBuf::from("node.log"),
         exists: true,
         bytes: lines.iter().map(|line| line.len() as u64).sum(),
         truncated: false,
+        first_line_number: Some(1),
         lines: lines.iter().map(ToString::to_string).collect(),
     }
 }

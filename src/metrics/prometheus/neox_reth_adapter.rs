@@ -44,46 +44,6 @@ impl NeoXRethMetricsAdapter {
         let response = client.get(self.metrics_url()).send()?;
         Ok(response.text()?)
     }
-
-    /// Add Neo X-specific labels to Reth metrics
-    pub fn add_neo_labels(&self, metrics: String, node_id: &str) -> String {
-        let mut labeled = String::new();
-
-        for line in metrics.lines() {
-            if line.starts_with('#') {
-                labeled.push_str(line);
-                labeled.push('\n');
-                continue;
-            }
-
-            if line.is_empty() || line.starts_with('#') {
-                labeled.push_str(line);
-                labeled.push('\n');
-                continue;
-            }
-
-            // Add Neo X chain identifier
-            if !line.contains('{') {
-                labeled.push_str(line);
-                labeled.push_str("{neo_node_id=\"");
-                labeled.push_str(node_id);
-                labeled.push_str("\",neo_chain=\"neox\"} ");
-            } else {
-                let Some(insert_pos) = line.find('{').map(|position| position + 1) else {
-                    labeled.push_str(line);
-                    labeled.push('\n');
-                    continue;
-                };
-                labeled.push_str(&line[..insert_pos]);
-                labeled.push_str("neo_node_id=\"");
-                labeled.push_str(node_id);
-                labeled.push_str("\",neo_chain=\"neox\",");
-                labeled.push_str(&line[insert_pos..]);
-            }
-        }
-
-        labeled
-    }
 }
 
 impl Adapter for NeoXRethMetricsAdapter {

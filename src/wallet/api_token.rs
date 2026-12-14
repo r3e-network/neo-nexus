@@ -115,7 +115,9 @@ impl ApiToken {
     }
 
     /// Verify a provided secret against the stored hash.
-    /// Uses constant-time comparison for security.
+    ///
+    /// The digests are compared without an early exit, so the time taken does
+    /// not depend on how many leading bytes happen to match.
     ///
     /// # Arguments
     /// * `provided_secret` - The secret string provided by the user/client
@@ -124,8 +126,11 @@ impl ApiToken {
     /// True if the hash matches, false otherwise
     pub fn verify(&self, provided_secret: &str) -> bool {
         let provided_hash = sha256_bytes(provided_secret.as_bytes());
-        // Constant-time comparison using rust's subtle-like approach
-        self.secret_hash == provided_hash
+        let mut difference = 0u8;
+        for (stored, provided) in self.secret_hash.iter().zip(provided_hash.iter()) {
+            difference |= stored ^ provided;
+        }
+        difference == 0
     }
 
     /// Check if this token has expired.
@@ -150,19 +155,6 @@ impl ApiToken {
     /// True if this token has the permission, false otherwise
     pub fn has_permission(&self, required: &TokenPermission) -> bool {
         self.permissions.contains(required) || self.permissions.contains(&TokenPermission::AdminAll)
-    }
-
-    /// Set an expiration date for this token.
-    ///
-    /// # Arguments
-    /// * `expires_at_unix` - Unix timestamp when the token will expire
-    ///
-    /// # Returns
-    /// A new token with the updated expiration
-    #[must_use]
-    pub fn with_expiration(mut self, expires_at_unix: i64) -> Self {
-        self.expires_at_unix = Some(expires_at_unix);
-        self
     }
 
     /// Format the token ID as a human-friendly prefix string.
@@ -268,13 +260,11 @@ mod unit_tests {
     #[test]
     fn test_expiration_logic() {
         let now = current_unix_timestamp();
-        let expired_token = ApiToken::generate("expired", vec![])
-            .0
-            .with_expiration(now - 100); // Expired 100 seconds ago
+        let mut expired_token = ApiToken::generate("expired", vec![]).0;
+        expired_token.expires_at_unix = Some(now - 100); // Expired 100 seconds ago
 
-        let future_token = ApiToken::generate("future", vec![])
-            .0
-            .with_expiration(now + 1000000); // Expires in far future
+        let mut future_token = ApiToken::generate("future", vec![]).0;
+        future_token.expires_at_unix = Some(now + 1_000_000); // Expires in far future
 
         let no_expiry_token = ApiToken::generate("forever", vec![]).0;
 

@@ -217,8 +217,18 @@ pub(super) fn read(
                 }
             }
             if let Some(actions) = v["recommended_checks"].as_array() {
-                for action in actions.iter().filter_map(Value::as_str) {
-                    result.push_str(&format!("• {action}\n"));
+                for action in actions {
+                    // A recommendation is an object naming the tool that
+                    // answers it. A bare string is still read, so a report
+                    // produced before that shape existed still renders.
+                    let Some(text) = action
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .or_else(|| action.as_str())
+                    else {
+                        continue;
+                    };
+                    result.push_str(&format!("• {text}\n"));
                 }
             }
             result.push_str(&serde_json::to_string_pretty(&json!({"runtime_change":v["runtime_change"],"progress":v["progress"],"health":v["health"],"consensus":v["consensus"],"logs":v["logs"],"role":v["role"],"signer_bound":v["signer_bound"]}))?);
@@ -230,12 +240,12 @@ pub(super) fn read(
         }
         UpgradeReview=>{
             ensure!(value.is_empty(),"升级验收无需参数。");
-            chain_comparison::upgrade::report(&repo,node()?)?["summary"].as_str().context("缺少升级验收信息。")?.to_owned()
+            chain_comparison::upgrade::report(&repo,node()?,false)?["summary"].as_str().context("缺少升级验收信息。")?.to_owned()
         }
         VersionHistory | PlanRollback | PlanUpgrade => {
             use crate::core::runtime_change::{history,Plan};
             ensure!(intent.action==PlanUpgrade||value.is_empty(),"版本历史或预览回退无需参数。");
-            let output=if intent.action==VersionHistory {history(&repo,node()?)?} else {
+            let output=if intent.action==VersionHistory {history(&repo,node()?,false)?} else {
                 Plan::prepare(&repo,node()?,(intent.action==PlanUpgrade).then_some(value))?.preview()?
             };
             output["summary"].as_str().context("缺少版本详情。")?.to_owned()
@@ -301,16 +311,22 @@ pub(super) fn read(
             let mut rows = Vec::new();
             for p in PluginCatalog.for_node_type(n.node_type) {
                 let enabled = states.iter().any(|s| s.plugin_id == p.id && s.enabled);
-                let status =
-                    if crate::plugins::ensure_plugin_configuration_supported(n.node_type, p.id)
-                        .is_err()
-                    {
-                        "由客户端管理"
-                    } else if enabled {
-                        "启用"
+                let status = if !crate::plugins::plugin_toggle_changes_launch(n.node_type, p.id)
+                {
+                    if n.rpc_port > 0 {
+                        "由 RPC 端口决定 · 当前开启"
                     } else {
-                        "关闭"
-                    };
+                        "由 RPC 端口决定 · 当前关闭"
+                    }
+                } else if crate::plugins::ensure_plugin_configuration_supported(n.node_type, p.id)
+                    .is_err()
+                {
+                    "由客户端管理"
+                } else if enabled {
+                    "启用"
+                } else {
+                    "关闭"
+                };
                 rows.push(format!("{} · {status} · {}", p.id, p.description));
                 if let Some(pkg) = packages.iter().find(|pkg| pkg.plugin_id == p.id) {
                     rows.push(format!(

@@ -12,6 +12,14 @@ pub struct ProcessFilter {
     pub high_cpu: bool,
     pub high_memory: bool,
     pub query: String,
+    /// Exactly one node, by id.
+    ///
+    /// `query` cannot express this. It is a substring match over names, ids
+    /// and every reading in the row, so scoping a table to one node with it
+    /// got two things wrong at once: a node named `rpc-1` was matched by a
+    /// search for `rpc`, and any non-empty search widened the table back out
+    /// to the whole host.
+    pub node_id: Option<String>,
 }
 
 impl ProcessFilter {
@@ -26,7 +34,14 @@ impl ProcessFilter {
             high_cpu,
             high_memory,
             query: query.into(),
+            node_id: None,
         }
+    }
+
+    /// Limit the rows to one node, by id, whatever else is filtered on.
+    pub fn scoped_to(mut self, node_id: impl Into<String>) -> Self {
+        self.node_id = Some(node_id.into());
+        self
     }
 }
 
@@ -81,6 +96,12 @@ pub fn filter_process_rows(
         .filter(|row| !filter.high_cpu || row.cpu_usage_percent() >= 50.0)
         .filter(|row| !filter.high_memory || row.memory_bytes() >= 512 * 1024 * 1024)
         .filter(|row| query.is_empty() || row_matches(row, &query))
+        .filter(|row| {
+            filter
+                .node_id
+                .as_deref()
+                .is_none_or(|id| row.node_id() == id)
+        })
         .collect::<Vec<_>>();
     rows.sort_by(process_row_order);
     rows

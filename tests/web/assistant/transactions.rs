@@ -188,6 +188,11 @@ fn sign_only_the_reviewed_native_call_and_keep_the_download_out_of_chat() {
     );
     assert!(vote.contains("投票给候选人"));
     assert_eq!(sign(&chat, &vote, "0.012", TOKEN).status(), 409);
+    let own_key = "candidate=031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e";
+    let register = review("注册候选人", own_key);
+    assert!(register.contains("注册候选人") && register.contains("注册价格"));
+    let unregister = review("注销候选人", own_key);
+    assert!(unregister.contains("注销候选人") && unregister.contains("已有票数清零"));
     let unvote = review("撤票", "");
     price.store(1000000, Ordering::SeqCst);
     assert_eq!(sign(&chat, &unvote, "0.00912", TOKEN).status(), 409);
@@ -307,7 +312,7 @@ fn witness(server: &Server, repo: &Repository) -> (String, Arc<AtomicU64>) {
         let mode=mode.load(Ordering::SeqCst);
         async move {
             let result=match req["method"].as_str().unwrap() {
-                "getversion"=>json!({"protocol":{"network":1230000}}),
+                "getversion"=>json!({"protocol":{"network":1230000,"maxvaliduntilblockincrement":12}}),
                 "getblockcount"=>json!(10),
                 "getblockhash"=>json!(format!("0x{:064x}",1)),
                 "getstateroot"=>json!({"index":req["params"][0],"roothash":format!("0x{:064x}",if mode==2{3}else{2})}),

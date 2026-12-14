@@ -3,7 +3,7 @@ use crate::types::NodeConfig;
 use super::super::{
     super::format::{
         effective_network_magic, effective_seed_nodes, effective_validators_count,
-        RuntimeConfigProfile,
+        GenerationContext, RuntimeConfigProfile,
     },
     checks::*,
     model::ConfigValidationReport,
@@ -13,6 +13,7 @@ pub(in crate::config::validation) fn validate_neo_go_config(
     node: &NodeConfig,
     text: &str,
     profile: Option<&RuntimeConfigProfile>,
+    context: &GenerationContext,
     report: &mut ConfigValidationReport,
 ) {
     if let Err(e) =
@@ -55,7 +56,12 @@ pub(in crate::config::validation) fn validate_neo_go_config(
     // Every check above compares the file against what this workspace would
     // generate, which cannot catch a workspace that generates an unusable file:
     // `effective_seed_nodes(Private, None)` is empty and `len >= 0` passes.
-    check_chain_identity(report, node, &chain_identity(&value));
+    check_chain_identity(
+        report,
+        node,
+        &chain_identity(&value),
+        produces_own_blocks(profile, context),
+    );
     check_yaml_bool(
         report,
         &value,

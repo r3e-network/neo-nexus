@@ -1,8 +1,10 @@
-use std::{collections::HashMap, fs, path::Path};
+use std::{fs, path::Path};
 
 use anyhow::{Context, Result};
 
-use crate::{catalog::PluginState, roles::NodeRole, types::NodeConfig};
+use crate::{
+    catalog::PluginState, repository::Repository, signing::SignerRegistry, types::NodeConfig,
+};
 
 use super::{
     nodes::export_node_configs,
@@ -13,34 +15,28 @@ use super::{
 use crate::config::export::model::WorkspaceConfigExport;
 
 impl WorkspaceConfigExporter {
+    /// Export every node's managed configuration.
+    ///
+    /// Each file is the one a launch writes — duty, plugins, private-lab
+    /// identity and signer included — so an export that is restored starts the
+    /// node the workspace says it is. A node whose configuration cannot be
+    /// resolved fails the export rather than being written as something else.
+    ///
+    /// A signing node's exported file can therefore carry its wallet unlock
+    /// password, exactly as the managed file does. The export is written
+    /// owner-only; treat the directory like a node directory.
     pub fn write(
         output_dir: impl AsRef<Path>,
-        database: impl AsRef<Path>,
+        repository: &Repository,
+        registry: Option<&SignerRegistry>,
         nodes: &[(NodeConfig, Vec<PluginState>)],
         application_version: impl Into<String>,
     ) -> Result<WorkspaceConfigExport> {
-        let empty_roles = HashMap::new();
-        Self::write_with_roles(
+        Self::write_at(
             output_dir,
-            database,
+            repository,
+            registry,
             nodes,
-            &empty_roles,
-            application_version,
-        )
-    }
-
-    pub fn write_with_roles(
-        output_dir: impl AsRef<Path>,
-        database: impl AsRef<Path>,
-        nodes: &[(NodeConfig, Vec<PluginState>)],
-        roles: &HashMap<String, NodeRole>,
-        application_version: impl Into<String>,
-    ) -> Result<WorkspaceConfigExport> {
-        Self::write_at_with_roles(
-            output_dir,
-            database,
-            nodes,
-            roles,
             application_version,
             current_unix_time()?,
         )
@@ -48,37 +44,18 @@ impl WorkspaceConfigExporter {
 
     pub fn write_at(
         output_dir: impl AsRef<Path>,
-        database: impl AsRef<Path>,
+        repository: &Repository,
+        registry: Option<&SignerRegistry>,
         nodes: &[(NodeConfig, Vec<PluginState>)],
-        application_version: impl Into<String>,
-        generated_at_unix: u64,
-    ) -> Result<WorkspaceConfigExport> {
-        let empty_roles = HashMap::new();
-        Self::write_at_with_roles(
-            output_dir,
-            database,
-            nodes,
-            &empty_roles,
-            application_version,
-            generated_at_unix,
-        )
-    }
-
-    pub fn write_at_with_roles(
-        output_dir: impl AsRef<Path>,
-        database: impl AsRef<Path>,
-        nodes: &[(NodeConfig, Vec<PluginState>)],
-        roles: &HashMap<String, NodeRole>,
         application_version: impl Into<String>,
         generated_at_unix: u64,
     ) -> Result<WorkspaceConfigExport> {
         let output_dir = output_dir.as_ref();
         create_export_dir(output_dir)?;
 
-        let database = database.as_ref();
-        let node_reports = export_node_configs(output_dir, nodes, roles)?;
+        let node_reports = export_node_configs(output_dir, repository, registry, nodes)?;
         let report = build_workspace_config_report(
-            database,
+            repository.db_path(),
             output_dir,
             nodes.len(),
             node_reports,

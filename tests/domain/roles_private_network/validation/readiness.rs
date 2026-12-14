@@ -158,6 +158,64 @@ fn private_network_launch_pack_validator_reports_operator_readiness() {
     assert!(missing_report_json["failed_count"].as_u64().unwrap_or(0) > 0);
 }
 
+/// A failing check must not assert what it just failed. `wallet-provisioning-entries`
+/// printed "entries match committee signer references" on its FAIL line, so the
+/// report contradicted itself and the natural reading was that the validator was
+/// broken rather than the document.
+#[test]
+fn a_failing_provisioning_check_states_what_differs() {
+    let fixture = fixture::build_ready_launch_pack();
+    let export = &fixture.export;
+
+    let mut document: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&export.wallet_provisioning_path).unwrap())
+            .unwrap();
+    document["entries"][0]["recommended_wallet_path"] =
+        serde_json::json!("wallets/somewhere-else.wallet.json");
+    std::fs::write(
+        &export.wallet_provisioning_path,
+        serde_json::to_string_pretty(&document).unwrap(),
+    )
+    .unwrap();
+
+    // Re-stamp the artifact, so the document is read rather than refused for
+    // its digest.
+    let (sha256, bytes) = sha256_file(&export.wallet_provisioning_path).unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&export.manifest_path).unwrap()).unwrap();
+    let artifact = manifest["artifacts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|artifact| artifact["label"] == "wallet-provisioning")
+        .expect("the pack lists its wallet provisioning document");
+    artifact["sha256"] = serde_json::Value::String(sha256);
+    artifact["bytes"] = serde_json::Value::Number(serde_json::Number::from(bytes));
+    std::fs::write(
+        &export.manifest_path,
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+
+    let report = PrivateNetworkLaunchPackVerifier::validate(&export.root_path).unwrap();
+    let entries = report
+        .checks
+        .iter()
+        .find(|check| check.label == "wallet-provisioning-entries")
+        .expect("the entries check ran");
+    assert_eq!(entries.status, LaunchPackValidationStatus::Fail);
+    assert!(
+        entries.message.contains("they differ"),
+        "the failure must say what differs: {}",
+        entries.message
+    );
+    assert!(
+        !entries.message.contains("entries match"),
+        "a FAIL must not claim the entries match: {}",
+        entries.message
+    );
+}
+
 #[test]
 fn private_network_warns_without_reclassifying_remote_http_as_a_backend() {
     let fixture =

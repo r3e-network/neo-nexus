@@ -70,7 +70,7 @@ fn guarded_reply_disagreement_does_not_advance_or_leak() {
             .count(),
         1
     );
-    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::new(&a))
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&a))
         .unwrap();
     let token = repo
         .create_api_token("team-admin", vec![TokenPermission::AdminAll], None)

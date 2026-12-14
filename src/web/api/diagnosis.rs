@@ -14,6 +14,37 @@ use crate::{
     web::WebState,
 };
 
+/// One thing worth doing next, and what can do it.
+///
+/// The consumer of this report is a model holding a tool list, not an operator
+/// with a browser. A sentence that says "open the Alerts page" is advice it
+/// cannot take, and a model that cannot take the advice it was given acts on
+/// what it can — a restart. So every entry names the tool that answers it, and
+/// a null `tool` says plainly that no tool can: an operator has to do it.
+#[derive(serde::Serialize)]
+struct NextAction {
+    text: String,
+    tool: Option<&'static str>,
+}
+
+impl NextAction {
+    /// Advice only an operator can act on, in the console.
+    fn operator(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tool: None,
+        }
+    }
+
+    /// Advice a tool answers.
+    fn with_tool(tool: &'static str, text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tool: Some(tool),
+        }
+    }
+}
+
 pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
     let role = state.workspace.load_node_role(&node.id)?;
     let signer = state.workspace.load_node_signer_key(&node.id)?;
@@ -30,18 +61,24 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
     let height = newest.and_then(|s| s.block_height.value()?.checked_sub(1));
     let previous = first.and_then(|s| s.block_height.value()?.checked_sub(1));
     let now = crate::web::time::now_unix();
-    let mut actions = Vec::new();
+    // Two producers below take a plain list of sentences. They keep their own
+    // sink rather than learning this type for a field only this consumer reads.
+    let mut prose: Vec<String> = Vec::new();
+    let mut actions: Vec<NextAction> = Vec::new();
     let binding = crate::core::runtime_change::diagnosis(
         &state.engine_state().repository,
         node,
         now,
-        &mut actions,
+        &mut prose,
     )?;
     let delivery =
         crate::web::alert_status::report(&state.engine_state().repository, Some(&node.id))?;
     let alert_delivery = json!({"enabled":delivery["enabled"],"pending":delivery["pending"],"retrying":delivery["retrying"],"failed":delivery["failed"],"kind_scope":delivery["kind_scope"]});
     if delivery["failed"].as_u64().is_some_and(|n| n > 0) {
-        actions.push("近期有事件尚未确认投递成功。用「告警投递」核对重试队列和接收端状态。".into());
+        actions.push(NextAction::with_tool(
+            "get_alert_status",
+            "近期有事件尚未确认投递成功。用「告警投递」核对重试队列和接收端状态。",
+        ));
     }
     let source = state
         .engine_state()
@@ -49,11 +86,17 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
         .inspection_source(&node.id)?;
     if node.rpc_port == 0 {
         if source.is_none() && node.node_type.family() == ChainFamily::NeoN3 {
-            actions.push(
-                "本机 RPC 已关闭。输入「巡检来源」选择同网节点核对链上身份和共识签名。".into(),
-            );
+            // Choosing an inspection source is an operator action; no tool does
+            // it, so this stays untagged rather than naming a tool that would
+            // only answer half of the sentence.
+            actions.push(NextAction::operator(
+                "本机 RPC 已关闭。输入「巡检来源」选择同网节点核对链上身份和共识签名。",
+            ));
         } else {
-            actions.push("本机 RPC 已关闭，请结合本机日志核对同步进度。".into());
+            actions.push(NextAction::with_tool(
+                "get_node_logs",
+                "本机 RPC 已关闭，请结合本机日志核对同步进度。",
+            ));
         }
     } else if let Some(row) = &health {
         if row.state.needs_attention() {
@@ -61,16 +104,18 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
                 NextStep::Here { label, .. } => label,
                 NextStep::External { text } => text,
             };
-            actions.push(step.clone());
+            actions.push(NextAction::operator(step.clone()));
         }
     } else {
-        actions.push("Collect a fresh RPC sample before diagnosing progress.".into());
+        actions.push(NextAction::operator(
+            "Collect a fresh RPC sample before diagnosing progress.",
+        ));
     }
     let native_duty =
         role.filter(|r| node.node_type == crate::types::NodeType::NeoRs && r.requires_signer());
     if let Some(duty) = native_duty {
         if let Some(reason) = crate::roles::node_launch_support(node, duty).reason() {
-            actions.push(reason.into());
+            actions.push(NextAction::operator(reason));
         }
     }
     let mut dbft = None;
@@ -85,9 +130,9 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
             {
                 dbft = crate::logs::consensus::latest(&snapshot);
                 if dbft.as_ref().is_some_and(|r| r.watch_only()) {
-                    actions.push("dBFT is in WatchOnly mode. Check the elected public key, signer availability and validator configuration. RPC availability does not imply signing.".into());
+                    actions.push(NextAction::with_tool("inspect_node_identity", "dBFT is in WatchOnly mode. Check the elected public key, signer availability and validator configuration. RPC availability does not imply signing."));
                 } else if dbft.as_ref().is_some_and(|r| r.struggling()) {
-                    actions.push("Repeated dBFT view changes. Compare the current height and peer connectivity across validators before restarting.".into());
+                    actions.push(NextAction::with_tool("get_peer_health", "Repeated dBFT view changes. Compare the current height and peer connectivity across validators before restarting."));
                 }
             }
             let native = native_duty.map(|duty| {
@@ -95,18 +140,20 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
                     snapshot.lines.iter().map(String::as_str),
                 );
                 if let Some(reason) = evidence.failure {
-                    actions.push(format!("最近一次启动日志显示，{reason}"));
+                    actions.push(NextAction::operator(format!(
+                        "最近一次启动日志显示，{reason}"
+                    )));
                 } else if node.status.is_running() && evidence.ready(duty) {
-                    actions.push(
-                        "日志显示本地钱包与签名服务已加载。请另行核对链上资格和实际签名记录。"
-                            .into(),
-                    );
+                    actions.push(NextAction::with_tool(
+                        "inspect_node_identity",
+                        "日志显示本地钱包与签名服务已加载。请另行核对链上资格和实际签名记录。",
+                    ));
                 }
                 evidence
             });
             let result = LogReader::diagnose(&snapshot);
             let findings=result.findings.iter().map(|f|{
-                actions.push(f.recommendation.clone());
+                actions.push(NextAction::operator(f.recommendation.clone()));
                 json!({"category":f.label,"line_in_tail":f.line_number,"severity":f.status.label()})
             }).collect::<Vec<_>>();
             json!({"status":result.status.label(),"findings":findings,"truncated":snapshot.truncated,"native_service":native})
@@ -121,7 +168,7 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
     let monitor = crate::core::consensus::monitor::eligible(node, role);
     if !monitor {
         if let Some(reader) = &source {
-            actions.push(reader.scoped_description().into());
+            actions.push(NextAction::operator(reader.scoped_description()));
         }
     }
     let inspection = if monitor {
@@ -133,7 +180,7 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
         )?;
         if let Some(summary) = status.as_object_mut().and_then(|o| o.remove("summary")) {
             if let Some(text) = summary.as_str() {
-                actions.push(text.to_owned());
+                actions.push(NextAction::operator(text.to_owned()));
             }
         }
         status
@@ -142,19 +189,31 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
     };
     // The gate affects every node on this network. Keep other node IDs
     // and raw observations out of the node-scoped diagnostic.
+    // Null below means "no conflict". A read that failed has not established
+    // that, so the response says whether the check ran at all: a model told
+    // "no conflict" will not consult get_block_cache_review, and the
+    // difference between "checked, clean" and "could not check" is exactly
+    // the one it would act on.
     let mut cache_conflict = Value::Null;
-    if let Ok(magic) = crate::core::block_cache::network(&state.engine_state().repository, node) {
-        if let Some(pin) = state.engine_state().repository.cache_conflict(magic)? {
-            actions.push(pin.summary());
-            cache_conflict =
-                json!({"height":pin.height,"problem":pin.problem(),"live_pair_agrees":true});
+    let mut cache_conflict_checked = false;
+    match crate::core::block_cache::network(&state.engine_state().repository, node) {
+        Ok(magic) => {
+            cache_conflict_checked = true;
+            if let Some(pin) = state.engine_state().repository.cache_conflict(magic)? {
+                actions.push(NextAction::operator(pin.summary()));
+                cache_conflict =
+                    json!({"height":pin.height,"problem":pin.problem(),"live_pair_agrees":true});
+            }
         }
+        Err(error) => actions.push(NextAction::operator(format!(
+            "The block cache for this network could not be read ({error}), so a cache conflict could not be ruled out. Use get_block_cache_review."
+        ))),
     }
     let cache_backfill = if node.node_type.family() == ChainFamily::NeoN3 {
         crate::core::block_cache::backfill::diagnostic(
             &state.engine_state().repository,
             node,
-            &mut actions,
+            &mut prose,
         )?
     } else {
         Value::Null
@@ -164,7 +223,7 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
             crate::core::identity::status_at(&state.engine_state().repository, node, now)?;
         if status["target"] == true {
             if let Some(text) = status["notice"].as_str() {
-                actions.push(text.to_owned());
+                actions.push(NextAction::operator(text.to_owned()));
             }
             status["assessment"].take()
         } else {
@@ -181,30 +240,43 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
         }
     } else if role == Some(NodeRole::Consensus) {
         if !bound {
-            actions.push("Bind the validator's expected signer before starting consensus.".into());
+            actions.push(NextAction::operator(
+                "Bind the validator's expected signer before starting consensus.",
+            ));
         }
-        let evidence = inspect_identity(state, node).unwrap_or(Value::Null);
+        // A reader that is down and a node that genuinely has no membership
+        // data are indistinguishable in the fields below. The next action
+        // already says membership is unknown; this says whether the read ran.
+        let (evidence, identity_inspection_checked) = match inspect_identity(state, node) {
+            Ok(evidence) => (evidence, true),
+            Err(_) => (Value::Null, false),
+        };
         let elected = evidence["validators"]["includes_bound_key"].as_bool();
         if elected == Some(false) {
-            actions.push("The bound signing key is absent from the next validator set. Check the network and election before restarting.".into());
+            actions.push(NextAction::with_tool("inspect_node_identity", "The bound signing key is absent from the next validator set. Check the network and election before restarting."));
         }
         if elected.is_none() {
-            actions.push("Validator membership is unknown. Check public key availability and getnextblockvalidators.".into());
+            actions.push(NextAction::with_tool("inspect_node_identity", "Validator membership is unknown. Check public key availability and getnextblockvalidators."));
         }
-        json!({"witness_monitor":inspection,"latest_logged_round":dbft,"validator_count":evidence["validators"]["count"],"bound_key_in_next_validator_set":elected,
+        json!({"witness_monitor":inspection,"latest_logged_round":dbft,"validator_count":evidence["validators"]["count"],"bound_key_in_next_validator_set":elected,"identity_inspection_checked":identity_inspection_checked,
             "participation":"membership and chain progress do not prove this node signed a block"})
     } else {
         Value::Null
     };
+    // The two producers that speak in sentences come last, untagged: nothing
+    // here can tell which tool, if any, answers them.
+    actions.extend(prose.into_iter().map(NextAction::operator));
+
     Ok(json!({
         "alert_delivery":alert_delivery,"runtime_change":binding,"node_id":node.id, "status":node.status.label(),"role":role.map(|r|r.slug()),
-        "cache_conflict":cache_conflict,"cache_backfill":cache_backfill,"signer_bound":bound,"consensus":consensus,"identity_monitor":identity_monitor,
+        "cache_conflict":cache_conflict,"cache_conflict_checked":cache_conflict_checked,"cache_backfill":cache_backfill,"signer_bound":bound,"consensus":consensus,"identity_monitor":identity_monitor,
         "health":health.map(|h|json!({"state":h.state.label(),"age_seconds":h.evaluated_seconds_ago(now),
             "reason":crate::redaction::redact_sensitive_text(&h.reason),"suspected_cause":h.cause})),
         "progress":{"height":height,"earlier_height":previous,
             "sample_age_seconds":newest.map(|s|now.saturating_sub(s.sampled_at_unix)),
             "peers":newest.and_then(|s|s.peers_connected.value())},
-        "logs":log,"recommended_checks":actions
+        "logs":log,"recommended_checks":actions,
+        "recommended_checks_note":"Each entry names the MCP tool that answers it. A null tool means no tool can do it and an operator has to, in the console."
     }))
 }
 

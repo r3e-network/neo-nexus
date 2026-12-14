@@ -144,13 +144,31 @@ impl Quote {
                     format_amount(*asset, *amount)
                 )
             }
+            Payment::RegisterCandidate { public_key } => {
+                format!("注册候选人 {public_key}")
+            }
+            Payment::UnregisterCandidate { public_key } => {
+                format!("注销候选人 {public_key}")
+            }
+        };
+        // The chain charges these itself; the simulated system fee below
+        // already contains them. Say so before an operator approves a
+        // registration that costs far more than a transfer.
+        let caution = match &tx.action {
+            Payment::RegisterCandidate { .. } => {
+                "\n注册价格由链上参数决定（默认 1000 GAS），已计入系统费并销毁。注册本身不产生验证人或委员会席位，仍需获得投票。"
+            }
+            Payment::UnregisterCandidate { .. } => {
+                "\n注销后该公钥不再是候选人，已有票数清零且无法恢复，重新注册需再次支付注册价格。"
+            }
+            _ => "",
         };
         let witness = self
             .plan
             .witness
             .as_ref()
             .map_or_else(|| "单节点预演".to_string(), |w| w.description());
-        format!("{action}\n发送地址 {}\n网络 {} · Magic {} · CalledByEntry\n预演高度 {} · 有效至区块 {} · Nonce {}\n系统费 {} GAS · 网络费 {} GAS\n手续费合计 {} GAS\n交易 ID {}\n批准摘要 SHA-256 {}\n{witness}",
+        format!("{action}{caution}\n发送地址 {}\n网络 {} · Magic {} · CalledByEntry\n预演高度 {} · 有效至区块 {} · Nonce {}\n系统费 {} GAS · 网络费 {} GAS\n手续费合计 {} GAS\n交易 ID {}\n批准摘要 SHA-256 {}\n{witness}",
             tx.sender, self.plan.node.network, self.plan.magic, self.height, tx.valid_until_block, tx.nonce,
             format_amount(Asset::Gas, tx.system_fee), format_amount(Asset::Gas, tx.network_fee),
             format_amount(Asset::Gas, self.fee()), transaction_hash_display(&self.plan.unsigned), self.plan.approval)

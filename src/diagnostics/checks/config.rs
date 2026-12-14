@@ -1,10 +1,12 @@
+use std::path::Path;
+
 use crate::{
     catalog::PluginState,
     config::{
         ConfigGenerator, ConfigValidationCheck, ConfigValidationSeverity, ConfigValidator,
         RenderedConfig,
     },
-    diagnostics::{CheckSeverity, DiagnosticCheck, DiagnosticResolution},
+    diagnostics::{CheckSeverity, ConfigContextSource, DiagnosticCheck, DiagnosticResolution},
     launch::{runtime_args_include_config, LaunchPlan},
     types::{NodeConfig, NodeType},
 };
@@ -64,25 +66,55 @@ pub(in crate::diagnostics) fn managed_config_checks(
     )]
 }
 
+/// Configuration findings for the file a launch would write.
+///
+/// The render and the validation share one context, so they describe the same
+/// node: rendering a duty-less, wallet-less file and then validating *that*
+/// agreed with itself and with nothing else, and a private lab validator was
+/// reported with a network magic, a seed list and a committee it does not use.
 pub(in crate::diagnostics) fn config_checks(
     node: &NodeConfig,
     plugin_states: &[PluginState],
+    source: &ConfigContextSource<'_>,
+    config_path: Option<&Path>,
 ) -> Vec<DiagnosticCheck> {
-    let rendered = match ConfigGenerator::render_for_node(node, plugin_states) {
-        Ok(rendered) => rendered,
+    let context = match source.resolve(node, config_path) {
+        Ok(context) => context,
         Err(error) => {
             return vec![DiagnosticCheck::new(
                 CheckSeverity::Critical,
-                "Config",
-                format!("Managed config rendering failed: {error}"),
+                "Config context",
+                format!(
+                    "The configuration a launch would write cannot be resolved, so this node has no trustworthy configuration findings: {error:#}"
+                ),
                 DiagnosticResolution::ConfigWorkspace,
             )];
         }
     };
 
+    let rendered =
+        match ConfigGenerator::render_for_node_with_context(node, plugin_states, None, &context) {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                return vec![DiagnosticCheck::new(
+                    CheckSeverity::Critical,
+                    "Config",
+                    format!("Managed config rendering failed: {error}"),
+                    DiagnosticResolution::ConfigWorkspace,
+                )];
+            }
+        };
+
     config_validation_checks(
         &rendered,
-        ConfigValidator::validate_rendered(node, &rendered).checks,
+        ConfigValidator::validate_text_with_context(
+            node,
+            rendered.format,
+            &rendered.text,
+            None,
+            &context,
+        )
+        .checks,
     )
 }
 

@@ -59,7 +59,10 @@ pub fn render_tab_monitoring(
         .map_or_else(|| NOT_MEASURED.to_string(), |ms| format!("{ms} ms"));
 
     let log_path = log_path_for(state.workspace_child_dir("logs"), node);
-    let (log_terminal, log_diagnosis_html) = match LogReader::snapshot(&log_path, 32 * 1024) {
+    let (log_terminal, log_diagnosis_html) = match LogReader::snapshot_with_file_positions(
+        &log_path,
+        32 * 1024,
+    ) {
         Ok(snapshot) => {
             let diag = LogReader::diagnose(&snapshot);
             let diag_badge = match diag.status {
@@ -95,7 +98,9 @@ pub fn render_tab_monitoring(
                     format!(r#"<ul style="margin: 6px 0 0 18px; color: #d1d5db;">{findings}</ul>"#)
                 },
             );
-            let terminal = if snapshot.lines.is_empty() {
+            let terminal = if snapshot.holds_no_complete_line() {
+                r#"<div class="muted" style="padding: 12px; font-size: 12px;">The log window read here ends inside a line with no newline yet, so no whole line can be shown. This is not an empty log.</div>"#.to_string()
+            } else if snapshot.lines.is_empty() {
                 r#"<div class="muted" style="padding: 12px; font-size: 12px;">No active console logs captured yet. Instance log buffer is clean.</div>"#.to_string()
             } else {
                 let total_lines = snapshot.lines.len();
@@ -104,9 +109,16 @@ pub fn render_tab_monitoring(
                 for (idx, line) in snapshot.lines.iter().enumerate().skip(start_index) {
                     rendered.push_str(&format!(
                         r#"<div style="font-family: monospace; font-size: 12px; line-height: 1.5; color: #d1d5db;"><span class="muted" style="display: inline-block; width: 40px; user-select: none;">{:>4}</span> {}</div>"#,
-                        idx + 1,
+                        snapshot.line_number(idx),
                         html::escape(&crate::redaction::redact_sensitive_text(line)),
                     ));
+                }
+                if snapshot.truncated {
+                    rendered.push_str(&if snapshot.numbers_are_file_positions() {
+                        html::note("Tail of the last 32 KiB of the log. The numbers are the positions of these lines in the log file.")
+                    } else {
+                        html::note("Tail of the last 32 KiB of the log, which is too large to count the lines before it: the numbers count from the first line shown, not from the start of the file.")
+                    });
                 }
                 rendered
             };
@@ -211,7 +223,7 @@ pub fn render_tab_monitoring(
                     <div style="display: flex; gap: 6px; flex-wrap: wrap;">
                         <a href="/nodes/{enc_id}?tab=tab-monitoring" class="btn small" style="text-decoration: none;">Refresh</a>
                         <a href="/nodes/{enc_id}/logs/download" class="btn small" style="text-decoration: none;" download>Download log</a>
-                        <form method="post" action="/nodes/{enc_id}/logs/clear" data-confirm="Clear the log file for this node? This cannot be undone." style="display:inline;"><input type="hidden" name="return_to" value="/nodes/{enc_id}?tab=tab-monitoring"><button type="submit" class="btn small danger">Clear log</button></form>
+                        {clear_log_link}
                         <a href="/logs?node={enc_id}" class="btn small" style="text-decoration: none;">View Full Logs →</a>
                     </div>
                 </div>
@@ -222,6 +234,7 @@ pub fn render_tab_monitoring(
             </div>
         </div>"#,
         enc_id = enc_id,
+        clear_log_link = clear_log_href(&enc_id),
         name = html::escape(&node.name),
         cpu_load = cpu_load,
         mem_usage = mem_usage,
@@ -413,5 +426,19 @@ fn render_rpc_history_table(history: &[RpcHealthRecord]) -> String {
             <strong style="font-size: 14px;">Recent RPC Health Checks</strong>
             <div style="margin-top: 10px;">{table}</div>
         </div>"#
+    )
+}
+
+/// The confirmation page for truncating this node's log.
+///
+/// A link rather than a form: the old button posted straight to the truncation
+/// and relied on `data-confirm`, which is behaviour of the bundled script, so
+/// with scripting disabled one click destroyed the log with nothing in between
+/// to read. The return path is the one this control defines, and the page only
+/// carries it through when it matches exactly.
+fn clear_log_href(enc_id: &str) -> String {
+    let return_to = html::urlencoding_lite(&format!("/nodes/{enc_id}?tab=tab-monitoring"));
+    format!(
+        r#"<a href="/nodes/{enc_id}/logs/clear?return_to={return_to}" class="btn small danger" style="text-decoration: none;">Clear log</a>"#
     )
 }

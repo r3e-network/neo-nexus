@@ -86,6 +86,37 @@ fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Res
     } else {
         vec![("node", params.node.trim())]
     };
+    // Whether chain health is being evaluated at all is a setting, not a
+    // constant. With the RPC health monitor switched off nothing re-judges a
+    // node, so the sentence that used to stand here unconditionally promised
+    // a watch the workspace was not keeping.
+    let chain_health_note = match workspace.load_rpc_health_monitor_policy() {
+        Ok(policy) if policy.enabled => html::notice(
+            "info",
+            "Chain health is evaluated for every node on the monitoring interval, and a change \
+             of state is journalled as node-health-changed — Critical when a node becomes \
+             unreachable or stalls, Warning when it becomes isolated or degraded. Route that \
+             kind to page on a node that stops producing blocks. Nothing is evaluated on a \
+             schedule of its own beyond that: these are journal events, not independent alarms.",
+        ),
+        Ok(policy) => html::notice(
+            "warn",
+            &format!(
+                "The RPC health monitor is off ({}), so no node\u{27}s chain health is being evaluated and \
+                 no node-health-changed event will be journalled. Nothing on this page can page \
+                 anyone about a node that stops producing blocks until monitoring is switched \
+                 back on in Settings.",
+                policy.describe()
+            ),
+        ),
+        Err(error) => html::notice(
+            "warn",
+            &format!(
+                "The RPC health monitor policy could not be read ({error}), so whether chain \
+                 health is being evaluated is unknown."
+            ),
+        ),
+    };
     let breadcrumb = html::breadcrumb(&[("Operations", "/operations"), ("Alerts", "")]);
     let head = html::page_head(
         "Alert routing",
@@ -128,20 +159,12 @@ fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Res
         ]),
         // The warning that stood here — "NeoNexus does not evaluate alarm
         // conditions … a node that stops producing blocks will not raise an
-        // alert" — was true when it was written and is not any more. Chain
-        // health is evaluated every monitoring interval, and a change of state
-        // journals a `node-health-changed` event whose severity follows the
-        // state: Critical for unreachable and stalled, Warning for isolated and
-        // degraded. Routing that kind is how a stall reaches a pager.
-        no_alarms = html::notice(
-            "info",
-            "Chain health is evaluated for every node on the monitoring interval, and a change \
-             of state is journalled as node-health-changed — Critical when a node becomes \
-             unreachable or stalls, Warning when it becomes isolated or degraded. Route that \
-             kind to page on a node that stops producing blocks. Nothing is evaluated on a \
-             schedule of its own beyond that: these are journal events, not independent alarms.",
-        ),
-        queue_note=html::notice("info",&format!("{pause}{} in flight · {} waiting to retry · earliest retry {}. Counts cover the latest {} delivery attempts. An accepted request confirms HTTP delivery only.",queue.in_flight,queue.delayed,queue.next_retry.map(time::utc_label).unwrap_or_else(||"none".into()),deliveries.len())),
+        // alert" — was true when it was written and is not any more: a change
+        // of chain state is journalled as `node-health-changed`, and routing
+        // that kind is how a stall reaches a pager. What replaced it is built
+        // above, because whether that loop runs at all is a setting.
+        no_alarms = chain_health_note,
+        queue_note=html::notice("info",&format!("{pause}{} in flight · {} waiting to retry · earliest retry {}. Delivered, Failed and Skipped count the latest {} delivery attempts recorded in this window, whether or not the filters below match them; Pending is the whole queue, not a window of it. An accepted request confirms HTTP delivery only.",queue.in_flight,queue.delayed,queue.next_retry.map(time::utc_label).unwrap_or_else(||"none".into()),deliveries.len())),
         policy_form = policy_form(&policy, &nodes),
         node_banner = node_banner,
         filters = html::typed_filter_form(
@@ -167,7 +190,11 @@ fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Res
                 },
             ],
         ),
-        table = delivery_table(&visible,&history.origins),
+        table = delivery_table(
+            &visible,
+            &history.origins,
+            !params.status.trim().is_empty() || !params.q.trim().is_empty(),
+        ),
     ))
 }
 
@@ -188,10 +215,10 @@ fn policy_form(policy: &AlertRoutingPolicy, nodes: &[crate::types::NodeConfig]) 
   <label class="field"><span>Only these kinds</span>{kinds}<small class="muted">Nothing selected means every kind. Hold ⌘ or Ctrl to pick several.</small></label>
   <label class="field"><span>Only these nodes</span>{node_scope}<small class="muted">Nothing selected means any node. Workspace-wide events are excluded once you name nodes.</small></label>
 </div>
+<div class="form-actions">
 <button type="submit">Save</button>
-</form>
-<form method="post" action="/alerts/routing/preview" style="margin-top: -6px;">
-  <button type="submit" class="btn small" title="Build the exact request this provider would receive, with credentials redacted. Sends nothing.">Show what would be sent</button>
+<button type="submit" class="btn small" formaction="/alerts/routing/preview" title="Build the exact request the values in this form would produce, with credentials redacted. Sends nothing and saves nothing.">Show what would be sent</button>
+</div>
 </form>
 <p class="muted">Current target: {masked}</p>
 {warning}"#,
@@ -355,14 +382,27 @@ fn masked_target(policy: &AlertRoutingPolicy) -> String {
 fn delivery_table(
     deliveries: &[AlertDelivery],
     origins: &std::collections::HashMap<i64, crate::repository::outbox::Origin>,
+    filtered: bool,
 ) -> String {
     if deliveries.is_empty() {
-        return html::empty_state(
-            "No deliveries yet",
-            "Nothing has been routed from this workspace yet. A delivery appears here once the \
+        // "Nothing has been routed from this workspace yet" is a claim about
+        // the workspace, and a filter that matched nothing is not evidence for
+        // it. An operator who selected Failed while every attempt was skipped
+        // was told alerting had never delivered anything.
+        return if filtered {
+            html::empty_state(
+                "No delivery matches these filters",
+                "Deliveries have been routed from this workspace, but none of them match the status or search filter above.",
+                r#"<a class="btn" href="/alerts">Clear the filters</a>"#,
+            )
+        } else {
+            html::empty_state(
+                "No deliveries yet",
+                "Nothing has been routed from this workspace yet. A delivery appears here once the \
              routing policy sends an event.",
-            "",
-        );
+                "",
+            )
+        };
     }
     let rows = deliveries
         .iter()

@@ -53,11 +53,17 @@ fn render(state: &WebState) -> anyhow::Result<String> {
         plugin_states.entry(node.id.clone()).or_default();
     }
     let roles: BTreeMap<_, _> = state.workspace.list_node_roles()?.into_iter().collect();
+    let engine = state.engine_state();
+    let contexts = crate::diagnostics::ConfigContextSource::new(
+        &engine.repository,
+        Some(&engine.signer_registry),
+    );
     let diagnostics = crate::core::operations::evaluate_fleet_with_roles(
         &nodes,
         &plugin_states,
         &roles,
         &state.workspace_child_dir("nodes"),
+        &contexts,
     );
     let events = state
         .workspace

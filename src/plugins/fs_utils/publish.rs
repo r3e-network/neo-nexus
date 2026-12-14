@@ -53,8 +53,17 @@ pub(in crate::plugins) fn replace_plugin_directory(
     }
 
     if moved_existing {
-        fs::remove_dir_all(backup_dir)
-            .with_context(|| format!("failed to remove plugin backup {}", backup_dir.display()))?;
+        // The new tree is already in place. A backup that cannot be removed — a
+        // file another process still holds open, most often — is leftover state,
+        // not a failed install: reporting an error here would leave the new
+        // package on disk with no installation record and no journal entry
+        // saying it happened.
+        if let Err(error) = fs::remove_dir_all(backup_dir) {
+            log::warn!(
+                "Plugin backup {} could not be removed after a successful install: {error}",
+                backup_dir.display()
+            );
+        }
     }
     Ok(())
 }

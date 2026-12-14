@@ -93,7 +93,12 @@ pub(in crate::cli::actions) fn workspace_diagnostics(db_path: &Path) -> Result<F
                 .map(|states| (node.id.clone(), states))
         })
         .collect::<Result<BTreeMap<_, _>>>()?;
-    Ok(evaluate_fleet(&nodes, &plugin_states))
+    // The readiness report describes the files a launch writes, so it needs
+    // the signer route a signing node would resolve - and none at all when no
+    // node in the workspace signs.
+    let registry = crate::core::node_signer::signer_registry_for_any(&repository, &nodes)?;
+    let contexts = ConfigContextSource::new(&repository, registry.as_ref());
+    Ok(evaluate_fleet(&nodes, &plugin_states, &contexts))
 }
 
 fn workspace_integrity_report(db_path: PathBuf) -> Result<WorkspaceIntegrityReport> {

@@ -28,32 +28,59 @@ pub(in crate::diagnostics) fn chain_identity_checks(node: &NodeConfig) -> Vec<Di
         return Vec::new();
     }
 
-    let displayed_chain_id =
-        if node.network == Network::Private && node.node_type == NodeType::NeoXGeth {
-            extract_flag_value(&node.args, "--networkid")
-                .and_then(|val| val.parse::<u64>().ok())
-                .unwrap_or_else(|| neox_chain_id(node.network, None))
-        } else {
-            neox_chain_id(node.network, None)
-        };
+    let mut checks = vec![chain_identity_check(node), genesis_check(node)];
+    checks.extend(private_chain_spec_check(node));
+    checks
+}
 
-    let mut checks = vec![
-        DiagnosticCheck::new(
+/// What is actually known about the chain this node is on.
+///
+/// On the public networks the chain id, block period and validator count are
+/// facts NeoNexus holds. On a private network it holds none of them: the chain
+/// spec is the operator's, NeoNexus generates no genesis and reads none, so a
+/// validator count here would be a number nothing computed. The check used to
+/// answer "chain id 1230000, 5s blocks, 1 dBFT consensus nodes" with a pass —
+/// over a chain whose genesis this build explicitly refuses to generate.
+fn chain_identity_check(node: &NodeConfig) -> DiagnosticCheck {
+    if node.network != Network::Private {
+        return DiagnosticCheck::new(
             CheckSeverity::Pass,
             "Chain identity",
             format!(
                 "Neo X {}: chain id {}, {}s blocks, {} dBFT consensus nodes.",
                 node.network,
-                displayed_chain_id,
+                neox_chain_id(node.network, None),
                 neox_block_period_secs(node.network),
                 neox_validator_count(node.network),
             ),
             DiagnosticResolution::ConfigWorkspace,
+        );
+    }
+    let stated = match node.node_type {
+        NodeType::NeoXGeth => extract_flag_value(&node.args, "--networkid")
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(|id| {
+                format!(
+                    "This node's --networkid argument states chain id {id}, which overrides \
+                     the id NeoNexus writes into the managed config."
+                )
+            }),
+        _ => extract_flag_value(&node.args, "--chain")
+            .map(|spec| format!("This node's --chain argument names chain spec {spec}.")),
+    };
+    DiagnosticCheck::new(
+        CheckSeverity::Info,
+        "Chain identity",
+        format!(
+            "A private Neo X network's block period and validator count belong to the chain \
+             spec it runs; NeoNexus generates no genesis and reads none, so it cannot state \
+             them. {}",
+            stated.unwrap_or_else(|| {
+                "This node's arguments name neither a chain id nor a chain spec.".to_string()
+            })
         ),
-        genesis_check(node),
-    ];
-    checks.extend(private_chain_spec_check(node));
-    checks
+        DiagnosticResolution::ConfigWorkspace,
+    )
 }
 
 /// A private Neo X network must be given its own chain spec, explicitly.

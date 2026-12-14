@@ -61,14 +61,6 @@ pub struct RuntimeSignerProfile {
     pub last_used_at_unix: Option<u64>,
 }
 
-impl RuntimeSignerProfile {
-    pub fn public_key_if_enabled(&self) -> Option<&str> {
-        self.enabled
-            .then_some(self.ed25519_public_key.trim())
-            .filter(|value| !value.is_empty())
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimePackageVerification {
     pub sha256: String,

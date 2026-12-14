@@ -39,6 +39,7 @@ fn release(platform: RuntimePlatform) -> RuntimeRelease {
         executable_name: "neo-go".to_string(),
         expected_sha256: "a".repeat(64),
         max_bytes: 64 * 1024 * 1024,
+        signature_url: None,
     }
 }
 
@@ -102,19 +103,35 @@ fn the_review_shows_both_platforms_side_by_side() {
     assert!(value_of(&lines, "Expected SHA-256").starts_with('a'));
 }
 
+/// The catalogue key verifies the catalogue. It says nothing about the
+/// package unless the entry publishes a detached signature for it, so the
+/// review must not turn a configured key into a promise of a package check.
 #[test]
-fn a_profile_without_a_signer_key_says_so_instead_of_implying_verification() {
+fn a_configured_catalogue_key_alone_promises_no_package_signature_check() {
+    let staged = staged_for(RuntimePlatform::current());
+    assert!(staged.profile.ed25519_public_key.is_some());
+    let lines = review_lines(&staged);
+    assert!(
+        value_of(&lines, "Package signature").contains("none published"),
+        "the page must not imply a signature check that cannot happen",
+    );
+}
+
+#[test]
+fn a_published_signature_without_a_key_is_reported_as_a_refusal_not_as_verified() {
     let mut staged = staged_for(RuntimePlatform::current());
+    staged.release.signature_url = Some("https://example.test/neo-go.tar.gz.sig".to_string());
     staged.profile.ed25519_public_key = None;
     let lines = review_lines(&staged);
     assert!(
-        value_of(&lines, "Signature").contains("no signer key"),
-        "the page must not imply a signature check that cannot happen",
+        value_of(&lines, "Package signature").contains("refused"),
+        "a signature nobody can verify must be reported as a refusal",
     );
 
-    let keyed = review_lines(&staged_for(RuntimePlatform::current()));
+    staged.profile.ed25519_public_key = Some("ed25519-key".to_string());
+    let keyed = review_lines(&staged);
     assert!(
-        !value_of(&keyed, "Signature").contains("no signer key"),
-        "with a key configured the wording must change",
+        value_of(&keyed, "Package signature").contains("verified against the catalogue key"),
+        "with a signature and a key the review must say the check happens",
     );
 }

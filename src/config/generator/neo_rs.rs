@@ -11,17 +11,6 @@ use super::super::format::{
 use super::ConfigGenerator;
 
 impl ConfigGenerator {
-    pub fn neo_rs_toml(node: &NodeConfig) -> Result<String> {
-        Self::neo_rs_toml_with_profile(node, None)
-    }
-
-    pub fn neo_rs_toml_with_profile(
-        node: &NodeConfig,
-        profile: Option<&RuntimeConfigProfile>,
-    ) -> Result<String> {
-        Self::neo_rs_toml_with_context(node, profile, &GenerationContext::default())
-    }
-
     pub fn neo_rs_toml_with_context(
         node: &NodeConfig,
         profile: Option<&RuntimeConfigProfile>,

@@ -588,6 +588,7 @@ fn execution_page(page: &ExecutionCheck, left: &NodeConfig, right: &NodeConfig) 
 
 fn range_result(range: &Audit, left: &NodeConfig, right: &NodeConfig) -> String {
     let count = range.through - range.from + 1;
+    let examined = range.checked as u64;
     let class = if range.verified() {
         "ok"
     } else if range.focus.divergence.is_some() {
@@ -595,13 +596,32 @@ fn range_result(range: &Audit, left: &NodeConfig, right: &NodeConfig) -> String 
     } else {
         "warn"
     };
+    // The denominator used to be the whole range while the numerator
+    // counted only the heights that were examined and agreed. "3 of 10
+    // agree" was printed for a run that had looked at three heights and
+    // found all three in agreement — which reads as seven disagreements
+    // rather than seven heights nobody had checked.
     let mut body = html::notice(
         class,
         &format!(
-            "Blocks {}–{} · {} of {count} block hashes and state roots agree.",
+            "Blocks {}–{} · {} of {examined} examined heights agree on block hash and state root.",
             range.from, range.through, range.matched
         ),
     );
+    if examined < count || range.skipped > 0 {
+        let pending = if range.skipped > 0 {
+            format!(" and {} are still waiting to be re-verified", range.skipped)
+        } else {
+            String::new()
+        };
+        body.push_str(&html::notice(
+            "warn",
+            &format!(
+                "The range spans {count} heights: {examined} were examined{pending}. A height \
+                 that was not examined is not evidence of agreement."
+            ),
+        ));
+    }
     if !range.rate_limited_nodes.is_empty() {
         body.push_str(&html::notice(
             "warn",

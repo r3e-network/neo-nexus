@@ -82,6 +82,7 @@ enum Operation {
     GuardRoute(Box<GuardSelection>),
     Runtime(Box<crate::core::runtime_change::Plan>),
     UpgradeWitness(Box<crate::core::chain_comparison::upgrade::WitnessChange>),
+    AbandonUpgradeReview(Box<crate::core::chain_comparison::upgrade::Abandonment>),
     VersionPin(Box<crate::core::runtime_change::PinChange>),
     CreateLab(String, RuntimeInstallation),
 }
@@ -223,6 +224,7 @@ pub(super) fn prepare(
         Stop | Restart
             | Hold
             | ChangeUpgradeWitness
+            | AbandonUpgradeReview
             | InspectRuntime
             | PinVersion
             | UnpinVersion
@@ -482,7 +484,7 @@ pub(super) fn prepare(
                 .map(|p| p.id)
                 .find(|id| id.to_string().eq_ignore_ascii_case(v))
                 .context("请用「插件列表」核对插件 ID。")?;
-            crate::plugins::ensure_plugin_configuration_supported(node.node_type, plugin)?;
+            crate::plugins::ensure_plugin_toggle_supported(node.node_type, plugin)?;
             let enable = intent.action == Enable;
             ensure!(
                 enable
@@ -508,6 +510,15 @@ pub(super) fn prepare(
             )?;
             let text = plan.summary();
             (Operation::UpgradeWitness(Box::new(plan)), text)
+        }
+        AbandonUpgradeReview => {
+            ensure!(v.is_empty(), "放弃升级验收无需参数。");
+            let plan = crate::core::chain_comparison::upgrade::Abandonment::prepare(
+                &state.engine_state().repository,
+                node,
+            )?;
+            let text = plan.summary();
+            (Operation::AbandonUpgradeReview(Box::new(plan)), text)
         }
         PinVersion | UnpinVersion => {
             ensure!(v.is_empty(), "版本锁定无需参数。");
@@ -730,6 +741,13 @@ impl Plan {
                     action: action.into(),
                     package: package.as_ref().map(|p| p.package_id.clone()),
                     magic: Some(magic),
+                    // The assistant already reviewed this operation against
+                    // the members it planned for; the page's own review step
+                    // is not part of that path.
+                    confirm: Some("yes".to_string()),
+                    // ...so the pin is the planned set passed below, not a
+                    // list carried by a form.
+                    reviewed: None,
                 },
                 Some(members.into_iter().map(|s| s.node).collect()),
                 package.as_deref(),
@@ -742,6 +760,8 @@ impl Plan {
                     action: size.clone(),
                     package: Some(package.package_id.clone()),
                     magic: None,
+                    confirm: None,
+                    reviewed: None,
                 },
                 None,
                 Some(package),
@@ -906,6 +926,7 @@ impl Plan {
                 EventKind::PluginUpdated
             }
             Operation::UpgradeWitness(plan) => return plan.apply(&engine.repository),
+            Operation::AbandonUpgradeReview(plan) => return plan.apply(&engine.repository),
             Operation::VersionPin(plan) => {
                 plan.apply(&engine.repository)?;
                 EventKind::NodeUpdated

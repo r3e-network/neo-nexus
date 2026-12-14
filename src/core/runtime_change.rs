@@ -86,6 +86,31 @@ fn current(
     matches.next().is_none().then(|| Stamp::of(first))
 }
 
+/// Whether this node's next launch would be refused once `package_id` is no
+/// longer a registered installation.
+///
+/// This is `verify_binding` asked in advance: a node whose current version
+/// switch points at the package can no longer resolve that switch to a
+/// registered runtime, and the launch check cancels the start. Removing a
+/// record therefore does more than stop a node reading as registered — it can
+/// leave a stopped node unable to start until the release is installed again.
+pub(crate) fn start_would_be_refused_without(
+    repo: &Repository,
+    node: &NodeConfig,
+    package_id: &str,
+) -> Result<bool> {
+    let entries = repo.runtime_changes(&node.id)?;
+    let Some(head) = entries.first().filter(|e| e.current) else {
+        return Ok(false);
+    };
+    let packages: Vec<_> = repo
+        .list_runtime_installations()?
+        .into_iter()
+        .filter(|p| p.package_id != package_id)
+        .collect();
+    Ok(current(node, &packages, Some(head)).as_ref() != Some(&head.record.after))
+}
+
 /// A detached history or an installation that no longer matches the observed
 /// change cannot authorize release of an upgrade hold.
 pub(crate) fn registered_revision(repo: &Repository, node: &NodeConfig) -> Result<Option<i64>> {
@@ -167,7 +192,11 @@ impl PinChange {
     }
 }
 
-pub(crate) fn history(repo: &Repository, node: &NodeConfig) -> Result<Value> {
+/// This node's runtime change history.
+///
+/// `confined` is passed through to the acceptance report, which otherwise
+/// names the peer holding this node's scheduled upgrade back.
+pub(crate) fn history(repo: &Repository, node: &NodeConfig, confined: bool) -> Result<Value> {
     let entries = repo.runtime_changes(&node.id)?;
     let packages = repo.list_runtime_installations()?;
     let active = current(node, &packages, entries.first());
@@ -196,7 +225,7 @@ pub(crate) fn history(repo: &Repository, node: &NodeConfig) -> Result<Value> {
     } else {
         "未锁定版本，工作区定时升级未启用。".into()
     });
-    let acceptance = crate::core::chain_comparison::upgrade::report(repo, node)?;
+    let acceptance = crate::core::chain_comparison::upgrade::report(repo, node, confined)?;
     if acceptance["review"].is_object() || acceptance["network_hold"].is_object() {
         lines.push(
             acceptance["summary"]

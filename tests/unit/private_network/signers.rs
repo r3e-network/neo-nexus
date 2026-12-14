@@ -3,7 +3,8 @@
 use crate::private_network::{
     expand_signer_command_template, has_signer_references, parse_signer_command_plan,
     signer_command_plan_matches_command, signer_endpoint_is_remote_cleartext,
-    validate_signer_command_template, validate_signer_endpoint, CommitteeSigner,
+    validate_signer_command, validate_signer_command_template, validate_signer_endpoint,
+    CommitteeSigner,
 };
 
 #[test]
@@ -81,6 +82,23 @@ fn parse_signer_command_plan_splits_tokens_and_sets_policy() {
         &plan,
         "neo-signer --port 20333"
     ));
+}
+
+/// The command is copied into the manifest, the runbook, the wallet
+/// provisioning document and the validation report, and the pack states that it
+/// holds references only. A command carrying a secret contradicts the pack it
+/// is written into, so it is refused at the door.
+#[test]
+fn a_signer_command_may_not_carry_a_secret() {
+    assert!(validate_signer_command("neo-signer --password hunter2").is_err());
+    assert!(validate_signer_command("neo-signer --token=abc123").is_err());
+    assert!(parse_signer_command_plan("neo-signer --api-key raw-key").is_err());
+    assert!(validate_signer_command(
+        "neo-signer --wallet wallets/c1.json --listen http://127.0.0.1:9021 --key 03abc"
+    )
+    .is_ok());
+    // A placeholder is a reference, not a secret.
+    assert!(validate_signer_command_template("neo-signer --token-file {wallet}").is_ok());
 }
 
 #[test]

@@ -13,8 +13,35 @@ use super::{
 
 pub struct LogReader;
 
+/// How much of the part of a log before the window may be read to learn where
+/// the window starts. Past this the reader does not guess: it reports positions
+/// inside the window and leaves the surface to say so.
+const PREFIX_SCAN_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
 impl LogReader {
+    /// The tail window, without reading anything before it. A number taken
+    /// from this snapshot is a position in the file only when the window
+    /// starts at the beginning of the file.
     pub fn snapshot(path: impl AsRef<Path>, max_bytes: usize) -> Result<LogSnapshot> {
+        Self::read_window(path, max_bytes, false)
+    }
+
+    /// The same window, plus the position of its first line in the file, found
+    /// by counting the newlines before it. That costs one sequential read of
+    /// the part of the file before the window, so only the surfaces that print
+    /// numbers ask for it.
+    pub fn snapshot_with_file_positions(
+        path: impl AsRef<Path>,
+        max_bytes: usize,
+    ) -> Result<LogSnapshot> {
+        Self::read_window(path, max_bytes, true)
+    }
+
+    fn read_window(
+        path: impl AsRef<Path>,
+        max_bytes: usize,
+        resolve_positions: bool,
+    ) -> Result<LogSnapshot> {
         let path = path.as_ref().to_path_buf();
         let mut file = match File::open(&path) {
             Ok(file) => file,
@@ -24,6 +51,7 @@ impl LogReader {
                     exists: false,
                     bytes: 0,
                     truncated: false,
+                    first_line_number: None,
                     lines: Vec::new(),
                 });
             }
@@ -42,6 +70,14 @@ impl LogReader {
         // Include the preceding byte so a complete first line exactly on
         // the window boundary is retained. Drop only genuinely partial lines.
         let offset = start.saturating_sub(1);
+        // Counting the newlines before the window is what turns a position
+        // inside the window into a position in the file.
+        let prefix_newlines = if resolve_positions && start > 0 && offset <= PREFIX_SCAN_MAX_BYTES {
+            Some(count_newlines(&mut file, offset)?)
+        } else {
+            None
+        };
+
         file.seek(SeekFrom::Start(offset))
             .with_context(|| format!("failed to seek log {}", path.display()))?;
 
@@ -51,11 +87,19 @@ impl LogReader {
             .with_context(|| format!("failed to read log {}", path.display()))?;
 
         let text = String::from_utf8_lossy(&buffer);
-        let lines = if start > 0 {
-            text.find('\n')
-                .map_or_else(Vec::new, |index| collect_lines(&text[index + 1..]))
+        // When `start > 0` the window opens inside a line, so everything up to
+        // the first newline is the tail of the line before `lines[0]`. That
+        // newline, plus the ones before the window, is what `lines[0]` is
+        // preceded by in the file.
+        let (lines, first_line_number) = if start > 0 {
+            text.find('\n').map_or((Vec::new(), None), |index| {
+                (
+                    collect_lines(&text[index + 1..]),
+                    prefix_newlines.map(|count| count + 2),
+                )
+            })
         } else {
-            collect_lines(&text)
+            (collect_lines(&text), Some(1))
         };
 
         Ok(LogSnapshot {
@@ -63,6 +107,7 @@ impl LogReader {
             exists: true,
             bytes,
             truncated: start > 0,
+            first_line_number,
             lines,
         })
     }
@@ -92,7 +137,7 @@ impl LogReader {
             .filter_map(|(index, line)| {
                 if query.is_empty() || line.to_ascii_lowercase().contains(&query) {
                     Some(LogLine {
-                        number: index + 1,
+                        number: snapshot.line_number(index),
                         text: line.clone(),
                     })
                 } else {
@@ -105,6 +150,25 @@ impl LogReader {
     pub fn diagnose(snapshot: &LogSnapshot) -> LogDiagnosis {
         diagnose_snapshot(snapshot)
     }
+}
+
+/// Newlines in the first `len` bytes of an open log, read in bounded chunks.
+fn count_newlines(file: &mut File, len: u64) -> Result<usize> {
+    file.seek(SeekFrom::Start(0))
+        .context("failed to seek the start of a log")?;
+    let mut buffer = vec![0_u8; 64 * 1024];
+    let mut remaining = len;
+    let mut count = 0_usize;
+    while remaining > 0 {
+        let want = usize::try_from(remaining.min(buffer.len() as u64)).unwrap_or(buffer.len());
+        let read = file.read(&mut buffer[..want])?;
+        if read == 0 {
+            break;
+        }
+        count += buffer[..read].iter().filter(|byte| **byte == b'\n').count();
+        remaining = remaining.saturating_sub(read as u64);
+    }
+    Ok(count)
 }
 
 fn collect_lines(text: &str) -> Vec<String> {

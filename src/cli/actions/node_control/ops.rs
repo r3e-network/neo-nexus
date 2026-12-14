@@ -28,22 +28,42 @@ pub(in crate::cli::actions) fn node_logs_action(args: &[String]) -> Result<CliAc
     let repository = open_workspace(&args[2])?;
     let node = node_by_name(&repository, &args[3])?;
     let log_path = log_path_for(workspace_child_dir(&repository, "logs"), &node);
-    let snapshot = LogReader::snapshot(&log_path, LOG_READ_BUDGET_BYTES)?;
+    let snapshot = LogReader::snapshot_with_file_positions(&log_path, LOG_READ_BUDGET_BYTES)?;
     if snapshot.lines.is_empty() {
-        return Ok(CliAction::PrintWithExitCode {
-            exit_code: 0,
-            text: format!(
+        // A window that ends inside a line is not a log that was never
+        // written, and the two must not share a sentence.
+        let text = if snapshot.holds_no_complete_line() {
+            format!(
+                "No complete line in the last {} bytes of {} ({}): the window ends inside a line \
+                 with no newline yet.",
+                LOG_READ_BUDGET_BYTES,
+                node.name,
+                log_path.display()
+            )
+        } else {
+            format!(
                 "No log output recorded for {} ({}).",
                 node.name,
                 log_path.display()
-            ),
-        });
+            )
+        };
+        return Ok(CliAction::PrintWithExitCode { exit_code: 0, text });
     }
     let start = snapshot.lines.len().saturating_sub(lines_requested);
     let mut out = Vec::with_capacity(snapshot.lines.len() - start + 1);
     out.push(format!("log: {} ({})", node.name, snapshot.path.display()));
+    if snapshot.truncated && !snapshot.numbers_are_file_positions() {
+        out.push(
+            "note: line numbers count from the first line shown; the log before this window was not read"
+                .to_string(),
+        );
+    }
     for (idx, line) in snapshot.lines.iter().enumerate().skip(start) {
-        out.push(format!("{:>6} | {}", idx + 1, redact_sensitive_text(line)));
+        out.push(format!(
+            "{:>6} | {}",
+            snapshot.line_number(idx),
+            redact_sensitive_text(line)
+        ));
     }
     Ok(CliAction::PrintWithExitCode {
         exit_code: 0,
@@ -57,7 +77,7 @@ pub(in crate::cli::actions) fn node_logs_diagnose_action(args: &[String]) -> Res
     let repository = open_workspace(&args[2])?;
     let node = node_by_name(&repository, &args[3])?;
     let log_path = log_path_for(workspace_child_dir(&repository, "logs"), &node);
-    let snapshot = LogReader::snapshot(&log_path, LOG_READ_BUDGET_BYTES)?;
+    let snapshot = LogReader::snapshot_with_file_positions(&log_path, LOG_READ_BUDGET_BYTES)?;
     let diagnosis = LogReader::diagnose(&snapshot);
 
     let mut lines = vec![
@@ -66,6 +86,12 @@ pub(in crate::cli::actions) fn node_logs_diagnose_action(args: &[String]) -> Res
         format!("status: {}", diagnosis.status.label()),
         format!("summary: {}", diagnosis.summary),
     ];
+    if snapshot.truncated && !snapshot.numbers_are_file_positions() {
+        lines.push(
+            "note: line numbers count from the first line shown; the log before this window was not read"
+                .to_string(),
+        );
+    }
     for finding in &diagnosis.findings {
         lines.push(format!(
             "  - [{}] {} (line {}): {} -> {}",
@@ -94,7 +120,7 @@ pub(in crate::cli::actions) fn node_logs_diagnose_json_action(
     let repository = open_workspace(&args[2])?;
     let node = node_by_name(&repository, &args[3])?;
     let log_path = log_path_for(workspace_child_dir(&repository, "logs"), &node);
-    let snapshot = LogReader::snapshot(&log_path, LOG_READ_BUDGET_BYTES)?;
+    let snapshot = LogReader::snapshot_with_file_positions(&log_path, LOG_READ_BUDGET_BYTES)?;
     let diagnosis = LogReader::diagnose(&snapshot);
 
     let findings: Vec<serde_json::Value> = diagnosis
@@ -116,6 +142,7 @@ pub(in crate::cli::actions) fn node_logs_diagnose_json_action(
         "path": snapshot.path.display().to_string(),
         "status": diagnosis.status.label(),
         "summary": diagnosis.summary,
+        "line_numbers_are_file_positions": snapshot.numbers_are_file_positions(),
         "findings": findings,
     });
     let exit_code = i32::from(matches!(
@@ -135,6 +162,20 @@ pub(in crate::cli::actions) fn node_hold_restarts_action(args: &[String]) -> Res
     }
     let repository = open_workspace(&args[2])?;
     let node = node_by_name(&repository, &args[3])?;
+    // Already held: keep when it was held and why. Re-running the command must
+    // not overwrite the original time and reason with "held from CLI" — those
+    // are what an incident review reads — and a state that is already in place
+    // is not a change, so it journals nothing.
+    if let Some((held_at, held_reason)) = repository.node_restart_hold(&node.id)? {
+        return Ok(CliAction::PrintWithExitCode {
+            exit_code: 0,
+            text: format!(
+                "automatic restart is already held for {} (since {held_at}: {held_reason}); \
+                 nothing changed",
+                node.name
+            ),
+        });
+    }
     let reason = if args.len() > 4 {
         args[4..].join(" ")
     } else {
@@ -164,6 +205,18 @@ pub(in crate::cli::actions) fn node_release_restarts_action(args: &[String]) -> 
     require_arg_count(args, 4, "--node-release-restarts")?;
     let repository = open_workspace(&args[2])?;
     let node = node_by_name(&repository, &args[3])?;
+    // Releasing a node that was never held used to print "resumed" and journal
+    // a policy change that never happened, so the audit trail could not tell a
+    // release from a no-op.
+    if repository.node_restart_hold(&node.id)?.is_none() {
+        return Ok(CliAction::PrintWithExitCode {
+            exit_code: 0,
+            text: format!(
+                "automatic restart was not held for {}; nothing changed",
+                node.name
+            ),
+        });
+    }
     repository.release_node_restarts(&node.id)?;
     let message = format!("automatic restart resumed for {}", node.name);
     let _ = repository.record_event(NewRuntimeEvent {

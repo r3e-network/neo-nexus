@@ -16,24 +16,38 @@ pub(in crate::support_bundle) fn support_log_diagnosis_text(
         format!("log-dir: {}", report.log_dir),
         format!("critical: {}", report.critical_count),
         format!("warnings: {}", report.warning_count),
+        format!("unreadable: {}", report.unreadable_count),
     ];
     if report.entries.is_empty() {
         lines.push("node: none".to_string());
     } else {
         for entry in &report.entries {
             lines.push(format!(
-                "node: {} | {} | status={} | findings={} | bytes={} | truncated={}",
+                "node: {} | {} | status={} | findings={} | bytes={} | truncated={} | file-line-numbers={}",
                 entry.node_name,
                 entry.node_type,
                 entry.status,
                 entry.finding_count,
                 entry.bytes,
                 entry.truncated,
+                entry.line_numbers_are_file_positions,
             ));
             lines.push(format!("summary: {}", entry.summary));
+            if let Some(reason) = &entry.read_error {
+                lines.push(format!("read-error: {reason}"));
+            }
+            // A number the reader could not resolve is a position inside the
+            // window, and a support engineer who opens the file at that line
+            // finds something else. The page and the CLI both say so; the text
+            // report has to as well.
+            let position = if entry.line_numbers_are_file_positions {
+                "in the file"
+            } else {
+                "in the window shown, not in the file"
+            };
             for finding in &entry.findings {
                 lines.push(format!(
-                    "finding: line {} | {} | {}",
+                    "finding: line {} ({position}) | {} | {}",
                     finding.line_number, finding.label, finding.recommendation
                 ));
             }

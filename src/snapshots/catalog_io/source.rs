@@ -21,6 +21,7 @@ impl SnapshotCatalogSource {
             if url.host_str().is_none() {
                 anyhow::bail!("{label} URL must include a host");
             }
+            crate::utils::url_guard::ensure_no_credentials(&url, &format!("{label} URL"))?;
             return Ok(Self::Https(url));
         }
         if trimmed.contains("://") {

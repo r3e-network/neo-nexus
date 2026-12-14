@@ -49,7 +49,7 @@ fn runtime_release_catalog_selects_latest_compatible_release() {
     let compatible = catalog.compatible_releases(&platform);
     let latest = catalog.latest_for(NodeType::NeoRs, &platform).unwrap();
     let request = latest.download_request();
-    let manifest = latest.manifest_for_source(PathBuf::from("/tmp/neo-node"));
+    let manifest = latest.manifest_for_source(PathBuf::from("/tmp/neo-node"), None);
 
     assert_eq!(compatible.len(), 2);
     assert_eq!(compatible[0].id, "neo-rs-v1-10");

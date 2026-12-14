@@ -121,6 +121,37 @@ impl Repository {
         Ok(context)
     }
 
+    /// The same lab identity and wallet, for a file written outside the managed
+    /// node directory - the workspace configuration export.
+    ///
+    /// lab_context refuses any other target on purpose, so the export cannot
+    /// reuse it. Without this the export rendered a lab node as a plain private
+    /// node: default magic, no seeds, no committee, no wallet.
+    pub(crate) fn lab_export_context(
+        &self,
+        node: &NodeConfig,
+        mut context: crate::config::GenerationContext,
+    ) -> Result<crate::config::GenerationContext> {
+        if node.network != Network::Private || node.node_type != NodeType::NeoGo {
+            return Ok(context);
+        }
+        if let Some(profile) = self.lab_profile(&node.id)? {
+            if profile.consensus_enabled {
+                let dir = node_workspace_path(
+                    self.db_path()
+                        .parent()
+                        .context("missing workspace root")?
+                        .join("nodes"),
+                    &node.id,
+                )?;
+                let (wallet, _, _) = self.lab_wallet(node, &dir)?;
+                context = context.with_wallet(wallet);
+            }
+            context.lab_profile = Some(profile);
+        }
+        Ok(context)
+    }
+
     pub(crate) fn lab_profile(&self, id: &str) -> Result<Option<RuntimeConfigProfile>> {
         let profile: Option<String> = self
             .connection()?

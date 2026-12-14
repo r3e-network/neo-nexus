@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashMap, time::Duration};
 
+mod abandon;
+pub(crate) use abandon::Abandonment;
 mod witness;
 pub(crate) use witness::WitnessChange;
 
@@ -58,6 +60,7 @@ pub(crate) enum Status {
     Advancing,
     CatchingUp,
     Verified,
+    Abandoned,
     Stopped,
     RpcUnavailable,
     WitnessUnavailable,
@@ -268,7 +271,7 @@ impl Review {
         }
     }
     pub fn pending(&self) -> bool {
-        self.status != Verified
+        !matches!(self.status, Verified | Abandoned)
     }
 
     fn sample(
@@ -442,6 +445,7 @@ impl Status {
             CatchingUp => "正在逐块核验期间的区块哈希和状态根。",
             Advancing => "已验证一次进度，等待下一次区块增长。",
             Verified => "已验证旧检查点和两次区块增长。",
+            Abandoned => "操作员已放弃本次验收，未完成核验；证据保留，同网定时升级恢复。",
             BindingChanged => {
                 "运行包与版本登记不符，已暂停验收。请核对版本历史和安装记录，重新绑定可信版本。"
             }
@@ -463,14 +467,17 @@ impl Status {
 
 impl Review {
     pub fn summary(&self) -> String {
+        // A closed review is not automatically a verified one: an abandoned
+        // acceptance released the hold without ever checking the new runtime.
+        let outcome = match self.status {
+            Verified => "验收通过",
+            Abandoned => "验收已放弃",
+            _ => "同网定时升级暂停",
+        };
         let mut line = format!(
             "升级验收 #{} · {} · 原高度 {} · {}{}",
             self.sequence,
-            if self.pending() {
-                "同网定时升级暂停"
-            } else {
-                "验收通过"
-            },
+            outcome,
             self.baseline.point.height,
             if self.witness_id().is_some() {
                 "双节点核验。"
@@ -501,13 +508,27 @@ impl Review {
             "common_tip":self.common_tip,"required_through":self.required_through,"witness_required":self.witness_id().is_some(),"original_height":self.baseline.point.height,
             "progress_height":self.progress.as_ref().map(|p|p.height),"conflict_height":self.conflict.as_ref().map(|c|c.expected.height)})
     }
-    pub fn detail(&self) -> Result<Value> {
+    /// `confined` drops the peer that witnesses this acceptance. A credential
+    /// scoped to one instance is the one handed to a third-party model, and
+    /// another node's identifier is not something it is entitled to — the same
+    /// boundary a chain reader gets. The cross-node check is still real, so the
+    /// answer says a witness exists without naming it.
+    fn render(&self, confined: bool) -> Result<Value> {
         let mut v = serde_json::to_value(self)?;
         v["pending"] = json!(self.pending());
         let mut summary = self.summary();
-        v["active_witness"] = json!(self.witness_id());
-        if let Some(id) = self.witness_id() {
-            summary.push_str(&format!("\n见证节点 {id}"));
+        if confined {
+            v["replacement"] = Value::Null;
+            v["baseline"]["witness"] = Value::Null;
+            v["active_witness"] = Value::Null;
+            if self.witness_id().is_some() {
+                summary.push_str("\n验收由同网另一节点见证；该节点标识不在本次回答内。");
+            }
+        } else {
+            v["active_witness"] = json!(self.witness_id());
+            if let Some(id) = self.witness_id() {
+                summary.push_str(&format!("\n见证节点 {id}"));
+            }
         }
         if let Some(c) = self.conflict.as_ref().or(self.last_conflict.as_ref()) {
             summary.push_str(&format!(
@@ -567,17 +588,34 @@ pub(crate) fn inspect(
     }
     Ok(None)
 }
-pub(crate) fn report(repo: &Repository, node: &NodeConfig) -> Result<Value> {
+/// This node's recorded upgrade acceptance, and the peer on the same scope
+/// whose own pending acceptance holds this node's scheduled upgrade back.
+///
+/// `confined` drops the peer. A credential scoped to one instance is the one
+/// handed to a third-party model, and another node's identifier is not
+/// something it is entitled to — the same boundary `inspection_view` enforces
+/// for a chain reader. The hold itself is still real, so the answer says a peer
+/// is holding without naming it.
+pub(crate) fn report(repo: &Repository, node: &NodeConfig, confined: bool) -> Result<Value> {
     let scope = scope(node, &repo.lab_groups()?);
     let own = repo.upgrade_review(&node.id)?;
     let other = repo
         .pending_upgrades()?
         .into_iter()
         .find(|(id, r)| id != &node.id && r.baseline.scope == scope);
-    let detail = own.map(|r| r.detail()).transpose()?;
+    let detail = own.map(|r| r.render(confined)).transpose()?;
     let mut lines = vec![];
-    if let Some((id, r)) = &other {
-        lines.push(format!("同网节点 {id} 需要完成验收。{}", r.summary()));
+    match &other {
+        Some((id, r)) if !confined => {
+            lines.push(format!("同网节点 {id} 需要完成验收。{}", r.summary()));
+        }
+        Some(_) => {
+            lines.push(
+                "同网另有节点需要完成验收，本节点的定时升级因此被保持；该节点的标识不在本次回答内。"
+                    .to_string(),
+            );
+        }
+        None => {}
     }
     if let Some(d) = &detail {
         lines.push(d["summary"].as_str().unwrap_or_default().to_owned());
@@ -586,10 +624,9 @@ pub(crate) fn report(repo: &Repository, node: &NodeConfig) -> Result<Value> {
             "该节点暂无运行中定时升级验收记录。手动换包和停止状态下的换包不会触发在线验收。".into(),
         );
     }
-    Ok(
-        json!({"review":detail,"network_hold":other.map(|(id,r)|json!({"node_id":id,"review":r.brief()})),
-        "summary":lines.join("\n")}),
-    )
+    Ok(json!({"review":detail,
+        "network_hold": if confined { serde_json::Value::Null } else { other.map(|(id,r)|json!({"node_id":id,"review":r.brief()})).unwrap_or(serde_json::Value::Null) },
+        "summary":lines.join("\n")}))
 }
 
 #[cfg(test)]

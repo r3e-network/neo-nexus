@@ -77,11 +77,22 @@ pub async fn wallets(
     let body = match state.workspace.list_neo_wallet_profiles() {
         Ok(profiles) => {
             let bindings = load_wallet_bindings(&state.workspace);
-            let filter = NeoWalletProfileFilter::new(tri_state(&params.used), params.q.trim());
+            let known = bindings.as_ref().ok();
+            // A usage filter cannot be answered when the leases could not be
+            // read, so it is dropped rather than answered with a guess; the
+            // notice below says why.
+            let used = if known.is_some() {
+                tri_state(&params.used)
+            } else {
+                None
+            };
+            let filter = NeoWalletProfileFilter::new(used, params.q.trim());
             render_body(
                 &profiles,
-                &filter_neo_wallet_profiles(&profiles, &filter),
-                &bindings,
+                &filter_neo_wallet_profiles(&profiles, &filter, |profile| {
+                    known.is_some_and(|known| known.contains_key(&profile.id))
+                }),
+                known,
                 &params,
                 None,
                 None,
@@ -98,12 +109,14 @@ pub async fn wallets(
     .into_response()
 }
 
+/// Which node holds which wallet — or the failure that says this page cannot
+/// know. A read that fails must not render as "no node holds this key".
 fn load_wallet_bindings(
     workspace: &crate::core::workspace_queries::WorkspaceQueries,
-) -> std::collections::HashMap<String, (String, String)> {
-    let nodes = workspace.list_nodes().unwrap_or_default();
-    let pairs = workspace.list_all_node_wallets().unwrap_or_default();
-    pairs
+) -> anyhow::Result<std::collections::HashMap<String, (String, String)>> {
+    let nodes = workspace.list_nodes()?;
+    let pairs = workspace.list_all_node_wallets()?;
+    Ok(pairs
         .into_iter()
         .map(|(node_id, wallet_id)| {
             let node_name = nodes
@@ -112,7 +125,7 @@ fn load_wallet_bindings(
                 .map_or_else(|| node_id.clone(), |n| n.name.clone());
             (wallet_id, (node_id, node_name))
         })
-        .collect()
+        .collect())
 }
 
 /// The page again, with the import form holding what was posted and the reason
@@ -132,11 +145,14 @@ pub(crate) fn render_with_import_draft(
     // view concern; losing it costs a click, while losing the form costs three
     // fields.
     let params = WalletQuery::default();
+    let known = bindings.as_ref().ok();
     let filter = NeoWalletProfileFilter::new(tri_state(&params.used), params.q.trim());
     Ok(render_body(
         &profiles,
-        &filter_neo_wallet_profiles(&profiles, &filter),
-        &bindings,
+        &filter_neo_wallet_profiles(&profiles, &filter, |profile| {
+            known.is_some_and(|known| known.contains_key(&profile.id))
+        }),
+        known,
         &params,
         Some((draft, errors)),
         None,
@@ -150,11 +166,14 @@ pub(crate) fn render_with_validation(
     let profiles = workspace.list_neo_wallet_profiles()?;
     let bindings = load_wallet_bindings(workspace);
     let params = WalletQuery::default();
+    let known = bindings.as_ref().ok();
     let filter = NeoWalletProfileFilter::new(tri_state(&params.used), params.q.trim());
     Ok(render_body(
         &profiles,
-        &filter_neo_wallet_profiles(&profiles, &filter),
-        &bindings,
+        &filter_neo_wallet_profiles(&profiles, &filter, |profile| {
+            known.is_some_and(|known| known.contains_key(&profile.id))
+        }),
+        known,
         &params,
         None,
         Some(preview),
@@ -172,7 +191,7 @@ fn tri_state(raw: &str) -> Option<bool> {
 fn render_body(
     all: &[NeoWalletProfile],
     visible: &[NeoWalletProfile],
-    bindings: &std::collections::HashMap<String, (String, String)>,
+    bindings: Option<&std::collections::HashMap<String, (String, String)>>,
     params: &WalletQuery,
     import: Option<(&WalletImportDraft, &FieldErrors)>,
     validation: Option<&WalletValidationPreview>,
@@ -184,6 +203,7 @@ fn render_body(
 {validate_form}
 </div>
 {validation_panel}
+{binding_notice}
 {tiles}
 {filters}
 {table}
@@ -191,11 +211,19 @@ fn render_body(
         import_form = render_import_form(import),
         validate_form = render_validate_form(validation.map(|v| v.file_path.as_str()).unwrap_or("")),
         validation_panel = validation.map_or_else(String::new, render_validation_panel),
+        binding_notice = if bindings.is_none() {
+            html::notice(
+                "warn",
+                "Which nodes hold these wallets could not be read, so this page cannot say whether a profile is bound. Deleting a bound profile is refused by the workspace itself.",
+            )
+        } else {
+            String::new()
+        },
         tiles = html::cards(&[
             ("Profiles", all.len().to_string()),
             (
                 "Bound",
-                bindings.len().to_string(),
+                bindings.map_or_else(|| "unknown".to_string(), |known| known.len().to_string()),
             ),
             (
                 "Accounts",
@@ -230,7 +258,7 @@ fn render_body(
                 },
             ],
         ),
-        table = wallet_table(visible, bindings),
+        table = wallet_table(visible, bindings, all.len()),
         privacy = html::note(
             "Only validation metadata is stored: no private keys, passwords, or wallet bytes ever reach this page.",
         ),
@@ -377,32 +405,55 @@ fn render_import_form(import: Option<(&WalletImportDraft, &FieldErrors)>) -> Str
 
 fn wallet_table(
     profiles: &[NeoWalletProfile],
-    bindings: &std::collections::HashMap<String, (String, String)>,
+    bindings: Option<&std::collections::HashMap<String, (String, String)>>,
+    stored: usize,
 ) -> String {
     if profiles.is_empty() {
+        if stored == 0 {
+            return html::empty_state(
+                "No wallet profiles",
+                "No wallet has been validated in this workspace yet. Import one to see the metadata \
+                 this workspace keeps about it.",
+                r#"<a class="btn" href="/wallets">Import a wallet</a>"#,
+            );
+        }
+        // A filter that matched nothing is not a workspace with no wallets,
+        // and saying so contradicted the tiles above it.
         return html::empty_state(
-            "No wallet profiles",
-            "No wallet has been validated in this workspace yet. Import one to see the metadata \
-             this workspace keeps about it.",
-            r#"<a class="btn" href="/wallets">Import a wallet</a>"#,
+            "No wallet matches this filter",
+            &format!(
+                "{stored} wallet profiles are stored and none of them matches the usage or search \
+                 filter in use."
+            ),
+            r#"<a class="btn" href="/wallets">Clear the filter</a>"#,
         );
     }
     let rows = profiles
         .iter()
         .map(|profile| {
             let enc_id = html::urlencoding_lite(&profile.id);
-            let delete = if bindings.contains_key(&profile.id) {
-                "<span class=\"muted\">Unbind before deleting</span>".to_owned()
-            } else {
-                format!(r#"<a class="btn small danger" href="/wallets/{enc_id}/delete">Delete</a>"#)
-            };
-            let bound_cell = match bindings.get(&profile.id) {
-                Some((nid, nname)) => html::raw_cell(&format!(
-                    r#"<a href="/nodes/{}?tab=tab-security">{}</a>"#,
-                    html::urlencoding_lite(nid),
-                    html::escape(nname)
-                )),
-                None => html::cell("Unbound"),
+            // A binding list that could not be read says nothing about this
+            // profile, so the page must not call it unbound or offer to delete it.
+            let (delete, bound_cell) = match bindings {
+                Some(bindings) => (
+                    if bindings.contains_key(&profile.id) {
+                        "<span class=\"muted\">Unbind before deleting</span>".to_owned()
+                    } else {
+                        format!(r#"<a class="btn small danger" href="/wallets/{enc_id}/delete">Delete</a>"#)
+                    },
+                    match bindings.get(&profile.id) {
+                        Some((nid, nname)) => html::raw_cell(&format!(
+                            r#"<a href="/nodes/{}?tab=tab-security">{}</a>"#,
+                            html::urlencoding_lite(nid),
+                            html::escape(nname)
+                        )),
+                        None => html::cell("Unbound"),
+                    },
+                ),
+                None => (
+                    "<span class=\"muted\">binding unknown</span>".to_owned(),
+                    html::cell("could not be read"),
+                ),
             };
             html::row(&[
                 html::cell(&profile.label),

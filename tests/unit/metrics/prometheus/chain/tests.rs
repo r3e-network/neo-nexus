@@ -71,6 +71,8 @@ fn an_unread_value_produces_no_series_rather_than_a_zero() {
         rpc_latency_ms: None,
         head_lag_blocks: None,
         seconds_since_height_changed: None,
+        seconds_since_head_block: None,
+        sampled_at_unix: None,
         ..answering()
     };
     let text = render(&[unread]);
@@ -81,6 +83,8 @@ fn an_unread_value_produces_no_series_rather_than_a_zero() {
         "neonexus_node_rpc_latency_seconds",
         "neonexus_node_head_lag_blocks",
         "neonexus_node_seconds_since_height_changed",
+        "neonexus_node_seconds_since_head_block",
+        "neonexus_node_sampled_at_unix",
     ] {
         assert!(
             text.contains(&format!("# TYPE {name} gauge")),
@@ -143,6 +147,65 @@ fn the_chain_label_carries_the_magic_the_node_actually_joined() {
         ..answering()
     };
     assert!(!render(&[unknown_chain]).contains("chain="));
+}
+
+/// **A value that was read is emitted.**
+///
+/// The inverse of the rule above, and the one that was broken: the age of a
+/// node's own head block and the moment its newest sample was taken were both
+/// computed by the caller, carried across the row, and then dropped on the
+/// floor here. A scraper could not tell a three-day-old head block from a
+/// current one, and every field this struct carries is now accounted for.
+#[test]
+fn every_value_that_was_read_reaches_the_exposition() {
+    let text = render(&[answering()]);
+
+    for name in [
+        "neonexus_node_running",
+        "neonexus_node_health",
+        "neonexus_node_block_height",
+        "neonexus_node_header_height",
+        "neonexus_node_peers_connected",
+        "neonexus_node_rpc_latency_seconds",
+        "neonexus_node_head_lag_blocks",
+        "neonexus_node_seconds_since_height_changed",
+        "neonexus_node_seconds_since_head_block",
+        "neonexus_node_sampled_at_unix",
+    ] {
+        assert!(
+            text.contains(&format!("{name}{{")),
+            "{name} was read and never published:\n{text}"
+        );
+    }
+}
+
+/// The two staleness witnesses answer different questions, and a rule written
+/// against one is wrong against the other. `seconds_since_height_changed`
+/// cannot tell a stuck node from a halted chain; the age of the head block
+/// can, and it is the only one that fires on a node's very first sample.
+#[test]
+fn both_staleness_witnesses_are_published_with_their_own_values() {
+    let text = render(&[answering()]);
+    assert!(
+        text.contains("neonexus_node_seconds_since_height_changed{"),
+        "{text}"
+    );
+    assert!(
+        text.contains("neonexus_node_seconds_since_head_block{"),
+        "{text}"
+    );
+    assert!(text.contains("} 12\n"), "height unchanged for 12s: {text}");
+    assert!(text.contains("} 3\n"), "head block is 3s old: {text}");
+}
+
+/// Freshness is an absolute timestamp, because the exposition has no clock of
+/// its own. An age computed here would already be wrong by the time a scraper
+/// read it, and wrong by however long the scrape itself took.
+#[test]
+fn sample_freshness_is_published_as_an_absolute_timestamp() {
+    let text = render(&[answering()]);
+    assert!(text.contains("neonexus_node_sampled_at_unix{"), "{text}");
+    assert!(text.contains("} 1770000000\n"), "{text}");
 }
 
 /// An empty fleet emits nothing at all, rather than a page of headers with no

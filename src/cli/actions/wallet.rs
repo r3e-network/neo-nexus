@@ -20,7 +20,17 @@ pub(in crate::cli::actions) fn validate_wallet_json_action(args: &[String]) -> R
 
 pub(in crate::cli::actions) fn import_wallet_profile_action(args: &[String]) -> Result<CliAction> {
     require_arg_count(args, 6, "--import-wallet-profile")?;
-    let repository = Repository::open(PathBuf::from(&args[2]))
+    // Opening creates the database when the path does not exist, so a mistyped
+    // path would otherwise import the profile into a brand-new workspace that
+    // the running console never reads — and report success.
+    let db_path = PathBuf::from(&args[2]);
+    if !db_path.is_file() {
+        anyhow::bail!(
+            "workspace database {} does not exist; pass an existing neonexus.db",
+            db_path.display()
+        );
+    }
+    let repository = Repository::open(db_path)
         .with_context(|| format!("failed to open workspace database {}", args[2]))?;
     let profile =
         NeoWalletValidator::profile_from_path(&args[3], &args[4], &args[5], current_unix_time()?)?;

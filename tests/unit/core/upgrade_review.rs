@@ -62,7 +62,10 @@ fn conflicting_execution_needs_original_height_even_when_later_tips_match() -> R
         let progress = review.sample(&a, Some(&b), &labs, &rpc(53, None));
         review.observe(261, &a, Some(9), progress);
         assert_eq!(review.status, Verified);
-        assert_eq!(review.detail()?["last_conflict"]["expected"]["height"], 42);
+        assert_eq!(
+            review.render(false)?["last_conflict"]["expected"]["height"],
+            42
+        );
     }
     Ok(())
 }
@@ -80,7 +83,7 @@ fn rewritten_witness_cannot_replace_the_expected_checkpoint() -> Result<()> {
     let c = r.conflict.as_ref().unwrap();
     assert_eq!(c.expected, r.baseline.point);
     assert!(c.observed_on_witness);
-    assert!(r.detail()?["summary"]
+    assert!(r.render(false)?["summary"]
         .as_str()
         .unwrap()
         .contains("见证区块"));
@@ -259,9 +262,12 @@ fn review_survives_reopen_and_serializes_only_its_network() -> Result<()> {
     assert_eq!(first.status, Pending);
     assert!(waiting.apply(&repo).is_err());
     assert_eq!(
-        report(&repo, &other)?["network_hold"]["node_id"],
+        report(&repo, &other, false)?["network_hold"]["node_id"],
         subject.id
     );
+    let held = report(&repo, &other, true)?;
+    assert!(held["network_hold"].is_null());
+    assert!(!held["summary"].as_str().unwrap().contains(&subject.id));
     assert!(repo.allow_upgrade(&public).is_ok());
     let now = first.started_at;
     let change = inspect(&repo, &subject.id, &first, now + 95)?.unwrap().1;
@@ -435,7 +441,7 @@ fn replacing_a_lost_witness_requires_the_original_evidence_and_restarts_coverage
     fresh.apply_with(&repo, &rpc(50, None))?;
     assert!(fresh.apply_with(&repo, &rpc(50, None)).is_err());
     let mut next = repo.upgrade_review(&local.id)?.unwrap();
-    assert_eq!(next.detail()?["active_witness"], other.id);
+    assert_eq!(next.render(false)?["active_witness"], other.id);
     assert_eq!(next.baseline.witness.as_deref(), Some(first.id.as_str()));
     assert!(next.progress.is_none() && next.pending());
     assert_eq!(next.required_through, 46);
@@ -456,5 +462,123 @@ fn replacing_a_lost_witness_requires_the_original_evidence_and_restarts_coverage
         })
         .unwrap_err();
     assert_eq!(fail.0, DifferentState);
+    let confined = report(&repo, &local, true)?;
+    let text = serde_json::to_string(&confined)?;
+    assert!(!text.contains(&first.id) && !text.contains(&other.id));
+    assert!(confined["review"]["active_witness"].is_null());
+    assert!(confined["review"]["baseline"]["witness"].is_null());
+    assert!(confined["review"]["replacement"].is_null());
+    Ok(())
+}
+
+/// Every string value in a payload, so a leak is caught wherever it hides.
+fn strings(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) => out.push(s.clone()),
+        Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
+        Value::Object(o) => o.values().for_each(|x| strings(x, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn a_confined_review_never_names_its_witness() -> Result<()> {
+    let (_, _, _, mut r) = fixture();
+    r.replace_witness("replacement")?;
+    assert_eq!(r.render(false)?["active_witness"], "replacement");
+    let closed = r.render(true)?;
+    assert!(closed["active_witness"].is_null());
+    assert!(closed["replacement"].is_null());
+    assert!(closed["baseline"]["witness"].is_null());
+    let mut seen = vec![];
+    strings(&closed, &mut seen);
+    assert!(seen
+        .iter()
+        .all(|s| !s.contains("replacement") && !s.contains("other")));
+    assert!(closed["summary"]
+        .as_str()
+        .unwrap()
+        .contains("不在本次回答内"));
+    Ok(())
+}
+
+/// An acceptance that can never pass used to hold its whole network for good:
+/// nothing but a verified review released it, and a node whose chain data was
+/// left unusable after the switch could never produce one. Abandoning keeps the
+/// evidence, ends the hold, and is never reported as a verification.
+#[test]
+fn an_abandoned_acceptance_releases_the_network_hold_without_claiming_verification() -> Result<()> {
+    use crate::events::EventKind;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("abandon.db");
+    let repo = Repository::open(&path)?;
+    let add = |name: &str, port: u16| -> Result<NodeConfig> {
+        let created = repo.create_node(crate::types::NewNode {
+            name: name.into(),
+            node_type: NodeType::NeoGo,
+            network: Network::Private,
+            binary_path: "neo-go".into(),
+            args: vec![],
+            runtime_version: "0.122.0".into(),
+            storage_engine: NodeType::NeoGo.default_storage_engine(),
+            rpc_port: port,
+            p2p_port: port + 1,
+            ws_port: None,
+        })?;
+        repo.update_node_status(&created.id, NodeStatus::Running, Some(u32::from(port)))?;
+        repo.node_by_name_or_id(&created.id)
+    };
+    let local = add("local", 35160)?;
+    let other = add("other", 35162)?;
+    let labs = Labs::new();
+    let anchor = baseline(&local, Some(&other), &labs, &rpc(40, None)).unwrap();
+    let mut r = Review::new(7, anchor, 100);
+    let disputed = r.assess(&local, Some(&other), Some(7), &labs, &|n, m, p| {
+        if n.id == local.id {
+            rpc(46, Some((43, DifferentState)))(&node("local", 31000), m, p)
+        } else {
+            rpc(46, None)(n, m, p)
+        }
+    });
+    r.observe(110, &local, Some(7), disputed);
+    assert_eq!(r.status, DifferentState);
+    let db = rusqlite::Connection::open(&path)?;
+    db.execute(
+        "INSERT INTO node_upgrade_reviews(node_id,scope,pending,report) VALUES(?1,?2,1,?3)",
+        rusqlite::params![local.id, r.baseline.scope, serde_json::to_string(&r)?],
+    )?;
+    assert!(repo.allow_upgrade(&other).is_err());
+
+    let plan = Abandonment::prepare(&repo, &local)?;
+    let text = plan.summary();
+    assert!(text.contains("放弃不等于核验通过"));
+    assert!(text.contains("另外 1 台节点"));
+    assert!(text.contains("未锁定版本"));
+    plan.apply(&repo)?;
+
+    let saved = repo.upgrade_review(&local.id)?.unwrap();
+    assert_eq!(saved.status, Abandoned);
+    assert!(!saved.pending());
+    assert_eq!(saved.conflict.as_ref().map(|c| c.expected.height), Some(43));
+    let summary = saved.summary();
+    assert!(summary.contains("验收已放弃") && !summary.contains("验收通过"));
+    assert!(repo.pending_upgrades()?.is_empty());
+    assert!(repo.allow_upgrade(&other).is_ok());
+    assert!(Abandonment::prepare(&repo, &local).is_err());
+    assert!(repo
+        .list_recent_events(30)?
+        .iter()
+        .any(|e| e.kind == EventKind::RuntimeUpgradeReview
+            && e.severity == EventSeverity::Warning
+            && e.message.contains("放弃")));
+
+    // The hold is gone, not the record: the same node may enter a new
+    // acceptance through the same statement the scheduler uses.
+    let reopened = db.execute(
+        "INSERT INTO node_upgrade_reviews(node_id,scope,pending,report) VALUES(?1,?2,1,?3)
+         ON CONFLICT(node_id) DO UPDATE SET scope=excluded.scope,pending=1,report=excluded.report WHERE node_upgrade_reviews.pending=0",
+        rusqlite::params![local.id, r.baseline.scope, serde_json::to_string(&r)?],
+    )?;
+    assert_eq!(reopened, 1);
     Ok(())
 }

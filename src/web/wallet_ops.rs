@@ -226,12 +226,20 @@ pub async fn delete_wallet_profile(
     // A delete against a wallet that is not there is a 404, not a redirect:
     // there is no listing row the operator could have clicked from, so the
     // request names something the workspace never held.
-    let exists = state
-        .workspace
-        .list_neo_wallet_profiles()
-        .map(|profiles| profiles.iter().any(|profile| profile.id == id))
-        .unwrap_or(false);
-    if !exists {
+    let profiles = match state.workspace.list_neo_wallet_profiles() {
+        Ok(profiles) => profiles,
+        // A workspace that could not be read is not an answer about this
+        // profile: saying it never existed sends the operator looking for a
+        // typo instead of at the database.
+        Err(error) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("wallet profiles could not be read: {error}"),
+            )
+                .into_response();
+        }
+    };
+    if !profiles.iter().any(|profile| profile.id == id) {
         return (StatusCode::NOT_FOUND, "wallet profile not found").into_response();
     }
 

@@ -110,7 +110,7 @@ fn delivery_evidence_uses_event_id_and_keeps_foreign_nodes_out_of_chat_and_mcp(
     );
     assert!(!answer.contains("private-hook") && !answer.contains("raw diagnostic evidence"));
     assert!(chat.ask("诊断").contains("核对重试队列"));
-    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::new(&id))?;
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&id))?;
     let token = repo
         .create_api_token(
             "alert-test",

@@ -1,15 +1,19 @@
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result};
 
 use crate::{
+    catalog::PluginId,
     snapshots::{normalize_sha256, sha256_file},
     types::NodeConfig,
 };
 
 use super::{
     archive::unpack_plugin_zip,
-    ensure_plugin_installable,
+    ensure_plugin_installable, ensure_plugin_removable,
     fs_utils::{
         backup_dir, ensure_real_directory_exists, replace_plugin_directory, reset_directory,
         staging_dir,
@@ -114,4 +118,81 @@ impl PluginPackageManager {
             installed_at_unix,
         })
     }
+
+    /// Delete an installed package from a stopped node's `Plugins` tree.
+    ///
+    /// The path is recomputed from this node's own work directory and the
+    /// plugin id rather than taken from the installation record: a record
+    /// restored from a backup names a path on another host, and deleting what
+    /// it says would remove a directory this workspace never wrote.
+    pub fn remove(
+        node: &NodeConfig,
+        plugin_id: PluginId,
+        node_work_dir: impl AsRef<Path>,
+    ) -> Result<PluginRemoval> {
+        ensure_plugin_removable(node)?;
+        let target_dir = node_work_dir
+            .as_ref()
+            .join("Plugins")
+            .join(plugin_id.to_string());
+        match fs::symlink_metadata(&target_dir) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                    anyhow::bail!(
+                        "plugin target {} is not a real directory",
+                        target_dir.display()
+                    );
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                anyhow::bail!("no package is installed at {}", target_dir.display());
+            }
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("failed to inspect plugin target {}", target_dir.display())
+                });
+            }
+        }
+        // Counted before the removal, so the answer describes what was there
+        // rather than what a record once said.
+        let (files, bytes) = directory_totals(&target_dir)?;
+        fs::remove_dir_all(&target_dir)
+            .with_context(|| format!("failed to remove plugin package {}", target_dir.display()))?;
+        Ok(PluginRemoval {
+            path: target_dir,
+            files,
+            bytes,
+        })
+    }
+}
+
+/// What removing a package took off the disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginRemoval {
+    pub path: PathBuf,
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// Files and bytes under `path`. Symlinks are counted as files and never
+/// followed, so a link inside a package cannot walk the count out of the tree.
+fn directory_totals(path: &Path) -> Result<(usize, u64)> {
+    let mut files = 0_usize;
+    let mut bytes = 0_u64;
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let entries =
+            fs::read_dir(&dir).with_context(|| format!("failed to read {}", dir.display()))?;
+        for entry in entries {
+            let entry = entry?;
+            let metadata = fs::symlink_metadata(entry.path())?;
+            if metadata.is_dir() {
+                pending.push(entry.path());
+            } else {
+                files += 1;
+                bytes = bytes.saturating_add(metadata.len());
+            }
+        }
+    }
+    Ok((files, bytes))
 }

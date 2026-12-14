@@ -5,6 +5,23 @@
 
 use super::*;
 use crate::wallet::{sha256_bytes, ApiToken, TokenPermission};
+use rusqlite::TransactionBehavior;
+
+/// What rotating one permission's tokens did.
+///
+/// `retained` is not a rounding detail: a credential that carries this
+/// permission alongside a broader grant was issued for something else, and
+/// deleting it here would silently break whatever else holds it. It still
+/// grants the permission being rotated, so the caller has to say so rather
+/// than report a clean rotation.
+pub struct ApiTokenRotation {
+    pub token: ApiToken,
+    pub secret: String,
+    /// Credentials revoked because this permission was all they carried.
+    pub revoked: usize,
+    /// Credentials left in place because they carry other grants too.
+    pub retained: usize,
+}
 
 impl Repository {
     /// List all API tokens ordered by creation date (newest first).
@@ -75,6 +92,80 @@ impl Repository {
         )?;
 
         Ok((token, plaintext_secret))
+    }
+
+    /// Rotate the tokens that hold `permission` and nothing else: those are
+    /// revoked and a fresh token is minted in the same transaction.
+    ///
+    /// Rotation has to be atomic for two reasons. An operator who
+    /// re-provisions because a credential leaked must not be left with two
+    /// live credentials because a second click interleaved with the first,
+    /// and must not be left with none because the process stopped between
+    /// the revoke and the mint.
+    ///
+    /// A token that also carries a broader grant is left alone and counted in
+    /// `retained`, for the reason recorded on [`ApiTokenRotation`].
+    pub fn rotate_api_token_for_permission(
+        &self,
+        permission: &TokenPermission,
+        name: &str,
+        expires_at_unix: Option<i64>,
+    ) -> Result<ApiTokenRotation> {
+        let (mut token, plaintext_secret) = ApiToken::generate(name, vec![permission.clone()]);
+        if let Some(expiry) = expires_at_unix {
+            token.expires_at_unix = Some(expiry);
+        }
+
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        // Matched in Rust rather than with SQL: permissions are stored as a
+        // comma-separated list, and a substring match would revoke a token
+        // scoped to `node-1` when the caller asked about `node-10`.
+        let existing = {
+            let mut statement = transaction.prepare("SELECT id, permissions FROM api_tokens")?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        let mut revoked = 0usize;
+        let mut retained = 0usize;
+        for (id, permissions_csv) in existing {
+            let grants = parse_permissions(permissions_csv);
+            if !grants.iter().any(|held| held == permission) {
+                continue;
+            }
+            if grants.iter().all(|held| held == permission) {
+                revoked +=
+                    transaction.execute("DELETE FROM api_tokens WHERE id = ?1", params![id])?;
+            } else {
+                retained += 1;
+            }
+        }
+
+        transaction.execute(
+            "INSERT INTO api_tokens (id, name, permissions, created_at_unix, expires_at_unix, secret_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                token.id.to_string(),
+                token.name,
+                permission.to_string(),
+                token.created_at_unix,
+                token.expires_at_unix,
+                token.secret_hash,
+            ],
+        )?;
+        transaction.commit()?;
+
+        Ok(ApiTokenRotation {
+            token,
+            secret: plaintext_secret,
+            revoked,
+            retained,
+        })
     }
 
     /// Delete an API token by ID.

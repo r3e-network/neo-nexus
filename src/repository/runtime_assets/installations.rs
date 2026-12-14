@@ -77,4 +77,19 @@ impl Repository {
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .context("failed to load runtime installations")
     }
+
+    /// Forget one installation record. The files it points at are not touched:
+    /// the caller decides what it says about them, and nothing here deletes a
+    /// binary a running node may still be executing.
+    ///
+    /// Returns the number of rows removed so a caller can tell a record that
+    /// was never there from a delete that failed.
+    pub fn delete_runtime_installation(&self, package_id: &str) -> Result<usize> {
+        let connection = self.connection()?;
+        let deleted = connection.execute(
+            "DELETE FROM runtime_installations WHERE package_id = ?1",
+            params![package_id],
+        )?;
+        Ok(deleted)
+    }
 }

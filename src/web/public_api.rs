@@ -36,6 +36,18 @@ struct PublicStatus {
     /// Nodes whose chain state needs someone. Published as a count only — which
     /// node and why is behind the session.
     nodes_needing_attention: usize,
+    /// Whether the automatic chain observation is running at all.
+    monitoring_enabled: bool,
+    /// How old the newest chain-state judgement behind the counts above is, in
+    /// seconds. `null` when no node has ever been evaluated.
+    ///
+    /// `syncingNodes` and `nodesNeedingAttention` are read from stored verdicts,
+    /// and a stored verdict stops moving when monitoring is switched off or the
+    /// loop is not running. Without this a consumer cannot tell "nobody needs
+    /// attention" from "nobody is looking".
+    chain_state_age_seconds: Option<u64>,
+    /// Whether that judgement is older than the monitoring interval promises.
+    chain_state_stale: bool,
     timestamp: u64,
 }
 
@@ -51,6 +63,20 @@ pub async fn status(State(state): State<WebState>) -> Response {
         let counted = |wanted: crate::observe::HealthState| {
             health.iter().filter(|entry| entry.state == wanted).count()
         };
+        let monitor = state
+            .workspace
+            .load_rpc_health_monitor_policy()?
+            .normalized();
+        let now_unix = unix_seconds()?;
+        let chain_state_age_seconds = health
+            .iter()
+            .map(|entry| now_unix.saturating_sub(entry.evaluated_at_unix))
+            .min();
+        // The same number the state machine uses to decide a reading is too old
+        // to judge: three monitoring intervals, never less than 45s.
+        let stale_after = crate::observe::HealthPolicy::for_block_interval(None)
+            .with_monitor_interval(monitor.interval_seconds)
+            .stale_sample_seconds;
         Ok(PublicStatusEnvelope {
             status: PublicStatus {
                 total_nodes: nodes.len(),
@@ -63,6 +89,9 @@ pub async fn status(State(state): State<WebState>) -> Response {
                     .iter()
                     .filter(|entry| entry.state.needs_attention())
                     .count(),
+                monitoring_enabled: monitor.enabled,
+                chain_state_age_seconds,
+                chain_state_stale: chain_state_age_seconds.is_none_or(|age| age > stale_after),
                 timestamp: unix_millis()?,
             },
         })
@@ -82,6 +111,13 @@ pub async fn status(State(state): State<WebState>) -> Response {
 
 fn count_status(nodes: &[NodeConfig], status: NodeStatus) -> usize {
     nodes.iter().filter(|node| node.status == status).count()
+}
+
+fn unix_seconds() -> anyhow::Result<u64> {
+    let duration = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| anyhow::anyhow!("system clock is before Unix epoch: {error}"))?;
+    Ok(duration.as_secs())
 }
 
 fn unix_millis() -> anyhow::Result<u64> {

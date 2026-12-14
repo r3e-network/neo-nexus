@@ -14,6 +14,7 @@ pub(super) fn import_archive_snapshot(
     import_mode: SnapshotImportMode,
     control_dir: &Path,
     import_dir: &Path,
+    before_publish: &dyn Fn() -> Result<()>,
 ) -> Result<SnapshotImport> {
     let staging_dir = control_dir.join("payload.staging");
     reset_directory(&staging_dir)?;
@@ -35,6 +36,15 @@ pub(super) fn import_archive_snapshot(
     if import.imported_files == 0 {
         let _ = fs::remove_dir_all(&staging_dir);
         anyhow::bail!("snapshot archive did not contain importable files");
+    }
+
+    // The node was checked before this archive was unpacked, which can take
+    // minutes. Whoever knows how to ask whether it is still stopped is asked
+    // again here, at the last moment before anything lands in its chain data
+    // directory.
+    if let Err(error) = before_publish() {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(error);
     }
 
     if let Err(error) = publish_staged_import(&staging_dir, import_dir) {

@@ -7,6 +7,7 @@ fn reads_actual_view_change_messages_and_resets_on_next_block() {
         path: Default::default(),
         bytes: 0,
         truncated: true,
+        first_line_number: None,
         lines: vec![
             "INFO\tinitializing dbft\t{\"height\":31,\"view\":0,\"index\":2,\"role\":\"Backup\"}"
                 .into(),
@@ -38,6 +39,7 @@ fn reports_local_dbft_progress_and_clears_stale_rounds() {
         path: Default::default(),
         bytes: 0,
         truncated: true,
+        first_line_number: None,
         lines: vec![
             "INFO\tsending Commit\t{\"height\":34,\"view\":0}".into(),
             "INFO\tapproving block\t{\"height\":34}".into(),

@@ -108,3 +108,75 @@ fn remote_public_status_parser_accepts_nested_and_string_counts() {
     assert_eq!(parsed.total_blocks, Some(123456));
     assert_eq!(parsed.total_peers, Some(32));
 }
+
+/// A peer is healthy only when every node it has is running, none is catching
+/// up and none is in error. The rule this replaces asked whether *one* node
+/// was running, so a peer with 1 of 20 nodes up was badged healthy and
+/// journalled at Info while its own history page showed the other nineteen.
+#[test]
+fn a_peer_with_one_node_up_of_twenty_is_not_healthy() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+        time::Duration,
+    };
+
+    use neo_nexus::federation::{RemoteFederationClient, RemoteProbeStatus, RemoteServerProfile};
+
+    fn serve_once(body: &str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    let profile = |base_url: String| RemoteServerProfile {
+        id: "remote-test".to_string(),
+        name: "Test Remote".to_string(),
+        base_url,
+        description: String::new(),
+        enabled: true,
+        created_at_unix: 1,
+        updated_at_unix: 1,
+    };
+
+    let one_of_twenty =
+        serve_once(r#"{"totalNodes":20,"runningNodes":1,"syncingNodes":0,"errorNodes":0}"#);
+    let report =
+        RemoteFederationClient::probe(&profile(one_of_twenty), Duration::from_secs(2)).unwrap();
+    assert_eq!(report.status, RemoteProbeStatus::Degraded);
+
+    // Every node is up, but two are still catching up: that is not a pass.
+    let all_up_two_syncing =
+        serve_once(r#"{"totalNodes":4,"runningNodes":4,"syncingNodes":2,"errorNodes":0}"#);
+    let report =
+        RemoteFederationClient::probe(&profile(all_up_two_syncing), Duration::from_secs(2))
+            .unwrap();
+    assert_eq!(report.status, RemoteProbeStatus::Degraded);
+    assert!(
+        report.message.contains("2 syncing"),
+        "the message must say what is catching up: {}",
+        report.message
+    );
+
+    let all_up = serve_once(r#"{"totalNodes":4,"runningNodes":4,"syncingNodes":0,"errorNodes":0}"#);
+    let report = RemoteFederationClient::probe(&profile(all_up), Duration::from_secs(2)).unwrap();
+    assert_eq!(report.status, RemoteProbeStatus::Healthy);
+
+    // Counts that were never published say nothing about the fleet.
+    let no_counts = serve_once(r#"{"totalNodes":4}"#);
+    let report =
+        RemoteFederationClient::probe(&profile(no_counts), Duration::from_secs(2)).unwrap();
+    assert_eq!(report.status, RemoteProbeStatus::Degraded);
+}

@@ -70,15 +70,34 @@ fn progress(repo: &Repository, db: &Connection, magic: u32) -> Result<u32> {
         .map_or(physical, |held| physical.min(held.height - 1)))
 }
 
+/// A failure that retrying cannot clear: the target is no longer in the local
+/// block cache, so the job can never advance. The monitor says so instead of
+/// promising a retry that will fail the same way every round.
+#[derive(Debug)]
+pub(crate) struct Unrecoverable(pub(crate) &'static str);
+
+impl std::fmt::Display for Unrecoverable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Unrecoverable {}
+
 fn snapshot(repo: &Repository, magic: u32, limit: Option<u32>) -> Result<(u32, Tip)> {
-    ensure!(path(repo)?.is_file(), "尚无可补验的本地区块。");
+    if !path(repo)?.is_file() {
+        return Err(anyhow::Error::new(Unrecoverable("尚无可补验的本地区块。")));
+    }
     let mut db = reader(repo)?;
     let tx = db.transaction()?;
-    let tip = tip_at(&tx, magic, limit.unwrap_or(u32::MAX))?.context("该网络暂无缓存。")?;
-    ensure!(
-        tip.height > 0 && limit.is_none_or(|h| h == tip.height),
-        "目标高度尚未缓存或只有创世块。"
-    );
+    let Some(tip) = tip_at(&tx, magic, limit.unwrap_or(u32::MAX))? else {
+        return Err(anyhow::Error::new(Unrecoverable("该网络暂无缓存。")));
+    };
+    if tip.height == 0 || limit.is_some_and(|h| h != tip.height) {
+        return Err(anyhow::Error::new(Unrecoverable(
+            "目标高度尚未缓存或只有创世块。",
+        )));
+    }
     Ok((progress(repo, &tx, magic)?, tip))
 }
 
@@ -589,3 +608,7 @@ fn step(
     }
     Ok(last)
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/core/block_cache_backfill.rs"]
+mod tests;

@@ -173,6 +173,41 @@ pub fn node_signer_key(repository: &Repository, node: &NodeConfig) -> Result<Opt
     Ok(key)
 }
 
+/// Whether this node's configuration needs a signer registry at all.
+///
+/// A lab node resolves its wallet from its own directory and a read-only duty
+/// never signs, so neither has any use for one. Loading a registry these nodes
+/// do not need turns a healthy workspace into an error whenever the environment
+/// carries none.
+pub fn node_needs_signer_registry(repository: &Repository, node: &NodeConfig) -> Result<bool> {
+    Ok(repository
+        .load_node_role(&node.id)?
+        .is_some_and(|role| role.requires_signer())
+        && repository.lab_profile(&node.id)?.is_none()
+        && repository.load_node_signer_key(&node.id)?.is_some())
+}
+
+/// The registry a set of nodes needs, loaded only when at least one needs one.
+///
+/// Every read-only caller that renders what a launch would write - drift,
+/// export, diagnostics - needs the same answer, and answering it in one place
+/// is what keeps those surfaces from disagreeing about which nodes sign.
+pub fn signer_registry_for_any<'a>(
+    repository: &Repository,
+    nodes: impl IntoIterator<Item = &'a NodeConfig>,
+) -> Result<Option<SignerRegistry>> {
+    let mut needs = false;
+    for node in nodes {
+        needs |= node_needs_signer_registry(repository, node)?;
+    }
+    if !needs {
+        return Ok(None);
+    }
+    SignerRegistry::from_process_environment()
+        .map(Some)
+        .context("failed to load the signer registry for this node")
+}
+
 /// Resolve and validate the exact node signer before launch. Only signing
 /// duties activate a bound profile; read-only duties never unlock a wallet or
 /// contact custody merely because a dormant binding exists.
@@ -339,6 +374,141 @@ pub fn prepare_node_signer_launch(
         binding: Some(key),
         role: Some(role),
         runtime: Some(runtime),
+    })
+}
+
+/// The generation context a launch writes this node's managed config with.
+///
+/// Drift detection, reconciliation and the configuration preview all compare
+/// against the file a launch would produce, so they need the same signer values
+/// the launch path puts in it. They used to build a role-only context, which
+/// made every signer-bound node look drifted and let "Put it back" rewrite the
+/// file with its signing sections disabled and no wallet — and then report the
+/// file it had just written as matching.
+///
+/// This resolves those values without the launch-only gates (lease, plugin
+/// state, runtime layout, smoke test) and without spawning a process or
+/// contacting a remote signer, so a read-only comparison stays read-only. It
+/// fails rather than guessing: a signing duty with no binding, an unavailable
+/// backend or a key that does not match the binding is an error the caller
+/// shows, never a wallet-less configuration.
+pub fn expected_config_context(
+    repository: &Repository,
+    registry: Option<&SignerRegistry>,
+    node: &NodeConfig,
+    config_path: &Path,
+) -> Result<GenerationContext> {
+    let (context, role) = base_config_context(repository, node, config_path)?;
+    if repository.lab_profile(&node.id)?.is_some() {
+        return repository.lab_context(node, context, config_path);
+    }
+    let Some(role) = role.filter(|role| role.requires_signer()) else {
+        return Ok(context);
+    };
+    signer_config_context(repository, registry, node, role, context)
+}
+
+/// The same expectation for a file written outside the managed node directory:
+/// the workspace configuration export.
+///
+/// Repository::lab_context refuses any target but the managed one, so the
+/// export resolves the lab identity and wallet directly. Without this the
+/// export rendered a lab node as a plain private node - default magic, no
+/// seeds, no committee - which is a different network from the one it runs in.
+pub fn export_config_context(
+    repository: &Repository,
+    registry: Option<&SignerRegistry>,
+    node: &NodeConfig,
+    config_path: &Path,
+) -> Result<GenerationContext> {
+    let (context, role) = base_config_context(repository, node, config_path)?;
+    if repository.lab_profile(&node.id)?.is_some() {
+        return repository.lab_export_context(node, context);
+    }
+    let Some(role) = role.filter(|role| role.requires_signer()) else {
+        return Ok(context);
+    };
+    signer_config_context(repository, registry, node, role, context)
+}
+
+fn base_config_context(
+    repository: &Repository,
+    node: &NodeConfig,
+    config_path: &Path,
+) -> Result<(GenerationContext, Option<NodeRole>)> {
+    let role = repository.load_node_role(&node.id)?;
+    let mut context = role.map_or_else(GenerationContext::default, GenerationContext::for_role);
+    if let Some(parent) = config_path.parent() {
+        context = context.with_node_dir(parent);
+    }
+    Ok((context, role))
+}
+
+fn signer_config_context(
+    repository: &Repository,
+    registry: Option<&SignerRegistry>,
+    node: &NodeConfig,
+    role: NodeRole,
+    context: GenerationContext,
+) -> Result<GenerationContext> {
+    let key = node_signer_key(repository, node)?
+        .context("the signing duty has no signer backend and key binding")?;
+    let registry = registry.context(
+        "this signing node requires its configured signer registry; no fallback is available",
+    )?;
+    let backend = registry.backend(&key.backend_id).with_context(|| {
+        format!(
+            "node {} is bound to unavailable signer backend {}",
+            node.name, key.backend_id
+        )
+    })?;
+    Ok(match backend {
+        ConfiguredSignerBackend::LocalWallet { signer, .. } => {
+            ensure_local_wallet_runtime(node, role)?;
+            let identity = signer.key_info();
+            ensure_bound_key(&key, &identity.key_id, "local wallet")?;
+            ensure_neo_n3_identity(
+                node,
+                identity.chain_family.as_deref(),
+                identity.network_magic,
+                &identity.network,
+            )?;
+            if node.node_type == NodeType::NeoRs {
+                GenerationContext {
+                    neo_rs_identity: Some((identity.public_key, identity.script_hash)),
+                    ..context
+                }
+            } else {
+                context.with_wallet(signer.native_service_wallet()?)
+            }
+        }
+        ConfiguredSignerBackend::LocalSigner { config, .. } => {
+            ensure_sign_client_runtime(node, role)?;
+            ensure_bound_key(&key, config.public_key(), "local signer")?;
+            ensure_network_magic(node, config.network_magic())?;
+            context.with_sign_client(
+                NODE_SIGN_CLIENT_NAME,
+                config.endpoint(),
+                config.public_key(),
+                config.network_magic(),
+            )
+        }
+        ConfiguredSignerBackend::NeoOsService { .. } => {
+            ensure_sign_client_runtime(node, role)?;
+            let bridge = backend.neo_os_node_signer_config().with_context(|| {
+                format!(
+                    "NeoOS signer profile {} has no node-facing gRPC bridge; configure endpoint, public_key, and network_magic",
+                    backend.profile().id
+                )
+            })?;
+            ensure_network_magic(node, bridge.network_magic())?;
+            context.with_sign_client(
+                NODE_SIGN_CLIENT_NAME,
+                bridge.endpoint(),
+                bridge.public_key(),
+                bridge.network_magic(),
+            )
+        }
     })
 }
 

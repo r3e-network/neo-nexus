@@ -270,7 +270,7 @@ mod tests {
         let node = test_node();
         let role = Some(NodeRole::Consensus);
         let signer = SignerKeyRef::new("vault-profile", "key-01").ok();
-        let assoc = HermesAgentAssociation::new(&node.id);
+        let assoc = HermesAgentAssociation::enrolled(&node.id);
 
         let html = iac_spec_card(&node, role, signer.as_ref(), Some(&assoc));
 

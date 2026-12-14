@@ -384,7 +384,7 @@ pub fn hermes_section(draft: &NodeDraft) -> String {
             <label class="toggle-control" style="margin-top: 10px;">
                 <input type="checkbox" name="hermes_enabled" value="1" {checked}>
                 <span class="toggle-slider"></span>
-                <span class="toggle-label-text"><strong>Enable Hermes Agent Integration</strong> (Scoped MCP tool execution, health heartbeat, and autonomous recovery)</span>
+                <span class="toggle-label-text"><strong>Enable Hermes Agent Integration</strong> (Scoped MCP tool execution and health heartbeat; autonomous recovery is granted separately on the instance page)</span>
             </label>
         </div>"#,
         checked = checked,

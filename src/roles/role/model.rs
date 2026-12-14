@@ -169,9 +169,3 @@ pub struct RolePlan {
     pub plugin_changes: Vec<RolePluginChange>,
     pub notes: Vec<&'static str>,
 }
-
-impl RolePlan {
-    pub fn change_count(&self) -> usize {
-        self.plugin_changes.len()
-    }
-}

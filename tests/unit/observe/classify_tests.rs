@@ -97,6 +97,37 @@ fn a_node_that_answers_promptly_and_is_going_nowhere_is_stalled() {
     );
 }
 
+/// The scope decides who is paged. A node stuck while its peers advance is the
+/// operator's problem; a chain whose highest head this workspace can see has
+/// not moved is everybody's, and restarting one node will not fix it.
+#[test]
+fn a_stall_at_the_reference_head_is_the_chains_and_one_behind_it_is_the_nodes() {
+    let latest = answering(6_245_100, NOW);
+    let at_head = Derived {
+        height_unchanged_seconds: Some(600),
+        head_lag: Some(0),
+        ..Derived::default()
+    };
+    let verdict = classify(&inputs(Some(&latest), &at_head));
+    assert_eq!(verdict.state(), HealthState::Stalled);
+    assert_eq!(verdict.scope(), Some(StallScope::Chain));
+    assert!(
+        verdict.reason().contains("the chain is what stopped"),
+        "{}",
+        verdict.reason()
+    );
+
+    let behind = Derived {
+        height_unchanged_seconds: Some(600),
+        head_lag: Some(12),
+        ..Derived::default()
+    };
+    assert_eq!(
+        classify(&inputs(Some(&latest), &behind)).scope(),
+        Some(StallScope::Node)
+    );
+}
+
 /// A single slow block is not an incident. The threshold scales from the
 /// node's own interval, so a four-second chain and a fifteen-second chain are
 /// not judged by the same number.

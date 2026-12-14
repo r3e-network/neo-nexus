@@ -1,5 +1,7 @@
 //! Tests for private network shell command quoting
 
+use super::quote::ps_argument_line;
+
 use crate::private_network::sh_command_tokens;
 
 #[test]
@@ -28,6 +30,32 @@ fn sh_command_tokens_escapes_embedded_single_quotes() {
     let result = sh_command_tokens("command", &args);
     // A single quote is closed, escaped as \' and reopened.
     assert_eq!(result, "'command' 'it'\\''s'");
+}
+
+/// `Start-Process -ArgumentList` joins an array with spaces and quotes nothing,
+/// so an argument holding a space reached the child process as two arguments.
+#[test]
+fn ps_argument_line_quotes_arguments_that_hold_spaces() {
+    let args = vec![
+        "--config".to_string(),
+        "C:\\Program Files\\neo\\config.json".to_string(),
+    ];
+    assert_eq!(
+        ps_argument_line(&args),
+        "\"--config\" \"C:\\Program Files\\neo\\config.json\""
+    );
+}
+
+#[test]
+fn ps_argument_line_escapes_embedded_quotes_and_trailing_backslashes() {
+    assert_eq!(
+        ps_argument_line(&["say \"hi\"".to_string()]),
+        "\"say \\\"hi\\\"\""
+    );
+    assert_eq!(
+        ps_argument_line(&["C:\\dir\\".to_string()]),
+        "\"C:\\dir\\\\\""
+    );
 }
 
 #[test]

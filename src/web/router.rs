@@ -20,15 +20,6 @@ use super::{
 };
 use crate::signer_client::MAX_REQUEST_BODY_BYTES;
 
-/// Authentication modes supported by the web layer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AuthMode {
-    /// Browser session cookie (traditional)
-    Session,
-    /// API Bearer token (for CI/automation scripts)
-    ApiToken,
-}
-
 pub fn build_router(state: WebState) -> Router {
     let signer_timeout = state
         .signer()
@@ -126,10 +117,6 @@ pub fn build_router(state: WebState) -> Router {
             "/nodes/{id}/agent/toggle-healing",
             post(pages::nodes::toggle_hermes_healing),
         )
-        .route(
-            "/nodes/{id}/agent/test-ping",
-            post(pages::nodes::test_hermes_ping),
-        )
         .route("/monitor", get(pages::monitor::monitor))
         .route(
             "/assistant",
@@ -151,7 +138,13 @@ pub fn build_router(state: WebState) -> Router {
         )
         .route("/logs", get(pages::logs::logs).post(control::clear_logs))
         .route("/nodes/{id}/logs/download", get(pages::logs::download_logs))
-        .route("/nodes/{id}/logs/clear", post(control::clear_node_logs))
+        // Truncating one node's log is destructive and cannot be undone, so it
+        // is reached through a GET confirmation page like the workspace reset
+        // below; the POST that follows is what truncates.
+        .route(
+            "/nodes/{id}/logs/clear",
+            get(pages::logs::clear_node_logs_confirmation).post(control::clear_node_logs),
+        )
         // The destructive log reset gets its own confirmation page. A GET, so
         // the operator has to go through it deliberately, and the deletion
         // itself is the POST that follows.
@@ -168,6 +161,10 @@ pub fn build_router(state: WebState) -> Router {
         .route(
             "/operations/integrity-check",
             post(control::check_workspace_integrity),
+        )
+        .route(
+            "/operations/release-verify",
+            post(control::verify_release_package),
         )
         .route(
             "/nodes/{id}/config/reconcile",
@@ -221,6 +218,13 @@ pub fn build_router(state: WebState) -> Router {
         )
         .route("/plugins", get(pages::plugins::plugins))
         .route("/plugins/{id}/toggle", post(pages::plugins::toggle))
+        // Deleting an installed package removes a directory, so it is reached
+        // through a GET confirmation page; the POST that follows is what
+        // deletes.
+        .route(
+            "/plugins/{node_id}/packages/{plugin_id}/remove",
+            get(pages::plugins::remove_package_form).post(pages::plugins::remove_package),
+        )
         .route(
             "/assistant/install",
             post(plugin_ops::install_from_chat).layer(DefaultBodyLimit::max(
@@ -243,8 +247,20 @@ pub fn build_router(state: WebState) -> Router {
             "/runtimes/catalog/{id}/delete",
             post(pages::runtimes::delete_catalog),
         )
+        // Forgetting an installation record is destructive in the sense that
+        // matters here — the workspace stops registering the package — so it is
+        // reached through a GET confirmation page like every other removal.
+        .route(
+            "/runtimes/installations/{package_id}/delete",
+            get(pages::runtimes::delete_installation_form)
+                .post(pages::runtimes::delete_installation),
+        )
         .route("/snapshots", get(pages::snapshots::snapshots))
         .route("/snapshots/save", post(snapshot_ops::save_snapshot))
+        .route(
+            "/snapshots/catalog",
+            post(snapshot_ops::browse_snapshot_catalog),
+        )
         .route(
             "/snapshots/{snapshot_id}/verify",
             post(snapshot_ops::verify_snapshot),
@@ -257,9 +273,12 @@ pub fn build_router(state: WebState) -> Router {
             "/snapshots/{snapshot_id}/cache",
             post(snapshot_ops::cache_snapshot),
         )
+        // Applying a fast-sync archive rewrites a node's chain data directory
+        // and cannot be undone, so it is reached through a page that says what
+        // will be written and where. The POST that follows is what writes.
         .route(
             "/snapshots/{snapshot_id}/apply/{node_id}",
-            post(control::apply_snapshot),
+            get(pages::snapshots::apply_confirmation).post(control::apply_snapshot),
         )
         .route("/wallets", get(pages::wallets::wallets))
         .route("/wallets/import", post(wallet_ops::import_wallet_profile))
@@ -489,12 +508,17 @@ async fn require_session(
                 // so a guest agent issued to one node could read another node's
                 // logs. Deciding here rather than per route means the default
                 // for anything added later is denial.
-                if let Some(node_id) = identity.confined_to_node() {
-                    if !api_tokens::path_is_within_node_namespace(request.uri().path(), node_id) {
+                if let Some(node_ids) = identity.confined_to_nodes() {
+                    let path = request.uri().path();
+                    if !node_ids
+                        .iter()
+                        .any(|node_id| api_tokens::path_is_within_node_namespace(path, node_id))
+                    {
+                        let listed = node_ids.join(", ");
                         return (
                             StatusCode::FORBIDDEN,
                             format!(
-                                "this credential is scoped to instance {node_id} and may only address /api/nodes/{node_id}/*"
+                                "this credential is scoped to instance(s) {listed} and may only address /api/nodes/<one of them>/*"
                             ),
                         )
                             .into_response();

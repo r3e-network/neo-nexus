@@ -6,6 +6,7 @@ mod cache;
 mod catalog;
 mod catalog_io;
 mod filter;
+mod guard;
 mod import;
 mod io;
 mod manager;
@@ -16,7 +17,10 @@ pub use self::catalog::{FastSyncSnapshotCatalog, FastSyncSnapshotCatalogEntry};
 pub use self::filter::{
     filter_snapshot_catalog_entries, filter_snapshots, SnapshotCatalogEntryFilter, SnapshotFilter,
 };
-pub use self::import::{resolve_node_data_dir, SnapshotApplication, SnapshotImportMode};
+pub use self::import::{
+    node_data_dir_is_known, resolve_node_data_dir, snapshot_apply_mode, SnapshotApplication,
+    SnapshotImportMode,
+};
 pub use self::io::{sha256_bytes, sha256_file};
 pub use self::manager::FastSyncSnapshotManager;
 pub use self::model::{

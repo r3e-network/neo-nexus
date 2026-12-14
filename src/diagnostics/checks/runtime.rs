@@ -18,12 +18,34 @@ pub(in crate::diagnostics) fn plugin_checks(
     }
 }
 
-fn neo_go_checks(node: &NodeConfig) -> Vec<DiagnosticCheck> {
-    let mut checks = vec![DiagnosticCheck::new(
+/// What the RPC surface of this node actually is.
+///
+/// `rpc_port == 0` means the operator switched the listener off — the node
+/// console refuses queries for exactly that reason. Reporting a pass there
+/// claims a working RPC surface the node does not have; reporting a fault
+/// would call a deliberate setting broken. It is a fact, so it is stated as
+/// one and costs nothing.
+fn rpc_check(node: &NodeConfig, exposed_detail: &str) -> DiagnosticCheck {
+    if node.rpc_port == 0 {
+        return DiagnosticCheck::new(
+            CheckSeverity::Info,
+            "RPC",
+            "RPC is switched off for this node (rpc_port is 0), so nothing listens on it. This is a setting, not a fault.",
+            DiagnosticResolution::NodeStudio,
+        );
+    }
+    DiagnosticCheck::new(
         CheckSeverity::Pass,
         "RPC",
-        "neo-go exposes RPC through generated YAML configuration.",
+        exposed_detail,
         DiagnosticResolution::ConfigWorkspace,
+    )
+}
+
+fn neo_go_checks(node: &NodeConfig) -> Vec<DiagnosticCheck> {
+    let mut checks = vec![rpc_check(
+        node,
+        "neo-go exposes RPC through generated YAML configuration.",
     )];
 
     if node.storage_engine == StorageEngine::LevelDb {
@@ -46,11 +68,9 @@ fn neo_go_checks(node: &NodeConfig) -> Vec<DiagnosticCheck> {
 }
 
 fn neo_rs_checks(node: &NodeConfig) -> Vec<DiagnosticCheck> {
-    let mut checks = vec![DiagnosticCheck::new(
-        CheckSeverity::Pass,
-        "RPC",
+    let mut checks = vec![rpc_check(
+        node,
         "neo-rs exposes JSON-RPC through its TOML [rpc] section.",
-        DiagnosticResolution::ConfigWorkspace,
     )];
 
     if node.storage_engine == StorageEngine::RocksDb {
@@ -75,7 +95,18 @@ fn neo_rs_checks(node: &NodeConfig) -> Vec<DiagnosticCheck> {
 fn neo_cli_plugin_checks(node: &NodeConfig, states: &[PluginState]) -> Vec<DiagnosticCheck> {
     let mut checks = Vec::new();
 
-    if plugin_enabled(states, PluginId::RpcServer) {
+    // The plugin only decides anything while a listener is wanted. With
+    // rpc_port 0 the operator switched RPC off, so the plugin's state is
+    // neither a pass nor a warning — and warning that "API access may be
+    // unavailable" would call a deliberate setting a fault.
+    if node.rpc_port == 0 {
+        checks.push(DiagnosticCheck::new(
+            CheckSeverity::Info,
+            "RPC",
+            "RPC is switched off for this node (rpc_port is 0), so the RpcServer plugin setting is not consulted. This is a setting, not a fault.",
+            DiagnosticResolution::NodeStudio,
+        ));
+    } else if plugin_enabled(states, PluginId::RpcServer) {
         checks.push(DiagnosticCheck::new(
             CheckSeverity::Pass,
             "RPC",

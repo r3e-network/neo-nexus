@@ -37,29 +37,37 @@ fn restored_runtime_event_exists(
     transaction: &rusqlite::Transaction<'_>,
     restored_event: &RestoredRuntimeEvent,
 ) -> Result<bool> {
-    Ok(transaction
-        .query_row(
-            "SELECT id
-             FROM runtime_events
-             WHERE occurred_at_unix = ?1
-               AND node_id IS ?2
-               AND node_name IS ?3
-               AND kind = ?4
-               AND severity = ?5
-               AND message = ?6
-             LIMIT 1",
+    // An archive carries the redacted message, so an entry whose stored text was
+    // redacted on the way out never matched itself on the way back in: restoring
+    // a workspace's own backup duplicated every event that mentioned a secret,
+    // and the copy carried a message the workspace never held. Candidates are
+    // narrowed by everything but the message, and each is compared both as
+    // stored and as it would have exported.
+    let mut statement = transaction.prepare(
+        "SELECT message
+         FROM runtime_events
+         WHERE occurred_at_unix = ?1
+           AND node_id IS ?2
+           AND node_name IS ?3
+           AND kind = ?4
+           AND severity = ?5",
+    )?;
+    let candidates = statement
+        .query_map(
             params![
                 restored_event.occurred_at_unix,
                 restored_event.event.node_id.as_deref(),
                 restored_event.event.node_name.as_deref(),
                 restored_event.event.kind.to_string(),
                 restored_event.event.severity.to_string(),
-                restored_event.event.message.as_str(),
             ],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()?
-        .is_some())
+            |row| row.get::<_, String>(0),
+        )?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(candidates.iter().any(|stored| {
+        stored == &restored_event.event.message
+            || crate::redaction::redact_sensitive_text(stored) == restored_event.event.message
+    }))
 }
 
 fn insert_restored_runtime_event(

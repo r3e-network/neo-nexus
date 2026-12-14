@@ -40,13 +40,24 @@ pub(super) fn parse_recognized_status(body: &Value) -> anyhow::Result<ParsedRemo
     Ok(parsed)
 }
 
+/// What a peer's published counts say about its fleet.
+///
+/// `Healthy` means every node it has is running, none is catching up and none
+/// is in error. The rule this replaces asked only whether *one* node was
+/// running, so a peer with 1 of 20 nodes up was badged healthy and journalled
+/// at Info while its own history page showed the other nineteen.
 pub(super) fn remote_probe_status(parsed: &ParsedRemoteStatus) -> RemoteProbeStatus {
-    if parsed.error_nodes.unwrap_or_default() > 0 {
-        RemoteProbeStatus::Degraded
-    } else if parsed.running_nodes.unwrap_or_default() > 0 || parsed.total_nodes == Some(0) {
-        RemoteProbeStatus::Healthy
-    } else {
-        RemoteProbeStatus::Degraded
+    let errors = parsed.error_nodes.unwrap_or_default();
+    let syncing = parsed.syncing_nodes.unwrap_or_default();
+    match (parsed.total_nodes, parsed.running_nodes) {
+        // A workspace with no nodes has nothing that can be wrong with it.
+        (Some(0), _) if errors == 0 && syncing == 0 => RemoteProbeStatus::Healthy,
+        (Some(total), Some(running)) if errors == 0 && syncing == 0 && running >= total => {
+            RemoteProbeStatus::Healthy
+        }
+        // A node down, a node catching up, or counts that were not published
+        // at all: none of those is a pass.
+        _ => RemoteProbeStatus::Degraded,
     }
 }
 
@@ -60,8 +71,14 @@ pub(super) fn format_remote_probe_message(
     let running = parsed.running_nodes.unwrap_or_default();
     let errors = parsed.error_nodes.unwrap_or_default();
     let blocks = parsed.total_blocks.unwrap_or_default();
+    let syncing = parsed.syncing_nodes.unwrap_or_default();
+    let syncing_note = if syncing > 0 {
+        format!(", {syncing} syncing")
+    } else {
+        String::new()
+    };
     format!(
-        "{name} federation probe {}: {running}/{total} running, {errors} errors, {blocks} blocks",
+        "{name} federation probe {}: {running}/{total} running, {errors} errors, {blocks} blocks{syncing_note}",
         status.label()
     )
 }

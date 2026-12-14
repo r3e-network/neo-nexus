@@ -427,6 +427,66 @@ fn upgrade_field_for(error: &anyhow::Error) -> &'static str {
     }
 }
 
+/// The policy the routing form describes, before it is judged or stored.
+///
+/// Both the save and the preview start here. They used to disagree: the
+/// preview built its request from the *stored* policy, so an operator who
+/// pasted a new webhook URL, picked a different provider or lowered the
+/// severity floor and then pressed "Show what would be sent" was shown the
+/// request the old policy would have produced — and the one thing the
+/// preview exists to catch, a URL that does not belong to the selected
+/// provider, was exactly what it could not see.
+fn routing_policy_from_form(
+    current: &AlertRoutingPolicy,
+    input: &AlertRoutingForm,
+) -> anyhow::Result<AlertRoutingPolicy> {
+    let provider: AlertProvider = input
+        .provider
+        .trim()
+        .parse()
+        .map_err(|_| anyhow::anyhow!("{} is not a provider", input.provider))?;
+    let min_severity: EventSeverity = input
+        .min_severity
+        .trim()
+        .parse()
+        .map_err(|_| anyhow::anyhow!("{} is not a severity", input.min_severity))?;
+    let timeout_seconds = whole_number(&input.timeout_seconds, "timeout")?;
+    let submitted = input.webhook_url.trim();
+    Ok(AlertRoutingPolicy {
+        enabled: match input.enabled.to_ascii_lowercase().as_str() {
+            "enabled" | "true" => true,
+            "disabled" | "false" => false,
+            _ => anyhow::bail!("Choose Enabled or Disabled"),
+        },
+        provider,
+        min_severity,
+        webhook_url: if submitted.is_empty() {
+            current.webhook_url.clone()
+        } else {
+            Some(submitted.to_string())
+        },
+        timeout_seconds,
+        // An unparseable kind is an error rather than a silent drop: a
+        // route that quietly narrows to fewer kinds than the operator
+        // selected is a rule that stops covering what it was written for.
+        kinds: input
+            .kinds
+            .iter()
+            .map(|raw| raw.trim())
+            .filter(|raw| !raw.is_empty())
+            .map(|raw| {
+                EventKind::from_str(raw).map_err(|_| anyhow::anyhow!("{raw} is not an event kind"))
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?,
+        node_ids: input
+            .node_ids
+            .iter()
+            .map(|raw| raw.trim().to_string())
+            .filter(|raw| !raw.is_empty())
+            .collect(),
+    })
+}
+
 /// Save alert routing policy.
 pub async fn save_alert_routing(
     State(state): State<WebState>,
@@ -434,52 +494,7 @@ pub async fn save_alert_routing(
 ) -> Response {
     let outcome = (|| -> anyhow::Result<String> {
         let current = state.workspace.load_alert_routing_policy()?;
-        let provider: AlertProvider = input
-            .provider
-            .trim()
-            .parse()
-            .map_err(|_| anyhow::anyhow!("{} is not a provider", input.provider))?;
-        let min_severity: EventSeverity = input
-            .min_severity
-            .trim()
-            .parse()
-            .map_err(|_| anyhow::anyhow!("{} is not a severity", input.min_severity))?;
-        let timeout_seconds = whole_number(&input.timeout_seconds, "timeout")?;
-        let submitted = input.webhook_url.trim();
-        let policy = AlertRoutingPolicy {
-            enabled: match input.enabled.to_ascii_lowercase().as_str() {
-                "enabled" | "true" => true,
-                "disabled" | "false" => false,
-                _ => anyhow::bail!("Choose Enabled or Disabled"),
-            },
-            provider,
-            min_severity,
-            webhook_url: if submitted.is_empty() {
-                current.webhook_url
-            } else {
-                Some(submitted.to_string())
-            },
-            timeout_seconds,
-            // An unparseable kind is an error rather than a silent drop: a
-            // route that quietly narrows to fewer kinds than the operator
-            // selected is a rule that stops covering what it was written for.
-            kinds: input
-                .kinds
-                .iter()
-                .map(|raw| raw.trim())
-                .filter(|raw| !raw.is_empty())
-                .map(|raw| {
-                    EventKind::from_str(raw)
-                        .map_err(|_| anyhow::anyhow!("{raw} is not an event kind"))
-                })
-                .collect::<anyhow::Result<Vec<_>>>()?,
-            node_ids: input
-                .node_ids
-                .iter()
-                .map(|raw| raw.trim().to_string())
-                .filter(|raw| !raw.is_empty())
-                .collect(),
-        };
+        let policy = routing_policy_from_form(&current, &input)?;
         if let Some(problem) = policy.validation_message() {
             anyhow::bail!("{problem}");
         }
@@ -523,14 +538,22 @@ fn respond_to(path: &str, outcome: anyhow::Result<String>) -> Response {
 /// was the right shape for the provider they picked until a real incident
 /// delivered — or failed to deliver — against it.
 ///
-/// This sends nothing. It builds the request and renders it, so a mistyped
-/// Slack hook is caught at configuration time rather than at 03:00.
-pub async fn preview_alert_routing(State(state): State<WebState>) -> Response {
-    let outcome = (|| -> anyhow::Result<crate::alerts::AlertPreviewReport> {
-        let policy = state.workspace.load_alert_routing_policy()?;
+/// This sends nothing and saves nothing: it builds the request from the values
+/// in the form that was submitted, so a mistyped Slack hook is caught at
+/// configuration time rather than at 03:00. It also reports the verdict a save
+/// would give those same values, because "the provider you selected would refuse
+/// this URL" is the answer the operator came for.
+pub async fn preview_alert_routing(
+    State(state): State<WebState>,
+    Form(input): Form<AlertRoutingForm>,
+) -> Response {
+    let outcome = (|| -> anyhow::Result<(crate::alerts::AlertPreviewReport, Option<String>)> {
+        let current = state.workspace.load_alert_routing_policy()?;
+        let policy = routing_policy_from_form(&current, &input)?;
         let Some(url) = policy.webhook_url.as_deref().filter(|url| !url.is_empty()) else {
             anyhow::bail!("no webhook target is configured, so there is nothing to preview");
         };
+        let problem = policy.validation_message();
         let sample = crate::events::RuntimeEvent {
             id: 0,
             occurred_at_unix: crate::web::time::now_unix(),
@@ -540,10 +563,16 @@ pub async fn preview_alert_routing(State(state): State<WebState>) -> Response {
             severity: policy.min_severity,
             message: "Healthy → Stalled: height 8421 has not advanced in 600s".to_string(),
         };
-        crate::alerts::preview_alert_route(policy.provider, url, &sample, env!("CARGO_PKG_VERSION"))
+        let report = crate::alerts::preview_alert_route(
+            policy.provider,
+            url,
+            &sample,
+            env!("CARGO_PKG_VERSION"),
+        )?;
+        Ok((report, problem))
     })();
     match outcome {
-        Ok(report) => {
+        Ok((report, problem)) => {
             let breadcrumb = html::breadcrumb(&[
                 ("Operations", "/operations"),
                 ("Alerts", "/alerts"),
@@ -551,9 +580,19 @@ pub async fn preview_alert_routing(State(state): State<WebState>) -> Response {
             ]);
             let head = html::page_head(
                 "Alert routing preview",
-                "Rendered sample delivery with webhook credentials redacted; nothing was sent.",
+                "Rendered from the values in the form you submitted, with webhook \
+                 credentials redacted. Nothing was sent and the saved policy is unchanged.",
                 r#"<a class="btn" href="/alerts">Back to alert routing</a>"#,
             );
+            let refusal = problem.map_or_else(String::new, |problem| {
+                html::notice(
+                    "warn",
+                    &format!(
+                        "A save with these values would be refused: {problem}. What follows is \
+                         still what would be built from them."
+                    ),
+                )
+            });
             let header_rows: Vec<String> = report
                 .headers
                 .iter()
@@ -573,6 +612,7 @@ pub async fn preview_alert_routing(State(state): State<WebState>) -> Response {
             let body = format!(
                 r#"{breadcrumb}
 {head}
+{refusal}
 {tiles}
 <h2>Headers</h2>
 {headers_table}
@@ -591,6 +631,12 @@ pub async fn preview_alert_routing(State(state): State<WebState>) -> Response {
             );
             Html(html::layout("Alert routing preview", "alerts", "", &body)).into_response()
         }
-        Err(error) => respond_to("/alerts", Err(error)),
+        Err(error) => {
+            // A preview that fails is not a failed save: saying "not saved"
+            // would tell the operator their policy had been refused when it
+            // has not been touched at all.
+            let flash = html::Flash::danger(format!("not previewed: {error}"));
+            Redirect::to(&flash.redirect("/alerts")).into_response()
+        }
     }
 }

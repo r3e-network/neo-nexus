@@ -13,23 +13,32 @@ const CHAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(in crate::cli::actions) fn designation_action(args: &[String]) -> Result<CliAction> {
     let report = designation_report(args)?;
-    let designated = report.is_designated();
     Ok(CliAction::PrintWithExitCode {
         text: report.to_cli_text(),
-        exit_code: i32::from(!designated),
+        exit_code: designation_exit_code(&report),
     })
 }
 
 pub(in crate::cli::actions) fn designation_json_action(args: &[String]) -> Result<CliAction> {
     let report = designation_report(args)?;
-    // Exit non-zero when the key is not designated, so a deployment script can
-    // gate on it. An unreadable chain is a different failure and already
-    // returns an error.
-    let designated = report.is_designated();
+    // Exit non-zero when the key was checked and is not designated, so a
+    // deployment script can gate on it. An unreadable chain is a different
+    // failure and already returns an error.
     Ok(CliAction::PrintWithExitCode {
         text: designation_json_text(&report)?,
-        exit_code: i32::from(!designated),
+        exit_code: designation_exit_code(&report),
     })
+}
+
+/// Only a key that was compared and found absent fails.
+///
+/// With no public key the command answers "who holds this role", and nothing
+/// about this node was checked. Reporting that as "not designated" asserts a
+/// verdict the chain read does not support — and a monitoring script gating on
+/// the exit code would alarm on a node that may well be designated. The JSON
+/// field is deliberately nullable for the same reason.
+fn designation_exit_code(report: &RoleDesignation) -> i32 {
+    i32::from(report.includes_node_key == Some(false))
 }
 
 fn designation_report(args: &[String]) -> Result<RoleDesignation> {

@@ -108,12 +108,33 @@ fn list_body(
         .filter(|node| wanted_type.is_none_or(|nt| node.node_type == nt))
         .filter(|node| wanted_network.is_none_or(|net| node.network == net))
         .collect();
-    let all_roles = state.workspace.list_node_roles().unwrap_or_default();
-    let all_hermes = state.workspace.list_hermes_agents().unwrap_or_default();
-    let all_signers = state
-        .workspace
-        .list_all_signer_bindings()
-        .unwrap_or_default();
+    // Every cell below states something about the fleet — "no duty",
+    // "Unbound", "0 consensus nodes" — so a read that failed cannot be
+    // rendered as an empty one. `/api/fleet` returns 500 for exactly these
+    // three reads for that reason; this page was the outlier.
+    let all_roles = match state.workspace.list_node_roles() {
+        Ok(roles) => roles,
+        Err(error) => {
+            return fleet_read_failed(&breadcrumb, &head, "instance duties", &error.to_string())
+        }
+    };
+    let all_hermes = match state.workspace.list_hermes_agents() {
+        Ok(agents) => agents,
+        Err(error) => {
+            return fleet_read_failed(
+                &breadcrumb,
+                &head,
+                "guest agent associations",
+                &error.to_string(),
+            )
+        }
+    };
+    let all_signers = match state.workspace.list_all_signer_bindings() {
+        Ok(bindings) => bindings,
+        Err(error) => {
+            return fleet_read_failed(&breadcrumb, &head, "signer leases", &error.to_string())
+        }
+    };
     let role_query = params.role.trim();
     let visible = if role_query.is_empty() {
         visible
@@ -297,6 +318,25 @@ fn master_detail_drawer(
     )
 }
 
+/// The page an operator gets when a read the list is built from failed.
+///
+/// Not the list with the failed read rendered as "none": every cell in it
+/// is a claim about the workspace, so a fleet page built from a read that
+/// failed would say the opposite of what is true — no duties, no signing
+/// keys, no agents — and send the operator looking for a problem that is
+/// not there.
+fn fleet_read_failed(breadcrumb: &str, head: &str, what: &str, error: &str) -> String {
+    format!(
+        "{breadcrumb}\n{head}\n{}",
+        html::notice(
+            "danger",
+            &format!(
+                "The {what} could not be read ({error}), so the instance list was not rendered. Rendering it anyway would state that every instance has no duty, no signing key and no guest agent, which is a claim this workspace cannot make right now. Reload to try again."
+            ),
+        )
+    )
+}
+
 fn status_tiles(
     fleet: &Fleet,
     roles: &std::collections::HashMap<String, crate::roles::NodeRole>,
@@ -346,11 +386,31 @@ fn manager_table(
     let all_nodes: Vec<NodeConfig> = fleet.rows.iter().map(|row| row.node.clone()).collect();
     // Fleet-wide, because a node's lag is measured against the highest height
     // among the nodes sharing its chain — one row's answer needs the group.
-    let chain = state
-        .workspace
-        .fleet_chain_view(&all_nodes, now_unix)
-        .unwrap_or_default();
-    let held_ids = state.workspace.held_node_ids().unwrap_or_default();
+    // Both of these are rendered per row as facts about the instance, so a
+    // failed read cannot be rendered as an empty one: "no verdict yet" and
+    // an absent Hold badge are both claims the workspace cannot make.
+    let chain = match state.workspace.fleet_chain_view(&all_nodes, now_unix) {
+        Ok(view) => view,
+        Err(error) => {
+            return html::notice(
+                "danger",
+                &format!(
+                    "The chain view could not be read ({error}), so the instance table was not rendered. Rendering it anyway would report every instance as having no verdict yet, which is a claim this workspace cannot make right now."
+                ),
+            );
+        }
+    };
+    let held_ids = match state.workspace.held_node_ids() {
+        Ok(ids) => ids,
+        Err(error) => {
+            return html::notice(
+                "danger",
+                &format!(
+                    "The restart holds could not be read ({error}), so the instance table was not rendered. Rendering it anyway would report that no instance is held, so the watchdog would appear free to restart each one."
+                ),
+            );
+        }
+    };
 
     let rows = visible
         .iter()
@@ -485,7 +545,7 @@ fn manager_table(
             <button type="submit" form="fleet-batch-form" name="action" value="restart" class="btn small" title="Restart all selected instances">🔄 Reboot</button>
             <button type="submit" form="fleet-batch-form" name="action" value="stop" class="btn small danger" title="Stop all selected instances">⏹ Stop</button>
             <span style="font-size: 12px; font-weight: 600; margin-left: 8px; text-transform: uppercase; color: var(--muted);">Actions:</span>
-            <button type="submit" form="fleet-batch-form" name="action" value="smoke" class="btn small" title="Run supervised smoke test across all selected instances">🩺 Run Diagnostics Sweep</button>
+            <button type="submit" form="fleet-batch-form" name="action" value="smoke" class="btn small" title="Run bounded binary probes across all selected instances; the running instances are not tested">🩺 Probe Binaries</button>
         </div>
         <div class="muted" style="font-size: 11px;">
             Select instances to dispatch fleet orchestration commands

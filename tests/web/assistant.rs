@@ -35,7 +35,16 @@ pub(super) struct Chat {
 }
 impl Chat {
     pub(super) fn new(server: &Server, id: &str) -> Self {
-        let http = agent();
+        Self::with_agent(server, id, agent())
+    }
+
+    /// The same chat over a client that waits longer, for the tests whose
+    /// requests do real work beside the server.
+    pub(super) fn patient(server: &Server, id: &str) -> Self {
+        Self::with_agent(server, id, patient_agent())
+    }
+
+    fn with_agent(server: &Server, id: &str, http: ureq::Agent) -> Self {
         let login = post_form(
             &http,
             &format!("{}/login", server.base_url),

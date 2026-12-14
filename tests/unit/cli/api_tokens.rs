@@ -9,6 +9,19 @@ fn api_tokens_cli_lifecycle_round_trip() -> Result<()> {
 
     let db_arg = db_path.display().to_string();
 
+    // A path that is not a workspace is refused rather than created: opening
+    // would build a fresh database, and the token would be minted into a
+    // workspace the running console never reads — while the command handed out
+    // a credential and reported success.
+    let missing = temp_dir.path().join("missing.db");
+    let missing_arg = missing.display().to_string();
+    let refused = action_from_args(["neo-nexus", "--create-api-token", &missing_arg, "ci"]);
+    assert!(refused.is_err(), "a missing workspace must be refused");
+    assert!(
+        !missing.exists(),
+        "a refused create must not build a database"
+    );
+
     // 1. Initially empty list
     let list_empty = action_from_args(["neo-nexus", "--list-api-tokens", &db_arg])?;
     match list_empty {

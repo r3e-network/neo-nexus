@@ -21,9 +21,11 @@ fn cli_prints_version_and_help_without_gui() -> Result<()> {
     };
     for expected in [
         "--web",
-        "--bind / --port",
-        "--web-token-file",
-        "--web-public-origin",
+        // The workbench options are shown as what they are: sub-options of
+        // --web, which is the only place they are parsed.
+        "--web [--bind ADDR] [--port N] [--web-token-file PATH] [--web-public-origin URL]",
+        "each follows --web and is rejected",
+        "on its own, so write them after it",
         "APPLICATION MODE",
         "Start the web workbench server",
         "--runtime-smoke-json",

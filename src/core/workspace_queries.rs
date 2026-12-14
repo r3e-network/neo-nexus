@@ -59,12 +59,6 @@ impl WorkspaceQueries {
         self.repository.list_node_roles()
     }
 
-    /// Alias for [`Self::list_fast_sync_snapshots`].
-    #[inline]
-    pub fn list_snapshots(&self) -> Result<Vec<FastSyncSnapshot>> {
-        self.list_fast_sync_snapshots()
-    }
-
     pub fn list_recent_events(&self, limit: usize) -> Result<Vec<RuntimeEvent>> {
         self.repository.list_recent_events(limit)
     }
@@ -164,10 +158,6 @@ impl WorkspaceQueries {
         limit: usize,
     ) -> Result<Vec<crate::observe::NodeSample>> {
         crate::core::node_health::node_sample_history(&self.repository, node_id, limit)
-    }
-
-    pub fn dashboard_summary(&self) -> Result<crate::dashboard::DashboardSummary> {
-        crate::dashboard::DashboardSummary::load(&self.repository)
     }
 
     pub fn node_rpc_health_history(
@@ -328,5 +318,20 @@ impl WorkspaceQueries {
 
     pub fn list_all_node_wallets(&self) -> Result<Vec<(String, String)>> {
         self.repository.list_all_node_wallets()
+    }
+
+    pub fn list_hermes_skills(
+        &self,
+        node_id: &str,
+    ) -> Result<Vec<crate::agents::hermes_skill::HermesSkill>> {
+        self.repository.list_hermes_skills(node_id)
+    }
+
+    pub fn load_hermes_skill(
+        &self,
+        node_id: &str,
+        skill_id: &str,
+    ) -> Result<Option<crate::agents::hermes_skill::HermesSkill>> {
+        self.repository.load_hermes_skill(node_id, skill_id)
     }
 }

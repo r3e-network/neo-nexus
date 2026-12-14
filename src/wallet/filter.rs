@@ -19,28 +19,31 @@ impl NeoWalletProfileFilter {
     }
 }
 
+/// Narrow the stored profiles to what the operator asked for.
+///
+/// Whether a profile is *in use* is answered by the caller rather than read
+/// from the row: a wallet is in use while a node holds its lease, which is a
+/// fact about the workspace and not about the profile. `last_used_at_unix`
+/// records when a profile was last bound, so a wallet released since then is
+/// stamped in that column and is not in use here.
 pub fn filter_neo_wallet_profiles(
     profiles: &[NeoWalletProfile],
     filter: &NeoWalletProfileFilter,
+    is_used: impl Fn(&NeoWalletProfile) -> bool,
 ) -> Vec<NeoWalletProfile> {
     let query = filter.query.trim().to_lowercase();
     profiles
         .iter()
         .filter(|profile| {
-            filter
-                .used
-                .is_none_or(|used| profile_is_used(profile) == used)
+            let used = is_used(profile);
+            filter.used.is_none_or(|wanted| used == wanted)
+                && (query.is_empty() || profile_matches(profile, &query, used))
         })
-        .filter(|profile| query.is_empty() || profile_matches(profile, &query))
         .cloned()
         .collect()
 }
 
-fn profile_is_used(profile: &NeoWalletProfile) -> bool {
-    profile.last_used_at_unix.is_some()
-}
-
-fn profile_matches(profile: &NeoWalletProfile, query: &str) -> bool {
+fn profile_matches(profile: &NeoWalletProfile, query: &str, used: bool) -> bool {
     text_matches(&profile.id, query)
         || text_matches(&profile.label, query)
         || text_matches(&profile.source_path, query)
@@ -55,7 +58,7 @@ fn profile_matches(profile: &NeoWalletProfile, query: &str) -> bool {
         || text_matches(&profile.encrypted_account_count.to_string(), query)
         || text_matches(&profile.default_account_count.to_string(), query)
         || text_matches(&profile.watch_only_account_count.to_string(), query)
-        || text_matches(used_label(profile_is_used(profile)), query)
+        || text_matches(used_label(used), query)
 }
 
 fn used_label(used: bool) -> &'static str {

@@ -1,25 +1,6 @@
 use crate::*;
 
 #[test]
-fn dashboard_summary_counts_node_states_and_plugin_readiness() {
-    let repo = create_repo();
-    let running = create_node(&repo, "running", NodeType::NeoGo);
-    let stopped = create_node(&repo, "stopped", NodeType::NeoCli);
-    repo.update_node_status(&running, NodeStatus::Running, Some(42))
-        .unwrap();
-    repo.set_plugin_enabled(&stopped, PluginId::RpcServer, true)
-        .unwrap();
-
-    let summary = DashboardSummary::load(&repo).unwrap();
-
-    assert_eq!(summary.total_nodes, 2);
-    assert_eq!(summary.running_nodes, 1);
-    assert_eq!(summary.stopped_nodes, 1);
-    assert_eq!(summary.rpc_enabled_nodes, 1);
-    assert_eq!(summary.health_percent, 50);
-}
-
-#[test]
 fn metrics_format_pressure_and_node_totals_are_stable() {
     assert_eq!(format_bytes(512), "512 B");
     assert_eq!(format_bytes(1536), "1.5 KiB");

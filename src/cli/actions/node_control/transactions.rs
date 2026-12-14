@@ -56,23 +56,34 @@ pub(in crate::cli::actions) fn node_rpc_json_action(args: &[String]) -> Result<C
         }));
     }
     let node = node_by_name(&repo, &args[3])?;
-    anyhow::ensure!(
-        node.status.is_running() && node.rpc_port > 0,
-        "start this node and enable RPC before querying it"
-    );
-    let mut result = crate::core::node_chain::call_read_only_rpc(
-        &crate::rpc_health::node_rpc_endpoint(&node),
-        node.node_type.family(),
+    let params_text = args.get(5).map_or("[]", String::as_str);
+    let outcome = if node.status.is_running() && node.rpc_port > 0 {
+        match crate::core::node_chain::call_read_only_rpc(
+            &crate::rpc_health::node_rpc_endpoint(&node),
+            node.node_type.family(),
+            &args[4],
+            params,
+            Duration::from_secs(5),
+        ) {
+            Ok(mut result) => {
+                crate::redaction::redact_rpc_result(&mut result);
+                serde_json::to_string_pretty(&result).map_err(|error| error.to_string())
+            }
+            Err(error) => Err(crate::redaction::redact_sensitive_text(error.message())),
+        }
+    } else {
+        Err("start this node and enable RPC before querying it".to_string())
+    };
+    // The same journal entry the Web console writes, so a headless query leaves
+    // the same trace as one run from the page.
+    let _ = repo.record_event(crate::core::node_chain::console_event(
+        &node,
         &args[4],
-        params,
-        Duration::from_secs(5),
-    )
-    .map_err(|error| {
-        anyhow::anyhow!(
-            "{}",
-            crate::redaction::redact_sensitive_text(error.message())
-        )
-    })?;
-    crate::redaction::redact_rpc_result(&mut result);
-    Ok(CliAction::Print(serde_json::to_string_pretty(&result)?))
+        params_text,
+        &outcome,
+    ));
+    match outcome {
+        Ok(answer) => Ok(CliAction::Print(answer)),
+        Err(message) => anyhow::bail!(message),
+    }
 }

@@ -205,3 +205,128 @@ fn exact_wallet_registry(temp: &tempfile::TempDir) -> (SignerRegistry, SignerKey
     let registry = SignerRegistry::new([backend], None, None).unwrap();
     (registry, key)
 }
+
+/// A signer-bound node with its launch config on disk.
+fn signer_bound_consensus_node() -> (
+    Repository,
+    tempfile::TempDir,
+    NodeConfig,
+    SignerRegistry,
+    std::path::PathBuf,
+) {
+    let repo = create_repo();
+    let node_id = create_node(&repo, "drift-consensus", NodeType::NeoGo);
+    repo.set_node_role(&node_id, Some(NodeRole::Consensus))
+        .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, signer_key) = exact_wallet_registry(&temp);
+    repo.set_node_signer_key(&node_id, Some(&signer_key))
+        .unwrap();
+    let node = repo
+        .list_nodes()
+        .unwrap()
+        .into_iter()
+        .find(|node| node.id == node_id)
+        .unwrap();
+    let config_path = temp.path().join("neo-go.yml");
+    let launch = neo_nexus::core::node_signer::prepare_node_signer_launch(
+        &repo,
+        Some(&registry),
+        &node,
+        &[],
+        temp.path(),
+    )
+    .expect("the fixture node resolves a signer");
+    ConfigExporter::write_node_config_to_path_with_context(
+        &config_path,
+        &node,
+        &[],
+        None,
+        &launch.generation_context(),
+    )
+    .expect("the launch config is written");
+    (repo, temp, node, registry, config_path)
+}
+
+/// Drift is measured against the file a launch writes.
+///
+/// The comparator used to render a role-only expectation, so every node bound
+/// to a signer read as permanently drifted — and the offered repair rewrote the
+/// file with the duty switched off.
+#[test]
+fn a_drift_check_compares_against_the_config_a_launch_writes() {
+    let (repo, _temp, node, registry, config_path) = signer_bound_consensus_node();
+
+    let role_only = ConfigGenerator::render_for_node_with_context(
+        &node,
+        &[],
+        None,
+        &GenerationContext::for_role(NodeRole::Consensus),
+    )
+    .expect("a role-only render succeeds");
+    assert!(
+        !role_only.text.contains("wallet.json"),
+        "the fixture no longer distinguishes a signer-bound render from a role-only one",
+    );
+
+    let context = neo_nexus::core::node_signer::expected_config_context(
+        &repo,
+        Some(&registry),
+        &node,
+        &config_path,
+    )
+    .expect("the expected context resolves");
+    let report = neo_nexus::config::ConfigDriftDetector::check_with_context(
+        &node,
+        &[],
+        &context,
+        &config_path,
+    )
+    .expect("the drift check runs");
+    assert_eq!(
+        report.status,
+        neo_nexus::config::ConfigDriftStatus::InSync,
+        "a node whose file is exactly what launch writes read as drifted: {:?}",
+        report.differences
+    );
+}
+
+/// Reconciling must put back the launch config, not a relay's.
+#[test]
+fn reconciling_a_signer_bound_node_keeps_its_signing_section() {
+    let (repo, _temp, node, registry, config_path) = signer_bound_consensus_node();
+    let mut tampered = std::fs::read_to_string(&config_path).unwrap();
+    tampered.push_str("\n# hand edit\n");
+    std::fs::write(&config_path, tampered).unwrap();
+
+    let context = neo_nexus::core::node_signer::expected_config_context(
+        &repo,
+        Some(&registry),
+        &node,
+        &config_path,
+    )
+    .expect("the expected context resolves");
+    let report = neo_nexus::config::ConfigReconciler::reconcile_with_context(
+        &node,
+        &[],
+        &context,
+        &config_path,
+        true,
+    )
+    .expect("reconciliation runs");
+    assert!(report.reconciled);
+    assert_eq!(
+        report.post_check_status,
+        neo_nexus::config::ConfigDriftStatus::InSync
+    );
+
+    let written = std::fs::read_to_string(&config_path).unwrap();
+    assert!(
+        written.contains("Consensus:"),
+        "reconciling a consensus node dropped its duty:\n{written}"
+    );
+    assert!(
+        written.contains("wallet.json"),
+        "reconciling a signer-bound node dropped its wallet:\n{written}"
+    );
+}

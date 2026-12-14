@@ -165,3 +165,17 @@ fn test_cursor_store_preserves_other_nodes_across_30s_ticks() {
         "sibling node cursor from 35s ago must survive release_budget"
     );
 }
+
+#[test]
+fn a_line_allowance_is_bounded_by_the_global_line_budget() {
+    let mut store = CursorStore::new();
+
+    let (_bytes, lines) = store.acquire_budget(0, usize::MAX);
+    assert_eq!(lines, super::GLOBAL_LINE_LIMIT);
+    assert_eq!(store.pending_lines, super::GLOBAL_LINE_LIMIT);
+
+    // The budget is spent, so the next caller gets nothing rather than a
+    // share of a cap that was never a line count.
+    let (_bytes, lines) = store.acquire_budget(0, 10);
+    assert_eq!(lines, 0);
+}

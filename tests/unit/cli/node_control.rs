@@ -334,6 +334,60 @@ fn node_logs_hold_restarts_and_plan_ports_cli_work() -> Result<()> {
         .node_restart_hold(&node.id)?
         .is_none());
 
+    // Releasing a node that was never held says so instead of claiming a
+    // resume, and journals nothing: the audit trail could not otherwise tell a
+    // release from a no-op.
+    let journalled = || {
+        Repository::open(&db_path)
+            .expect("workspace")
+            .list_recent_events(50)
+            .expect("events")
+            .iter()
+            .filter(|event| event.kind == crate::core::operations::EventKind::WatchdogPolicyUpdated)
+            .count()
+    };
+    let before = journalled();
+    let nothing = action_from_args(["neo-nexus", "--node-release-restarts", &db_arg, "ops-node"])?;
+    assert!(matches!(
+        nothing,
+        CliAction::PrintWithExitCode { exit_code: 0, ref text }
+            if text.contains("was not held") && text.contains("nothing changed")
+    ));
+    assert_eq!(journalled(), before, "a no-op release journals nothing");
+
+    // Holding twice keeps the original time and reason: those are what an
+    // incident review reads, and a re-run must not overwrite them with the
+    // default.
+    let held = action_from_args([
+        "neo-nexus",
+        "--node-hold-restarts",
+        &db_arg,
+        "ops-node",
+        "maintenance",
+    ])?;
+    assert!(matches!(
+        held,
+        CliAction::PrintWithExitCode { exit_code: 0, ref text } if text.contains("automatic restart held")
+    ));
+    let after_hold = journalled();
+    let again = action_from_args([
+        "neo-nexus",
+        "--node-hold-restarts",
+        &db_arg,
+        "ops-node",
+        "something else",
+    ])?;
+    assert!(matches!(
+        again,
+        CliAction::PrintWithExitCode { exit_code: 0, ref text }
+            if text.contains("already held") && text.contains("maintenance")
+    ));
+    assert_eq!(journalled(), after_hold, "a no-op hold journals nothing");
+    let (_, reason) = Repository::open(&db_path)?
+        .node_restart_hold(&node.id)?
+        .expect("still held");
+    assert_eq!(reason, "maintenance");
+
     let ports = action_from_args(["neo-nexus", "--plan-ports-json", &db_arg, "30532"])?;
     let CliAction::PrintWithExitCode { exit_code, text } = ports else {
         anyhow::bail!("unexpected CLI action variant");

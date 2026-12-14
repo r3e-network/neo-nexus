@@ -539,7 +539,7 @@ fn historical_range_agrees_across_chat_cli_and_comparison_page() {
     assert_eq!(report["verified"], false);
     assert_eq!(report["state_mismatches"], json!([7]));
     assert_eq!(report["witnesses"][0]["node_id"], c);
-    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::new(&a))
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&a))
         .unwrap();
     let token = repo
         .create_api_token("test-admin", vec![TokenPermission::AdminAll], None)
@@ -688,7 +688,7 @@ fn background_disagreement_survives_restart_and_blocks_a_fresh_route() {
     let stored = disputes();
     assert_eq!(stored[0]["first_evidence"]["height"], 6);
     assert_eq!(stored[0]["through"], 6);
-    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::new(&a))
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&a))
         .unwrap();
     let token = repo
         .create_api_token("reviewer", vec![TokenPermission::AdminAll], None)

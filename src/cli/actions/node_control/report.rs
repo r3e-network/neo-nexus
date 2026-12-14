@@ -5,7 +5,7 @@
 //! the workbench answer the same question the same way.
 
 use super::super::*;
-use crate::core::node_health::latest_node_rpc_health;
+use crate::core::node_health::{duration_label, latest_node_rpc_health};
 
 use super::workspace::{node_by_name, open_workspace};
 
@@ -110,10 +110,18 @@ pub(in crate::cli::actions) fn node_status_action(args: &[String]) -> Result<Cli
     lines.push(format!("Binary:  {}", node.binary_path.display()));
 
     // Latest RPC health probe, via the core read operation (not the repository).
+    //
+    // The row is a stored verdict, not a probe this command ran, so the moment
+    // it was taken travels with it. Without that a three-day-old "healthy"
+    // reads exactly like a fresh one.
     match latest_node_rpc_health(&repository, &node.id) {
         Ok(Some(health)) => {
             lines.push(String::new());
-            lines.push("RPC health:".to_string());
+            lines.push(format!(
+                "RPC health (stored probe from {}, {} ago):",
+                health.checked_at_unix,
+                duration_label(probe_age_seconds(health.checked_at_unix)?)
+            ));
             lines.push(format!("  status:   {}", health.status));
             if let Some(height) = health.block_count {
                 lines.push(format!("  height:   {height}"));
@@ -143,6 +151,7 @@ pub(in crate::cli::actions) fn node_status_json_action(args: &[String]) -> Resul
             "height": health.block_count,
             "endpoint": health.endpoint,
             "message": health.message,
+            "checked_at_unix": health.checked_at_unix,
         }),
         Ok(None) => serde_json::json!({ "status": "unchecked" }),
         Err(e) => serde_json::json!({ "status": "error", "error": e.to_string() }),
@@ -168,6 +177,17 @@ pub(in crate::cli::actions) fn node_status_json_action(args: &[String]) -> Resul
         exit_code: 0,
         text: serde_json::to_string_pretty(&payload)?,
     })
+}
+
+/// How long ago a stored probe was taken.
+///
+/// A clock that has been set backwards would otherwise print a negative age,
+/// so the subtraction saturates at zero rather than wrapping.
+fn probe_age_seconds(checked_at_unix: u64) -> anyhow::Result<u64> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    Ok(now.saturating_sub(checked_at_unix))
 }
 
 pub(super) fn truncate_node_name(name: &str, max: usize) -> String {

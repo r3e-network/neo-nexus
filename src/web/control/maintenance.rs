@@ -50,18 +50,59 @@ pub async fn apply_snapshot(
                 node_workspace_path(state_for_task.workspace_child_dir(NODES_DIR), &node.id)?;
             let node_data_dir = resolve_node_data_dir(&node, &node_workspace);
 
-            // Apply the snapshot
-            let application =
-                FastSyncSnapshotManager::apply_to_node(&snapshot, &node, &node_data_dir)?;
+            // Unpacking the archive takes minutes, and the node was last
+            // checked before it started. A node started in that window must not
+            // have its chain data rewritten underneath it.
+            let before_publish = || {
+                let current = load_node(&state_for_task.workspace, &node_id_for_task)?;
+                if current.status.is_active() || current.pid.is_some() {
+                    anyhow::bail!(
+                        "node '{}' was started while snapshot '{}' was being prepared; stop it and apply the snapshot again — nothing was written",
+                        current.name,
+                        snapshot.label
+                    );
+                }
+                Ok(())
+            };
 
-            let message = format!(
-                "snapshot '{}' applied to node '{}' ({}) — {} files, {} decompressed",
-                snapshot.label,
-                node.id,
-                node.name,
-                application.imported_files,
-                crate::core::operations::format_bytes(application.expanded_bytes),
-            );
+            // Apply the snapshot
+            let application = FastSyncSnapshotManager::apply_to_node_guarded(
+                &snapshot,
+                &node,
+                &node_data_dir,
+                &before_publish,
+            )?;
+
+            // The archive is in the node's data directory either way; what
+            // the manifest failure costs is NeoNexus's own record of the apply.
+            // Saying "failed" here would send the operator to press the button
+            // again, and the second apply is refused because the entries the
+            // first one published are already there.
+            let severity = if application.manifest_error.is_some() {
+                EventSeverity::Warning
+            } else {
+                EventSeverity::Info
+            };
+            let message = match &application.manifest_error {
+                None => format!(
+                    "snapshot '{}' applied to node '{}' ({}) — {} files, {} decompressed",
+                    snapshot.label,
+                    node.id,
+                    node.name,
+                    application.imported_files,
+                    crate::core::operations::format_bytes(application.expanded_bytes),
+                ),
+                Some(failure) => format!(
+                    "snapshot '{}' applied to node '{}' ({}) — {} files, {} decompressed; the archive is in the node's chain data directory, but NeoNexus could not write its own record of the apply to {} ({}), so the node will start on the new chain data with nothing in the snapshot inventory to say where it came from",
+                    snapshot.label,
+                    node.id,
+                    node.name,
+                    application.imported_files,
+                    crate::core::operations::format_bytes(application.expanded_bytes),
+                    application.manifest_path.display(),
+                    failure,
+                ),
+            };
 
             // The apply already happened; a journal failure must not be reported as
             // if the apply itself had failed.
@@ -69,7 +110,7 @@ pub async fn apply_snapshot(
                 node_id: Some(node.id.clone()),
                 node_name: Some(node.name.clone()),
                 kind: EventKind::SnapshotApplied,
-                severity: EventSeverity::Info,
+                severity,
                 message: message.clone(),
             });
 
@@ -261,6 +302,13 @@ pub struct ClearLogsForm {
     pub node: String,
 }
 
+/// What one import request turned into: a sentence for the flash, or the page
+/// that has to be read before anything is written.
+enum ImportOutcome {
+    Message(String),
+    Confirm(crate::backup::WorkspaceBackupValidation),
+}
+
 /// Bring a workspace archive in, from a path on this server.
 ///
 /// `WorkspaceBackupImporter::{validate_path, import_path}` were complete,
@@ -277,6 +325,12 @@ pub struct ClearLogsForm {
 /// Validated before it is applied, and the validation is reported either way:
 /// an import that silently drops what it could not read is worse than one that
 /// refuses.
+///
+/// A write takes two requests. The first answers with the page that says what
+/// the archive holds and what it would overwrite; only a request carrying
+/// `confirm=yes` writes. The button used to post straight to the restore behind
+/// a `data-confirm`, which is behaviour of the bundled script — with scripting
+/// disabled the first click overwrote the workspace with nothing to read.
 pub async fn handle_backup_import(
     State(state): State<WebState>,
     axum::Form(form): axum::Form<BackupImportForm>,
@@ -284,7 +338,7 @@ pub async fn handle_backup_import(
     let state_for_task = state.clone();
     super::blocking(move || {
         let path = form.archive_path.trim().to_string();
-        let outcome = (|| -> anyhow::Result<String> {
+        let outcome = (|| -> anyhow::Result<ImportOutcome> {
             if path.is_empty() {
                 anyhow::bail!("no archive path was given");
             }
@@ -303,14 +357,31 @@ pub async fn handle_backup_import(
                         validation.schema_version, validation.node_count, validation.event_count,
                     ),
                 });
-                return Ok(format!(
+                return Ok(ImportOutcome::Message(format!(
                     "archive is readable — schema v{}, written by {}, holding {} nodes, {} signer bindings, {} events",
                     validation.schema_version,
                     validation.application_version,
                     validation.node_count,
                     validation.signer_binding_count,
                     validation.event_count,
-                ));
+                )));
+            }
+            // The CLI has always refused a workspace with a node running; the
+            // console did not, so the same archive could be applied over live
+            // nodes from a browser. It runs before the confirmation page too, so
+            // the page never offers a button the import will refuse. A node list
+            // that cannot be read is not a fleet with nothing running.
+            let nodes = state_for_task.workspace.list_nodes().map_err(|error| {
+                anyhow::anyhow!(
+                    "the node list could not be read ({error}), so an import over running nodes cannot be ruled out"
+                )
+            })?;
+            crate::backup::WorkspaceBackupImporter::refuse_active_nodes(
+                &nodes,
+                "this workspace",
+            )?;
+            if !form.confirmed() {
+                return Ok(ImportOutcome::Confirm(validation));
             }
             let imported = state_for_task.commands.import_backup(&path)?;
             let message = format!(
@@ -330,13 +401,16 @@ pub async fn handle_backup_import(
                 severity: EventSeverity::Warning,
                 message: message.clone(),
             });
-            Ok(message)
+            Ok(ImportOutcome::Message(message))
         })();
 
         match outcome {
-            Ok(message) => {
+            Ok(ImportOutcome::Message(message)) => {
                 let flash = html::Flash::ok(message);
                 Redirect::to(&flash.redirect("/backup")).into_response()
+            }
+            Ok(ImportOutcome::Confirm(validation)) => {
+                backup::import_confirmation_page(&path, &validation)
             }
             // A path typed on a server is long, and the one control on this
             // panel is the path: refusing a restore by throwing it away and
@@ -377,12 +451,20 @@ fn redraw_restore(state: &WebState, path: &str, message: &str) -> Response {
 pub struct BackupImportForm {
     #[serde(default)]
     pub archive_path: String,
+    /// Present only on the request that follows the confirmation page.
+    #[serde(default)]
+    pub confirm: String,
     /// Present when the operator pressed "Check it first" rather than "Import".
     #[serde(default)]
     pub mode: String,
 }
 
 impl BackupImportForm {
+    /// Whether the operator read the page that says what the restore writes.
+    fn confirmed(&self) -> bool {
+        self.confirm.trim().eq_ignore_ascii_case("yes")
+    }
+
     fn validate_only(&self) -> bool {
         self.mode.trim().eq_ignore_ascii_case("validate")
     }

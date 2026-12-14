@@ -84,6 +84,10 @@ pub struct SnapshotCatalogLoad {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotVerification {
+    /// The file that was hashed. An apply reads the cached copy, so that is
+    /// what a verification of a cached snapshot reports — not the source it
+    /// was copied from, which for a downloaded snapshot is not a file here.
+    pub path: PathBuf,
     pub sha256: String,
     pub expected_sha256: String,
     pub bytes: u64,

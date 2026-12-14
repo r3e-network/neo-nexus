@@ -98,7 +98,13 @@ pub(super) fn generate_json_spec(
         serde_json::json!({
             "enabled": a.enabled,
             "autonomous_healing": a.autonomous_healing,
-            "agent_version": a.agent_version,
+            // Null, not a version this console made up: a manifest is read
+            // as a record of the workspace, and nothing has reported one.
+            "agent_version": if a.agent_version.is_empty() {
+                serde_json::Value::Null
+            } else {
+                serde_json::Value::String(a.agent_version.clone())
+            },
         })
     });
 

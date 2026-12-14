@@ -56,6 +56,7 @@ mod runtime_assets;
 mod schema;
 mod settings_keys;
 
+pub use self::api_tokens::ApiTokenRotation;
 pub use self::backup_restore::{
     RestoredNodeBundle, WorkspaceBackupRestore, WorkspaceBackupRestoreCounts,
 };

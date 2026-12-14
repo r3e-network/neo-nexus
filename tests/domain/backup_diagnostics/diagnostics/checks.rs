@@ -6,7 +6,8 @@ fn diagnostics_detect_port_conflicts() {
     create_node(&repo, "alpha", NodeType::NeoGo);
     create_node(&repo, "beta", NodeType::NeoGo);
     let nodes = repo.list_nodes().unwrap();
-    let diagnostics = evaluate_fleet(&nodes, &BTreeMap::new());
+    let contexts = ConfigContextSource::new(&repo, None);
+    let diagnostics = evaluate_fleet(&nodes, &BTreeMap::new(), &contexts);
 
     assert!(diagnostics.critical_count > 0);
     assert!(diagnostics.nodes.iter().any(|node| {
@@ -37,7 +38,9 @@ fn diagnostics_include_generated_config_validation_for_neo_rs() {
         pid: None,
     };
 
-    let diagnostics = evaluate_node(&node, std::slice::from_ref(&node), &[]);
+    let repo = create_repo();
+    let contexts = ConfigContextSource::new(&repo, None);
+    let diagnostics = evaluate_node(&node, std::slice::from_ref(&node), &[], &contexts);
 
     assert!(diagnostics.checks.iter().any(|check| {
         check.title == "Config storage"
@@ -72,13 +75,51 @@ fn diagnostics_warn_when_runtime_args_bypass_managed_config() {
         pid: None,
     };
 
-    let diagnostics = evaluate_node(&node, std::slice::from_ref(&node), &[]);
+    let repo = create_repo();
+    let contexts = ConfigContextSource::new(&repo, None);
+    let diagnostics = evaluate_node(&node, std::slice::from_ref(&node), &[], &contexts);
 
     assert!(diagnostics.checks.iter().any(|check| {
         check.title == "Managed config"
             && check.severity == CheckSeverity::Warning
             && check.detail.contains("will not inject")
     }));
+}
+
+/// A node whose signer route cannot be resolved has no trustworthy
+/// configuration findings, and says so.
+///
+/// Rendering it as a plain relaying node instead would score it against a file
+/// no launch writes, which is the failure this workspace exists to keep
+/// visible rather than to smooth over.
+#[test]
+fn diagnostics_report_a_signing_node_whose_signer_cannot_be_resolved() {
+    let repo = create_repo();
+    let node_id = create_node(&repo, "signer", NodeType::NeoRs);
+    repo.set_node_role(&node_id, Some(NodeRole::Consensus))
+        .unwrap();
+    repo.set_node_signer_key(
+        &node_id,
+        Some(&SignerKeyRef::new("missing-backend", "key-1").unwrap()),
+    )
+    .unwrap();
+    let node = repo
+        .list_nodes()
+        .unwrap()
+        .into_iter()
+        .find(|node| node.id == node_id)
+        .unwrap();
+    let contexts = ConfigContextSource::new(&repo, None);
+
+    let diagnostics = evaluate_node(&node, std::slice::from_ref(&node), &[], &contexts);
+
+    assert!(
+        diagnostics.checks.iter().any(|check| {
+            check.severity == CheckSeverity::Critical && check.title == "Config context"
+        }),
+        "an unresolvable signer was scored against a plain render: {:?}",
+        diagnostics.checks
+    );
 }
 
 #[test]
@@ -102,12 +143,15 @@ fn launch_readiness_warns_when_runtime_args_bypass_managed_config() {
         pid: None,
     };
 
+    let repo = create_repo();
+    let contexts = ConfigContextSource::new(&repo, None);
     let readiness = evaluate_launch_readiness_with_port_probe(
         &node,
         std::slice::from_ref(&node),
         &[],
         temp_dir.path().join("generated.toml"),
         temp_dir.path().join("work"),
+        &contexts,
         // Inject a port probe that always reports the port as free. This test
         // exercises the managed-config warning path, not port availability —
         // probing a real localhost port makes it flaky on any host that runs an

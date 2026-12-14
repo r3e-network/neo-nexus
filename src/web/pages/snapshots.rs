@@ -4,7 +4,7 @@
 //! result instead of offering to recompute it on a page load.
 
 use axum::{
-    extract::{Query, RawQuery, State},
+    extract::{Path, Query, RawQuery, State},
     response::{Html, IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -78,6 +78,7 @@ pub async fn snapshots(
         &effective_params,
         focused_node,
         None,
+        None,
     );
 
     Html(html::layout(
@@ -115,6 +116,54 @@ pub(crate) fn render_with_draft(
         &params,
         None,
         Some((draft, errors)),
+        None,
+    ))
+}
+
+/// The catalogue browse form, as posted.
+///
+/// `node` carries the node the page was focused on, so browsing a catalogue
+/// keeps the same narrowing the inventory had.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SnapshotCatalogDraft {
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub signature_source: String,
+    #[serde(default)]
+    pub ed25519_public_key: String,
+    #[serde(default)]
+    pub max_bytes: String,
+    #[serde(default)]
+    pub node: String,
+}
+
+/// One browse attempt: the loaded catalogue, or why it was refused.
+pub type SnapshotCatalogOutcome = Result<crate::snapshots::SnapshotCatalogLoad, String>;
+
+/// The inventory page again, with the catalogue browse form and its answer.
+pub(crate) fn render_with_catalog(
+    workspace: &crate::core::workspace_queries::WorkspaceQueries,
+    draft: &SnapshotCatalogDraft,
+    outcome: &SnapshotCatalogOutcome,
+) -> anyhow::Result<String> {
+    let snapshots = workspace.list_fast_sync_snapshots()?;
+    let nodes = workspace.list_nodes()?;
+    let focused_node = find_node(&nodes, &draft.node);
+    let params = SnapshotQuery {
+        node: draft.node.clone(),
+        ..SnapshotQuery::default()
+    };
+    let effective = effective_params(&params, focused_node);
+    let visible = filter_snapshots(&snapshots, &snapshot_filter(&effective));
+    Ok(render_body(
+        &snapshots,
+        &visible,
+        &nodes,
+        &effective,
+        focused_node,
+        None,
+        Some((draft, outcome)),
     ))
 }
 
@@ -184,6 +233,7 @@ fn render_body(
     params: &SnapshotQuery,
     focused_node: Option<&NodeConfig>,
     refused: Option<(&SnapshotDraft, &FieldErrors)>,
+    catalog: Option<(&SnapshotCatalogDraft, &SnapshotCatalogOutcome)>,
 ) -> String {
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Fast-sync archives", "")]);
     let head = html::page_head(
@@ -210,6 +260,7 @@ fn render_body(
 {head}
 {tiles}
 {register}
+{catalog}
 {node_banner}
 {filters}
 <h2>Snapshot inventory</h2>
@@ -230,6 +281,7 @@ fn render_body(
             ("Matching", visible.len().to_string()),
         ]),
         register = register_form(refused),
+        catalog = catalog_panel(catalog, all, focused_node),
         filters = html::typed_filter_form(
             "/snapshots",
             &hidden_node,
@@ -318,18 +370,46 @@ fn snapshot_table(snapshots: &[FastSyncSnapshot], nodes: &[NodeConfig]) -> Strin
                 })
                 .collect();
 
-            // Build apply buttons HTML for compatible nodes
-            let apply_actions = if snapshot.verified_sha256.is_some()
-                && snapshot.cached_path.is_some()
-                && !compatible_nodes.is_empty()
+            // A record that says "cached" is a row in a table, and the file
+            // it names can be gone. Offering Apply on a missing file sends the
+            // operator to a page that fails after they have read it.
+            let cached_missing = snapshot
+                .cached_path
+                .as_deref()
+                .is_some_and(|path| !path.is_file());
+
+            // Build apply controls for compatible nodes
+            let apply_actions = if compatible_nodes.is_empty() {
+                "<span class='badge badge-muted'>No compatible nodes</span>".to_string()
+            } else if crate::snapshots::snapshot_apply_mode(snapshot)
+                == crate::snapshots::SnapshotImportMode::RawFile
             {
+                format!(
+                    "<span class='muted'>{}</span>",
+                    html::escape(&unapplicable_reason(snapshot))
+                )
+            } else if cached_missing {
+                "<span class='muted'>The cached file is no longer on disk — cache the snapshot again before applying it</span>".to_string()
+            } else if snapshot.verified_sha256.is_some() && snapshot.cached_path.is_some() {
                 let buttons: Vec<String> = compatible_nodes
                     .iter()
                     .map(|node| {
+                        if !crate::snapshots::node_data_dir_is_known(node) {
+                            return format!(
+                                "<span class='muted'>{} — its arguments carry a config file NeoNexus did not write, so where it keeps chain data is unknown</span>",
+                                html::escape(&node.name)
+                            );
+                        }
+                        // The apply refuses a running node, so the row says so
+                        // rather than offering a control that cannot work.
+                        if node.status.is_active() || node.pid.is_some() {
+                            return format!(
+                                "<span class='muted'>{} is running — stop it before applying a snapshot</span>",
+                                html::escape(&node.name)
+                            );
+                        }
                         format!(
-                            "<form method='POST' action='/snapshots/{}/apply/{}' style='display:inline'>
-                            <button type='submit' class='btn btn-sm'>Apply to {}</button>
-                        </form>",
+                            "<a class='btn btn-sm' href='/snapshots/{}/apply/{}'>Apply to {}</a>",
                             html::urlencoding_lite(&snapshot.id),
                             html::urlencoding_lite(&node.id),
                             // Visible text, not a URL: percent-encoding it
@@ -339,10 +419,8 @@ fn snapshot_table(snapshots: &[FastSyncSnapshot], nodes: &[NodeConfig]) -> Strin
                     })
                     .collect();
                 format!("<div class='actions'>{}</div>", buttons.join(" "))
-            } else if !compatible_nodes.is_empty() {
-                "<span class='badge badge-warning'>Not ready</span>".to_string()
             } else {
-                "<span class='badge badge-muted'>No compatible nodes</span>".to_string()
+                "<span class='badge badge-warning'>Not ready</span>".to_string()
             };
 
             html::row(&[
@@ -419,8 +497,14 @@ fn lifecycle_actions(snapshot: &FastSyncSnapshot) -> String {
     if has_source_path && !cached {
         buttons.push(lifecycle_button(&snapshot.id, "cache", "Cache"));
     }
-    if cached && !verified {
-        buttons.push(lifecycle_button(&snapshot.id, "verify", "Verify"));
+    // Caching records the digest it computed on the way in, so a cached
+    // snapshot is already verified and the control below never appeared in the
+    // ordinary flow. It is still the only way to find out that the cached file
+    // has since been truncated or replaced, so it stays available — and it now
+    // hashes the file an apply would read rather than the source it came from.
+    if cached || has_source_path {
+        let label = if verified { "Re-verify" } else { "Verify" };
+        buttons.push(lifecycle_button(&snapshot.id, "verify", label));
     }
     if buttons.is_empty() {
         return String::new();
@@ -436,6 +520,158 @@ fn lifecycle_button(snapshot_id: &str, action: &str, label: &str) -> String {
         </form>",
         html::urlencoding_lite(snapshot_id),
     )
+}
+
+/// Why this snapshot cannot be applied to a node, in words that match what was
+/// actually checked.
+///
+/// The name alone used to decide this, and every name it can fall back to is
+/// one NeoNexus had a hand in writing — the cache file is named after the
+/// source, and a download whose URL carries no file name is given one. So the
+/// sentence asserted a fact about the file's content that nothing had read.
+fn unapplicable_reason(snapshot: &FastSyncSnapshot) -> String {
+    let read = snapshot
+        .cached_path
+        .as_deref()
+        .is_some_and(|path| path.is_file());
+    if read {
+        "The cached file does not begin with a tar, tar.gz or zip signature and its name does not \
+         identify one, so NeoNexus cannot apply it to a node."
+            .to_string()
+    } else {
+        "There is no cached file to read, and the name does not identify a .tar, .tar.gz or .zip \
+         archive of the node's data directory, so NeoNexus cannot apply it to a node."
+            .to_string()
+    }
+}
+
+/// The page an apply is confirmed on.
+///
+/// Applying a fast-sync archive writes into a node's chain data directory and
+/// cannot be undone, and the control that did it was a form on a table row: one
+/// click, nothing to read, no way back. This page says what will be written,
+/// where, and what is there now; the POST that follows it is what writes.
+pub async fn apply_confirmation(
+    State(state): State<WebState>,
+    Path((snapshot_id, node_id)): Path<(String, String)>,
+) -> Response {
+    let page = |body: String| {
+        Html(html::layout(
+            "Apply snapshot",
+            "snapshots",
+            html::Flash::default(),
+            &body,
+        ))
+        .into_response()
+    };
+    let snapshot = match state.workspace.list_fast_sync_snapshots() {
+        Ok(snapshots) => snapshots.into_iter().find(|s| s.id == snapshot_id),
+        Err(error) => return page(html::note(&format!("failed to load snapshots: {error}"))),
+    };
+    let Some(snapshot) = snapshot else {
+        return page(html::note(&format!("snapshot {snapshot_id} was not found")));
+    };
+    let node = match state.workspace.list_nodes() {
+        Ok(nodes) => nodes.into_iter().find(|n| n.id == node_id),
+        Err(error) => return page(html::note(&format!("failed to load nodes: {error}"))),
+    };
+    let Some(node) = node else {
+        return page(html::note(&format!("node {node_id} was not found")));
+    };
+
+    let workspace_dir =
+        match crate::types::node_workspace_path(state.workspace_child_dir("nodes"), &node.id) {
+            Ok(directory) => directory,
+            Err(error) => {
+                return page(html::note(&format!(
+                    "the node's workspace directory could not be resolved: {error}"
+                )))
+            }
+        };
+    let data_dir = crate::snapshots::resolve_node_data_dir(&node, &workspace_dir);
+    let present = std::fs::read_dir(&data_dir)
+        .map(|entries| entries.count())
+        .ok();
+
+    let mode = crate::snapshots::snapshot_apply_mode(&snapshot);
+    let refusal = if node.status.is_active() || node.pid.is_some() {
+        Some(format!(
+            "{} is running. Stop it first: a node reading its chain data directory cannot have it \
+             rewritten underneath it.",
+            node.name
+        ))
+    } else if !crate::snapshots::node_data_dir_is_known(&node) {
+        Some(format!(
+            "{} runs on a config file NeoNexus did not write, so the directory it keeps its chain \
+             data in is unknown.",
+            node.name
+        ))
+    } else if mode == crate::snapshots::SnapshotImportMode::RawFile {
+        Some(unapplicable_reason(&snapshot))
+    } else if snapshot
+        .cached_path
+        .as_deref()
+        .is_some_and(|path| !path.is_file())
+    {
+        Some("The cached file is no longer on disk. Cache the snapshot again first.".to_string())
+    } else if snapshot.verified_sha256.is_none() || snapshot.cached_path.is_none() {
+        Some("This snapshot is not cached and hash-verified yet.".to_string())
+    } else if snapshot.network != node.network || snapshot.node_type != node.node_type {
+        Some(format!(
+            "This snapshot is for {} on {}, and {} is {} on {}.",
+            snapshot.node_type, snapshot.network, node.name, node.node_type, node.network
+        ))
+    } else {
+        None
+    };
+
+    let action = format!(
+        "/snapshots/{}/apply/{}",
+        html::urlencoding_lite(&snapshot.id),
+        html::urlencoding_lite(&node.id)
+    );
+    let control = match &refusal {
+        Some(reason) => html::notice("warn", reason),
+        None => format!(
+            r#"<form method="post" action="{action}">
+<button type="submit">Apply this snapshot</button>
+</form>
+<p><a href="/snapshots">Cancel</a></p>"#,
+            action = action,
+        ),
+    };
+    let digest = snapshot.verified_sha256.as_deref().map_or_else(
+        || "not verified".to_string(),
+        |hash| hash.chars().take(12).collect::<String>(),
+    );
+    let size = snapshot
+        .bytes
+        .map_or_else(|| "size not recorded".to_string(), format_bytes);
+    let there = match present {
+        Some(count) => format!("it holds {count} entries now"),
+        None => "it does not exist yet, and the apply creates it".to_string(),
+    };
+
+    page(format!(
+        r#"<h2>Apply snapshot to {node}</h2>
+<p class="muted">This writes the archive into the node's chain data directory. It cannot be undone, and NeoNexus keeps no copy of what that directory held before.</p>
+<ul>
+<li><strong>Snapshot</strong>: {label} ({runtime} on {network})</li>
+<li><strong>Archive</strong>: {mode}, {size}, sha256 {digest}</li>
+<li><strong>Directory</strong>: <code>{directory}</code> — {there}</li>
+</ul>
+{control}"#,
+        node = html::escape(&node.name),
+        label = html::escape(&snapshot.label),
+        runtime = html::escape(&snapshot.node_type.to_string()),
+        network = html::escape(&snapshot.network.to_string()),
+        mode = html::escape(mode.label()),
+        size = html::escape(&size),
+        digest = html::escape(&digest),
+        directory = html::escape(&data_dir.display().to_string()),
+        there = html::escape(&there),
+        control = control,
+    ))
 }
 
 /// The browser entry point for registering a snapshot manifest. It posts to
@@ -595,5 +831,174 @@ fn register_form(refused: Option<(&SnapshotDraft, &FieldErrors)>) -> String {
             ..html::TextField::default()
         }
         .render(),
+    )
+}
+
+/// The catalogue browse form, and whatever the last attempt returned.
+///
+/// The catalogue loader, its signature check and the compatibility filter all
+/// existed and were tested, with no surface to reach them: registering a
+/// published snapshot meant typing nine fields, including a 64-character digest
+/// someone else had already published.
+fn catalog_panel(
+    catalog: Option<(&SnapshotCatalogDraft, &SnapshotCatalogOutcome)>,
+    registered: &[FastSyncSnapshot],
+    focused_node: Option<&NodeConfig>,
+) -> String {
+    let value =
+        |pick: fn(&SnapshotCatalogDraft) -> &str| catalog.map_or("", |(draft, _)| pick(draft));
+    let open = if catalog.is_some() { " open" } else { "" };
+    let hidden_node = focused_node.map_or_else(String::new, |node| {
+        format!(
+            r#"<input type="hidden" name="node" value="{}">"#,
+            html::escape(&node.id)
+        )
+    });
+    let result = match catalog {
+        None => String::new(),
+        Some((_, Err(message))) => {
+            html::notice("warn", &format!("This catalogue was not loaded: {message}"))
+        }
+        Some((_, Ok(load))) => catalog_result(load, registered, focused_node),
+    };
+    format!(
+        r#"<details{open} style="margin-top: 16px;">
+    <summary style="cursor: pointer; font-size: 12px; color: var(--muted);">Browse a snapshot catalogue</summary>
+    <div class="panel" style="margin-top: 10px; padding: 14px;">
+        <p class="muted" style="font-size: 12px; margin-top: 0;">A catalogue is a JSON list of downloadable snapshots published by someone else. Loading one reads it and lists what it offers; nothing is registered until you press Register on an entry. A catalogue fetched over HTTPS has to come with a detached Ed25519 signature and the matching public key; a file on this host does not need one.</p>
+        <form class="filters" method="post" action="/snapshots/catalog">
+            {hidden_node}
+            <label class="field"><span>Catalogue source</span><input class="mono" name="source" value="{source}" placeholder="/srv/snapshot-catalog.json or https://…"></label>
+            <label class="field"><span>Detached signature (optional)</span><input class="mono" name="signature_source" value="{signature_source}"></label>
+            <label class="field"><span>Ed25519 public key (base64, optional)</span><input class="mono" name="ed25519_public_key" value="{public_key}"></label>
+            <label class="field"><span>Size limit (bytes)</span><input class="mono" name="max_bytes" value="{max_bytes}" placeholder="optional"></label>
+            <button type="submit">Browse catalogue</button>{pending}
+        </form>
+        {result}
+    </div>
+</details>"#,
+        open = open,
+        hidden_node = hidden_node,
+        source = html::escape(value(|draft| &draft.source)),
+        signature_source = html::escape(value(|draft| &draft.signature_source)),
+        public_key = html::escape(value(|draft| &draft.ed25519_public_key)),
+        max_bytes = html::escape(value(|draft| &draft.max_bytes)),
+        pending = html::pending_marker("Loading…"),
+        result = result,
+    )
+}
+
+/// What one loaded catalogue offers, narrowed to the focused node when there is
+/// one. This is the compatibility filter's first caller.
+fn catalog_result(
+    load: &crate::snapshots::SnapshotCatalogLoad,
+    registered: &[FastSyncSnapshot],
+    focused_node: Option<&NodeConfig>,
+) -> String {
+    let entries: Vec<&crate::snapshots::FastSyncSnapshotCatalogEntry> = match focused_node {
+        Some(node) => load
+            .catalog
+            .compatible_entries(node.network, node.node_type),
+        None => load.catalog.snapshots.iter().collect(),
+    };
+    let signature = match load.signature_verified {
+        Some(true) => "the detached signature verified against the public key you supplied",
+        Some(false) => "the detached signature did not verify",
+        None => "no signature was checked",
+    };
+    let scope = focused_node.map_or_else(
+        || format!("{} entries in this catalogue", load.catalog.snapshots.len()),
+        |node| {
+            format!(
+                "{} of {} entries match {} ({} / {})",
+                entries.len(),
+                load.catalog.snapshots.len(),
+                node.name,
+                node.node_type,
+                node.network
+            )
+        },
+    );
+    let summary = format!(
+        "{scope} · {} read from {} · {signature}",
+        format_bytes(load.bytes),
+        load.source
+    );
+    if entries.is_empty() {
+        return format!(
+            "{}{}",
+            html::note(&summary),
+            html::note("No entry in this catalogue matches that node.")
+        );
+    }
+    let rows = entries
+        .iter()
+        .map(|entry| {
+            let action = if registered.iter().any(|snapshot| snapshot.id == entry.id) {
+                r#"<span class="muted">already registered</span>"#.to_string()
+            } else {
+                register_entry_form(entry)
+            };
+            html::row(&[
+                html::cell(&entry.label),
+                html::cell(&entry.network.to_string()),
+                html::cell(&entry.node_type.to_string()),
+                html::cell(&entry.file_name),
+                html::cell(&entry.expected_sha256.chars().take(12).collect::<String>()),
+                html::cell(&format_bytes(entry.max_bytes)),
+                html::raw_cell(&action),
+            ])
+        })
+        .collect::<Vec<_>>();
+    format!(
+        "{}{}",
+        html::note(&summary),
+        html::table(
+            &[
+                "Label",
+                "Network",
+                "Runtime",
+                "File",
+                "Expected SHA-256",
+                "Size limit",
+                "Action"
+            ],
+            &rows,
+        ),
+    )
+}
+
+/// One entry's Register button: the same nine fields the register form posts,
+/// filled from the catalogue rather than typed. The field names come from
+/// `snapshot_form`, so this form cannot drift from the handler that reads it.
+fn register_entry_form(entry: &crate::snapshots::FastSyncSnapshotCatalogEntry) -> String {
+    format!(
+        r#"<form method="post" action="/snapshots/save" style="display:inline">
+<input type="hidden" name="{id_field}" value="{id}">
+<input type="hidden" name="{label_field}" value="{label}">
+<input type="hidden" name="{network_field}" value="{network}">
+<input type="hidden" name="{node_type_field}" value="{node_type}">
+<input type="hidden" name="{url_field}" value="{url}">
+<input type="hidden" name="{file_field}" value="{file_name}">
+<input type="hidden" name="{max_field}" value="{max_bytes}">
+<input type="hidden" name="{sha_field}" value="{sha256}">
+<button type="submit" class="btn btn-sm">Register</button>
+</form>"#,
+        id_field = snapshot_form::ID,
+        label_field = snapshot_form::LABEL,
+        network_field = snapshot_form::NETWORK,
+        node_type_field = snapshot_form::NODE_TYPE,
+        url_field = snapshot_form::SOURCE_URL,
+        file_field = snapshot_form::DOWNLOAD_FILE_NAME,
+        max_field = snapshot_form::DOWNLOAD_MAX_BYTES,
+        sha_field = snapshot_form::EXPECTED_SHA256,
+        id = html::escape(&entry.id),
+        label = html::escape(&entry.label),
+        network = html::escape(&entry.network.to_string()),
+        node_type = html::escape(&entry.node_type.to_string()),
+        url = html::escape(&entry.url),
+        file_name = html::escape(&entry.file_name),
+        max_bytes = entry.max_bytes,
+        sha256 = html::escape(&entry.expected_sha256),
     )
 }

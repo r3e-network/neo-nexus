@@ -40,12 +40,7 @@ pub(super) fn neo_go_config(
         protocol_configuration: protocol_configuration(node, profile),
         application_configuration: application_configuration(node, context),
     };
-    if node.network == crate::types::Network::Private
-        && profile.is_some_and(|p| {
-            (!p.seed_nodes.is_empty() || (p.validators_count == 1 && p.consensus_enabled))
-                && p.seed_nodes.iter().all(|s| s.starts_with("127.0.0.1:"))
-        })
-    {
+    if super::p2p_loopback(node, profile) {
         let p2p = &mut config.application_configuration.p2p;
         p2p.addresses = vec![bind_address(LOOPBACK_HOST, node.p2p_port)];
         p2p.min_peers = u16::from(

@@ -94,8 +94,9 @@ fn apply(state: &WebState, staged: &Staged, reporter: &JobReporter) -> anyhow::R
         state.workspace_child_dir("runtime-downloads"),
     )
     .map_err(|error| anyhow::anyhow!("download failed: {error}"))?;
+    let signature = fetch_signature(state, staged, reporter)?;
     reporter.stage("verifying the checksum and signature");
-    let manifest = release.manifest_for_source(&download.path);
+    let manifest = release.manifest_for_source(&download.path, signature);
     let verification = RuntimePackageManager::verify(&manifest)
         .map_err(|error| anyhow::anyhow!("verification failed: {error}"))?;
     if !verification.matches {
@@ -125,11 +126,16 @@ fn apply(state: &WebState, staged: &Staged, reporter: &JobReporter) -> anyhow::R
             EventSeverity::Warning
         },
         format!(
-            "installed {} {} ({} bytes, sha256 {})",
+            "installed {} {} ({} bytes, sha256 {}{})",
             installation.node_type,
             installation.version,
             format_bytes(installation.bytes),
             installation.sha256.chars().take(12).collect::<String>(),
+            if verification.signature_verified == Some(true) {
+                ", detached signature verified"
+            } else {
+                ""
+            },
         ),
     );
     Ok(format!(
@@ -138,6 +144,37 @@ fn apply(state: &WebState, staged: &Staged, reporter: &JobReporter) -> anyhow::R
         installation.version,
         installation.binary_path.display()
     ))
+}
+
+/// Fetch the detached signature this release publishes, if it publishes one.
+///
+/// An entry that carries a signature is asking for its package to be
+/// authenticated. Installing it with no key to check against would silently
+/// drop the guarantee the entry advertises, so that combination is refused
+/// rather than installed unverified.
+fn fetch_signature(
+    state: &WebState,
+    staged: &Staged,
+    reporter: &JobReporter,
+) -> anyhow::Result<Option<(std::path::PathBuf, String)>> {
+    let Some(url) = staged.release.signature_url.as_deref() else {
+        return Ok(None);
+    };
+    let Some(public_key) = staged.profile.ed25519_public_key.as_deref() else {
+        anyhow::bail!(
+            "{} publishes a detached signature, but catalogue profile {} has no Ed25519 public key to verify it with. Add the key to the profile, or choose a release that publishes no signature.",
+            staged.release.label,
+            staged.profile.label
+        );
+    };
+    reporter.stage("downloading the detached signature");
+    let path = RuntimePackageManager::download_signature_https(
+        url,
+        state.workspace_child_dir("runtime-downloads"),
+        &staged.release.file_name,
+    )
+    .map_err(|error| anyhow::anyhow!("signature download failed: {error}"))?;
+    Ok(Some((path, public_key.to_string())))
 }
 
 fn already_installed(
@@ -190,11 +227,24 @@ pub fn review_lines(staged: &Staged) -> Vec<(&'static str, String)> {
             "Expected SHA-256",
             release.expected_sha256.chars().take(24).collect(),
         ),
+        // What the install will actually check. The catalogue key alone
+        // verifies the catalogue, not the package, so it is only named here
+        // when a detached signature exists for it to verify.
         (
-            "Signature",
-            match staged.profile.ed25519_public_key.as_deref() {
-                Some(_) => "key configured, verified during install",
-                None => "no signer key configured",
+            "Package signature",
+            match (
+                release.signature_url.as_deref(),
+                staged.profile.ed25519_public_key.as_deref(),
+            ) {
+                (Some(_), Some(_)) => {
+                    "published by the catalogue; downloaded and verified against the catalogue key during install"
+                }
+                (Some(_), None) => {
+                    "published by the catalogue, but this profile has no Ed25519 public key — the install will be refused"
+                }
+                (None, _) => {
+                    "none published for this release; only the pinned SHA-256 is checked"
+                }
             }
             .to_string(),
         ),

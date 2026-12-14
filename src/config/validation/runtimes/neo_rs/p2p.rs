@@ -1,7 +1,9 @@
 use crate::types::NodeConfig;
 
 use super::super::super::{
-    super::format::{broadcast_history_limit, effective_seed_nodes, RuntimeConfigProfile},
+    super::format::{
+        broadcast_history_limit, effective_seed_nodes, GenerationContext, RuntimeConfigProfile,
+    },
     checks::*,
     model::ConfigValidationReport,
 };
@@ -9,6 +11,7 @@ use super::super::super::{
 pub(super) fn check(
     node: &NodeConfig,
     profile: Option<&RuntimeConfigProfile>,
+    context: &GenerationContext,
     report: &mut ConfigValidationReport,
     value: &toml::Value,
 ) {
@@ -54,7 +57,12 @@ pub(super) fn check(
         effective_seed_nodes(node.network, profile).len(),
         "Seed nodes match",
     );
-    check_chain_identity(report, node, &chain_identity(value));
+    check_chain_identity(
+        report,
+        node,
+        &chain_identity(value),
+        produces_own_blocks(profile, context),
+    );
     check_toml_bool(
         report,
         value,

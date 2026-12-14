@@ -142,16 +142,33 @@ pub async fn save_wallet_binding(
     .into_response()
 }
 
+/// A binding control whose inputs could not be read.
+///
+/// The control exists to show which profiles and keys are free and which are
+/// already leased to another instance. Drawn from an empty list it would offer
+/// a profile or key the workspace may already have leased, so a failed read
+/// says so instead of rendering a form nobody can trust.
+fn unreadable_binding(subject: &str, error: &anyhow::Error) -> String {
+    html::notice(
+        "warn",
+        &format!(
+            "{subject} could not be read: {error}. This control is not rendered from a failed \
+             read, because an empty list would offer a profile or key the workspace may already \
+             have leased to another instance."
+        ),
+    )
+}
+
 pub fn wallet_binding(state: &WebState, node: &NodeConfig, selected: Option<&str>) -> String {
     if node.node_type.family() == crate::types::ChainFamily::NeoX && selected.is_none() {
         return html::note(
             "NEP-6 profiles are for Neo N3. Configure Neo X custody using the signer settings.",
         );
     }
-    let profiles = state
-        .workspace
-        .list_neo_wallet_profiles()
-        .unwrap_or_default();
+    let profiles = match state.workspace.list_neo_wallet_profiles() {
+        Ok(profiles) => profiles,
+        Err(error) => return unreadable_binding("The NEP-6 wallet profile catalogue", &error),
+    };
     let current = match selected {
         Some(wid) => profiles.iter().find(|p| p.id == wid).map_or_else(
             || format!("Bound to wallet profile {wid} (metadata missing from catalog)"),
@@ -169,8 +186,14 @@ pub fn wallet_binding(state: &WebState, node: &NodeConfig, selected: Option<&str
             )
         );
     }
-    let all_bindings = state.workspace.list_all_node_wallets().unwrap_or_default();
-    let fleet = state.workspace.list_nodes().unwrap_or_default();
+    let all_bindings = match state.workspace.list_all_node_wallets() {
+        Ok(bindings) => bindings,
+        Err(error) => return unreadable_binding("Which instances hold a wallet profile", &error),
+    };
+    let fleet = match state.workspace.list_nodes() {
+        Ok(nodes) => nodes,
+        Err(error) => return unreadable_binding("The instance list", &error),
+    };
     let name_of = crate::web::fleet::instance_namer(&fleet);
     let options = std::iter::once(r#"<option value="">No wallet bound</option>"#.to_string())
         .chain(profiles.iter().map(|profile| {
@@ -248,11 +271,14 @@ pub fn signer_binding(
             )
         );
     }
-    let all_leases = state
-        .workspace
-        .list_all_signer_bindings()
-        .unwrap_or_default();
-    let fleet = state.workspace.list_nodes().unwrap_or_default();
+    let all_leases = match state.workspace.list_all_signer_bindings() {
+        Ok(leases) => leases,
+        Err(error) => return unreadable_binding("Which instances hold a signer key", &error),
+    };
+    let fleet = match state.workspace.list_nodes() {
+        Ok(nodes) => nodes,
+        Err(error) => return unreadable_binding("The instance list", &error),
+    };
     let name_of = crate::web::fleet::instance_namer(&fleet);
     let sole_keys = state.custody().registry().sole_key_ids();
     let effective_key = if selected_key.is_empty() {
@@ -316,8 +342,16 @@ pub fn signer_binding(
         ),
         None => "The key owned by that backend (leave blank for single-key backends; both values form one durable route).".to_string(),
     };
+    // The empty state used to say "configure the signer registry" and stop there:
+    // no form, no link, no named mechanism. It now says what is true — the
+    // registry comes from the manager's own environment, this console cannot add
+    // to it — and names the one setting that declares backends.
     let availability = if profiles.is_empty() {
-        html::note("No signer profile is configured. Configure the signer registry before binding this node.")
+        r#"<div class="notice warn" style="margin-bottom: 16px;">
+<strong>No signer backend is available.</strong>
+<p class="muted" style="margin: 6px 0 0 0;">NeoNexus reads signer backends from its own process environment when it starts, and this console cannot add one. Declare the backends the manager should load — a TOML registry pointed at by <code>NEONEXUS_SIGNER_PROFILES_FILE</code> is the recommended form — then restart NeoNexus. Loaded backends are listed on <a href="/signer">Security &amp; Signer</a>, and this node can be bound to one below.</p>
+</div>"#
+            .to_string()
     } else {
         String::new()
     };

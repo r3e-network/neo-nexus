@@ -51,25 +51,48 @@ pub async fn monitor(
 ) -> Response {
     let body = match collect_snapshot(&state) {
         Ok(snapshot) => {
-            let nodes = state.workspace.list_nodes().unwrap_or_default();
-            let focused_node = find_node(&nodes, &params.node);
-            let mut filter = process_filter(&params);
-            if filter.query.is_empty() {
-                if let Some(node) = focused_node {
-                    filter = ProcessFilter::new(
-                        filter.state,
-                        filter.high_cpu,
-                        filter.high_memory,
-                        &node.name,
-                    );
-                }
-            }
+            // A node list that could not be read is not an empty one. Falling
+            // through would assert "no node named X is configured in this
+            // workspace" — telling an operator their instance is gone when this
+            // process simply could not look — and would leave the table listing
+            // every host process under a claim about scoping.
+            let (nodes, nodes_unreadable) = match state.workspace.list_nodes() {
+                Ok(nodes) => (nodes, None),
+                Err(error) => (Vec::new(), Some(error.to_string())),
+            };
+            let wanted = params.node.trim();
+            let focused_node = find_node(&nodes, wanted);
+            // A node that cannot be resolved used to fall through silently:
+            // no banner was drawn, so there was nothing to contradict, and the
+            // table showed the whole host as though one node had never been
+            // asked for.
+            let unknown_node =
+                if wanted.is_empty() || focused_node.is_some() || nodes_unreadable.is_some() {
+                    None
+                } else {
+                    Some(wanted)
+                };
+            // Scoped by id, and scoped whether or not a search was typed:
+            // the banner says the table is about one node, so the table has
+            // to be about one node.
+            let filter = match focused_node {
+                Some(node) => process_filter(&params).scoped_to(node.id.clone()),
+                None => process_filter(&params),
+            };
             let rows = filter_process_rows(
                 &snapshot.node_processes,
                 &snapshot.missing_processes,
                 &filter,
             );
-            render_body(&state, &snapshot, &rows, &params, focused_node)
+            render_body(
+                &state,
+                &snapshot,
+                &rows,
+                &params,
+                focused_node,
+                unknown_node,
+                nodes_unreadable.as_deref(),
+            )
         }
         Err(error) => html::note(&format!("failed to collect metrics: {error}")),
     };
@@ -113,6 +136,8 @@ fn render_body(
     rows: &[ProcessRow],
     params: &MonitorQuery,
     focused_node: Option<&crate::types::NodeConfig>,
+    unknown_node: Option<&str>,
+    nodes_unreadable: Option<&str>,
 ) -> String {
     let system = &snapshot.system;
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Host health", "")]);
@@ -168,9 +193,29 @@ fn render_body(
     let chart_box = host_chart(&state.metrics().history(), snapshot.captured_at_unix);
     let node_banner = focused_node.map_or_else(String::new, |node| {
         format!(
-            r#"<div class="notice info" style="margin-bottom: 12px;">Focused on node <strong>{}</strong> — <a href="/nodes/{}">View node</a> · <a href="/monitor">Show all nodes</a></div>"#,
+            r#"<div class="notice info" style="margin-bottom: 12px;">Scoped to node <strong>{}</strong>: the table below lists that node only, and the search and state filters still apply inside it — <a href="/nodes/{}">View node</a> · <a href="/monitor">Show all nodes</a></div>"#,
             html::escape(&node.name),
             html::urlencoding_lite(&node.id),
+        )
+    });
+    let unknown_banner = unknown_node.map_or_else(String::new, |wanted| {
+        html::notice(
+            "warn",
+            &format!(
+                "No node named {wanted} is configured in this workspace, so the table \
+                 below is not scoped to one: it lists every managed process. Clear the \
+                 node filter, or reach this page from a node."
+            ),
+        )
+    });
+    let unreadable_banner = nodes_unreadable.map_or_else(String::new, |error| {
+        html::notice(
+            "danger",
+            &format!(
+                "The node list could not be read ({error}), so this page cannot say whether \
+                 the requested node exists. The table below is not scoped to any \
+                 instance: it lists every managed process."
+            ),
         )
     });
     let hidden_node: Vec<(&str, &str)> = if params.node.trim().is_empty() {
@@ -186,6 +231,8 @@ fn render_body(
 {chart_box}
 <h2>Supervised processes</h2>
 {node_banner}
+{unknown_banner}
+{unreadable_banner}
 {filters}
 {table}"#,
         breadcrumb = breadcrumb,
@@ -193,6 +240,8 @@ fn render_body(
         metrics_strip = metrics_strip,
         chart_box = chart_box,
         node_banner = node_banner,
+        unknown_banner = unknown_banner,
+        unreadable_banner = unreadable_banner,
         filters = html::typed_filter_form(
             "/monitor",
             &hidden_node,
@@ -318,10 +367,21 @@ fn watchdog_card(state: &WebState) -> String {
             "var(--idle)",
         );
     }
-    let exhausted = state
-        .workspace
-        .nodes_the_watchdog_gave_up_on()
-        .unwrap_or_default();
+    // A ledger that could not be read is not an empty one. The policy read
+    // above already says "unreadable" when its own read fails; rendering the
+    // same failure here as a green "On" told an operator the watchdog was
+    // armed and had nothing to give up on, which is the one moment it matters.
+    let exhausted = match state.workspace.nodes_the_watchdog_gave_up_on() {
+        Ok(nodes) => nodes,
+        Err(error) => {
+            return card(
+                "Automatic restart",
+                "unreadable",
+                &format!("the restart ledger could not be read: {error}"),
+                "var(--amber)",
+            );
+        }
+    };
     if exhausted.is_empty() {
         card(
             "Automatic restart",
@@ -373,18 +433,53 @@ fn host_chart(history: &[HostSample], captured_at_unix: u64) -> String {
     let point = |sample: &HostSample, value: f32| {
         let x = (sample.at_unix.saturating_sub(oldest) as f64 / span as f64) * 800.0;
         let y = 115.0 - f64::from(value.clamp(0.0, 100.0)) * 1.05;
-        format!("{x:.1},{y:.1}")
+        (x, y)
     };
-    let cpu_line = history
+    // One path per series, started again after every gap: a stretch with no
+    // readings is not a load that ramped from one end to the other.
+    let line = |value: fn(&HostSample) -> f32| {
+        let mut path = String::new();
+        let mut previous: Option<u64> = None;
+        for sample in history {
+            let (x, y) = point(sample, value(sample));
+            let starts_a_segment =
+                previous.is_none_or(|at| sample.at_unix.saturating_sub(at) > GAP_SECONDS);
+            if !path.is_empty() {
+                path.push(' ');
+            }
+            path.push(if starts_a_segment { 'M' } else { 'L' });
+            path.push_str(&format!("{x:.1},{y:.1}"));
+            previous = Some(sample.at_unix);
+        }
+        path
+    };
+    let cpu_line = line(|sample| sample.cpu_usage_percent);
+    let memory_line = line(|sample| sample.memory_usage_percent);
+
+    let intervals: Vec<u64> = history
+        .windows(2)
+        .map(|pair| pair[1].at_unix.saturating_sub(pair[0].at_unix))
+        .collect();
+    let gaps = intervals
         .iter()
-        .map(|sample| point(sample, sample.cpu_usage_percent))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let memory_line = history
-        .iter()
-        .map(|sample| point(sample, sample.memory_usage_percent))
-        .collect::<Vec<_>>()
-        .join(" ");
+        .filter(|seconds| **seconds > GAP_SECONDS)
+        .count();
+    let longest_gap = intervals.iter().copied().max().unwrap_or(0);
+    // What the caption claims is the cadence that was recorded, not the one the
+    // loop was configured with.
+    let cadence = match gaps {
+        0 => format!("one every {}s", median_interval(&intervals)),
+        1 => format!(
+            "one every {}s · 1 gap of {}",
+            median_interval(&intervals),
+            crate::core::node_health::duration_label(longest_gap)
+        ),
+        gaps => format!(
+            "one every {}s · {gaps} gaps, longest {}",
+            median_interval(&intervals),
+            crate::core::node_health::duration_label(longest_gap)
+        ),
+    };
 
     let covered = crate::core::node_health::duration_label(span);
     format!(
@@ -395,15 +490,15 @@ fn host_chart(history: &[HostSample], captured_at_unix: u64) -> String {
                     <span style="font-size: 11px; color: var(--jade); font-weight: 600;">● CPU</span>
                     <span style="font-size: 11px; color: var(--cyan); font-weight: 600;">● Memory</span>
                 </div>
-                <div class="mono muted" style="font-size: 11px;">{points} readings · {covered} · one every {interval}s</div>
+                <div class="mono muted" style="font-size: 11px;">{points} readings · {covered} · {cadence}</div>
             </div>
             <svg class="aws-telemetry-chart aws-sparkline" viewBox="0 0 800 120" preserveAspectRatio="none" style="height: 100px;" role="img" aria-label="Host CPU and memory over the recorded window">
                 <line x1="0" y1="15" x2="800" y2="15" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
                 <line x1="0" y1="45" x2="800" y2="45" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
                 <line x1="0" y1="75" x2="800" y2="75" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
                 <line x1="0" y1="105" x2="800" y2="105" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
-                <polyline points="{memory_line}" fill="none" stroke="#38bdf8" stroke-width="2"/>
-                <polyline points="{cpu_line}" fill="none" stroke="#3bd184" stroke-width="2"/>
+                <path d="{memory_line}" fill="none" stroke="#38bdf8" stroke-width="2"/>
+                <path d="{cpu_line}" fill="none" stroke="#3bd184" stroke-width="2"/>
             </svg>
             <div style="display: flex; justify-content: space-between; font-size: 10px; color: var(--faint); font-family: var(--mono); margin-top: 4px;">
                 <span>-{covered}</span><span>now</span>
@@ -411,6 +506,24 @@ fn host_chart(history: &[HostSample], captured_at_unix: u64) -> String {
         </div>"##,
         points = history.len(),
         covered = html::escape(&covered),
-        interval = SAMPLE_INTERVAL.as_secs(),
+        cadence = html::escape(&cadence),
     )
 }
+
+/// A stretch this long with no reading is a gap, not a slow sample.
+///
+/// The loop samples every [`SAMPLE_INTERVAL`]; several intervals with nothing
+/// recorded means the tick was stalled or the process was suspended, and
+/// joining the two ends would draw a load that never happened.
+const GAP_SECONDS: u64 = SAMPLE_INTERVAL.as_secs() * 3;
+
+/// The middle interval between readings.
+fn median_interval(intervals: &[u64]) -> u64 {
+    let mut sorted = intervals.to_vec();
+    sorted.sort_unstable();
+    sorted.get(sorted.len() / 2).copied().unwrap_or(0)
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/web/monitor/tests.rs"]
+mod tests;

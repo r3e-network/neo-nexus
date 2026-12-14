@@ -48,7 +48,7 @@ fn chat_and_hermes_version_plans_detect_replaced_files_and_stale_confirmations()
     std::fs::write(&next.binary_path, "next-rs").unwrap();
     assert!(chat.ask("版本历史").contains("最近一次切换前为 0.20.0"));
     assert!(chat.ask("预览版本回退").contains("本机登记相符"));
-    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::new(&id))
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&id))
         .unwrap();
     let token = repo
         .create_api_token("version review", vec![TokenPermission::AdminAll], None)
@@ -479,5 +479,75 @@ fn chat_verifies_the_replacement_before_resuming_a_held_review() -> anyhow::Resu
     assert!(chat
         .ask("升级验收")
         .contains(&format!("见证节点 {}", peer.id)));
+    Ok(())
+}
+
+#[test]
+fn an_unfinishable_acceptance_can_be_abandoned_without_claiming_verification() -> anyhow::Result<()>
+{
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path)?;
+    let n = repo.create_node(NewNode {
+        name: "subject".into(),
+        node_type: NodeType::NeoGo,
+        network: Network::Private,
+        binary_path: "neo-go".into(),
+        args: vec![],
+        storage_engine: NodeType::NeoGo.default_storage_engine(),
+        runtime_version: "0.122.0".into(),
+        rpc_port: 12801,
+        p2p_port: 12802,
+        ws_port: None,
+    })?;
+    let db = rusqlite::Connection::open(&server.db_path)?;
+    let hash = format!("0x{:064x}", 1);
+    let scope = format!("{}/{}/-", n.node_type.family().slug(), n.network);
+    let review = json!({"sequence":21,"started_at":123,"checked_at":222,"advanced_at":123,
+        "status":"different_state","required_through":45,
+        "conflict":{"kind":"different_state","expected":{"height":43,"hash":hash,"root":hash},
+            "observed":{"height":43,"hash":hash,"root":format!("0x{:064x}", 9)}},
+        "baseline":{"scope":scope,"witness":null,"magic":1230000,"genesis":hash,
+            "point":{"height":40,"hash":hash,"root":hash}}});
+    db.execute(
+        "INSERT INTO node_upgrade_reviews(node_id,scope,pending,report) VALUES(?1,?2,1,?3)",
+        rusqlite::params![n.id, scope, review.to_string()],
+    )?;
+    let chat = Chat::new(&server, &n.id);
+    let detail = get_page(
+        &chat.http,
+        &chat.session,
+        &format!("{}/nodes/{}", server.base_url, n.id),
+    )
+    .into_string()?;
+    assert!(detail.contains("Abandon upgrade checks"));
+
+    let proposal = chat.propose("放弃升级验收");
+    assert!(chat.confirm(&proposal).contains("已应用经用户确认的变更"));
+    let row: String = db.query_row(
+        "SELECT report FROM node_upgrade_reviews WHERE node_id=?1",
+        [&n.id],
+        |r| r.get(0),
+    )?;
+    let saved: Value = serde_json::from_str(&row)?;
+    assert_eq!(saved["status"], "abandoned");
+    assert_eq!(saved["conflict"]["expected"]["height"], 43);
+    let pending: i64 = db.query_row(
+        "SELECT pending FROM node_upgrade_reviews WHERE node_id=?1",
+        [&n.id],
+        |r| r.get(0),
+    )?;
+    assert_eq!(pending, 0);
+
+    let answer = chat.ask("升级验收");
+    assert!(answer.contains("验收已放弃") && !answer.contains("验收通过"));
+    let again = chat.ask("放弃升级验收");
+    assert!(again.contains("没有待验收") && !again.contains("name=\"confirm\""));
+    let after = get_page(
+        &chat.http,
+        &chat.session,
+        &format!("{}/nodes/{}", server.base_url, n.id),
+    )
+    .into_string()?;
+    assert!(!after.contains("Abandon upgrade checks"));
     Ok(())
 }

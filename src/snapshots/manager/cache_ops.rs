@@ -108,7 +108,12 @@ fn publish_verified_cache(
         anyhow::bail!("snapshot checksum mismatch: expected {expected_sha256}, got {sha256}");
     }
 
-    replace_file(&temp, &target)?;
+    // The staged file is the verified download; a move that fails leaves it
+    // behind for nothing to find, so it goes with the error.
+    if let Err(error) = replace_file(&temp, &target) {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
 
     Ok(SnapshotCache {
         path: target,
@@ -118,6 +123,25 @@ fn publish_verified_cache(
     })
 }
 
+/// A temporary name no other download can collide with.
+///
+/// This used to be the target's name with its extension replaced, which is the
+/// same string for every download of the same snapshot. Two of them at once
+/// wrote the same file, and the second truncated the first while the first's
+/// digest was still being computed — so a download could be refused for a
+/// checksum it never produced. A download that dies mid-copy now leaves one
+/// stray temporary beside the target instead of being overwritten by the next
+/// attempt; nothing enumerates the cache directory, so it is inert.
 fn download_temp_path(target: &Path) -> PathBuf {
-    target.with_extension("download")
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let mut name = target
+        .file_name()
+        .map(std::ffi::OsString::from)
+        .unwrap_or_default();
+    name.push(format!(".{}-{nanos}-{serial}.download", std::process::id()));
+    target.with_file_name(name)
 }

@@ -21,8 +21,10 @@ pub(super) fn workspace_backup_snapshot(
         .into_iter()
         .map(|node| node_backup(repository, node))
         .collect::<Result<Vec<_>>>()?;
+    // The whole journal, not the newest page of it: a backup that silently
+    // drops older entries is a loss of record that nothing in the file reveals.
     let events = repository
-        .list_recent_events(256)?
+        .list_all_events()?
         .into_iter()
         .map(event_backup)
         .collect();

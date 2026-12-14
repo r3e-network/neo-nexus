@@ -63,9 +63,20 @@ pub async fn node_detail(
     .await
 }
 
+/// What the healing button on the node page posts.
+#[derive(Default, serde::Deserialize)]
+pub struct HealingForm {
+    /// `yes` grants the agent autonomous self-healing restarts, `no` takes the
+    /// grant away. The page states it, so the handler can refuse anything that
+    /// does not.
+    #[serde(default)]
+    healing: String,
+}
+
 pub async fn toggle_hermes_healing(
     State(state): State<WebState>,
     Path(id): Path<String>,
+    Form(input): Form<HealingForm>,
 ) -> Response {
     // Toggling this on an instance with no agent used to enrol it as a side
     // effect, which is not what the control says it does.
@@ -78,12 +89,31 @@ pub async fn toggle_hermes_healing(
         )
         .into_response();
     };
-    assoc.autonomous_healing = !assoc.autonomous_healing;
-    let label = if assoc.autonomous_healing {
-        "enabled"
-    } else {
-        "disabled"
+    // A control that negates the stored grant means a double click, a stale tab
+    // or a replayed form takes away the grant the operator just gave — under a
+    // success banner, with nothing in the journal saying so.
+    let wanted = match input.healing.trim().to_ascii_lowercase().as_str() {
+        "yes" | "1" | "true" | "on" => true,
+        "no" | "0" | "false" | "off" => false,
+        _ => {
+            return Redirect::to(
+                &html::Flash::danger(
+                    "This control was submitted without saying what it should do. Use the button on the node page.",
+                )
+                .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
+            )
+            .into_response();
+        }
     };
+    let label = if wanted { "enabled" } else { "disabled" };
+    if wanted == assoc.autonomous_healing {
+        return Redirect::to(
+            &html::Flash::ok(format!("Autonomous self-healing already {label}"))
+                .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
+        )
+        .into_response();
+    }
+    assoc.autonomous_healing = wanted;
     match state.commands.save_hermes_agent(&assoc) {
         Ok(()) => {
             let _ = state
@@ -109,79 +139,126 @@ pub async fn toggle_hermes_healing(
     }
 }
 
-pub async fn test_hermes_ping(State(state): State<WebState>, Path(id): Path<String>) -> Response {
-    match state
-        .commands
-        .record_hermes_heartbeat(&id, Some("0.5.0-copilot"))
-    {
-        Ok(true) => Redirect::to(
-            &html::Flash::ok("Hermes guest heartbeat ping recorded")
-                .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
-        )
-        .into_response(),
-        // The button is only shown for an enrolled instance, so reaching here
-        // means the association was removed or disabled since the page loaded.
-        // Say that rather than reporting a ping that was not recorded.
-        Ok(false) => Redirect::to(
-            &html::Flash::danger(
-                "No heartbeat recorded: the guest agent is not enabled for this instance.",
-            )
-            .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
-        )
-        .into_response(),
-        Err(e) => Redirect::to(
-            &html::Flash::danger(format!("Failed to record heartbeat: {e}"))
-                .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
-        )
-        .into_response(),
-    }
-}
+// There is deliberately no "test ping" control. It recorded a heartbeat the
+// agent never sent, and the page then rendered the agent as active — a green
+// badge manufactured by the very button that claimed to verify it. The agent
+// reports to this console and the console cannot reach it, so nothing here can
+// test liveness; the curl example in the card is the real check.
 
 pub async fn provision_hermes_token(
     State(state): State<WebState>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let node = match state
-        .workspace
-        .list_nodes()
-        .ok()
-        .and_then(|nodes| nodes.into_iter().find(|n| n.id == id))
-    {
-        Some(n) => n,
-        None => return Redirect::to("/nodes").into_response(),
+    // Both reads happen before anything is minted or revoked. A rotation that
+    // cannot tell whether the agent is enrolled reports success and hands back
+    // a secret every tool call refuses.
+    let node = match state.workspace.list_nodes() {
+        Ok(nodes) => match nodes.into_iter().find(|n| n.id == id) {
+            Some(node) => node,
+            None => {
+                return Redirect::to(
+                    &html::Flash::danger(format!("node {id} was not found")).redirect("/nodes"),
+                )
+                .into_response();
+            }
+        },
+        Err(error) => {
+            return Redirect::to(
+                &html::Flash::danger(format!(
+                    "The workspace could not be read ({error}), so no credential was issued for {id} and nothing was revoked."
+                ))
+                .redirect("/nodes"),
+            )
+            .into_response();
+        }
     };
+    let existing = match state.workspace.load_hermes_agent(&node.id) {
+        Ok(association) => association,
+        Err(error) => {
+            return Redirect::to(
+                &html::Flash::danger(format!(
+                    "The agent association for {} could not be read ({error}), so no credential was issued and nothing was revoked.",
+                    node.name
+                ))
+                .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
+            )
+            .into_response();
+        }
+    };
+    // Issuing an instance's credential is the act of enrolling its agent, so
+    // enrol it here rather than minting a credential that every tool call
+    // would then refuse. An association the operator switched off is switched
+    // back on: the rotation used to report success and hand back a dead
+    // secret. The autonomous healing grant is left exactly as the instance
+    // page recorded it — letting a machine restart a node on its own is a
+    // separate, louder decision this control does not make.
+    let enrolment = match existing {
+        Some(mut association) if !association.enabled => {
+            association.enabled = true;
+            Some(association)
+        }
+        Some(_) => None,
+        None => Some(crate::agents::HermesAgentAssociation::enrolled(&node.id)),
+    };
+    if let Some(association) = enrolment {
+        if let Err(error) = state.commands.save_hermes_agent(&association) {
+            return Redirect::to(
+                &html::Flash::danger(format!(
+                    "The guest agent for {} could not be enabled ({error}), so no credential was issued and nothing was revoked.",
+                    node.name
+                ))
+                .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
+            )
+            .into_response();
+        }
+    }
     let token_name = format!("hermes-agent-{}", node.name);
-    let permissions = vec![crate::wallet::TokenPermission::HermesAgent(node.id.clone())];
+    let permission = crate::wallet::TokenPermission::HermesAgent(node.id.clone());
+    // This control is how an operator rotates a leaked agent credential, so
+    // it has to revoke what it replaces. Minting a second live token would
+    // leave the operator believing a compromised secret no longer works.
     match state
         .commands
-        .create_api_token(&token_name, permissions, None)
+        .rotate_api_token_for_permission(&permission, &token_name, None)
     {
-        Ok((_token, secret)) => {
-            // Issuing an instance's credential is the act of enrolling its
-            // agent, so enrol it here rather than minting a credential that
-            // every tool call would then refuse. Autonomous healing stays off:
-            // letting a machine restart a node on its own is a separate, louder
-            // decision, and the instance page has its own control for it.
-            if state
-                .workspace
-                .load_hermes_agent(&node.id)
-                .ok()
-                .flatten()
-                .is_none()
-            {
-                let mut association = crate::agents::HermesAgentAssociation::new(&node.id);
-                association.autonomous_healing = false;
-                let _ = state.commands.save_hermes_agent(&association);
-            }
+        Ok(rotation) => {
+            let secret = rotation.secret;
+            let revoked = rotation.revoked;
+            let retained = rotation.retained;
             let _ = state
                 .commands
                 .record_event(crate::core::operations::NewRuntimeEvent {
                     node_id: Some(node.id.clone()),
                     node_name: Some(node.name.clone()),
                     kind: crate::core::operations::EventKind::ApiTokenCreated,
-                    severity: crate::core::operations::EventSeverity::Info,
-                    message: format!("Provisioned scoped Hermes Agent token for {}", node.name),
+                    // A credential that also carries a broader grant still
+                    // holds this instance's agent permission after the
+                    // rotation. That is not a clean rotation, so it is not
+                    // journalled as one.
+                    severity: if retained == 0 {
+                        crate::core::operations::EventSeverity::Info
+                    } else {
+                        crate::core::operations::EventSeverity::Warning
+                    },
+                    message: match (revoked, retained) {
+                        (0, 0) => format!(
+                            "Provisioned scoped Hermes Agent token for {}",
+                            node.name
+                        ),
+                        (1, 0) => format!(
+                            "Rotated scoped Hermes Agent token for {}; the previous one was revoked",
+                            node.name
+                        ),
+                        (count, 0) => format!(
+                            "Rotated scoped Hermes Agent token for {}; {count} previous tokens were revoked",
+                            node.name
+                        ),
+                        (count, left) => format!(
+                            "Rotated scoped Hermes Agent token for {}; {count} revoked, but {left} token(s) that also carry other grants still hold this instance's agent permission. Review them under API tokens.",
+                            node.name
+                        ),
+                    },
                 });
             // Answer this POST with the page itself. The alternative — redirect
             // and carry the secret in the query string — writes the credential
@@ -202,7 +279,17 @@ pub async fn provision_hermes_token(
                     Ok(body) => Html(html::layout_with_density(
                         "Node",
                         "nodes",
-                        html::flash(Some("flash=Hermes%20Agent%20scoped%20token%20provisioned")),
+                        html::flash(Some(match (revoked, retained) {
+                            (0, 0) => {
+                                "flash=Hermes%20Agent%20scoped%20token%20provisioned"
+                            }
+                            (_, 0) => {
+                                "flash=Hermes%20Agent%20token%20rotated%3B%20the%20credentials%20it%20replaced%20were%20revoked"
+                            }
+                            _ => {
+                                "flash=Hermes%20Agent%20token%20rotated%3B%20tokens%20that%20also%20carry%20other%20grants%20still%20hold%20this%20agent%20permission"
+                            }
+                        })),
                         &body,
                         density,
                     ))
@@ -221,8 +308,10 @@ pub async fn provision_hermes_token(
             .await
         }
         Err(e) => Redirect::to(
-            &html::Flash::danger(format!("Failed to provision token: {e}"))
-                .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
+            &html::Flash::danger(format!(
+                "Failed to provision token: {e}. The guest agent is enabled, so any credential it already holds still works."
+            ))
+            .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
         )
         .into_response(),
     }
@@ -310,6 +399,13 @@ pub async fn execute_node_rpc(
             Err(err) => Err(format!("Invalid params JSON: {err}")),
         }
     };
+    // Journal what was asked before the answer is clipped for display: the entry
+    // records the size of the rendered answer, which is the whole of it.
+    let event = crate::core::node_chain::console_event(&node, &method, &params_json, &output);
+    let output = match output {
+        Ok(body) => Ok(crate::core::node_chain::bounded_console_output(&body)),
+        Err(error) => Err(error),
+    };
     let console = super::detail_tabs::RpcConsoleResult {
         method,
         params_json,
@@ -317,6 +413,9 @@ pub async fn execute_node_rpc(
     };
     let origin = request_origin(&headers);
     crate::web::control::blocking(move || {
+        // Recorded before the page renders, so the console's own history list
+        // already contains the command that produced this page.
+        let _ = state.commands.record_event(event);
         let density = resolve_density(&state);
         match render_detail(
             &state,
@@ -374,7 +473,9 @@ async fn maybe_probe_live_chain(
     if node.rpc_port == 0 || !node.status.is_running() {
         return None;
     }
-    let role = state.workspace.load_node_role(&node.id).ok().flatten();
+    // The Result is kept: a duty that could not be read is not a duty with no
+    // chain designation, and the probe says which it was.
+    let role = state.workspace.load_node_role(&node.id);
     let signer = state
         .workspace
         .load_node_signer_key(&node.id)
@@ -408,15 +509,18 @@ async fn maybe_probe_live_chain(
             None
         };
         let designation = if family == crate::types::ChainFamily::NeoN3 {
-            role.and_then(|r| r.designation()).map(|chain_role| {
-                crate::core::node_chain::designation_status(
-                    &endpoint,
-                    chain_role,
-                    bound_public_key.as_deref(),
-                    timeout,
-                )
-                .map_err(|err| err.message().to_string())
-            })
+            match role {
+                Err(_) => Some(Err("the node duty could not be read".to_string())),
+                Ok(role) => role.and_then(|r| r.designation()).map(|chain_role| {
+                    crate::core::node_chain::designation_status(
+                        &endpoint,
+                        chain_role,
+                        bound_public_key.as_deref(),
+                        timeout,
+                    )
+                    .map_err(|err| err.message().to_string())
+                }),
+            }
         } else {
             None
         };
@@ -472,34 +576,42 @@ fn render_detail(
     let encoded = html::urlencoding_lite(id);
 
     let header_actions = format!(
-        r#"<form method="post" action="/nodes/{encoded}/smoke" style="display:inline;"><button class="btn" type="submit" title="Run supervised binary & RPC smoke test">🩺 SRE Health Sweep</button></form><a class="btn" href="/nodes/{encoded}/edit">Edit</a><a class="btn" href="/nodes/new?from={encoded}">Clone</a><a class="btn" href="/logs?node={encoded}">Logs</a><a class="btn" href="/plugins?node={encoded}">Plugins</a><a class="btn" href="/config?node={encoded}">Config</a><a class="btn" href="/roles?node={encoded}">Role</a><a class="btn" href="/snapshots?node={encoded}">Snapshots</a>"#
+        r#"<form method="post" action="/nodes/{encoded}/smoke" style="display:inline;"><button class="btn" type="submit" title="Run bounded --version/--help probes on the installed binary; the running instance and its RPC are not tested">🩺 Binary Probe</button></form><a class="btn" href="/nodes/{encoded}/edit">Edit</a><a class="btn" href="/nodes/new?from={encoded}">Clone</a><a class="btn" href="/logs?node={encoded}">Logs</a><a class="btn" href="/plugins?node={encoded}">Plugins</a><a class="btn" href="/config?node={encoded}">Config</a><a class="btn" href="/roles?node={encoded}">Role</a><a class="btn" href="/snapshots?node={encoded}">Snapshots</a>"#
     );
 
     let now = i64::try_from(now_unix).unwrap_or_default();
+    // Every one of these is rendered as a fact about the node — "no duty
+    // assigned", "not held", "not enrolled" — so a failed read has to fail the
+    // page rather than state the opposite of what is true. The signer read
+    // above already does this.
     let assoc = state
         .workspace
-        .load_hermes_agent(&node.id)
-        .ok()
-        .flatten()
+        .load_hermes_agent(&node.id)?
         .unwrap_or_else(|| crate::agents::HermesAgentAssociation::unenrolled(&node.id));
-    let role = state.workspace.load_node_role(&node.id).ok().flatten();
-    let restart_held = state
-        .workspace
-        .node_restart_hold(&node.id)
-        .ok()
-        .flatten()
-        .is_some();
+    let role = state.workspace.load_node_role(&node.id)?;
+    let restart_held = state.workspace.node_restart_hold(&node.id)?.is_some();
     let quarantined = state
         .workspace
-        .quarantined_runtime_spec(&node.id)
-        .ok()
-        .flatten()
+        .quarantined_runtime_spec(&node.id)?
         .is_some();
 
     let repo = state.engine_state().repository;
     let labs = repo.lab_groups()?;
     let lab_magic = labs.get(id).copied();
-    let lab_validator = lab_magic.is_some() && repo.lab_validator_key(id)?.is_some();
+    // `None` means the stored lab profile could not be read, so the page cannot
+    // say what the managed config asks this client to bind for P2P.
+    let p2p_bind = repo
+        .lab_profile(id)
+        .ok()
+        .map(|profile| crate::config::requested_p2p_bind(node, profile.as_ref()));
+    // An unreadable stored lab profile is not "this member does not sign".
+    // Propagating the error took the whole instance page down, and reading
+    // it as false stated the opposite of what the profile might say. `None`
+    // means the page could not tell, and the banner says exactly that.
+    let lab_validator = match repo.lab_validator_key(id) {
+        Ok(key) => Some(key.is_some()),
+        Err(_) => None,
+    };
     let configured_peers = nodes
         .iter()
         .filter(|n| {
@@ -516,6 +628,7 @@ fn render_detail(
         lab_validator,
         restart_held,
         quarantined,
+        p2p_bind,
     );
     let tab1 = super::detail_tabs::render_tab_details(state, node, role);
     let tab2 = super::detail_tabs::render_tab_health(
@@ -537,7 +650,10 @@ fn render_detail(
         origin,
         live_probe,
         rpc_console,
-        lab_magic,
+        &super::detail_tabs::NetworkingFacts {
+            lab_magic,
+            p2p_bind,
+        },
         &configured_peers,
     );
     let tab5 =
@@ -546,7 +662,7 @@ fn render_detail(
         .workspace
         .list_plugin_states(&node.id)
         .unwrap_or_default();
-    let tab6 = super::detail_tabs::render_tab_config(state, node, role, &plugins);
+    let tab6 = super::detail_tabs::render_tab_config(state, node, &plugins);
     let tab7 = super::detail_tabs::render_tab_tags(node, role);
     let tab8 = super::detail_tabs::render_tab_iac(node, role, signer.as_ref(), &assoc);
     let activity = super::activity::instance_activity_card(state, node);
@@ -669,7 +785,7 @@ fn control_bar(node: &NodeConfig) -> String {
                 </form>
                 <span class="muted" style="font-size: 11px; font-weight: 600; text-transform: uppercase; margin-left: 8px;">Troubleshoot:</span>
                 <form method="post" action="/nodes/{encoded}/smoke" style="display: inline;">
-                    <button type="submit" class="btn small" title="Run supervised SRE smoke test">🩺 SRE Health Sweep</button>
+                    <button type="submit" class="btn small" title="Run bounded --version/--help probes on the installed binary; the running instance and its RPC are not tested">🩺 Binary Probe</button>
                 </form>
                 <a class="btn small" href="/logs?node={encoded}" title="View live node log stream">📋 System Log</a>
             </div>
@@ -693,12 +809,34 @@ pub(crate) fn hermes_agent_card(
     origin: Option<&str>,
 ) -> String {
     let now = i64::try_from(crate::web::time::now_unix()).unwrap_or_default();
-    let assoc = state
-        .workspace
-        .load_hermes_agent(&node.id)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| crate::agents::HermesAgentAssociation::unenrolled(&node.id));
+    let assoc = match state.workspace.load_hermes_agent(&node.id) {
+        Ok(association) => association
+            .unwrap_or_else(|| crate::agents::HermesAgentAssociation::unenrolled(&node.id)),
+        // A read that failed is not an instance with no agent. This card is
+        // where an operator goes to find out whether a copilot is enrolled, and
+        // "no guest agent" would send them provisioning a second one while the
+        // first may still hold a live credential.
+        Err(error) => {
+            return format!(
+                r#"<div class="panel hermes-agent-card">
+            <div class="role-card-top" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <span style="font-size: 20px;">🤖</span>
+                    <strong>Hermes AI Guest Agent</strong>
+                </div>
+                <div><span class="badge stopped">⚪ Agent state unknown</span></div>
+            </div>
+            {note}
+        </div>"#,
+                note = html::notice(
+                    "warn",
+                    &format!(
+                        "The agent association for this instance could not be read ({error}), so this card cannot say whether a guest agent is enrolled, what it last reported, or whether autonomous healing is granted. Nothing was issued or revoked."
+                    ),
+                ),
+            );
+        }
+    };
 
     let is_alive = assoc.is_alive(now);
     let status_badge = if is_alive {
@@ -722,24 +860,33 @@ pub(crate) fn hermes_agent_card(
         r#"<span class="badge stopped">Autonomous Self-Healing: Off</span>"#
     };
 
-    let hour_ago = now.saturating_sub(3600);
-    let recent_events = state
-        .workspace
-        .list_events(crate::events::RuntimeEventFilter::new(None, "", 50).for_node(&node.id))
-        .unwrap_or_default();
-    let recent_restarts = recent_events
-        .iter()
-        .filter(|e| {
-            (e.occurred_at_unix as i64) >= hour_ago
-                && (e.kind == crate::events::EventKind::NodeRestarted
-                    || e.kind == crate::events::EventKind::NodeStartFailed)
-        })
-        .count();
-
-    let circuit_breaker_badge = if recent_restarts >= 5 {
-        r#"<span class="badge stopped" title="Circuit breaker tripped: restart rate limit exceeded (5/5 in last hour)">🔴 Breaker Tripped (5/5)</span>"#
+    // The breaker's own rule, not a second rule that happens to look like it.
+    // The badge used to count two kinds over the newest fifty events while the
+    // tools count four over two thousand rows, so a tripped breaker could read
+    // as armed; it said "autonomous recovery permitted" beside "Autonomous
+    // Self-Healing: Off", and it turned a journal that could not be read green.
+    let circuit_breaker_badge = if !assoc.autonomous_healing {
+        // Nothing autonomous is permitted here, so there is no breaker state to
+        // report: the healing badge already says why.
+        String::new()
     } else {
-        r#"<span class="badge running" title="Circuit breaker armed: autonomous recovery permitted">🟢 Breaker Armed</span>"#
+        match crate::web::api::hermes_tools::lifecycle_budget(state, node) {
+            crate::web::api::hermes_tools::LifecycleBudget::Unknown => {
+                r#"<span class="badge stopped" title="The journal could not be read, so the breaker state is unknown; the agent tools refuse to act">⚪ Breaker Unknown</span>"#.to_string()
+            }
+            crate::web::api::hermes_tools::LifecycleBudget::Counted { recent, limit }
+                if recent >= limit =>
+            {
+                format!(
+                    r#"<span class="badge stopped" title="Circuit breaker tripped: {recent} of {limit} lifecycle actions in the last hour">🔴 Breaker Tripped ({recent}/{limit})</span>"#
+                )
+            }
+            crate::web::api::hermes_tools::LifecycleBudget::Counted { recent, limit } => {
+                format!(
+                    r#"<span class="badge running" title="Circuit breaker armed: {recent} of {limit} lifecycle actions used in the last hour">🟢 Breaker Armed ({recent}/{limit})</span>"#
+                )
+            }
+        }
     };
 
     let encoded_id = html::urlencoding_lite(&node.id);
@@ -786,25 +933,29 @@ pub(crate) fn hermes_agent_card(
         }
         None => "Never (pending connection)".to_string(),
     };
+    // The version is whatever the agent reported and nothing else. An empty
+    // one means no heartbeat has carried one — not a version this console
+    // guessed for a copilot it has never heard from.
+    let agent_version_text = if assoc.agent_version.is_empty() {
+        "version not reported".to_string()
+    } else {
+        format!("v{}", assoc.agent_version)
+    };
     let healing_button = if assoc.autonomous_healing {
         format!(
             r#"<form method="post" action="/nodes/{encoded_id}/agent/toggle-healing" style="display: inline;">
+                <input type="hidden" name="healing" value="no">
                 <button type="submit" class="btn small" title="Temporarily disable autonomous self-healing restarts">Pause Healing</button>
             </form>"#
         )
     } else {
         format!(
             r#"<form method="post" action="/nodes/{encoded_id}/agent/toggle-healing" style="display: inline;">
+                <input type="hidden" name="healing" value="yes">
                 <button type="submit" class="btn small primary" title="Enable autonomous recovery restarts">Enable Healing</button>
             </form>"#
         )
     };
-    let ping_button = format!(
-        r#"<form method="post" action="/nodes/{encoded_id}/agent/test-ping" style="display: inline;">
-            <button type="submit" class="btn small" title="Simulate an agent heartbeat ping to verify active status">💓 Test Ping</button>
-        </form>"#
-    );
-
     let curl_example = format!(
         r#"curl -s -X POST {mcp_url} \
   -H "Authorization: Bearer {}" \
@@ -833,16 +984,18 @@ pub(crate) fn hermes_agent_card(
                 </div>
                 <div>
                     <span class="help">Heartbeat & Telemetry:</span>
-                    <input class="mono" style="width: 100%; margin-top: 4px;" readonly value="{last_hb_text} (v{agent_version})">
+                    <input class="mono" style="width: 100%; margin-top: 4px;" readonly value="{last_hb_text} ({agent_version})">
                 </div>
             </div>
             <div style="margin-bottom: 12px; display: flex; gap: 8px; flex-wrap: wrap;">
                 <form method="post" action="/nodes/{encoded_id}/agent/token" style="display: inline;">
-                    <button type="submit" class="btn small primary">🔑 Provision Scoped Hermes Token</button>
+                    <button type="submit" class="btn small primary" title="Mint a new instance-scoped agent credential and revoke the one it replaces">🔑 Provision or Rotate Scoped Hermes Token</button>
                 </form>
                 {healing_button}
-                {ping_button}
             </div>
+            <p class="muted" style="margin: 0 0 12px 0; font-size: 12px;">
+                NeoNexus cannot test whether the agent is reachable: the agent reports to this console, not the other way round, so only a heartbeat the agent itself sends can mark it active. Run the MCP curl below from the agent host to confirm its token and endpoint. Provisioning again rotates this instance's credential: every token that speaks only for this instance is revoked in the same step, so a leaked secret stops working as soon as the new one is issued. A token that also carries other grants is left alone and reported, because it was issued for something broader.
+            </p>
             <details class="panel" style="background: rgba(0,0,0,0.2); margin-top: 10px;">
                 <summary style="cursor: pointer; font-weight: 500;">📋 View Hermes profile config.yaml setup snippet</summary>
                 <pre style="margin-top: 8px; overflow-x: auto;"><code>{config_snippet}</code></pre>
@@ -857,9 +1010,8 @@ pub(crate) fn hermes_agent_card(
         token_reveal = token_reveal,
         mcp_url = html::escape(&mcp_url),
         last_hb_text = html::escape(&last_hb_text),
-        agent_version = html::escape(&assoc.agent_version),
+        agent_version = html::escape(&agent_version_text),
         healing_button = healing_button,
-        ping_button = ping_button,
         encoded_id = encoded_id,
         config_snippet = html::escape(&config_snippet),
         curl_example = html::escape(&curl_example),
@@ -871,6 +1023,7 @@ pub(crate) fn endpoints_card(
     origin: Option<&str>,
     configured_peers: &[&NodeConfig],
     ws_requested: bool,
+    p2p_bind: Option<crate::config::P2pBind>,
 ) -> String {
     let rpc_text = if node.rpc_port == 0 {
         "Disabled (no managed RPC listener)".to_string()
@@ -887,19 +1040,44 @@ pub(crate) fn endpoints_card(
             }
         },
     );
-    let p2p_text = format!("127.0.0.1:{}", node.p2p_port);
+    // The bind comes from the generator's own rule. Claiming loopback for a
+    // node the managed config binds to every interface told an operator the
+    // port was unreachable from outside the host when it is the opposite.
+    let p2p_text = match p2p_bind {
+        Some(crate::config::P2pBind::Loopback) => format!("127.0.0.1:{}", node.p2p_port),
+        Some(crate::config::P2pBind::AllInterfaces) => {
+            format!("port {} on every interface", node.p2p_port)
+        }
+        Some(crate::config::P2pBind::ClientDefault) => {
+            format!("port {}; this client's own default bind", node.p2p_port)
+        }
+        None => format!("port {}; the bind could not be determined", node.p2p_port),
+    };
     let encoded_id = html::urlencoding_lite(&node.id);
     let metrics_text = origin.map_or_else(
         || format!("/api/nodes/{encoded_id}/metrics"),
         |base| format!("{base}/api/nodes/{encoded_id}/metrics"),
     );
-    let p2p_multiaddr = format!("/ip4/127.0.0.1/tcp/{}", node.p2p_port);
+    // A loopback multiaddress is dialable only from this host, so it is
+    // offered only when the managed config actually binds loopback.
+    let p2p_multiaddr = match p2p_bind {
+        Some(crate::config::P2pBind::Loopback) => {
+            format!("/ip4/127.0.0.1/tcp/{}", node.p2p_port)
+        }
+        Some(crate::config::P2pBind::AllInterfaces) => {
+            format!("/ip4/<this host's address>/tcp/{}", node.p2p_port)
+        }
+        Some(crate::config::P2pBind::ClientDefault) => {
+            format!("/ip4/<the address this client binds>/tcp/{}", node.p2p_port)
+        }
+        None => format!("/ip4/<unknown address>/tcp/{}", node.p2p_port),
+    };
 
     let peers_on_net = configured_peers
         .iter()
         .map(|n| {
             format!(
-                r#"<span class="badge" title="P2P 127.0.0.1:{port}">📡 {name} (:{port})</span>"#,
+                r#"<span class="badge" title="P2P port {port}">📡 {name} (:{port})</span>"#,
                 name = html::escape(&n.name),
                 port = n.p2p_port
             )

@@ -135,13 +135,15 @@ impl Plan {
             .as_u64()
             .and_then(|n| n.checked_sub(1))
             .context("invalid node block count")?;
-        let limit = match protocol.pointer("/protocol/maxvaliduntilblockincrement") {
-            Some(value) => value
-                .as_u64()
-                .filter(|n| *n > 0)
-                .context("invalid validity window")?,
-            None => u64::MAX,
-        };
+        // A node that does not report its window has not said what it will
+        // accept, and an unbounded expiry is exactly what this check exists to
+        // refuse. Treating the missing field as "no limit" removed the check
+        // instead of failing it.
+        let limit = protocol
+            .pointer("/protocol/maxvaliduntilblockincrement")
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 0)
+            .context("node did not report a usable validity window")?;
         Ok((height, limit))
     }
 

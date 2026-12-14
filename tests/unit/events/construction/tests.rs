@@ -81,10 +81,6 @@ const RESERVED: &[(&str, &str)] = &[
         "release-packaged",
         "packaging runs against a checkout, not a workspace",
     ),
-    (
-        "release-package-verified",
-        "verification runs against a checkout, not a workspace",
-    ),
     // Pruning the journal is a maintenance operation with no surface yet.
     ("events-pruned", "no prune control exists on any surface"),
     // Per-client lifecycle detail. NeoNexus supervises a process; it does not

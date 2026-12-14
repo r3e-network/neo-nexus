@@ -247,14 +247,16 @@ or not anyone remembers to write a test for it.
 | Operations | `/operations` | Fleet readiness summary and launch blockers |
 | | `/events` | Searchable event journal with severity and row-limit filters |
 | | `/alerts` | Routing policy, delivery history (targets redacted) |
-| Network | `/federation` | Peer NeoNexus servers with their last probe |
+| Network | `/federation` | Peer NeoNexus servers with their last probe, marked when that record is no longer current (peer disabled, monitor off, URL changed, or older than three probe intervals) |
 | | `/federation/{id}/edit` | Change one peer's name, address, description, or enabled state |
 | | `/federation/{id}/probes` | Probe history for one server |
 | | `/federation/{id}/delete` | Confirmation step before a peer and its probe history are removed |
 | | `/roles` | Private-network duty × client support matrix and node role plan |
 | Assets | `/runtimes` | Installed binaries and catalog profiles, with verification state |
 | | `/snapshots` | Fast-sync archives and how far each has reached |
-| | `/plugins` | Plugins applicable to one node's runtime, enable/disable |
+| | `/plugins` | Plugins applicable to one node's runtime, and whether each is in the launch configuration — a plugin taken out of it stays installed on disk |
+| | `/runtimes/installations/{package_id}/delete` | Confirmation step before an installation record is forgotten; the files stay on disk |
+| | `/nodes/{id}/logs/clear` | Confirmation step before one node's log is truncated; names the file, its size and whether the node is still writing |
 | | `/config` | Per-node managed config path and whether it was written |
 | | `/wallets` | Validated wallet metadata — never keys, passwords, or wallet bytes |
 | Security | `/signer` | All loaded signer profiles, capabilities, and explicit route roles; service inventory/boundaries/callers/audit for the selected console profile, plus local-wallet public identity without secret or relay controls |
@@ -263,23 +265,28 @@ or not anyone remembers to write a test for it.
 | | `/settings` | Watchdog and monitor policies; runtime upgrade facts |
 | Public | `/login` | Token sign-in |
 | | `/healthz` | Liveness JSON for load balancers |
-| | `/api/public/status` | Aggregate federation counts only; no node identity, version, host, process, or health inventory |
+| | `/api/public/status` | Aggregate federation counts only, with how fresh the chain-state counts are; no node identity, version, host, process, or health inventory |
 
 Controls that change state, all plain form posts: `POST /nodes/new` and
 `POST /nodes/{id}/edit` register or update a node, `POST /nodes/{id}/delete`
 removes it; `POST /nodes/{id}/start`, `/stop`, `/restart` drive the lifecycle, and
 `POST /nodes/batch-action` applies one of those three to the instances a
 selection names — an empty selection is refused with a message rather than read
-as "all of them";
-`POST /nodes/{id}/smoke` probes the binary and the RPC socket now instead of
-waiting for the next observation pass, and journals the result as an event whose
-severity is Critical when the probe fails, because a failed probe means the
-binary is wrong rather than the node being quiet;
+as "all of them", and a batch stop or restart first answers with a review page
+that names the instances and changes nothing until the same post is repeated
+with `confirm=yes`;
+`POST /nodes/{id}/smoke` runs bounded `--version`/`--help` probes against the
+node's installed binary now instead of waiting for the next observation pass — it
+makes no RPC call and does not test the running instance — and journals the
+result as an event whose severity is Critical when the probe fails, because a
+failed probe means the binary is wrong rather than the node being quiet;
 `POST /nodes/{id}/role` assigns a duty and the plugin states that duty requires in
 one transaction, so a crash cannot leave a Consensus role on a node still carrying
 the old relay plugin set, and a duty the instance's client cannot carry is
 refused with the reason;
-`POST /plugins/{id}/toggle` and `POST /federation/{id}/toggle` flip a flag;
+`POST /plugins/{id}/toggle` takes the intent the button states (`enable=true` or
+`enable=false`), refuses a submission that carries none, and changes nothing when
+the plugin is already in that state; `POST /federation/{id}/toggle` flips a flag;
 `POST /federation/new` adds a peer, and
 `POST /federation/{id}` updates a peer's name, address, description, or enabled
 state (a rejected edit comes back on the same page with the typed values kept
@@ -311,7 +318,11 @@ inconsistently;
 `POST /backup/import` and `POST /wallets/import` read a path on the server, and a
 path that cannot be read, or a wallet that will not validate, comes back on the
 same page with the typed values still in the form and the reason beside the path
-field — the restore panel says the workspace is untouched, because it is;
+field — the restore panel says the workspace is untouched, because it is. An
+import writes only on the second request: the first answers with a page listing
+what the archive holds, what it would overwrite and what it would leave alone,
+and a workspace with a node still running is refused there, before that page is
+offered;
 `POST /snapshots/save` registers a fast-sync manifest, and one this console cannot
 read — a digest of the wrong shape, a size limit that is not a number — comes back
 on the same page with all nine fields as typed and the reason beside the control
@@ -326,20 +337,33 @@ shown above the form rather than counted as one);
 display preference and nothing else, so it is one control rather than part of the
 policy forms above;
 `POST /runtimes/install` queues a runtime install as a background job;
+`POST /runtimes/installations/{package_id}/delete` forgets an installation record
+after its confirmation page, and is refused while a runtime job is running;
+`POST /nodes/{id}/logs/clear` truncates one node's log after its confirmation page;
 `POST /logout` ends the session.
 
 The remaining form posts are listed here rather than described, because each is
 covered where its feature is: the lifecycle pair `POST /nodes/{id}/stop` and
 `POST /nodes/{id}/restart` named in short form above; `POST /nodes/{id}/restart-hold`,
-which holds the watchdog off a node or lets it manage the node again;
-`POST /nodes/{id}/signer`, `POST /nodes/{id}/config/reconcile`,
-`POST /nodes/{id}/agent/token`, `POST /nodes/{id}/agent/test-ping` and
-`POST /nodes/{id}/agent/toggle-healing`; `POST /plugins/install`;
+which holds the watchdog off a node or lets it manage the node again — it takes the
+intent the button states (`hold=yes` or `hold=no`), refuses a submission that
+carries none, and changes nothing when the node is already in that state;
+`POST /nodes/{id}/signer`, `POST /nodes/{id}/config/reconcile` and
+`POST /config/reconcile-all`, which reconciles every drifted node configuration
+it can read and fails with the node and the reason for each one it cannot;
+`POST /nodes/{id}/agent/token` and `POST /nodes/{id}/agent/toggle-healing`, which
+takes the intent its button states (`healing=yes` or `healing=no`), refuses a
+submission that carries none, and changes nothing when self-healing is already
+in that state; `POST /plugins/install`;
 `POST /snapshots/{snapshot_id}/download`, `POST /snapshots/{snapshot_id}/verify`,
-`POST /snapshots/{snapshot_id}/cache` and
-`POST /snapshots/{snapshot_id}/apply/{node_id}`;
-`POST /operations/integrity-check`, `POST /operations/readiness-report` and
-`POST /operations/support-bundle`; `POST /wallets/{id}/delete`;
+`POST /snapshots/{snapshot_id}/cache` and `POST /snapshots/catalog`;
+`POST /snapshots/{snapshot_id}/apply/{node_id}`, which is reached from
+`GET /snapshots/{snapshot_id}/apply/{node_id}` — a page naming the archive, the
+directory it writes into and what that directory holds now, because the apply
+rewrites a node's chain data directory and cannot be undone;
+`POST /operations/integrity-check`, `POST /operations/readiness-report`,
+`POST /operations/support-bundle` and `POST /operations/release-verify`;
+`POST /wallets/{id}/delete`;
 `POST /settings/api-tokens/create` and `POST /settings/runtime-upgrade`;
 `POST /alerts/routing/preview`; and the signing service's own controls,
 `POST /signer/keys/{id}/state`, `POST /signer/keys/{id}/delete`,

@@ -43,6 +43,7 @@ impl Repository {
                         autonomous_healing: row.get::<_, i32>(2)? != 0,
                         last_heartbeat_unix: row.get(3)?,
                         agent_version: row.get(4)?,
+                        recorded: true,
                     })
                 },
             )
@@ -58,6 +59,12 @@ impl Repository {
     /// enabled association — autonomous healing included — for any instance
     /// that sent one, so possession of a credential silently granted a machine
     /// the right to restart a node the operator had never switched on.
+    ///
+    /// A report that carries no version is still a liveness signal, but it says
+    /// nothing about what is deployed. It used to write a made-up default over
+    /// whatever an earlier heartbeat had reported, so an agent that identified
+    /// itself once and then sent bare heartbeats was recorded as running
+    /// something it never claimed.
     pub fn record_hermes_heartbeat(
         &self,
         node_id: &str,
@@ -69,13 +76,20 @@ impl Repository {
             .unwrap_or_default()
             .as_secs() as i64;
         let connection = self.connection()?;
-        let version = agent_version.unwrap_or("0.5.0");
-        let updated = connection.execute(
-            "UPDATE node_hermes_agents
-                SET last_heartbeat = ?2, agent_version = ?3
-              WHERE node_id = ?1 AND enabled = 1",
-            params![node_id, now, version],
-        )?;
+        let updated = match agent_version {
+            Some(version) => connection.execute(
+                "UPDATE node_hermes_agents
+                    SET last_heartbeat = ?2, agent_version = ?3
+                  WHERE node_id = ?1 AND enabled = 1",
+                params![node_id, now, version],
+            )?,
+            None => connection.execute(
+                "UPDATE node_hermes_agents
+                    SET last_heartbeat = ?2
+                  WHERE node_id = ?1 AND enabled = 1",
+                params![node_id, now],
+            )?,
+        };
         Ok(updated > 0)
     }
 
@@ -92,6 +106,7 @@ impl Repository {
                 autonomous_healing: row.get::<_, i32>(2)? != 0,
                 last_heartbeat_unix: row.get(3)?,
                 agent_version: row.get(4)?,
+                recorded: true,
             })
         })?;
         let mut results = Vec::new();

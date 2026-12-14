@@ -10,14 +10,16 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use axum::serve;
 use neo_nexus::{
     core::operations::{EventSeverity, RuntimeEventFilter},
+    observe::{HealthState, NextStep, NodeHealth},
     repository::Repository,
     roles::NodeRole,
+    rpc_health::RpcHealthMonitorPolicy,
     signer_client::{SignerClient, SignerConfig},
     types::{Network, NewNode, NodeStatus, NodeType, StorageEngine},
     wallet::TokenPermission,
@@ -174,6 +176,21 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
+/// The client for the tests that run a real supervision engine and unlock a
+/// wallet beside the server.
+///
+/// Those requests do real work — a stub runtime is copied, a process is
+/// started, a scrypt wallet is opened — and the whole suite runs in parallel.
+/// A ten-second cap turns a loaded machine into a transport failure that reads
+/// like a product defect and is not one. Nothing here is asserted more loosely:
+/// only how long the test is willing to wait for an answer.
+fn patient_agent() -> ureq::Agent {
+    AgentBuilder::new()
+        .redirects(0)
+        .timeout(Duration::from_secs(45))
+        .build()
+}
+
 /// ureq reports every status `>= 400` as `Error::Status`, but the auth boundary
 /// is *meant* to answer 401 — so fold both arms back into a response and let
 /// the assertions test the status code itself. Only transport failures abort.
@@ -319,6 +336,73 @@ fn federation_api_exposes_only_aggregate_status() {
         let response = into_response(http.get(&format!("{}{path}", server.base_url)).call());
         assert_eq!(response.status(), 404, "{path} must not expose inventory");
     }
+}
+
+/// `syncingNodes` and `nodesNeedingAttention` are read from stored verdicts,
+/// and a stored verdict stops moving when monitoring is switched off. Without
+/// an age beside them a consumer cannot tell "nobody needs attention" from
+/// "nobody is looking".
+#[test]
+fn public_status_says_how_old_its_chain_state_is() {
+    let server = spawn_server();
+    let node_id = create_node(&server.db_path, "Private node identity", 19332);
+    let repository = Repository::open(&server.db_path).expect("reopen workspace");
+    let http = agent();
+    let status = || {
+        json_body(into_response(
+            http.get(&format!("{}/api/public/status", server.base_url))
+                .call(),
+        ))
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let verdict = |evaluated_at_unix: u64| NodeHealth {
+        node_id: node_id.clone(),
+        state: HealthState::Healthy,
+        since_unix: evaluated_at_unix,
+        evaluated_at_unix,
+        reason: "at height 1, answering, and keeping up".to_string(),
+        scope: None,
+        cause: None,
+        next: NextStep::here("Open the node", "/nodes"),
+    };
+
+    // Nothing has ever been evaluated.
+    let unseen = status();
+    assert_eq!(unseen["status"]["monitoringEnabled"], true);
+    assert!(unseen["status"]["chainStateAgeSeconds"].is_null());
+    assert_eq!(unseen["status"]["chainStateStale"], true);
+
+    repository
+        .save_node_health(&verdict(now.saturating_sub(3_600)))
+        .expect("save health");
+    let old = status();
+    assert_eq!(old["status"]["chainStateStale"], true);
+    assert!(old["status"]["chainStateAgeSeconds"].as_u64().expect("age") >= 3_600);
+
+    repository
+        .save_node_health(&verdict(now))
+        .expect("save health");
+    let current = status();
+    assert_eq!(current["status"]["chainStateStale"], false);
+    assert!(
+        current["status"]["chainStateAgeSeconds"]
+            .as_u64()
+            .expect("age")
+            < 60
+    );
+
+    // With the loop switched off the verdict stops moving, and the payload
+    // says the workspace is no longer looking.
+    repository
+        .save_rpc_health_monitor_policy(RpcHealthMonitorPolicy {
+            enabled: false,
+            interval_seconds: 30,
+        })
+        .expect("save policy");
+    assert_eq!(status()["status"]["monitoringEnabled"], false);
 }
 
 #[test]
@@ -1233,6 +1317,103 @@ fn alert_routing_form_keeps_the_stored_webhook_when_the_field_is_blank() {
     );
 }
 
+/// The preview shows what the form describes, not what is stored.
+///
+/// It read the saved policy, so an operator who pasted a new webhook URL,
+/// changed provider or lowered the severity floor and then pressed "Show what
+/// would be sent" was shown the request the *old* policy would have produced.
+/// The one thing the preview exists to catch — a target that does not fit the
+/// selected provider — was exactly what it could not see.
+#[test]
+fn alert_preview_renders_the_submitted_values_and_saves_nothing() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let login = post_form(&http, &format!("{base}/login"), &format!("token={TOKEN}"));
+    let session = cookie_value(&login).expect("session cookie set");
+
+    let stored = "https://hooks.slack.com/services/T000/B000/STOREDSECRET";
+    let saved = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/alerts/routing"),
+        &format!(
+            "enabled=Enabled&provider=slack&min_severity=warning&webhook_url={}&timeout_seconds=5",
+            html::urlencoding_lite(stored)
+        ),
+    );
+    assert_eq!(saved.status(), 303);
+
+    let submitted = "https://discord.com/api/webhooks/1/SUBMITTEDSECRET";
+    let preview = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/alerts/routing/preview"),
+        &format!(
+            "enabled=Enabled&provider=discord&min_severity=critical&webhook_url={}&timeout_seconds=5",
+            html::urlencoding_lite(submitted)
+        ),
+    );
+    assert_eq!(preview.status(), 200);
+    let body = preview.into_string().expect("utf-8 preview body");
+    assert!(
+        body.contains("https://discord.com"),
+        "the preview must render the submitted target: {body}"
+    );
+    assert!(
+        !body.contains("hooks.slack.com"),
+        "the preview must not fall back to the stored target: {body}"
+    );
+    assert!(
+        body.contains("critical"),
+        "the sample must carry the submitted severity floor: {body}"
+    );
+    assert!(
+        !body.contains("SUBMITTEDSECRET") && !body.contains("STOREDSECRET"),
+        "a webhook credential reached the browser: {body}"
+    );
+
+    // Nothing was saved: the preview is a read.
+    let repository = Repository::open(&server.db_path).expect("reopen workspace");
+    let policy = repository
+        .load_alert_routing_policy()
+        .expect("routing policy");
+    assert_eq!(policy.provider, neo_nexus::alerts::AlertProvider::Slack);
+    assert_eq!(policy.webhook_url.as_deref(), Some(stored));
+    assert_eq!(
+        policy.min_severity,
+        neo_nexus::events::EventSeverity::Warning
+    );
+}
+
+/// A preview of values a save would refuse says so, instead of showing a
+/// request that could never be sent.
+#[test]
+fn alert_preview_reports_the_refusal_a_save_would_give() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let login = post_form(&http, &format!("{base}/login"), &format!("token={TOKEN}"));
+    let session = cookie_value(&login).expect("session cookie set");
+
+    let preview = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/alerts/routing/preview"),
+        "enabled=Enabled&provider=slack&min_severity=warning&webhook_url=https%3A%2F%2Fhooks.slack.com%2Fservices%2FT%2FB%2FS&timeout_seconds=99",
+    );
+    assert_eq!(preview.status(), 200);
+    let body = preview.into_string().expect("utf-8 preview body");
+    assert!(
+        body.contains("would be refused"),
+        "the preview must carry the verdict a save would give: {body}"
+    );
+    assert!(
+        body.contains("timeout is too long"),
+        "the verdict must name what is wrong: {body}"
+    );
+}
+
 #[test]
 fn settings_watchdog_form_missing_jitter_field_defaults_to_false() {
     let server = spawn_server();
@@ -1438,6 +1619,334 @@ fn node_form(name: &str, client: &str, rpc: &str, p2p: &str) -> String {
         "name={name}&node_type={client}&network=mainnet&binary_path=%2Fopt%2Fneo%2Fnode\
 &runtime_version=&storage_engine=rocksdb&args=&rpc_port={rpc}&p2p_port={p2p}&ws_port="
     )
+}
+
+/// A fleet control that takes selected instances out of service must not be one
+/// click. The content security policy pins `script-src` to a hash of the one
+/// bundled script with no `'unsafe-inline'`, so a prompt drawn by a handler
+/// would never appear — the confirmation has to be a page the server renders.
+#[test]
+fn batch_stop_and_restart_review_first_and_change_nothing_until_confirmed() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let first = create_node(&server.db_path, "batch-one", 26942);
+    let second = create_node(&server.db_path, "batch-two", 26952);
+    let endpoint = format!("{base}/nodes/batch-action");
+
+    for action in ["stop", "restart"] {
+        let review = post_form_as(
+            &http,
+            &session,
+            &endpoint,
+            &format!("action={action}&node_ids={first}&node_ids={second}"),
+        );
+        assert_eq!(
+            review.status(),
+            200,
+            "{action} must answer with a review page"
+        );
+        let body = review.into_string().expect("review page body");
+        assert!(body.contains("Nothing has been changed yet"), "{action}");
+        assert!(body.contains("batch-one") && body.contains("batch-two"));
+        assert!(body.contains(r#"name="confirm" value="yes""#), "{action}");
+    }
+
+    // A read-only sweep is not held up by a confirmation it does not need.
+    let sweep = post_form_as(
+        &http,
+        &session,
+        &endpoint,
+        &format!("action=smoke&node_ids={first}"),
+    );
+    assert_eq!(sweep.status(), 303);
+
+    let confirmed = post_form_as(
+        &http,
+        &session,
+        &endpoint,
+        &format!("action=stop&confirm=yes&node_ids={first}&node_ids={second}"),
+    );
+    assert_eq!(confirmed.status(), 303);
+    assert!(confirmed
+        .header("location")
+        .unwrap_or("")
+        .contains("Batch%20action"));
+}
+
+/// Stopping a lab takes every validator in it out of service at once. The
+/// assistant already reviews a lab operation against the members it planned
+/// for; the page button had no such step, so the first post must change
+/// nothing and the second must carry the confirmation.
+/// A single-validator lab in this workspace: its magic, and the id and name of
+/// its one member. The magic is not part of the repository's public surface,
+/// so it is read from the page the operator would use.
+fn single_validator_lab(
+    server: &Server,
+    http: &ureq::Agent,
+    session: &str,
+) -> (u32, String, String) {
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let binary = server.db_path.with_file_name("lab-neo-go");
+    let package = b"lab runtime bytes";
+    std::fs::write(&binary, package).expect("write lab binary");
+    repo.upsert_runtime_installation(&neo_nexus::runtime::RuntimeInstallation {
+        package_id: "lab-go".to_string(),
+        label: "neo-go".to_string(),
+        version: "0.122".to_string(),
+        node_type: NodeType::NeoGo,
+        platform: neo_nexus::runtime::RuntimePlatform::current(),
+        binary_path: binary,
+        sha256: neo_nexus::snapshots::sha256_bytes(package),
+        signature_verified: false,
+        signer_public_key: None,
+        bytes: package.len() as u64,
+        installed_at_unix: 1_760_000_000,
+    })
+    .expect("installation");
+    let runtime = repo
+        .list_runtime_installations()
+        .expect("installations")
+        .remove(0);
+    let members = repo
+        .create_private_lab(
+            &server._home.path().join("nodes"),
+            neo_nexus::roles::PrivateNetworkTemplate::SingleValidator,
+            &runtime,
+        )
+        .expect("lab");
+    let page = get_page(
+        http,
+        session,
+        &format!("{}/private-network", server.base_url),
+    )
+    .into_string()
+    .expect("labs page");
+    let magic = page
+        .split(r#"name="magic" value=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .and_then(|digits| digits.parse::<u32>().ok())
+        .expect("the labs page names the magic of the lab it lists");
+    let member = members.first().expect("the lab has a validator");
+    (magic, member.id.clone(), member.name.clone())
+}
+
+#[test]
+fn stopping_a_lab_reviews_first_and_changes_nothing_until_confirmed() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let endpoint = format!("{base}/private-network");
+    let (magic, member_id, member_name) = single_validator_lab(&server, &http, &session);
+
+    let review = post_form_as(
+        &http,
+        &session,
+        &endpoint,
+        &format!("action=stop&magic={magic}"),
+    );
+    assert_eq!(
+        review.status(),
+        200,
+        "the first post must answer with a review page"
+    );
+    let body = review.into_string().expect("review body");
+    assert!(body.contains("Stop this lab?"));
+    assert!(body.contains(&member_name));
+    assert!(body.contains(r#"name="confirm" value="yes""#));
+    // The review page pins the members it listed, so the confirmed stop can be
+    // checked against them rather than against whatever the lab holds later.
+    let reviewed = body
+        .split(r#"name="reviewed" value=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the review page pins the members it listed")
+        .to_string();
+    assert_eq!(reviewed, member_id, "the pinned set is this lab's member");
+
+    // Starting is additive and still runs in one step.
+    let started = post_form_as(
+        &http,
+        &session,
+        &endpoint,
+        &format!("action=start&magic={magic}"),
+    );
+    assert_eq!(started.status(), 303);
+
+    let confirmed = post_form_as(
+        &http,
+        &session,
+        &endpoint,
+        &format!(
+            "action=stop&confirm=yes&magic={magic}&reviewed={}",
+            reviewed.replace(',', "%2C")
+        ),
+    );
+    assert_eq!(confirmed.status(), 303);
+    let location = confirmed.header("location").unwrap_or_default().to_string();
+    assert!(
+        !location.contains("flash_kind=danger"),
+        "a stop confirmed against the reviewed members must go through: {location}"
+    );
+}
+
+/// A confirmation that does not carry the members the review page listed — a
+/// replayed form, a stale tab, a hand-made post — must not stop whatever the
+/// lab happens to contain when the click arrives.
+#[test]
+fn a_stop_confirmed_against_the_wrong_members_is_refused() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let endpoint = format!("{base}/private-network");
+    let (magic, member_id, _) = single_validator_lab(&server, &http, &session);
+
+    let unconfirmed = post_form_as(
+        &http,
+        &session,
+        &endpoint,
+        &format!("action=stop&confirm=yes&magic={magic}"),
+    );
+    assert_eq!(unconfirmed.status(), 303);
+    let location = unconfirmed
+        .header("location")
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        location.contains("flash_kind=danger"),
+        "a stop that was never reviewed must be refused: {location}"
+    );
+
+    // A set that names a member this lab does not have is refused as well.
+    let wrong_set = post_form_as(
+        &http,
+        &session,
+        &endpoint,
+        &format!("action=stop&confirm=yes&magic={magic}&reviewed={member_id}%2Cnot-a-node"),
+    );
+    assert_eq!(wrong_set.status(), 303);
+    let location = wrong_set.header("location").unwrap_or_default().to_string();
+    assert!(
+        location.contains("flash_kind=danger"),
+        "a reviewed set the lab does not match must be refused: {location}"
+    );
+
+    let accepted = post_form_as(
+        &http,
+        &session,
+        &endpoint,
+        &format!("action=stop&confirm=yes&magic={magic}&reviewed={member_id}"),
+    );
+    assert_eq!(accepted.status(), 303);
+    let location = accepted.header("location").unwrap_or_default().to_string();
+    assert!(
+        !location.contains("flash_kind=danger"),
+        "the reviewed stop must go through: {location}"
+    );
+}
+
+/// A stored lab profile that no longer resolves says nothing about whether this
+/// member signs. The security tab read that failure as "does not sign blocks" —
+/// the opposite of what the profile might say — and the instance page failed
+/// outright before the tab could say anything at all.
+#[test]
+fn an_unreadable_lab_profile_is_not_reported_as_not_signing() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let (_magic, member_id, _) = single_validator_lab(&server, &http, &session);
+
+    // Move the member outside the committee the profile lists. The profile
+    // still parses, so the page still loads — but the validator key can no
+    // longer be resolved.
+    let db = rusqlite::Connection::open(&server.db_path).expect("workspace database");
+    db.execute(
+        "UPDATE lab_members SET position = 99 WHERE node_id = ?1",
+        rusqlite::params![member_id],
+    )
+    .expect("the stored position is rewritten");
+
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{member_id}?tab=tab-security"),
+    )
+    .into_string()
+    .expect("instance page");
+    assert!(
+        page.contains("Whether this lab member signs blocks could not be read"),
+        "the tab must say it could not tell: {page}"
+    );
+    assert!(
+        !page.contains("This lab member does not sign blocks."),
+        "an unreadable profile must not be reported as a non-signer: {page}"
+    );
+    assert!(
+        page.contains("Could not be read"),
+        "the summary banner must say the signing identity is unknown: {page}"
+    );
+}
+
+/// A `node` parameter that names nothing must not resolve to another instance.
+/// Both pages carry controls that change what an instance runs — a plugin
+/// toggle, a duty assignment — so showing the wrong instance's controls
+/// under a URL that names a different one is how a change lands on a node
+/// nobody chose. A stale bookmark and a deleted instance both end up here.
+#[test]
+fn an_unknown_node_parameter_selects_nothing_on_plugins_and_duties() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    create_node(&server.db_path, "known-node", 26842);
+
+    let plugins = get_page(
+        &http,
+        &session,
+        &format!("{base}/plugins?node=deleted-node"),
+    )
+    .into_string()
+    .expect("plugins page");
+    assert!(plugins.contains("No instance named deleted-node is registered"));
+    assert!(
+        !plugins.contains("Launch configuration"),
+        "no instance was named, so no instance's toggles may be shown"
+    );
+
+    let duties = get_page(&http, &session, &format!("{base}/roles?node=deleted-node"))
+        .into_string()
+        .expect("duties page");
+    assert!(duties.contains("No instance named deleted-node is registered"));
+    assert!(
+        !duties.contains("Show plan"),
+        "the apply form must not arrive preset to an instance the URL never named"
+    );
+
+    // The named instance still works, and an absent parameter still defaults.
+    let known = Repository::open(&server.db_path)
+        .expect("workspace")
+        .list_nodes()
+        .expect("nodes")
+        .into_iter()
+        .find(|node| node.name == "known-node")
+        .expect("the instance exists");
+    let selected = get_page(
+        &http,
+        &session,
+        &format!("{base}/plugins?node={}", known.id),
+    )
+    .into_string()
+    .expect("plugins page");
+    assert!(selected.contains("Launch configuration"));
+    let defaulted = get_page(&http, &session, &format!("{base}/plugins"))
+        .into_string()
+        .expect("plugins page");
+    assert!(defaulted.contains("Launch configuration"));
 }
 
 fn signed_in(http: &ureq::Agent, base: &str) -> String {
@@ -3251,6 +3760,17 @@ fn a_console_with_no_custody_says_so_and_asks_nothing() {
     assert_eq!(page.status(), 200);
     let text = page.into_string().expect("utf-8 body");
     assert!(text.contains("Custody is not configured"), "{text}");
+    // The refusal names a mechanism the operator cannot reach from the console,
+    // so the page also says where signer backends come from and what declares
+    // them, instead of stopping at "not configured".
+    assert!(
+        text.contains("this console cannot add one"),
+        "the page says the console cannot register a backend: {text}"
+    );
+    assert!(
+        text.contains("NEONEXUS_SIGNER_PROFILES_FILE"),
+        "the page names the setting that declares backends: {text}"
+    );
     assert!(
         text.contains("no signer backend is selected for console"),
         "the page explains why custody actions are unavailable: {text}"
@@ -4502,11 +5022,24 @@ fn apply_snapshot_records_snapshot_applied_event_now() {
     let session = signed_in(&http, base);
     let repository = Repository::open(&server.db_path).expect("open workspace");
 
-    // A plain source file applies as a single raw import; its digest is what the
-    // register form carries so the cache and verify stages both accept it.
+    // An archive of the node's data directory; its digest is what the register
+    // form carries so the cache and verify stages both accept it.
     let source_dir = tempfile::tempdir().expect("temp snapshot source");
-    let source_path = source_dir.path().join("chain.acc");
-    std::fs::write(&source_path, "node data package").expect("write snapshot source");
+    let source_path = source_dir.path().join("chain.tar.gz");
+    {
+        let file = std::fs::File::create(&source_path).expect("create archive");
+        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+        let mut builder = tar::Builder::new(encoder);
+        let payload = b"node data package";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(payload.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "chain/CURRENT", std::io::Cursor::new(payload))
+            .expect("append entry");
+        builder.finish().expect("finish archive");
+    }
     let (sha256, _bytes) =
         neo_nexus::snapshots::sha256_file(&source_path).expect("hash snapshot source");
 
@@ -4613,6 +5146,107 @@ fn apply_snapshot_records_snapshot_applied_event_now() {
             .iter()
             .map(|event| (event.kind.to_string(), event.node_id.clone()))
             .collect::<Vec<_>>()
+    );
+}
+
+/// A snapshot that is a single file cannot be placed where a client reads its
+/// chain data. It used to be copied beside the node's own bookkeeping and
+/// journalled as applied; the page now says why, and the apply refuses.
+#[test]
+fn a_single_file_snapshot_is_not_applied_and_says_why() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("open workspace");
+    let source_dir = tempfile::tempdir().expect("temp snapshot source");
+    let source_path = source_dir.path().join("chain.acc");
+    std::fs::write(&source_path, "node data package").expect("write snapshot source");
+    let (sha256, _bytes) =
+        neo_nexus::snapshots::sha256_file(&source_path).expect("hash snapshot source");
+    let node = repository
+        .create_node(NewNode {
+            name: "raw-target".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "v0.1.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 26952,
+            p2p_port: 26953,
+            ws_port: None,
+        })
+        .expect("create node");
+
+    let save = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/save"),
+        &format!(
+            "id=raw-snap&label=Raw+Snapshot&network=testnet&node_type=neo-rs\
+             &source_path={}&source_url=&download_file_name=&download_max_bytes=&expected_sha256={}",
+            html::urlencoding_lite(&source_path.display().to_string()),
+            sha256,
+        ),
+    );
+    assert_eq!(save.status(), 303);
+    let snapshot_id = repository
+        .list_fast_sync_snapshots()
+        .expect("list snapshots")
+        .into_iter()
+        .next()
+        .expect("one snapshot registered")
+        .id;
+    assert_eq!(
+        post_form_as(
+            &http,
+            &session,
+            &format!("{base}/snapshots/{snapshot_id}/cache"),
+            ""
+        )
+        .status(),
+        303
+    );
+    assert_eq!(
+        post_form_as(
+            &http,
+            &session,
+            &format!("{base}/snapshots/{snapshot_id}/verify"),
+            ""
+        )
+        .status(),
+        303
+    );
+
+    let page = get_page(&http, &session, &format!("{base}/snapshots"))
+        .into_string()
+        .expect("snapshots page");
+    assert!(
+        page.contains("NeoNexus cannot apply it to a node"),
+        "the page must say why instead of offering a button"
+    );
+
+    let apply = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/{snapshot_id}/apply/{}", node.id),
+        "",
+    );
+    assert_eq!(apply.status(), 303);
+    let location = apply.header("location").expect("redirect back to node");
+    assert!(
+        location.contains("single"),
+        "the refusal must reach the operator: {location}"
+    );
+    let applied = repository
+        .list_events(RuntimeEventFilter::new(None, "", 50))
+        .expect("events")
+        .into_iter()
+        .any(|event| event.kind.to_string() == "snapshot-applied");
+    assert!(
+        !applied,
+        "a refused apply must not journal an applied snapshot"
     );
 }
 
@@ -5323,6 +5957,76 @@ fn two_instances_and_an_agent_token_for_the_first() -> (Server, String, String, 
     (server, ids[0].clone(), ids[1].clone(), secret)
 }
 
+/// Provisioning again is how an operator responds to a leaked agent secret.
+/// If the old credential kept working, the control would report a rotation
+/// that never happened and the leaked secret would stay live indefinitely.
+#[test]
+fn provisioning_an_agent_token_again_revokes_the_one_it_replaces() {
+    let server = spawn_server();
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "rotate-me".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("neo-cli.dll"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 26742,
+            p2p_port: 26743,
+            ws_port: None,
+        })
+        .expect("create node");
+    let http = agent();
+    let base = &server.base_url;
+    let login = post_form(&http, &format!("{base}/login"), &format!("token={TOKEN}"));
+    let session = cookie_value(&login).expect("session cookie set");
+    let provision = format!("{base}/nodes/{}/agent/token", node.id);
+
+    // The credential an operator would be rotating away from: issued earlier,
+    // still live, and — this is the point — still known to whoever holds it.
+    let leaked_secret = repository
+        .create_api_token(
+            "hermes-agent-rotate-me",
+            vec![TokenPermission::HermesAgent(node.id.clone())],
+            None,
+        )
+        .expect("earlier credential")
+        .1;
+    assert!(repository
+        .verify_token_secret(&leaked_secret)
+        .expect("verify runs")
+        .is_some());
+
+    let response = post_form_as(&http, &session, &provision, "");
+    assert_eq!(response.status(), 200);
+    let body = response.into_string().expect("response body");
+    assert!(
+        body.contains("Hermes Agent Scoped Token Provisioned"),
+        "the new secret is shown once, on this response"
+    );
+
+    assert!(
+        repository
+            .verify_token_secret(&leaked_secret)
+            .expect("verify runs")
+            .is_none(),
+        "the credential being replaced must stop working"
+    );
+    let live = repository
+        .list_api_tokens()
+        .expect("tokens listed")
+        .into_iter()
+        .filter(|token| {
+            token
+                .permissions
+                .contains(&TokenPermission::HermesAgent(node.id.clone()))
+        })
+        .count();
+    assert_eq!(live, 1, "one live credential per instance, not two");
+}
+
 /// A credential issued to one instance is that instance's identity, not a
 /// workbench login. It must not reach another instance's routes, and it must
 /// not reach the fleet-wide ones at all — the same boundary a cloud instance
@@ -5455,6 +6159,256 @@ fn mcp_call(
     (status, response.into_string().unwrap_or_default())
 }
 
+/// The console showed which plugins apply to a node and the tool surface did
+/// not, so a copilot asked to explain a launch configuration had no way to read
+/// it. The tool says what it cannot know: it reads the workspace record, not
+/// the running process.
+#[test]
+fn the_agent_can_read_its_nodes_plugin_state() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(
+        listed.contains("get_plugin_state"),
+        "the node-scoped tool list does not offer the plugin state: {listed}"
+    );
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_plugin_state"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    // The answer travels as the text of an MCP content block, so its own
+    // JSON quotes reach the wire escaped.
+    assert!(body.contains("\\\"plugins\\\""), "{body}");
+    assert!(
+        body.contains("\\\"decided_by\\\""),
+        "the answer must say who decides each entry: {body}"
+    );
+    assert!(
+        body.contains("RpcServer"),
+        "a neo-cli node's own catalog was not answered: {body}"
+    );
+}
+
+/// An enrolment is not a grant to restart the node. It used to arrive with one
+/// from a pre-checked box in the node editor, so the same provisioning step gave
+/// a machine restart authority or none at all depending only on how the node had
+/// been created.
+#[test]
+fn enrolling_an_agent_does_not_grant_autonomous_healing() {
+    let association = neo_nexus::agents::HermesAgentAssociation::enrolled("node-1");
+    assert!(association.enabled);
+    assert!(
+        !association.autonomous_healing,
+        "enrolment must not grant restart authority"
+    );
+    assert!(
+        association.agent_version.is_empty(),
+        "the console cannot know what is deployed on the agent host"
+    );
+    assert!(association.is_enrolled());
+    assert!(!neo_nexus::agents::HermesAgentAssociation::unenrolled("node-1").is_enrolled());
+}
+
+/// A heartbeat that carries no version is a liveness report and nothing more.
+/// Writing a default over it replaced a version an earlier heartbeat had
+/// actually reported, so an agent that identified itself once was recorded as
+/// running something it never claimed.
+#[test]
+fn a_bare_heartbeat_does_not_overwrite_a_reported_agent_version() {
+    let server = spawn_server();
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "versioned".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("neo-cli.dll"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 26842,
+            p2p_port: 26843,
+            ws_port: None,
+        })
+        .expect("create node");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node.id,
+        ))
+        .expect("save association");
+
+    assert!(repository
+        .record_hermes_heartbeat(&node.id, Some("9.9.9"))
+        .expect("first heartbeat"));
+    assert!(repository
+        .record_hermes_heartbeat(&node.id, None)
+        .expect("bare heartbeat"));
+
+    let association = repository
+        .load_hermes_agent(&node.id)
+        .expect("load association")
+        .expect("an association exists");
+    assert_eq!(
+        association.agent_version, "9.9.9",
+        "a bare heartbeat overwrote the version the agent reported"
+    );
+    assert!(
+        association.last_heartbeat_unix.is_some(),
+        "the bare heartbeat must still count as liveness"
+    );
+}
+
+/// Provisioning is how an operator rotates a leaked credential. Doing it for an
+/// agent they had switched off reported a successful rotation and handed back a
+/// secret every tool call refuses.
+#[test]
+fn provisioning_a_token_switches_a_disabled_agent_back_on() {
+    let server = spawn_server();
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "switched-off".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("neo-cli.dll"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 26942,
+            p2p_port: 26943,
+            ws_port: None,
+        })
+        .expect("create node");
+    let mut association = neo_nexus::agents::HermesAgentAssociation::enrolled(&node.id);
+    association.enabled = false;
+    repository
+        .save_hermes_agent(&association)
+        .expect("save association");
+
+    let http = agent();
+    let base = &server.base_url;
+    let login = post_form(&http, &format!("{base}/login"), &format!("token={TOKEN}"));
+    let session = cookie_value(&login).expect("session cookie set");
+    let response = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/agent/token", node.id),
+        "",
+    );
+    assert_eq!(response.status(), 200);
+
+    let association = repository
+        .load_hermes_agent(&node.id)
+        .expect("load association")
+        .expect("an association exists");
+    assert!(
+        association.enabled,
+        "the rotation reported success and left the agent disabled"
+    );
+    assert!(
+        !association.autonomous_healing,
+        "a rotation must not grant restart authority"
+    );
+}
+
+/// A confined credential is promised it will not see another instance named. A
+/// peer called `db1` used to walk straight through, because names shorter than
+/// four characters were left alone as "probably an ordinary word".
+#[test]
+fn a_confined_credential_does_not_see_a_short_peer_name() {
+    let server = spawn_server();
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let subject = repository
+        .create_node(NewNode {
+            name: "subject".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("neo-cli.dll"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 27042,
+            p2p_port: 27043,
+            ws_port: None,
+        })
+        .expect("create subject");
+    repository
+        .create_node(NewNode {
+            name: "db1".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("neo-cli.dll"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 27044,
+            p2p_port: 27045,
+            ws_port: None,
+        })
+        .expect("create peer");
+    let secret = repository
+        .create_api_token(
+            "agent-subject",
+            vec![TokenPermission::HermesAgent(subject.id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &subject.id,
+        ))
+        .expect("save association");
+    repository
+        .record_event(neo_nexus::events::NewRuntimeEvent {
+            node_id: Some(subject.id.clone()),
+            node_name: Some("subject".to_string()),
+            kind: neo_nexus::events::EventKind::NodeUpdated,
+            severity: neo_nexus::events::EventSeverity::Info,
+            message: "watchdog acted with db1 on the same chain".to_string(),
+        })
+        .expect("record event");
+
+    let http = agent();
+    let base = &server.base_url;
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &subject.id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_runtime_events"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("another node"),
+        "the peer was not named at all: {body}"
+    );
+    assert!(
+        !body.contains("db1"),
+        "a short peer name survived confinement: {body}"
+    );
+}
+
 /// Holding a credential is not the same as the operator having switched the
 /// copilot on. An instance with no agent association exposes no tool surface.
 #[test]
@@ -5507,7 +6461,7 @@ fn autonomous_restart_needs_the_grant_rather_than_the_absence_of_a_refusal() {
     let base = &server.base_url;
     let repository = Repository::open(&server.db_path).expect("workspace");
 
-    let mut association = neo_nexus::agents::HermesAgentAssociation::new(&node_a);
+    let mut association = neo_nexus::agents::HermesAgentAssociation::enrolled(&node_a);
     association.autonomous_healing = false;
     repository
         .save_hermes_agent(&association)
@@ -5550,7 +6504,9 @@ fn an_instance_copilot_cannot_export_the_whole_workspace() {
     let base = &server.base_url;
     Repository::open(&server.db_path)
         .expect("workspace")
-        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::new(&node_a))
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
         .expect("enrol the agent");
 
     let (status, listed) = mcp_call(
@@ -5633,6 +6589,105 @@ fn an_instance_copilot_cannot_export_the_whole_workspace() {
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"compare_chain_state"}}"#,
     );
     assert_eq!(status, 403);
+}
+
+/// A client that follows the MCP handshake connects, pings and is answered in
+/// the JSON-RPC envelope. A body it cannot parse comes back as a parse error
+/// rather than as an HTTP status it has no way to read.
+#[test]
+fn the_mcp_endpoint_completes_the_handshake_and_reports_malformed_envelopes() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    Repository::open(&server.db_path)
+        .expect("workspace")
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("enrol the agent");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}"#,
+    );
+    assert_eq!(status, 200, "initialize was refused: {body}");
+    let hello = serde_json::from_str::<serde_json::Value>(&body).expect("initialize response");
+    // The client asked for a revision this server does not speak and is told
+    // which one it does, rather than refused.
+    assert_eq!(hello["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(hello["result"]["serverInfo"]["name"], "neonexus");
+    assert!(hello["result"]["serverInfo"]["version"].is_string());
+    assert!(hello["result"]["capabilities"]["tools"].is_object());
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    );
+    assert_eq!(status, 202, "a notification was answered: {body}");
+    assert!(body.is_empty(), "a notification produced a body: {body}");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#,
+    );
+    assert_eq!(status, 200, "ping was refused: {body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).expect("ping response")["result"],
+        serde_json::json!({})
+    );
+
+    let (status, body) = mcp_call(&http, base, &node_a, &secret, "{not json");
+    assert_eq!(status, 400, "a malformed body was not reported: {body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).expect("parse error")["error"]["code"],
+        -32700
+    );
+
+    let (status, body) = mcp_call(&http, base, &node_a, &secret, r#"{"jsonrpc":"2.0","id":3}"#);
+    assert_eq!(
+        status, 400,
+        "a body without a method was not reported: {body}"
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).expect("invalid request")["error"]["code"],
+        -32600
+    );
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"1.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 400, "another dialect was answered: {body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).expect("version refusal")["error"]["code"],
+        -32600
+    );
+
+    // A caller that never sent the field is still served.
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"id":5,"method":"tools/list"}"#,
+    );
+    assert_eq!(
+        status, 200,
+        "a caller without the version field was refused: {listed}"
+    );
+    assert!(listed.contains("get_node_status"));
 }
 
 #[test]
@@ -6592,7 +7647,7 @@ fn hermes_stop_start_circuit_breaker_and_non_admin_snapshot_are_enforced() {
     let repository = Repository::open(&server.db_path).expect("workspace");
 
     // 1. Enrolled with autonomous_healing = false -> stop_node and start_node are forbidden
-    let mut assoc = neo_nexus::agents::HermesAgentAssociation::new(&node_a);
+    let mut assoc = neo_nexus::agents::HermesAgentAssociation::enrolled(&node_a);
     assoc.autonomous_healing = false;
     repository
         .save_hermes_agent(&assoc)
@@ -6674,6 +7729,352 @@ fn hermes_stop_start_circuit_breaker_and_non_admin_snapshot_are_enforced() {
     assert_eq!(
         status, 403,
         "non-admin multi-scope token allowed snapshot: {body}"
+    );
+}
+
+/// A refusal is journalled as itself, and it spends none of the budget that
+/// refused it.
+///
+/// The refusal used to borrow the kind of the action it was refusing —
+/// `NodeStartFailed`, one of the kinds the breaker counts — so the journal
+/// stated that a start had failed when nothing had been attempted, the entry
+/// was counted by the very filter that produced it, and a model retrying
+/// against the refusal appended another one: a routable Critical alert on every
+/// retry, and a budget that could never recover on its own.
+#[test]
+fn a_refused_agent_action_is_journalled_as_itself_and_spends_no_budget() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+
+    // The breaker only counts for an agent that may act, and enrolment no
+    // longer hands that grant out by default.
+    let mut assoc = neo_nexus::agents::HermesAgentAssociation::enrolled(&node_a);
+    assoc.autonomous_healing = true;
+    repository
+        .save_hermes_agent(&assoc)
+        .expect("save association");
+    for idx in 0..5 {
+        repository
+            .record_event(neo_nexus::events::NewRuntimeEvent {
+                node_id: Some(node_a.clone()),
+                node_name: Some("alpha".to_string()),
+                kind: neo_nexus::events::EventKind::NodeRestarted,
+                severity: neo_nexus::events::EventSeverity::Warning,
+                message: format!("restart #{idx}"),
+            })
+            .expect("record restart event");
+    }
+
+    for id in [1, 2] {
+        let (status, body) = mcp_call(
+            &http,
+            base,
+            &node_a,
+            &secret,
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"restart_node"}}}}"#
+            ),
+        );
+        assert_eq!(status, 200);
+        assert!(body.contains("Circuit breaker active"), "{body}");
+        assert!(
+            body.contains("5/5"),
+            "a refusal must not spend the budget that refused it: {body}"
+        );
+    }
+
+    let events = repository
+        .list_events(neo_nexus::events::RuntimeEventFilter::new(None, "", 200).for_node(&node_a))
+        .expect("read the journal");
+    let refusals = events
+        .iter()
+        .filter(|event| event.kind == neo_nexus::events::EventKind::AgentActionRefused)
+        .count();
+    assert_eq!(refusals, 2, "{events:?}");
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.kind == neo_nexus::events::EventKind::NodeStartFailed),
+        "nothing was started, so nothing may be journalled as a failed start: {events:?}"
+    );
+    for event in events
+        .iter()
+        .filter(|event| event.kind == neo_nexus::events::EventKind::AgentActionRefused)
+    {
+        assert_eq!(
+            event.severity,
+            neo_nexus::events::EventSeverity::Warning,
+            "a refusal is a policy event, not a node failure"
+        );
+    }
+}
+
+/// The page describes the breaker the tools enforce, and stays silent when
+/// there is nothing autonomous to permit.
+///
+/// The badge counted two kinds over the newest fifty events while enforcement
+/// counts four over two thousand rows, so five starts and stops tripped the
+/// breaker while the page read armed. It also printed "autonomous recovery
+/// permitted" beside "Autonomous Self-Healing: Off", and turned a journal it
+/// could not read into green.
+#[test]
+fn the_node_page_reports_the_breaker_the_tools_enforce() {
+    let (server, node_a, _node_b, _secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let url = format!("{base}/nodes/{node_a}?tab=tab-security");
+
+    let mut assoc = neo_nexus::agents::HermesAgentAssociation::enrolled(&node_a);
+    // The badge only describes a breaker for an agent that may act, and
+    // enrolment no longer hands that grant out by default.
+    assoc.autonomous_healing = true;
+    repository
+        .save_hermes_agent(&assoc)
+        .expect("save association");
+    let page = get_page(&http, &session, &url)
+        .into_string()
+        .expect("node page");
+    assert!(page.contains("Breaker Armed (0/5)"), "{page}");
+
+    // Stops and starts are part of the enforced budget; they were invisible to
+    // the badge's own count.
+    for kind in [
+        neo_nexus::events::EventKind::NodeRestarted,
+        neo_nexus::events::EventKind::NodeStarted,
+        neo_nexus::events::EventKind::NodeStopped,
+        neo_nexus::events::EventKind::NodeStarted,
+        neo_nexus::events::EventKind::NodeRestarted,
+    ] {
+        repository
+            .record_event(neo_nexus::events::NewRuntimeEvent {
+                node_id: Some(node_a.clone()),
+                node_name: Some("alpha".to_string()),
+                kind,
+                severity: neo_nexus::events::EventSeverity::Info,
+                message: "lifecycle action".to_string(),
+            })
+            .expect("record lifecycle event");
+    }
+    let page = get_page(&http, &session, &url)
+        .into_string()
+        .expect("node page");
+    assert!(page.contains("Breaker Tripped (5/5)"), "{page}");
+
+    assoc.autonomous_healing = false;
+    repository.save_hermes_agent(&assoc).expect("pause healing");
+    let page = get_page(&http, &session, &url)
+        .into_string()
+        .expect("node page");
+    assert!(
+        !page.contains("Breaker"),
+        "with healing off there is no autonomous recovery to permit: {page}"
+    );
+}
+
+/// A window that ends inside a line is not a node that wrote nothing.
+///
+/// The CLI, the page and the diagnosis all separate the two. The agent's log
+/// tool did not, and `diagnose()` offers it as the next step — so a model told
+/// "no recent log output" could restart a node that is printing one very long
+/// line.
+#[test]
+fn the_agent_log_tool_separates_an_empty_log_from_a_window_with_no_complete_line() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+
+    let logs_dir = server.db_path.parent().expect("root").join("logs");
+    std::fs::create_dir_all(&logs_dir).expect("logs directory");
+    let path = logs_dir.join(format!("{}-{}.log", NodeType::NeoCli, node_a));
+    // One line longer than the tool's 64 KiB window, and no newline in it.
+    std::fs::write(&path, "x".repeat(80 * 1024)).expect("write the log");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_node_logs"}}"#,
+    );
+    assert_eq!(status, 200);
+    assert!(
+        body.contains("No complete line"),
+        "a window with no complete line must not read as a node that wrote nothing: {body}"
+    );
+    assert!(
+        !body.contains("No log output recorded"),
+        "the empty-log sentence must not be used for a file with bytes in it: {body}"
+    );
+}
+
+/// An operator's hold on automatic restarts is a per-node decision the
+/// watchdog already honours. The agent's own restart and start tools did not,
+/// so `get_node_status` could report "Restart Held: true" to a model whose
+/// next call restarted the node anyway. The journal it reads back is scoped to
+/// the same instance, and a message that names the other instance does not
+/// carry that name out.
+#[test]
+fn a_held_node_is_not_restarted_by_its_agent_and_the_journal_stays_node_scoped() {
+    let (server, node_a, node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+
+    let mut assoc = neo_nexus::agents::HermesAgentAssociation::enrolled(&node_a);
+    assoc.autonomous_healing = true;
+    repository
+        .save_hermes_agent(&assoc)
+        .expect("save association");
+    repository
+        .hold_node_restarts(&node_a, "operator is editing the config", 1_700_000_000)
+        .expect("hold restarts");
+
+    for tool in ["restart_node", "start_node"] {
+        let (status, body) = mcp_call(
+            &http,
+            base,
+            &node_a,
+            &secret,
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{tool}"}}}}"#
+            ),
+        );
+        assert_eq!(status, 200, "{tool}: {body}");
+        assert!(
+            body.contains("holding automatic restarts"),
+            "{tool} ignored the operator's hold: {body}"
+        );
+    }
+
+    repository
+        .record_event(neo_nexus::events::NewRuntimeEvent {
+            node_id: Some(node_a.clone()),
+            node_name: Some("tenant-a".to_string()),
+            kind: neo_nexus::events::EventKind::NodeRestarted,
+            severity: neo_nexus::events::EventSeverity::Warning,
+            message: format!("watchdog compared this node against peer {node_b}"),
+        })
+        .expect("record peer event");
+    repository
+        .record_event(neo_nexus::events::NewRuntimeEvent {
+            node_id: Some(node_b.clone()),
+            node_name: Some("tenant-b".to_string()),
+            kind: neo_nexus::events::EventKind::NodeStarted,
+            severity: neo_nexus::events::EventSeverity::Info,
+            message: "tenant-b started".to_string(),
+        })
+        .expect("record the other instance's event");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_runtime_events","arguments":{"limit":20}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("node-restarted"),
+        "the agent cannot read back its own actions: {body}"
+    );
+    assert!(
+        !body.contains(&node_b) && !body.contains("tenant-b"),
+        "another instance reached a credential confined to one: {body}"
+    );
+
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200);
+    assert!(
+        listed.contains("get_runtime_events"),
+        "the journal tool is not offered: {listed}"
+    );
+}
+
+/// A credential confined to one instance is the one handed to a third-party
+/// model. The host path of a binary and of the managed config names the
+/// console's user and install layout, so the confined answers carry file names.
+#[test]
+fn a_confined_agent_reads_file_names_rather_than_host_paths() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    let node = repo
+        .create_node(NewNode {
+            name: "paths".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("/opt/neonexus/bin/neo-node"),
+            args: Vec::new(),
+            runtime_version: "0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 31432,
+            p2p_port: 31433,
+            ws_port: None,
+        })
+        .expect("create node");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node.id,
+    ))
+    .expect("save hermes");
+    let (_tok, secret) = repo
+        .create_api_token(
+            "paths-tok",
+            vec![TokenPermission::HermesAgent(node.id.clone())],
+            None,
+        )
+        .expect("create token");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node.id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_node_iac","arguments":{"format":"json"}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        !body.contains("/opt/neonexus"),
+        "the IaC spec exported the binary's host path to a confined credential: {body}"
+    );
+    assert!(
+        body.contains("neo-node"),
+        "the file name is missing: {body}"
+    );
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node.id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"check_config_drift"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("envelope");
+    let text = envelope["result"]["content"][0]["text"]
+        .as_str()
+        .expect("drift text");
+    let report: serde_json::Value = serde_json::from_str(text).expect("drift report");
+    let path = report["config_path"].as_str().expect("config path");
+    assert!(
+        !path.contains('/') && !path.contains('\\'),
+        "the drift report exported a host path to a confined credential: {path}"
     );
 }
 
@@ -7078,7 +8479,14 @@ fn logs_download_level_filter_and_per_node_clear_work() {
         &format!("{base}/nodes/{}/logs/download?query=super-secret-pw", n1.id),
     );
     assert_eq!(secret_search.status(), 200);
-    assert!(secret_search.into_string().expect("text").is_empty());
+    // The search runs over the masked text, so a secret is never found. The
+    // file still says what it is: an empty body would leave a reader unable
+    // to tell "no match" from "no log at all".
+    let secret_body = secret_search.into_string().expect("text");
+    assert!(!secret_body.contains("super-secret-pw"));
+    assert!(!secret_body.contains("INFO healthy"));
+    assert!(!secret_body.contains("failed disk check"));
+    assert!(secret_body.contains("# lines: 0 of 0 matching lines in that window"));
     let unknown = get_page(&http, &session, &format!("{base}/logs?node=missing-node"))
         .into_string()
         .expect("html");
@@ -7098,6 +8506,11 @@ fn logs_download_level_filter_and_per_node_clear_work() {
     let dl_body = dl.into_string().expect("text");
     assert!(dl_body.contains("failed disk check"));
     assert!(!dl_body.contains("super-secret-pw"));
+    // The file states its own scope. A download that silently held 200 lines
+    // of a longer log looked exactly like a complete one.
+    assert!(dl_body.contains("# NeoNexus log export"));
+    assert!(dl_body.contains("# window: the whole file"));
+    assert!(dl_body.contains("# lines: 2 of 2 matching lines in that window"));
 
     let clear = post_form_as(
         &http,
@@ -7157,8 +8570,10 @@ fn mcp_check_config_drift_reports_status_for_enrolled_node() {
             ws_port: None,
         })
         .expect("create node");
-    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::new(&node.id))
-        .expect("save hermes");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node.id,
+    ))
+    .expect("save hermes");
     let (_tok, secret) = repo
         .create_api_token(
             "mcp-drift-tok",
@@ -7244,7 +8659,7 @@ fn node_network_update_role_plugin_return_to_and_catalog_delete_work() {
         &session,
         &format!("{base}/plugins/{}/toggle", node.id),
         &format!(
-            "plugin_id=rpc-server&enable=true&return_to={}",
+            "plugin=RpcServer&enable=true&return_to={}",
             html::urlencoding_lite(&format!("/nodes/{}?tab=tab-storage", node.id))
         ),
     );
@@ -7253,6 +8668,13 @@ fn node_network_update_role_plugin_return_to_and_catalog_delete_work() {
         .header("location")
         .unwrap_or("")
         .contains("tab=tab-storage"));
+    assert!(
+        repo.list_plugin_states(&node.id)
+            .expect("plugin states")
+            .iter()
+            .any(|state| state.plugin_id.to_string() == "RpcServer" && state.enabled),
+        "the toggle the page offers has to reach the launch configuration"
+    );
 
     repo.upsert_runtime_catalog_profile(&neo_nexus::runtime::RuntimeCatalogProfile {
         id: "cat-del-test".to_string(),
@@ -7280,6 +8702,238 @@ fn node_network_update_role_plugin_return_to_and_catalog_delete_work() {
         .is_empty());
 }
 
+#[test]
+fn the_console_verifies_a_release_package_and_journals_it() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+
+    let page = get_page(&http, &session, &format!("{base}/operations"));
+    assert_eq!(page.status(), 200);
+    let text = page.into_string().expect("html");
+    assert!(
+        text.contains(r#"action="/operations/release-verify""#),
+        "the operations page offers the form: {text}"
+    );
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let binary = temp.path().join("neo-nexus-test");
+    std::fs::write(&binary, b"native binary bytes").expect("write binary");
+    let dist = temp.path().join("dist");
+    let package = neo_nexus::release_pack::ReleasePackager::package_binary(
+        &binary,
+        &dist,
+        "9.8.7",
+        neo_nexus::release_pack::ReleasePackagePlatform {
+            os: "linux".to_string(),
+            arch: "x86_64".to_string(),
+        },
+    )
+    .expect("package");
+
+    let verified = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/operations/release-verify"),
+        &format!(
+            "package_path={}",
+            html::urlencoding_lite(&dist.display().to_string())
+        ),
+    );
+    assert_eq!(verified.status(), 200);
+    let body = verified.into_string().expect("html");
+    assert!(
+        body.contains("no difference between this package and its manifest"),
+        "the page reports what the verifier found: {body}"
+    );
+    assert!(body.contains(&package.package_id), "{body}");
+    assert!(body.contains("integrity only"), "{body}");
+
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    let journalled = || {
+        repo.list_events(RuntimeEventFilter::of_kind(
+            neo_nexus::events::EventKind::ReleasePackageVerified,
+            10,
+        ))
+        .expect("events")
+    };
+    let events = journalled();
+    assert_eq!(events.len(), 1, "one verification journalled");
+    assert!(events[0].message.contains(&package.package_id));
+    assert!(events[0].message.contains("integrity only"));
+
+    // A path that is not there comes back with the path as typed, and leaves
+    // no entry claiming a package was verified.
+    let missing = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/operations/release-verify"),
+        "package_path=%2Fsrv%2Fno-such-package",
+    );
+    assert_eq!(missing.status(), 200);
+    let missing_body = missing.into_string().expect("html");
+    assert!(
+        missing_body.contains("This package did not verify"),
+        "{missing_body}"
+    );
+    assert!(
+        missing_body.contains("/srv/no-such-package"),
+        "the typed path survives the refusal: {missing_body}"
+    );
+    assert_eq!(journalled().len(), 1, "a refusal is not journalled");
+
+    // Publisher authentication needs both halves; one alone is refused before
+    // anything is read.
+    let half = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/operations/release-verify"),
+        "package_path=%2Fsrv%2Fno-such-package&trusted_public_key=AAAA",
+    );
+    assert_eq!(half.status(), 200);
+    let half_body = half.into_string().expect("html");
+    assert!(
+        half_body.contains("needs a detached signature path"),
+        "{half_body}"
+    );
+}
+#[test]
+fn a_snapshot_catalogue_can_be_browsed_and_an_entry_registered() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+
+    let repo = Repository::open(&server.db_path).expect("reopen repo");
+    let node = repo
+        .create_node(NewNode {
+            name: "catalog-node".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-go"),
+            args: Vec::new(),
+            runtime_version: "0.106.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32432,
+            p2p_port: 32433,
+            ws_port: None,
+        })
+        .expect("create node");
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let catalog_path = temp.path().join("snapshot-catalog.json");
+    std::fs::write(
+        &catalog_path,
+        serde_json::json!({
+            "schema_version": 1,
+            "snapshots": [
+                {
+                    "id": "neo-go-testnet-1",
+                    "label": "neo-go Testnet",
+                    "network": "testnet",
+                    "node_type": "neo-go",
+                    "url": "https://snapshots.example.com/neo-go-testnet.acc",
+                    "file_name": "neo-go-testnet.acc",
+                    "expected_sha256": "a".repeat(64),
+                    "max_bytes": 4096
+                },
+                {
+                    "id": "neo-cli-mainnet-1",
+                    "label": "neo-cli Mainnet",
+                    "network": "mainnet",
+                    "node_type": "neo-cli",
+                    "url": "https://snapshots.example.com/neo-cli-mainnet.acc",
+                    "file_name": "neo-cli-mainnet.acc",
+                    "expected_sha256": "b".repeat(64)
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .expect("write catalog");
+    let source = html::urlencoding_lite(&catalog_path.display().to_string());
+
+    let page = get_page(&http, &session, &format!("{base}/snapshots"));
+    assert_eq!(page.status(), 200);
+    assert!(page
+        .into_string()
+        .expect("html")
+        .contains(r#"action="/snapshots/catalog""#));
+
+    let browse = |node: Option<&str>| {
+        let body = match node {
+            Some(node) => format!("source={source}&node={}", html::urlencoding_lite(node)),
+            None => format!("source={source}"),
+        };
+        let response = post_form_as(&http, &session, &format!("{base}/snapshots/catalog"), &body);
+        assert_eq!(response.status(), 200);
+        response.into_string().expect("html")
+    };
+
+    let all = browse(None);
+    assert!(all.contains("2 entries in this catalogue"), "{all}");
+    assert!(all.contains("neo-go Testnet"), "{all}");
+    assert!(all.contains("neo-cli Mainnet"), "{all}");
+    assert!(all.contains("no signature was checked"), "{all}");
+
+    // Focused on one node, only what that node could apply is offered.
+    let focused = browse(Some(&node.id));
+    assert!(focused.contains("1 of 2 entries match"), "{focused}");
+    assert!(focused.contains("neo-go Testnet"), "{focused}");
+    assert!(!focused.contains("neo-cli Mainnet"), "{focused}");
+
+    // A source that is not there comes back with the source as typed.
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/catalog"),
+        "source=%2Fsrv%2Fno-such-catalog.json",
+    );
+    assert_eq!(refused.status(), 200);
+    let refused_body = refused.into_string().expect("html");
+    assert!(
+        refused_body.contains("This catalogue was not loaded"),
+        "{refused_body}"
+    );
+    assert!(
+        refused_body.contains("/srv/no-such-catalog.json"),
+        "{refused_body}"
+    );
+
+    // A remote catalogue without a signature is refused before anything is fetched.
+    let unsigned = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/catalog"),
+        "source=https%3A%2F%2Fsnapshots.example.com%2Fc.json",
+    );
+    let unsigned_body = unsigned.into_string().expect("html");
+    assert!(
+        unsigned_body.contains("require an Ed25519 signature"),
+        "{unsigned_body}"
+    );
+
+    // Registering an entry goes through the ordinary save handler.
+    let saved = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/save"),
+        &format!(
+            "id=neo-go-testnet-1&label=neo-go+Testnet&network=testnet&node_type=neo-go\
+             &source_path=&source_url=https%3A%2F%2Fsnapshots.example.com%2Fneo-go-testnet.acc\
+             &download_file_name=neo-go-testnet.acc&download_max_bytes=4096&expected_sha256={}",
+            "a".repeat(64)
+        ),
+    );
+    assert_eq!(saved.status(), 303);
+    let snapshots = repo.list_fast_sync_snapshots().expect("snapshots");
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].id, "neo-go-testnet-1");
+
+    let after = browse(Some(&node.id));
+    assert!(after.contains("already registered"), "{after}");
+}
 #[test]
 fn node_rpc_console_and_api_logs_tail_enforce_boundaries() {
     let server = spawn_server();
@@ -7319,6 +8973,22 @@ fn node_rpc_console_and_api_logs_tail_enforce_boundaries() {
         rpc_body.contains("Start this node before sending a read-only JSON-RPC query"),
         "expected stopped node notice in RPC console: {rpc_body}"
     );
+    // A console command is an action taken against a node, so it is journalled
+    // whether or not the node could answer, and the page lists what it just ran.
+    assert!(
+        rpc_body.contains("console command(s) journalled on this node"),
+        "expected the console history list: {rpc_body}"
+    );
+    let journal_repo = Repository::open(&server.db_path).expect("reopen repo");
+    let console_events = journal_repo
+        .list_events(
+            RuntimeEventFilter::of_kind(neo_nexus::events::EventKind::RpcConsoleCommand, 10)
+                .for_node(&node.id),
+        )
+        .expect("console events");
+    assert_eq!(console_events.len(), 1, "one console command journalled");
+    assert!(console_events[0].message.contains("getversion"));
+    assert!(console_events[0].message.contains("refused"));
 
     let logs_dir = server.db_path.parent().expect("root").join("logs");
     std::fs::create_dir_all(&logs_dir).expect("mkdir");
@@ -7509,9 +9179,1668 @@ fn wallet_validate_bind_verify_and_security_posture_work() {
     .into_string()
     .expect("html");
     assert!(sec_page.contains("Private Key Protection Posture"));
-    assert!(sec_page.contains("Zero Key Ingress"));
+    // The posture row used to claim "Zero Key Ingress": that raw private keys,
+    // WIFs, NEP-2 payloads and passphrases are never accepted. A signer wallet
+    // must carry an encrypted NEP-2 key, and its unlock password is accepted
+    // and written into the node's managed config, so the claim was false.
+    assert!(sec_page.contains("Key material this workspace accepts"));
+    assert!(!sec_page.contains("Zero Key Ingress"));
+    assert!(sec_page.contains("unlock password is accepted"));
+    // There is no console control that can probe the agent for liveness.
+    assert!(!sec_page.contains("Test Ping"));
+    assert!(!sec_page.contains("/agent/test-ping"));
     assert!(!sec_page.contains(r#"name="private_key""#));
     assert!(!sec_page.contains(r#"name="passphrase""#));
     assert!(!sec_page.contains(r#"name="nep2""#));
     assert!(!sec_page.contains("/signer/keys/import"));
+}
+
+/// A node launched with `-c` or `--config-path` gets no managed config, so the
+/// page must not claim NeoNexus is asking for those binds. The tab carried its
+/// own narrower rule than the launcher and missed both spellings.
+#[test]
+fn the_ports_tab_uses_the_launchers_rule_for_an_operator_config() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo
+        .create_node(NewNode {
+            name: "operator-config".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-go"),
+            args: vec!["-c".to_string(), "mine.yml".to_string()],
+            runtime_version: "v0.122.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 26970,
+            p2p_port: 26971,
+            ws_port: None,
+        })
+        .expect("node");
+
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}?tab=tab-networking", node.id),
+    )
+    .into_string()
+    .expect("networking tab");
+    assert!(
+        page.contains("NeoNexus did not write"),
+        "a node launched with -c reads a config NeoNexus did not write"
+    );
+}
+
+/// The P2P bind a page states has to be the one the generator writes. Only
+/// neo-go and Neo X Geth write a bind address at all; the other three clients
+/// carry a port and leave the bind to themselves, so the tab used to claim a
+/// setting the workspace never wrote — and the endpoints card offered a
+/// loopback multiaddress for a node that listens on every interface.
+#[test]
+fn the_ports_tab_states_only_the_p2p_bind_neonexus_actually_writes() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let make = |name: &str, node_type: NodeType, version: &str, rpc: u16| {
+        repo.create_node(NewNode {
+            name: name.to_string(),
+            node_type,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./client"),
+            args: Vec::new(),
+            runtime_version: version.to_string(),
+            storage_engine: node_type.default_storage_engine(),
+            rpc_port: rpc,
+            p2p_port: rpc + 1,
+            ws_port: None,
+        })
+        .expect("node")
+    };
+    let neo_rs = make("binds-itself", NodeType::NeoRs, "0.8.0", 26980);
+    let neo_go = make("binds-all", NodeType::NeoGo, "v0.122.0", 26984);
+
+    let rs_page = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}?tab=tab-networking", neo_rs.id),
+    )
+    .into_string()
+    .expect("networking tab");
+    assert!(
+        rs_page.contains("not set by NeoNexus"),
+        "neo-rs carries only a port, so the tab must not claim a bind"
+    );
+    assert!(
+        !rs_page.contains("/ip4/127.0.0.1/tcp/"),
+        "a loopback multiaddress is not dialable for a node that does not bind loopback"
+    );
+
+    let go_page = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}?tab=tab-networking", neo_go.id),
+    )
+    .into_string()
+    .expect("networking tab");
+    assert!(
+        go_page.contains("0.0.0.0"),
+        "neo-go binds every interface outside a local lab"
+    );
+    assert!(
+        !go_page.contains("/ip4/127.0.0.1/tcp/"),
+        "the endpoints card must not offer a loopback multiaddress for an all-interfaces bind"
+    );
+}
+
+/// A newer package being installed is not the same as an upgrade happening.
+/// The panel showed a green "Upgrade available" badge on a node whose version
+/// is pinned, which the same panel says is excluded from scheduled upgrades.
+#[test]
+fn a_pinned_node_is_not_told_an_upgrade_is_available() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let binary = server.db_path.with_file_name("pinned-neo-rs");
+    let bytes = b"pinned runtime bytes";
+    std::fs::write(&binary, bytes).expect("write binary");
+    repo.upsert_runtime_installation(&neo_nexus::runtime::RuntimeInstallation {
+        package_id: "pinned-rs".to_string(),
+        label: "neo-rs 0.9.1".to_string(),
+        version: "0.9.1".to_string(),
+        node_type: NodeType::NeoRs,
+        platform: neo_nexus::runtime::RuntimePlatform::current(),
+        binary_path: binary,
+        sha256: neo_nexus::snapshots::sha256_bytes(bytes),
+        signature_verified: false,
+        signer_public_key: None,
+        bytes: bytes.len() as u64,
+        installed_at_unix: 1_760_000_000,
+    })
+    .expect("installation");
+    let node = repo
+        .create_node(NewNode {
+            name: "pinned-node".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 32532,
+            p2p_port: 32533,
+            ws_port: None,
+        })
+        .expect("node");
+
+    // The fleet schedule is off in a fresh workspace, so nothing would apply
+    // the package and the page must not advertise an available upgrade.
+    let before = get_page(&http, &session, &format!("{base}/nodes/{}", node.id))
+        .into_string()
+        .expect("detail");
+    assert!(
+        before.contains("Newer package installed")
+            && before.contains("fleet upgrade schedule is off"),
+        "a workspace with the schedule off must not advertise an available upgrade: {before}"
+    );
+    assert!(!before.contains("Upgrade available:"), "{before}");
+
+    let mut policy = repo
+        .load_runtime_upgrade_policy()
+        .expect("load the upgrade policy");
+    policy.enabled = true;
+    // Saving an enabled schedule requires a profile id; this page reads only
+    // whether the schedule is on.
+    policy.catalog_profile_id = Some("local".to_string());
+    repo.save_runtime_upgrade_policy(&policy)
+        .expect("enable the schedule");
+    let scheduled = get_page(&http, &session, &format!("{base}/nodes/{}", node.id))
+        .into_string()
+        .expect("detail");
+    assert!(
+        scheduled.contains("Upgrade available: 0.8.0 → 0.9.1"),
+        "an unpinned node on an enabled schedule is offered the upgrade: {scheduled}"
+    );
+
+    // Pin through the confirmation the page itself offers. The assistant
+    // answers a question with a redirect, so the proposal is read from the
+    // page it lands on.
+    post_form_as(
+        &http,
+        &session,
+        &format!("{base}/assistant"),
+        &format!("node={}&question=pin+version", node.id),
+    );
+    let plan = get_page(
+        &http,
+        &session,
+        &format!("{base}/assistant?node={}", node.id),
+    )
+    .into_string()
+    .expect("plan page");
+    let nonce = plan
+        .split(r#"name="confirm" value=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or_default()
+        .to_string();
+    let excerpt: String = plan.chars().take(600).collect();
+    assert!(
+        !nonce.is_empty(),
+        "the assistant offered no confirmation: {excerpt}"
+    );
+    post_form_as(
+        &http,
+        &session,
+        &format!("{base}/assistant"),
+        &format!("node={}&confirm={nonce}", node.id),
+    );
+
+    let after = get_page(&http, &session, &format!("{base}/nodes/{}", node.id))
+        .into_string()
+        .expect("detail");
+    assert!(
+        after.contains("Newer package installed"),
+        "the package is still there, so the page still says so: {after}"
+    );
+    assert!(
+        after.contains("version is pinned"),
+        "the page must say why nothing will apply it: {after}"
+    );
+    assert!(
+        !after.contains("Upgrade available:"),
+        "a pinned node is excluded from scheduled upgrades: {after}"
+    );
+}
+
+/// A log longer than the read window used to be numbered from the start of the
+/// window, so the same line carried one number on the logs page, another in the
+/// download and a third on the monitoring tab, which reads a smaller window —
+/// and none of them was the line's position in the file.
+#[test]
+fn a_log_longer_than_the_window_is_numbered_by_its_position_in_the_file() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let id = create_node(&server.db_path, "long-log", 26960);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo
+        .list_nodes()
+        .expect("nodes")
+        .into_iter()
+        .find(|node| node.id == id)
+        .expect("the node just created");
+    let logs_dir = server.db_path.parent().expect("root").join("logs");
+    std::fs::create_dir_all(&logs_dir).expect("mkdir");
+    let path = neo_nexus::supervisor::log_path_for(&logs_dir, &node);
+    let mut text = String::new();
+    for number in 1..=40_000 {
+        text.push_str(&format!("L{number:05}\n"));
+    }
+    std::fs::write(&path, &text).expect("write log");
+
+    let page = get_page(&http, &session, &format!("{base}/logs?node={id}"))
+        .into_string()
+        .expect("logs page");
+    assert!(
+        page.contains("40000 | L40000"),
+        "the last line must carry its position in the file, not in the window"
+    );
+    assert!(page.contains("their positions in the log file"));
+
+    let download = get_page(&http, &session, &format!("{base}/nodes/{id}/logs/download"))
+        .into_string()
+        .expect("download");
+    assert!(download.contains("40000 | L40000"));
+}
+/// The restart-hold button states what it does, and the handler refuses
+/// anything that does not.
+///
+/// Flipping whatever state the server happened to be in meant a double click, a
+/// stale tab or a replayed form undid the change it was meant to make — under a
+/// success banner, with nothing in the journal saying it had been undone.
+#[test]
+fn restart_hold_states_its_intent_and_is_idempotent() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "hold-node", 31732);
+    let url = format!("{base}/nodes/{node_id}/restart-hold");
+    let press = |body: &str| {
+        post_form_as(&http, &session, &url, body)
+            .header("location")
+            .unwrap_or_default()
+            .to_string()
+    };
+    let hold = || {
+        Repository::open(&server.db_path)
+            .expect("workspace")
+            .node_restart_hold(&node_id)
+            .expect("hold")
+    };
+    let journalled = || {
+        Repository::open(&server.db_path)
+            .expect("workspace")
+            .list_recent_events(50)
+            .expect("events")
+            .iter()
+            .filter(|e| e.kind == neo_nexus::core::operations::EventKind::WatchdogPolicyUpdated)
+            .count()
+    };
+
+    // The page offers the hold and says what the button will do.
+    let detail = get_page(&http, &session, &format!("{base}/nodes/{node_id}"))
+        .into_string()
+        .expect("html");
+    assert!(detail.contains(r#"name="hold" value="yes""#));
+
+    // Nothing said, nothing done — and the refusal says so.
+    let blank = press("");
+    assert!(blank.contains("restart%20hold%20not%20changed"), "{blank}");
+    assert!(hold().is_none());
+
+    // Releasing a node that already follows the policy changes nothing.
+    let already = press("hold=no");
+    assert!(already.contains("already%20follows"), "{already}");
+    assert!(hold().is_none());
+
+    // An intent this control does not define is refused the same way.
+    let nonsense = press("hold=maybe");
+    assert!(
+        nonsense.contains("restart%20hold%20not%20changed"),
+        "{nonsense}"
+    );
+    assert!(hold().is_none());
+    assert_eq!(journalled(), 0, "a refused press must not journal a change");
+
+    let held = press("hold=yes");
+    assert!(
+        held.contains("will%20not%20be%20restarted%20automatically"),
+        "{held}"
+    );
+    assert!(hold().is_some());
+    let after_hold = journalled();
+
+    // Pressing it twice must not undo it, and must not journal a second change.
+    let again = press("hold=yes");
+    assert!(
+        again.contains("already%20has%20automatic%20restart%20held"),
+        "{again}"
+    );
+    assert!(hold().is_some());
+    assert_eq!(journalled(), after_hold, "a no-op press journals nothing");
+
+    let released = press("hold=no");
+    assert!(
+        released.contains("follows%20the%20workspace%20restart%20policy%20again"),
+        "{released}"
+    );
+    assert!(hold().is_none());
+    assert_eq!(journalled(), after_hold + 1);
+}
+
+/// A node this pass could not read is reported, never skipped.
+///
+/// Skipping left the answer claiming the whole workspace had been reconciled
+/// while that node's file stayed drifted, and nothing told the operator which
+/// node had been left out.
+#[test]
+fn reconcile_all_reports_a_node_it_could_not_read() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let make = |name: &str, port: u16| {
+        repo.create_node(NewNode {
+            name: name.to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: port,
+            p2p_port: port + 1,
+            ws_port: None,
+        })
+        .expect("node")
+    };
+    let drifted = make("drifted-node", 31832);
+    let unreadable = make("unreadable-node", 31932);
+    let root = server
+        .db_path
+        .parent()
+        .expect("workspace dir")
+        .join("nodes");
+    let target = |node: &neo_nexus::types::NodeConfig| {
+        let dir = neo_nexus::types::node_workspace_path(root.clone(), &node.id).expect("dir");
+        neo_nexus::core::workspace::ConfigExporter::managed_target_path(&dir, node)
+    };
+    let drifted_path = target(&drifted);
+    std::fs::create_dir_all(drifted_path.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&drifted_path, "# drifted\n[Storage]\nEngine = 'Memory'\n").expect("write");
+    // A directory where the configuration file belongs cannot be read as text:
+    // exactly the state that used to be skipped in silence.
+    let unreadable_path = target(&unreadable);
+    std::fs::create_dir_all(&unreadable_path).expect("mkdir");
+
+    let all = post_form_as(&http, &session, &format!("{base}/config/reconcile-all"), "");
+    assert_eq!(all.status(), 303);
+    let location = all.header("location").unwrap_or_default().to_string();
+    assert!(location.contains("failed%20on"), "{location}");
+    assert!(location.contains("unreadable-node"), "{location}");
+    assert!(location.contains("reconciled%201"), "{location}");
+
+    let repaired = std::fs::read_to_string(&drifted_path).expect("config");
+    assert!(
+        !repaired.contains("# drifted"),
+        "the node that could be read is still reconciled"
+    );
+}
+/// A plugin toggle states what it will do.
+///
+/// Enabling a governance plugin is an on-chain commitment, and the control used
+/// to negate whatever the workspace happened to hold: a double click, a stale
+/// tab or a replayed form undid the change it was meant to make — under a
+/// success banner, with nothing in the journal saying so.
+#[test]
+fn plugin_toggle_states_its_intent_and_is_idempotent() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    // A runtime whose JSON-RPC switch actually changes the next launch: a neo-go
+    // node decides RPC from its port, so it has no switch to press.
+    let node_id = Repository::open(&server.db_path)
+        .expect("workspace")
+        .create_node(NewNode {
+            name: "plugin-intent-node".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32232,
+            p2p_port: 32233,
+            ws_port: None,
+        })
+        .expect("node")
+        .id;
+    let url = format!("{base}/plugins/{node_id}/toggle");
+    let press = |body: &str| {
+        post_form_as(&http, &session, &url, body)
+            .header("location")
+            .unwrap_or_default()
+            .to_string()
+    };
+    let enabled = || {
+        Repository::open(&server.db_path)
+            .expect("workspace")
+            .list_plugin_states(&node_id)
+            .expect("plugin states")
+            .iter()
+            .any(|state| state.plugin_id.to_string() == "RpcServer" && state.enabled)
+    };
+    let journalled = || {
+        Repository::open(&server.db_path)
+            .expect("workspace")
+            .list_recent_events(50)
+            .expect("events")
+            .iter()
+            .filter(|e| e.kind == neo_nexus::core::operations::EventKind::PluginUpdated)
+            .count()
+    };
+
+    // The page says which way the button goes.
+    let page = get_page(&http, &session, &format!("{base}/plugins?node={node_id}"))
+        .into_string()
+        .expect("html");
+    assert!(page.contains(r#"name="enable" value="true""#));
+    // …and what turning one off does not do, and what an upload is checked
+    // against.
+    assert!(page.contains("not in launch configuration"));
+
+    // The upload form's promise belongs to a runtime that can take a package:
+    // only neo-cli installs C# DLL packages, so the wording is checked there.
+    let cli_node = Repository::open(&server.db_path)
+        .expect("workspace")
+        .create_node(NewNode {
+            name: "plugin-install-node".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32332,
+            p2p_port: 32333,
+            ws_port: None,
+        })
+        .expect("node")
+        .id;
+    let cli_page = get_page(&http, &session, &format!("{base}/plugins?node={cli_node}"))
+        .into_string()
+        .expect("html");
+    assert!(
+        cli_page.contains("does not verify a publisher signature"),
+        "the install form must not imply a publisher check it does not perform"
+    );
+
+    // Nothing said, nothing done — and the refusal says so.
+    let blank = press("plugin=RpcServer");
+    assert!(blank.contains("not%20changed"), "{blank}");
+    assert!(!enabled());
+    assert_eq!(journalled(), 0, "a refused press must not journal a change");
+
+    let on = press("plugin=RpcServer&enable=true");
+    assert!(on.contains("RpcServer%20enabled"), "{on}");
+    assert!(enabled());
+    let after_on = journalled();
+    assert_eq!(after_on, 1);
+
+    // Pressing it twice must not undo it, and must not journal a second change.
+    let again = press("plugin=RpcServer&enable=true");
+    assert!(again.contains("already%20enabled"), "{again}");
+    assert!(enabled());
+    assert_eq!(journalled(), after_on, "a no-op press journals nothing");
+
+    let off = press("plugin=RpcServer&enable=false");
+    assert!(off.contains("RpcServer%20disabled"), "{off}");
+    assert!(!enabled());
+    assert_eq!(journalled(), after_on + 1);
+}
+
+/// The self-healing grant is a standing permission for an agent to restart a
+/// node, so the control that changes it states which way it goes.
+#[test]
+fn healing_toggle_states_its_intent_and_is_idempotent() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "healing-intent-node", 32332);
+    let mut association = neo_nexus::agents::HermesAgentAssociation::enrolled(&node_id);
+    association.autonomous_healing = false;
+    Repository::open(&server.db_path)
+        .expect("workspace")
+        .save_hermes_agent(&association)
+        .expect("enrol the agent without the grant");
+    let url = format!("{base}/nodes/{node_id}/agent/toggle-healing");
+    let press = |body: &str| {
+        post_form_as(&http, &session, &url, body)
+            .header("location")
+            .unwrap_or_default()
+            .to_string()
+    };
+    let healing = || {
+        Repository::open(&server.db_path)
+            .expect("workspace")
+            .load_hermes_agent(&node_id)
+            .expect("association")
+            .is_some_and(|assoc| assoc.autonomous_healing)
+    };
+
+    let blank = press("");
+    assert!(blank.contains("without%20saying"), "{blank}");
+    assert!(!healing(), "a press with no intent must not grant anything");
+
+    let granted = press("healing=yes");
+    assert!(
+        granted.contains("Autonomous%20self-healing%20enabled"),
+        "{granted}"
+    );
+    assert!(healing());
+
+    // A second press must not take the grant back.
+    let again = press("healing=yes");
+    assert!(again.contains("already%20enabled"), "{again}");
+    assert!(healing());
+
+    let paused = press("healing=no");
+    assert!(
+        paused.contains("Autonomous%20self-healing%20disabled"),
+        "{paused}"
+    );
+    assert!(!healing());
+}
+/// A page that cannot read the workspace must not assert what it could not
+/// look up. The wallets page used to render every profile as "Unbound" — and
+/// offer to delete it — when the lease table could not be read at all.
+#[test]
+fn a_wallet_page_that_cannot_read_its_bindings_says_so() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    Repository::open(&server.db_path)
+        .expect("workspace")
+        .upsert_neo_wallet_profile(&neo_nexus::wallet::NeoWalletProfile {
+            id: "ops".into(),
+            label: "Operations".into(),
+            source_path: "ops.wallet.json".into(),
+            wallet_version: Some("3.0".into()),
+            primary_address: "NZAvnENCGsGZAN2GssPNftitKaKPfFwd5v".into(),
+            contract_public_keys: Vec::new(),
+            wallet_sha256: "a".repeat(64),
+            account_count: 1,
+            encrypted_account_count: 1,
+            default_account_count: 1,
+            watch_only_account_count: 0,
+            validated_at_unix: 1,
+            last_used_at_unix: None,
+        })
+        .expect("profile");
+    // The lease table is gone: this page can list profiles and nothing else.
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute_batch("DROP TABLE node_wallets;")
+        .expect("drop the lease table");
+
+    let page = get_page(&http, &session, &format!("{base}/wallets"))
+        .into_string()
+        .expect("html");
+    assert!(page.contains("could not be read"), "{page}");
+    assert!(
+        !page.contains("Unbound"),
+        "a binding it could not read is not unbound: {page}"
+    );
+    assert!(
+        !page.contains("/wallets/ops/delete"),
+        "a profile whose binding is unknown must not offer deletion: {page}"
+    );
+}
+
+/// A workspace that cannot be read is not an answer about one profile: saying
+/// it never existed sends the operator looking for a typo instead of at the
+/// database.
+#[test]
+fn a_wallet_delete_against_an_unreadable_workspace_is_not_a_404() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute_batch("DROP TABLE node_wallets; DROP TABLE neo_wallet_profiles;")
+        .expect("drop the wallet tables");
+
+    let response = post_form_as(&http, &session, &format!("{base}/wallets/ops/delete"), "");
+    assert_eq!(response.status(), 500);
+}
+/// The catalogue a workspace installs from is the trust anchor for which
+/// binaries may run on it, so registering or removing one has to leave a trace
+/// of its own — not one filed under the upgrade policy.
+#[test]
+fn a_runtime_catalog_change_is_journalled_under_its_own_kind() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let catalog = server.db_path.with_file_name("catalog.json");
+    std::fs::write(&catalog, r#"{"schema_version":1,"releases":[]}"#).expect("catalogue file");
+    let counted = |kind: neo_nexus::core::operations::EventKind| {
+        Repository::open(&server.db_path)
+            .expect("workspace")
+            .list_recent_events(50)
+            .expect("events")
+            .iter()
+            .filter(|event| event.kind == kind)
+            .count()
+    };
+
+    let saved = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/runtimes/catalog"),
+        &format!(
+            "id=cat-journal&label=Journal+test&source={}",
+            html::urlencoding_lite(&catalog.display().to_string())
+        ),
+    );
+    assert_eq!(saved.status(), 303);
+    assert_eq!(
+        counted(neo_nexus::core::operations::EventKind::RuntimeCatalogProfileUpdated),
+        1,
+        "saving a catalogue must journal it"
+    );
+
+    let deleted = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/runtimes/catalog/cat-journal/delete"),
+        "",
+    );
+    assert_eq!(deleted.status(), 303);
+    assert_eq!(
+        counted(neo_nexus::core::operations::EventKind::RuntimeCatalogProfileUpdated),
+        2
+    );
+    assert_eq!(
+        counted(neo_nexus::core::operations::EventKind::RuntimeUpgradePolicyUpdated),
+        0,
+        "a catalogue is not the upgrade policy"
+    );
+}
+
+/// The headless panel says what the operator must do with a signed transaction.
+///
+/// The CLI signs and stops. The panel said so, but not what happens next, so an
+/// operator who had signed from a shell had no idea which value to submit or
+/// whether this console could send it for them.
+#[test]
+fn the_cli_panel_names_the_signed_transaction_and_says_it_is_not_broadcast() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "cli-panel-node", 31832);
+
+    let detail = get_page(&http, &session, &format!("{base}/nodes/{node_id}"))
+        .into_string()
+        .expect("html");
+    assert!(
+        detail.contains("signed_transaction_base64"),
+        "the panel must name the field the CLI prints"
+    );
+    assert!(
+        detail.contains("it has no broadcast step"),
+        "the panel must say the CLI cannot send the transaction"
+    );
+    assert!(
+        detail.contains("read-only and cannot send it"),
+        "the panel must not imply the console queries can send it"
+    );
+}
+
+/// Forgetting an installation record is destructive, and says what survives.
+///
+/// The record is what makes a package a registered runtime: an install refuses
+/// to duplicate it, a node is created against it, and an upgrade hold is
+/// released by it. Nothing removed one, so a package installed from the wrong
+/// profile stayed in the table with no way to clear it — and no way to install
+/// the same release again, because the install path refuses a release that
+/// already has a record.
+#[test]
+fn a_runtime_installation_record_is_removed_through_a_confirmation_page() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let binary = server.db_path.with_file_name("removable-neo-rs");
+    let package = b"removable runtime bytes";
+    std::fs::write(&binary, package).expect("write binary");
+    repo.upsert_runtime_installation(&neo_nexus::runtime::RuntimeInstallation {
+        package_id: "removable-rs".to_string(),
+        label: "neo-rs 0.9.1".to_string(),
+        version: "0.9.1".to_string(),
+        node_type: NodeType::NeoRs,
+        platform: neo_nexus::runtime::RuntimePlatform::current(),
+        binary_path: binary.clone(),
+        sha256: neo_nexus::snapshots::sha256_bytes(package),
+        signature_verified: false,
+        signer_public_key: None,
+        bytes: package.len() as u64,
+        installed_at_unix: 1_760_000_000,
+    })
+    .expect("installation");
+    // A node this record registers a runtime for.
+    repo.create_node(NewNode {
+        name: "removable-node".to_string(),
+        node_type: NodeType::NeoRs,
+        network: Network::Testnet,
+        binary_path: binary.clone(),
+        args: Vec::new(),
+        runtime_version: "0.9.1".to_string(),
+        storage_engine: StorageEngine::RocksDb,
+        rpc_port: 32432,
+        p2p_port: 32433,
+        ws_port: None,
+    })
+    .expect("node");
+
+    let page = get_page(&http, &session, &format!("{base}/runtimes"))
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("on disk"),
+        "the table must say whether the recorded binary is still there"
+    );
+    assert!(page.contains("/runtimes/installations/removable-rs/delete"));
+
+    let confirm = get_page(
+        &http,
+        &session,
+        &format!("{base}/runtimes/installations/removable-rs/delete"),
+    )
+    .into_string()
+    .expect("html");
+    assert!(
+        confirm.contains("No file is deleted"),
+        "the page must say the files survive"
+    );
+    assert!(
+        confirm.contains("removable-node"),
+        "the page must name a node that loses its registration"
+    );
+    // Reading the confirmation changed nothing.
+    assert_eq!(
+        repo.list_runtime_installations().expect("list").len(),
+        1,
+        "a GET must not remove the record"
+    );
+
+    let removed = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/runtimes/installations/removable-rs/delete"),
+        "",
+    );
+    assert_eq!(removed.status(), 303);
+    let location = removed.header("location").unwrap_or_default().to_string();
+    assert!(location.contains("files%20stay%20on%20disk"), "{location}");
+    assert!(repo.list_runtime_installations().expect("list").is_empty());
+    assert!(
+        binary.is_file(),
+        "removing a record must not delete the binary"
+    );
+    assert_eq!(
+        Repository::open(&server.db_path)
+            .expect("workspace")
+            .list_recent_events(50)
+            .expect("events")
+            .iter()
+            .filter(|event| event.kind
+                == neo_nexus::core::operations::EventKind::RuntimeInstallationRemoved)
+            .count(),
+        1,
+        "removing a record must be journalled"
+    );
+
+    // A second press says the record is not there rather than claiming a removal.
+    let again = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/runtimes/installations/removable-rs/delete"),
+        "",
+    );
+    let location = again.header("location").unwrap_or_default().to_string();
+    assert!(
+        location.contains("no%20installation%20record"),
+        "{location}"
+    );
+}
+
+/// A record whose binary is gone says so instead of counting as installed.
+///
+/// The record is written once, at install time, and nothing re-checked it, so a
+/// directory removed by hand left a row reading as an installed runtime — and a
+/// tile counting it.
+#[test]
+fn a_runtime_record_whose_binary_is_gone_is_reported_as_missing() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let binary = server.db_path.with_file_name("never-written-neo-rs");
+    repo.upsert_runtime_installation(&neo_nexus::runtime::RuntimeInstallation {
+        package_id: "gone-rs".to_string(),
+        label: "neo-rs 0.9.2".to_string(),
+        version: "0.9.2".to_string(),
+        node_type: NodeType::NeoRs,
+        platform: neo_nexus::runtime::RuntimePlatform::current(),
+        binary_path: binary,
+        sha256: neo_nexus::snapshots::sha256_bytes(b"gone"),
+        signature_verified: false,
+        signer_public_key: None,
+        bytes: 4,
+        installed_at_unix: 1_760_000_000,
+    })
+    .expect("installation");
+
+    let page = get_page(&http, &session, &format!("{base}/runtimes"))
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("missing on disk"),
+        "the row must say the binary is not there"
+    );
+    assert!(
+        page.contains("no longer have their binary"),
+        "the page must state that a record outruns the disk"
+    );
+}
+
+/// Truncating one node's log goes through a page, not a scripted prompt.
+///
+/// The button posted straight to the truncation with `data-confirm`, which is
+/// behaviour of the bundled script: with scripting disabled the first click
+/// destroyed the log with nothing in between to read.
+#[test]
+fn clearing_one_nodes_log_goes_through_a_confirmation_page() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "clear-confirm-node", 32532);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo.node_by_name_or_id(&node_id).expect("node");
+    let logs_dir = server.db_path.parent().expect("root").join("logs");
+    std::fs::create_dir_all(&logs_dir).expect("mkdir");
+    let log_path = neo_nexus::supervisor::log_path_for(&logs_dir, &node);
+    std::fs::write(&log_path, "line one\nline two\n").expect("write log");
+
+    // The control is a link to the page, and nothing on the page truncates.
+    let page = get_page(&http, &session, &format!("{base}/logs?node={node_id}"))
+        .into_string()
+        .expect("html");
+    assert!(page.contains(&format!("/nodes/{node_id}/logs/clear")));
+    assert!(!page.contains("data-confirm=\"Clear the log file for this node?"));
+
+    let confirm = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/logs/clear"),
+    )
+    .into_string()
+    .expect("html");
+    assert!(confirm.contains("truncates"), "{confirm}");
+    assert!(confirm.contains("cannot be recovered"), "{confirm}");
+    // Reading the page changes nothing.
+    assert!(std::fs::read_to_string(&log_path)
+        .expect("log")
+        .contains("line one"));
+
+    let cleared = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/logs/clear"),
+        "",
+    );
+    assert_eq!(cleared.status(), 303);
+    assert!(std::fs::read_to_string(&log_path).expect("log").is_empty());
+}
+
+/// An installed plugin package can be removed, and only once it is out of the
+/// launch configuration.
+///
+/// Turning a plugin off takes it out of the launch configuration and leaves the
+/// assembly directory in place, and nothing removed the package itself — so a
+/// package installed by mistake stayed on the node's disk for good.
+#[test]
+fn a_plugin_package_is_removed_only_when_it_is_out_of_the_launch_configuration() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo
+        .create_node(NewNode {
+            name: "pkg-remove-node".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32632,
+            p2p_port: 32633,
+            ws_port: None,
+        })
+        .expect("node");
+    let work_dir = neo_nexus::types::node_workspace_path(
+        server.db_path.parent().expect("root").join("nodes"),
+        &node.id,
+    )
+    .expect("work dir");
+    let package_dir = work_dir.join("Plugins").join("RpcServer");
+    let sibling_dir = work_dir.join("Plugins").join("RestServer");
+    std::fs::create_dir_all(&package_dir).expect("mkdir package");
+    std::fs::create_dir_all(&sibling_dir).expect("mkdir sibling");
+    std::fs::write(package_dir.join("RpcServer.dll"), b"assembly").expect("write assembly");
+    std::fs::write(sibling_dir.join("RestServer.dll"), b"other").expect("write sibling");
+    repo.upsert_plugin_installation(&neo_nexus::plugins::PluginInstallation {
+        node_id: node.id.clone(),
+        plugin_id: neo_nexus::catalog::PluginId::RpcServer,
+        installed_path: package_dir.clone(),
+        manifest_path: package_dir.join(".neonexus").join("manifest.json"),
+        source_path: PathBuf::from("rpc-server.zip"),
+        sha256: "ab".repeat(32),
+        package_bytes: 8,
+        installed_files: 1,
+        expanded_bytes: 8,
+        installed_at_unix: 1_760_000_000,
+    })
+    .expect("record");
+    let url = format!("{base}/plugins/{}/packages/RpcServer/remove", node.id);
+
+    // Still in the launch configuration: the page says why and offers nothing,
+    // and the POST refuses.
+    repo.set_plugin_enabled(&node.id, neo_nexus::catalog::PluginId::RpcServer, true)
+        .expect("enable");
+    let blocked = get_page(&http, &session, &url).into_string().expect("html");
+    // The apostrophe in the sentence is escaped in the rendered page, so the
+    // assertion names the parts that are not.
+    assert!(
+        blocked.contains("still in this node") && blocked.contains("launch configuration"),
+        "{blocked}"
+    );
+    assert!(!blocked.contains("Delete this package"));
+    let refused = post_form_as(&http, &session, &url, "");
+    let location = refused.header("location").unwrap_or_default().to_string();
+    assert!(location.contains("not%20removed"), "{location}");
+    assert!(package_dir.is_dir(), "a refused removal deletes nothing");
+
+    // Out of the launch configuration: the page offers the deletion and says
+    // what it deletes.
+    repo.set_plugin_enabled(&node.id, neo_nexus::catalog::PluginId::RpcServer, false)
+        .expect("disable");
+    let page = get_page(&http, &session, &url).into_string().expect("html");
+    assert!(page.contains("Delete this package"), "{page}");
+    assert!(page.contains("cannot be undone"), "{page}");
+
+    let removed = post_form_as(&http, &session, &url, "");
+    assert_eq!(removed.status(), 303);
+    let location = removed.header("location").unwrap_or_default().to_string();
+    assert!(
+        location.contains("removed%20the%20RpcServer%20package"),
+        "{location}"
+    );
+    assert!(!package_dir.exists(), "the package directory must be gone");
+    assert!(
+        sibling_dir.join("RestServer.dll").is_file(),
+        "another package in the same tree must survive"
+    );
+    assert!(repo
+        .list_plugin_installations(&node.id)
+        .expect("list")
+        .is_empty());
+    assert_eq!(
+        Repository::open(&server.db_path)
+            .expect("workspace")
+            .list_recent_events(50)
+            .expect("events")
+            .iter()
+            .filter(
+                |event| event.kind == neo_nexus::core::operations::EventKind::PluginPackageRemoved
+            )
+            .count(),
+        1,
+        "removing a package must be journalled"
+    );
+
+    // A second press says there is nothing there rather than claiming a removal.
+    let again = post_form_as(&http, &session, &url, "");
+    let location = again.header("location").unwrap_or_default().to_string();
+    assert!(location.contains("not%20removed"), "{location}");
+}
+
+/// Applying a fast-sync archive rewrites a node's chain data directory and
+/// cannot be undone, so it is reached through a page that says what will be
+/// written and where — not through a form on a table row that fires on one
+/// click with nothing in between to read.
+#[test]
+fn applying_a_snapshot_goes_through_a_confirmation_page() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("open workspace");
+
+    let source_dir = tempfile::tempdir().expect("temp snapshot source");
+    let source_path = source_dir.path().join("chain.tar.gz");
+    {
+        let file = std::fs::File::create(&source_path).expect("create archive");
+        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+        let mut builder = tar::Builder::new(encoder);
+        let payload = b"node data package";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(payload.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "chain/CURRENT", std::io::Cursor::new(payload))
+            .expect("append entry");
+        builder.finish().expect("finish archive");
+    }
+    let (sha256, _bytes) =
+        neo_nexus::snapshots::sha256_file(&source_path).expect("hash snapshot source");
+
+    let node = repository
+        .create_node(NewNode {
+            name: "confirm-apply".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "v0.1.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 32832,
+            p2p_port: 32833,
+            ws_port: None,
+        })
+        .expect("create node");
+
+    let save = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/save"),
+        &format!(
+            "id=confirm-snap&label=Confirm+Snapshot&network=testnet&node_type=neo-rs\
+             &source_path={}&source_url=&download_file_name=&download_max_bytes=&expected_sha256={}",
+            html::urlencoding_lite(&source_path.display().to_string()),
+            sha256,
+        ),
+    );
+    assert_eq!(save.status(), 303);
+    let snapshot_id = repository
+        .list_fast_sync_snapshots()
+        .expect("list snapshots")
+        .into_iter()
+        .next()
+        .expect("one snapshot registered")
+        .id;
+    let cache = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/{snapshot_id}/cache"),
+        "",
+    );
+    assert_eq!(cache.status(), 303);
+
+    let action = format!("/snapshots/{snapshot_id}/apply/{}", node.id);
+    let inventory = get_page(&http, &session, &format!("{base}/snapshots"))
+        .into_string()
+        .expect("html");
+    assert!(
+        inventory.contains(&format!("href='{action}'")),
+        "the row must link to the confirmation page: {inventory}"
+    );
+    assert!(
+        !inventory.contains(&format!("action='{action}'")),
+        "the row still applies on a single click: {inventory}"
+    );
+
+    let confirm = get_page(&http, &session, &format!("{base}{action}"))
+        .into_string()
+        .expect("html");
+    assert!(confirm.contains("cannot be undone"), "{confirm}");
+    assert!(confirm.contains("Apply this snapshot"), "{confirm}");
+    assert!(
+        confirm.contains(&format!("action=\"{action}\"")),
+        "{confirm}"
+    );
+    assert!(confirm.contains("Cancel"), "{confirm}");
+    // Reading the page applies nothing.
+    assert!(repository
+        .list_events(RuntimeEventFilter::new(None, "", 50))
+        .expect("events")
+        .iter()
+        .all(|event| event.kind.to_string() != "snapshot-applied"));
+
+    // A running node is offered nothing, because the apply would refuse it.
+    repository
+        .update_node_status(&node.id, NodeStatus::Running, Some(42424))
+        .expect("mark running");
+    let running = get_page(&http, &session, &format!("{base}/snapshots"))
+        .into_string()
+        .expect("html");
+    assert!(
+        !running.contains(&format!("href='{action}'")),
+        "a running node was offered an apply: {running}"
+    );
+    assert!(running.contains("is running"), "{running}");
+    let refused = get_page(&http, &session, &format!("{base}{action}"))
+        .into_string()
+        .expect("html");
+    assert!(refused.contains("is running"), "{refused}");
+    assert!(
+        !refused.contains("Apply this snapshot"),
+        "the confirmation still offered the apply to a running node: {refused}"
+    );
+
+    // A cached file that has since been deleted is reported, not offered.
+    repository
+        .update_node_status(&node.id, NodeStatus::Stopped, None)
+        .expect("stop");
+    let cached = repository
+        .list_fast_sync_snapshots()
+        .expect("list")
+        .into_iter()
+        .next()
+        .expect("snapshot")
+        .cached_path
+        .expect("cached");
+    std::fs::remove_file(&cached).expect("remove the cached file");
+    let gone = get_page(&http, &session, &format!("{base}/snapshots"))
+        .into_string()
+        .expect("html");
+    assert!(gone.contains("no longer on disk"), "{gone}");
+    assert!(
+        !gone.contains(&format!("href='{action}'")),
+        "a missing cached file was still offered: {gone}"
+    );
+}
+
+/// A credential confined to one instance is the one handed to a third-party
+/// model, so it is not told where on this host the node's binary lives.
+///
+/// The same payload already redacts the command line for exactly that reason;
+/// the path named the console's user and install layout to a caller that is
+/// only meant to talk about one instance.
+#[test]
+fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let binary = server
+        .db_path
+        .with_file_name("operator-home")
+        .join("neo-cli.dll");
+    let node = repository
+        .create_node(NewNode {
+            name: "path-probe".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: binary,
+            args: vec!["--password".to_string(), "hunter2".to_string()],
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32732,
+            p2p_port: 32733,
+            ws_port: None,
+        })
+        .expect("node");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node.id,
+        ))
+        .expect("enrol the agent");
+    let secret = repository
+        .create_api_token(
+            "agent-path-probe",
+            vec![TokenPermission::HermesAgent(node.id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node.id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_node_config"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("neo-cli.dll"),
+        "the file name is still what a copilot needs: {body}"
+    );
+    assert!(
+        !body.contains("operator-home"),
+        "a confined credential was told the host directory: {body}"
+    );
+    assert!(
+        !body.contains("hunter2"),
+        "the command-line secret reached the agent: {body}"
+    );
+
+    // An operator session still sees where the file is.
+    let session = signed_in(&http, base);
+    let response = into_response(
+        http.post(&format!("{base}/api/nodes/{}/mcp", node.id))
+            .set("cookie", &session)
+            .set("content-type", "application/json")
+            .set("Origin", base)
+            .send_string(
+                r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_node_config"}}"#,
+            ),
+    );
+    assert_eq!(response.status(), 200);
+    let operator_body = response.into_string().unwrap_or_default();
+    assert!(
+        operator_body.contains("operator-home"),
+        "the operator lost the path they need to troubleshoot: {operator_body}"
+    );
+}
+
+/// The status tool is what a healing agent decides on, so a quantity it does
+/// not measure is named as unmeasured rather than filled in.
+///
+/// Its description promised block height, peer count and sync status; the
+/// answer carried no peers and no sync progress, and the height only appeared
+/// inside a healthy RPC sentence. An agent reading the description and
+/// inferring the missing numbers restarts a validator that is only catching up.
+#[test]
+fn the_status_tool_names_what_it_does_not_measure() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    Repository::open(&server.db_path)
+        .expect("workspace")
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("enrol the agent");
+
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200);
+    assert!(
+        listed.contains("not measured by this tool"),
+        "the catalogue still promises a quantity the tool does not return: {listed}"
+    );
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_node_status"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("Block Height:"),
+        "the answer has no height line of its own: {body}"
+    );
+    assert!(
+        body.contains("not measured by this tool"),
+        "the answer does not say peers and sync were not measured: {body}"
+    );
+    assert!(
+        body.contains("get_peer_health"),
+        "the answer does not point at the tool that does measure peers: {body}"
+    );
+}
+
+/// The node editor asks the same two gates `/roles` asks before it writes a
+/// duty, and says why when it refuses.
+///
+/// `set_node_role` checks neither gate, so the editor could persist a duty
+/// the launch path refuses, and then persist it again on every later edit
+/// because the duty rides a hidden input. An unchanged duty is not re-gated:
+/// a node that already holds one must stay editable in every other field.
+#[test]
+fn the_node_editor_refuses_a_duty_this_build_cannot_launch() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo
+        .create_node(NewNode {
+            name: "duty-gate".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 31832,
+            p2p_port: 31833,
+            ws_port: None,
+        })
+        .expect("create node");
+    let form = |name: &str| {
+        format!(
+            "name={name}&node_type=neo-rs&network=testnet&binary_path=.%2Fneo-node&runtime_version=0.8.0&storage_engine=rocksdb&p2p_port=31833&rpc_configured=1&enable_rpc=1&rpc_port=31832&role=oracle"
+        )
+    };
+
+    // neo-rs can serve Oracle requests; this build cannot set the duty up.
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/edit", node.id),
+        &form("duty-gate"),
+    );
+    assert_eq!(refused.status(), 200, "a refused save redraws the form");
+    let body = refused.into_string().expect("html");
+    assert!(
+        body.contains("cannot set it up"),
+        "the refusal has to say why: {body}"
+    );
+    assert!(
+        repo.load_node_role(&node.id).expect("role").is_none(),
+        "a refused duty must not be persisted"
+    );
+
+    // A duty the node already holds is left alone, so an unrelated edit is
+    // not blocked by a duty this build cannot launch.
+    repo.set_node_role(&node.id, Some(NodeRole::Oracle))
+        .expect("seed the duty directly");
+    let renamed = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/edit", node.id),
+        &form("duty-gate-renamed"),
+    );
+    assert_eq!(
+        renamed.status(),
+        303,
+        "an unchanged duty must not block an edit"
+    );
+    assert_eq!(
+        repo.load_node_role(&node.id).expect("role"),
+        Some(NodeRole::Oracle),
+        "the duty the node already held must survive the edit"
+    );
+}
+
+/// The usage filter answers from the workspace's leases, and an empty result
+/// says what it is.
+///
+/// "In use" read a column nothing wrote, so a wallet a node was signing with
+/// was called unused, and a filter that matched nothing claimed the workspace
+/// had never validated a wallet while the tiles above it counted one.
+#[test]
+fn the_wallet_page_filters_by_lease_and_names_an_empty_filter() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let profile = neo_nexus::wallet::NeoWalletProfile {
+        id: "ops-wallet".to_string(),
+        label: "Ops wallet".to_string(),
+        source_path: "/secure/wallets/ops.wallet.json".to_string(),
+        wallet_version: Some("3.0".to_string()),
+        primary_address: "Nemocn5HwBYXiDarSFQ2nJnUC8gHTR2vC3".to_string(),
+        contract_public_keys: vec![
+            "036dc4bf8f0405dcf5d12a38487b359cb4bd693357a387d74fc438ffc7757948b0".to_string(),
+        ],
+        wallet_sha256: "b".repeat(64),
+        account_count: 1,
+        encrypted_account_count: 1,
+        default_account_count: 1,
+        watch_only_account_count: 0,
+        validated_at_unix: 1_800_000_000,
+        last_used_at_unix: None,
+    };
+    repo.upsert_neo_wallet_profile(&profile)
+        .expect("store the profile");
+    let node_id = create_node(&server.db_path, "wallet-holder", 31932);
+    repo.set_node_wallet(&node_id, Some(&profile.id))
+        .expect("lease the wallet to the node");
+
+    let in_use = get_page(&http, &session, &format!("{base}/wallets?used=yes"))
+        .into_string()
+        .expect("html");
+    assert!(
+        in_use.contains("Ops wallet"),
+        "a wallet a node holds is in use: {in_use}"
+    );
+
+    let unused = get_page(&http, &session, &format!("{base}/wallets?used=no"))
+        .into_string()
+        .expect("html");
+    assert!(!unused.contains("Ops wallet"));
+    assert!(
+        unused.contains("No wallet matches this filter"),
+        "an empty filter result must not claim the workspace holds no wallets: {unused}"
+    );
+    assert!(!unused.contains("No wallet has been validated"));
+}
+
+/// A neo-go node decides JSON-RPC from its RPC port, so the plugins page must
+/// not offer a switch that would change nothing, and the POST must refuse.
+#[test]
+fn a_neo_go_node_has_no_json_rpc_switch_and_the_toggle_is_refused() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo
+        .create_node(NewNode {
+            name: "neo-go rpc".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-go"),
+            args: Vec::new(),
+            runtime_version: "v0.117.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 31832,
+            p2p_port: 31833,
+            ws_port: None,
+        })
+        .expect("node creation");
+
+    let page = get_page(&http, &session, &format!("{base}/plugins?node={}", node.id))
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("served on port 31832"),
+        "the row must state what is true now: {page}"
+    );
+    assert!(
+        page.contains("No switch"),
+        "a control that changes nothing must not be offered: {page}"
+    );
+    assert!(
+        !page.contains("/toggle"),
+        "no toggle form may be rendered for it: {page}"
+    );
+
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/plugins/{}/toggle", node.id),
+        "plugin=RpcServer&enable=false",
+    );
+    assert_eq!(refused.status(), 303);
+    let location = refused
+        .header("location")
+        .expect("redirect back to plugins");
+    assert!(
+        location.contains("not%20changed") && location.contains("RPC%20port"),
+        "a refused toggle must say why: {location}"
+    );
+    assert!(
+        repo.list_plugin_states(&node.id)
+            .expect("plugin states")
+            .is_empty(),
+        "a rejected toggle must write nothing"
+    );
+}
+
+/// The restore button used to post straight to the overwrite behind a
+/// `data-confirm`, which is behaviour of the bundled script: with scripting
+/// disabled the first click replaced the workspace with nothing to read, and
+/// the sentence it showed named four kinds of row while a restore writes twelve.
+#[test]
+fn an_import_is_reviewed_before_it_writes() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let archive = neo_nexus::backup::WorkspaceBackupExporter::write(
+        &repository,
+        server.state.data_dir.join("review-export"),
+        "4.4.0",
+    )
+    .expect("export an archive")
+    .path;
+    let body = format!(
+        "archive_path={}&mode=import",
+        html::urlencoding_lite(&archive.display().to_string())
+    );
+
+    let review = post_form_as(&http, &session, &format!("{base}/backup/import"), &body);
+    assert_eq!(review.status(), 200, "the review is a page, not a redirect");
+    let page = review.into_string().expect("utf-8 body");
+    assert!(
+        page.contains("Overwrite this workspace"),
+        "the review page should carry the confirming control: {page}"
+    );
+    assert!(
+        page.contains(r#"name="confirm" value="yes""#),
+        "the confirming control should be the one the handler reads: {page}"
+    );
+    assert!(
+        page.contains("Nothing has been changed yet"),
+        "the review page should say nothing was written: {page}"
+    );
+    assert!(
+        !repository
+            .list_all_events()
+            .expect("events")
+            .iter()
+            .any(|event| event.kind == neo_nexus::events::EventKind::BackupImported),
+        "an unreviewed import must not write"
+    );
+
+    let applied = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/backup/import"),
+        &format!("{body}&confirm=yes"),
+    );
+    assert_eq!(applied.status(), 303, "a confirmed import redirects");
+    assert!(
+        repository
+            .list_all_events()
+            .expect("events")
+            .iter()
+            .any(|event| event.kind == neo_nexus::events::EventKind::BackupImported),
+        "a confirmed import should be journalled"
+    );
+}
+
+/// The CLI has always refused to restore over a workspace with a node
+/// running; the console did not, so the same archive could be applied over
+/// live nodes from a browser — rewriting the binary path, arguments and ports
+/// of processes the supervisor is running.
+#[test]
+fn an_import_is_refused_while_a_node_is_running() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node_id = create_node(&server.db_path, "restored-over", 31332);
+    repository
+        .update_node_status(&node_id, NodeStatus::Running, Some(42424))
+        .expect("mark running");
+    let archive = neo_nexus::backup::WorkspaceBackupExporter::write(
+        &repository,
+        server.state.data_dir.join("running-export"),
+        "4.4.0",
+    )
+    .expect("export an archive")
+    .path;
+
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/backup/import"),
+        &format!(
+            "archive_path={}&mode=import&confirm=yes",
+            html::urlencoding_lite(&archive.display().to_string())
+        ),
+    );
+    assert_eq!(refused.status(), 200, "a refusal is redrawn with the path");
+    let page = refused.into_string().expect("utf-8 body");
+    assert!(
+        page.contains("refusing to import backup"),
+        "the refusal should name the reason: {page}"
+    );
+    assert!(
+        !page.contains("Overwrite this workspace"),
+        "a refused import must not offer the confirming control: {page}"
+    );
+    assert!(
+        !repository
+            .list_all_events()
+            .expect("events")
+            .iter()
+            .any(|event| event.kind == neo_nexus::events::EventKind::BackupImported),
+        "a refused import must not write"
+    );
+    assert!(
+        repository
+            .list_nodes()
+            .expect("nodes")
+            .iter()
+            .any(|node| node.id == node_id && node.status == NodeStatus::Running),
+        "the running node must be left as it was"
+    );
 }

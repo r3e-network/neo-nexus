@@ -8,6 +8,15 @@
 //! the chain at all. So an operator who wired an alert to the documented names
 //! got a rule that never fired, which is worse than one that does not exist.
 //!
+//! **A value that was read is emitted.** The converse matters just as much,
+//! and was broken silently for two fields: the age of a node's own head block
+//! and the moment its newest sample was taken were both computed by the
+//! caller, carried across this struct, and then dropped here — so a scraper
+//! could not tell a node whose head block is three days old from one that is
+//! current, nor a fresh sample from a stale one. A field on this struct that
+//! no family publishes is a claim about what is being measured that nothing
+//! backs, so every field is accounted for by the tests below.
+//!
 //! **A value that was not read is not emitted.** Prometheus has no null, and a
 //! missing series is how it says "no data" — so an unread peer count produces
 //! no sample rather than a zero. Emitting zero would put a node whose client
@@ -41,10 +50,17 @@ pub struct ChainMetricRow {
     pub rpc_latency_ms: Option<u32>,
     pub head_lag_blocks: Option<u64>,
     pub seconds_since_height_changed: Option<u64>,
+    /// Wall clock minus the timestamp of the node's own head block: the second
+    /// staleness witness, and the one that fires on a node's very first sample.
+    /// Absent rather than zero when the clock looks wrong, because a fabricated
+    /// freshness is worse than none.
     pub seconds_since_head_block: Option<i64>,
     /// The network magic the node actually joined, as a label rather than a
     /// value: it identifies a series, it is not a quantity to graph.
     pub observed_magic: Option<u64>,
+    /// When this node's newest sample was taken. An absolute timestamp rather
+    /// than an age, because the exposition has no clock of its own and a
+    /// scraper is better placed to subtract.
     pub sampled_at_unix: Option<u64>,
 }
 
@@ -171,6 +187,34 @@ pub(in crate::metrics::prometheus) fn push_chain_metrics(
             "neonexus_node_seconds_since_height_changed",
             labels,
             row.seconds_since_height_changed,
+        );
+    }
+
+    push_header(
+        output,
+        "neonexus_node_seconds_since_head_block",
+        "Age of the node's own head block, in seconds. Absent when the block time was not read, or when the clock looks wrong.",
+    );
+    for (labels, row) in &labeled {
+        push_optional(
+            output,
+            "neonexus_node_seconds_since_head_block",
+            labels,
+            row.seconds_since_head_block,
+        );
+    }
+
+    push_header(
+        output,
+        "neonexus_node_sampled_at_unix",
+        "Unix timestamp of this node's newest chain sample. Absent when the node has never been sampled.",
+    );
+    for (labels, row) in &labeled {
+        push_optional(
+            output,
+            "neonexus_node_sampled_at_unix",
+            labels,
+            row.sampled_at_unix,
         );
     }
 }

@@ -57,8 +57,9 @@ fn verify_blocking(state: &WebState, snapshot_id: &str) -> anyhow::Result<String
         .map_err(|error| anyhow::anyhow!("verification failed: {error}"))?;
     if !verification.matches {
         anyhow::bail!(
-            "snapshot '{}' failed verification: expected {}, got {}",
+            "snapshot '{}' failed verification of {}: expected {}, got {}",
             snapshot.label,
+            verification.path.display(),
             short_hash(&verification.expected_sha256),
             short_hash(&verification.sha256),
         );
@@ -67,8 +68,9 @@ fn verify_blocking(state: &WebState, snapshot_id: &str) -> anyhow::Result<String
         .commands
         .mark_fast_sync_snapshot_verified(&snapshot.id, &verification)?;
     let message = format!(
-        "snapshot '{}' verified — sha256 {} ({})",
+        "snapshot '{}' verified — {} (sha256 {}, {})",
         snapshot.label,
+        verification.path.display(),
         short_hash(&verification.sha256),
         format_bytes(verification.bytes),
     );
@@ -145,6 +147,64 @@ fn cache_blocking(state: &WebState, snapshot_id: &str) -> anyhow::Result<String>
     );
     record(state, EventKind::SnapshotCached, message.clone());
     Ok(message)
+}
+
+/// Browse a snapshot catalogue: load it, list what it offers, and offer to
+/// register an entry.
+///
+/// The loader, its signature requirement for a remote catalogue and the
+/// network/runtime compatibility filter all existed and were tested, with no
+/// surface to reach them. Loading reads a document; nothing is written until an
+/// entry is registered through the ordinary save handler, which is also what
+/// journals it.
+pub async fn browse_snapshot_catalog(
+    State(state): State<WebState>,
+    Form(draft): Form<pages::snapshots::SnapshotCatalogDraft>,
+) -> Response {
+    let state_for_task = state.clone();
+    crate::web::control::blocking(move || {
+        let outcome = load_catalog(&draft);
+        match pages::snapshots::render_with_catalog(&state_for_task.workspace, &draft, &outcome) {
+            Ok(body) => Html(html::layout(
+                "Fast-sync archives",
+                "snapshots",
+                html::Flash::default(),
+                &body,
+            ))
+            .into_response(),
+            Err(error) => Html(html::layout(
+                "Fast-sync archives",
+                "snapshots",
+                html::Flash::danger(format!("failed to load snapshots: {error}")),
+                "",
+            ))
+            .into_response(),
+        }
+    })
+    .await
+}
+
+fn load_catalog(
+    draft: &pages::snapshots::SnapshotCatalogDraft,
+) -> pages::snapshots::SnapshotCatalogOutcome {
+    let max_bytes = match draft.max_bytes.trim() {
+        "" => FastSyncSnapshotManager::DEFAULT_CATALOG_MAX_BYTES,
+        raw => match raw.parse::<u64>() {
+            Ok(value) => value,
+            Err(_) => return Err("size limit must be a whole number of bytes".to_string()),
+        },
+    };
+    let optional = |value: &str| {
+        let trimmed = value.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    };
+    let request = crate::snapshots::SnapshotCatalogLoadRequest {
+        source: draft.source.trim().to_string(),
+        signature_source: optional(&draft.signature_source),
+        ed25519_public_key: optional(&draft.ed25519_public_key),
+        max_bytes,
+    };
+    FastSyncSnapshotManager::load_catalog(&request).map_err(|error| format!("{error:#}"))
 }
 
 /// Register or update a snapshot manifest, then journal it as saved.

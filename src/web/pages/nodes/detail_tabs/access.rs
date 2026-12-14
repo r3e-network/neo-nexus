@@ -23,16 +23,45 @@ pub fn render_tab_security(
 ) -> String {
     let repository = state.engine_state().repository;
     if let Ok(Some(profile)) = repository.lab_profile(&node.id) {
-        let key = repository.lab_validator_key(&node.id).ok().flatten();
-        let identity=key.as_ref().map_or_else(||"This lab member does not sign blocks.".to_owned(),|key|format!("Validator public key <code>{}</code>. The encrypted test wallet and its unlock password are local to this node. Keep them off public networks.",html::escape(key)));
+        let key = repository.lab_validator_key(&node.id);
+        let identity = match key {
+            Ok(Some(key)) => format!("Validator public key <code>{}</code>. The encrypted test wallet and its unlock password are local to this node. Keep them off public networks.", html::escape(&key)),
+            Ok(None) => "This lab member does not sign blocks.".to_owned(),
+            // A stored profile that no longer parses, or a position outside
+            // the committee, says nothing about whether this member signs.
+            // Reading it as "does not sign" would state the opposite of the
+            // fact this tab exists to show.
+            Err(error) => format!(
+                "Whether this lab member signs blocks could not be read: {}. Fix the stored lab profile before trusting this tab.",
+                html::escape(&error.to_string())
+            ),
+        };
         return format!(
             r#"<h3>Private lab · {}</h3><p>{identity}</p><p>External wallets and signer bindings are disabled for this lab. <a href="/private-network">Manage the lab</a></p>{}"#,
             profile.network_magic,
             crate::web::pages::nodes::detail::hermes_agent_card(state, node, new_token, origin)
         );
     }
-    let role = state.workspace.load_node_role(&node.id).ok().flatten();
-    let bound_wallet = state.workspace.load_node_wallet(&node.id).ok().flatten();
+    // Both are rendered as absence — "no duty assigned", "no NEP-6 wallet
+    // profile bound" — so a failed read would state the opposite of the fact
+    // this tab exists to show.
+    let role = match state.workspace.load_node_role(&node.id) {
+        Ok(role) => role,
+        Err(error) => return unreadable(state, node, "the node duty", &error, new_token, origin),
+    };
+    let bound_wallet = match state.workspace.load_node_wallet(&node.id) {
+        Ok(wallet) => wallet,
+        Err(error) => {
+            return unreadable(
+                state,
+                node,
+                "the bound wallet profile",
+                &error,
+                new_token,
+                origin,
+            )
+        }
+    };
     let posture_html = render_key_protection_posture(state, node, role, signer);
     let signer_html = signer_binding(state, node, signer);
     let wallet_html = wallet_binding(state, node, bound_wallet.as_deref());
@@ -107,10 +136,16 @@ fn render_key_protection_posture(
     };
 
     let rows = vec![
+        // This row claimed "Zero Key Ingress": that raw private keys, WIFs, NEP-2
+        // payloads and passphrases are never accepted or persisted. Two of the
+        // four were wrong. A signer wallet must carry an encrypted NEP-2 key —
+        // that is what wallet validation requires — and a wallet's unlock
+        // password is accepted for a node that signs with it and written into
+        // that node's managed config, because the client reads it from there.
         html::row(&[
-            html::cell("Control-Plane Key Ingress"),
-            html::raw_cell(
-                r#"<span class="badge running">Zero Key Ingress</span> Raw private keys, WIFs, NEP-2 payloads, and passphrases are never accepted or persisted."#,
+            html::cell("Key material this workspace accepts"),
+            html::cell(
+                "A wallet that carries a plaintext private key, a WIF, or any password, mnemonic or seed inside the file is refused by validation and cannot be imported. A signer wallet must carry an encrypted NEP-2 account key. Its unlock password is accepted when a node signs with that wallet and is written into that node's managed configuration file, which is owner-only, because the client reads it from there; the workspace database never stores it.",
             ),
         ]),
         html::row(&[
@@ -139,6 +174,27 @@ fn render_key_protection_posture(
             {runtime_root_check}
         </div>"#,
         table = html::table(&["Control", "Posture"], &rows),
+    )
+}
+
+/// The security tab when a read it depends on failed.
+///
+/// The tab's whole job is to say what is bound to this node, and it renders
+/// absence as a fact. A read that failed is therefore not an absence, and the
+/// tab says so instead of rendering a posture nobody observed.
+fn unreadable(
+    state: &WebState,
+    node: &NodeConfig,
+    subject: &str,
+    error: &anyhow::Error,
+    new_token: Option<&str>,
+    origin: Option<&str>,
+) -> String {
+    format!(
+        r#"<div class="panel"><h3>Security &amp; Signer Posture</h3><p>{} could not be read: {}. This tab reports absence as a fact, so it is not rendered from a read that failed. Reload once the workspace can be read.</p>{}</div>"#,
+        html::escape(subject),
+        html::escape(&error.to_string()),
+        crate::web::pages::nodes::detail::hermes_agent_card(state, node, new_token, origin)
     )
 }
 

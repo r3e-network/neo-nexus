@@ -180,3 +180,75 @@ fn support_bundle_writes_redacted_diagnostics_and_archive() -> Result<()> {
     assert!(metrics_prom.contains("neonexus_system_processes"));
     Ok(())
 }
+
+#[test]
+fn support_bundle_reports_an_unreadable_log_instead_of_failing() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let repository = Repository::open(&db_path)?;
+    let readable = repository.create_node(NewNode {
+        name: "readable".to_string(),
+        node_type: NodeType::NeoRs,
+        network: Network::Testnet,
+        binary_path: "/usr/local/bin/neo-node".into(),
+        args: Vec::new(),
+        runtime_version: "v0.8.0".to_string(),
+        storage_engine: StorageEngine::RocksDb,
+        rpc_port: 10332,
+        p2p_port: 10333,
+        ws_port: None,
+    })?;
+    let locked = repository.create_node(NewNode {
+        name: "locked".to_string(),
+        node_type: NodeType::NeoRs,
+        network: Network::Testnet,
+        binary_path: "/usr/local/bin/neo-node".into(),
+        args: Vec::new(),
+        runtime_version: "v0.8.0".to_string(),
+        storage_engine: StorageEngine::RocksDb,
+        rpc_port: 10342,
+        p2p_port: 10343,
+        ws_port: None,
+    })?;
+
+    let log_dir = temp_dir.path().join("logs");
+    let readable_path = log_path_for(&log_dir, &readable);
+    if let Some(parent) = readable_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(
+        &readable_path,
+        "ERROR bind 127.0.0.1:10332 address already in use\n",
+    )?;
+    // A directory where the log file belongs cannot be opened as a log, which
+    // is what an unreadable log looks like from here.
+    let locked_path = log_path_for(&log_dir, &locked);
+    std::fs::create_dir_all(&locked_path)?;
+
+    let export = WorkspaceSupportBundleExporter::write_at(
+        &repository,
+        &db_path,
+        temp_dir.path().join("support"),
+        "test-version",
+        1_800_000_000,
+    )?;
+
+    // The bundle was written, and both nodes are in it.
+    assert_eq!(export.manifest.log_diagnosis_count, 2);
+    assert_eq!(export.manifest.log_diagnosis_unreadable_count, 1);
+    assert_ne!(export.status, "ok");
+
+    let report = std::fs::read_to_string(export.bundle_dir.join("log-diagnosis.json"))?;
+    assert!(report.contains("\"status\": \"unreadable\""), "{report}");
+    assert!(report.contains("could not be read"), "{report}");
+    // The node whose log could be read is still diagnosed.
+    assert!(
+        report.contains(LogDiagnosisStatus::Critical.label()),
+        "{report}"
+    );
+    assert!(report.contains("Port binding failure"), "{report}");
+
+    let readme = std::fs::read_to_string(export.bundle_dir.join("README.txt"))?;
+    assert!(readme.contains("log-unreadable: 1"), "{readme}");
+    Ok(())
+}

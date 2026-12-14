@@ -211,6 +211,11 @@ The schema stays intentionally small:
 - `platform.os` and `platform.arch`: host compatibility filters.
 - `url`, `file_name`, `executable_name`, `expected_sha256`, and `max_bytes`:
   download and verification metadata.
+- `signature_url`: optional HTTPS location of that package's detached
+  Ed25519 signature. When an entry publishes one, the install downloads it
+  and verifies the package against the catalogue's public key; a signature
+  with no key to check it against refuses the install rather than
+  installing the package unverified.
 
 See `docs/runtime-catalog.example.json`.
 
@@ -245,9 +250,13 @@ public key references, wallet provisioning evidence, platform scripts, signer
 sidecar command templates, no-shell argv execution plans, and a runbook.
 
 NeoNexus never invents validator private keys. Launch packs use references to
-operator-provided encrypted wallets and signer endpoints. Validation rejects
-wallet provisioning files or command plans that contain inline password,
-private-key, mnemonic, seed, token, or other secret markers.
+operator-provided encrypted wallets and signer endpoints. A signer sidecar
+command that carries an inline password, token or other secret is refused before
+the pack is written, because the same command is copied into the manifest, the
+runbook, the wallet provisioning document and the validation report. Validation
+rejects wallet provisioning files or command plans that contain inline password,
+private-key, mnemonic, seed, token, or other secret markers, and prints a
+refused command through the same redaction.
 
 ## Executable Boundaries
 

@@ -164,13 +164,14 @@ fn restore_panel(restore: Option<(&str, &FieldErrors)>) -> String {
     Give the path to an archive <strong>on this host</strong>. An archive carries signer
     bindings, wallet profiles and the whole journal, so it is read from disk rather than
     pushed through the browser. Check it first if you are not sure what is in it — the check
-    reads the archive and changes nothing.
+    reads the archive and changes nothing. Reviewing an import shows what the archive holds and
+    what it would overwrite here; nothing is written until that page is confirmed.
   </p>
   {summary}
   <form method="post" action="/backup/import" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end;">
     {path_field}
     <button type="submit" name="mode" value="validate" class="btn">Check it first</button>
-    <button type="submit" name="mode" value="import" class="btn danger" data-confirm="Importing an archive overwrites matching workspace settings, profiles, nodes, and events. Continue?">Import and overwrite</button>
+    <button type="submit" name="mode" value="import" class="btn danger">Review what it will overwrite…</button>
     {pending}
   </form>
 </div>"#,
@@ -191,4 +192,93 @@ fn restore_panel(restore: Option<(&str, &FieldErrors)>) -> String {
         // large, and so does overwriting the workspace with one.
         pending = html::pending_marker("Reading the archive…"),
     )
+}
+
+/// The confirmation step before an archive overwrites this workspace.
+///
+/// The button used `data-confirm`, which is behaviour of the bundled script:
+/// with scripting disabled the first click applied the archive with nothing in
+/// between to read. Its sentence also named four kinds of row while a restore
+/// writes twelve, so even the prompt understated what it was about to do.
+pub(crate) fn import_confirmation_page(
+    path: &str,
+    validation: &crate::backup::WorkspaceBackupValidation,
+) -> Response {
+    let counts = [
+        ("Nodes", validation.node_count),
+        ("Plugin states", validation.plugin_state_count),
+        (
+            "Installed plugin packages",
+            validation.plugin_installation_count,
+        ),
+        ("Signer-key bindings", validation.signer_binding_count),
+        ("Workspace settings", validation.workspace_setting_count),
+        ("Federation servers", validation.remote_server_count),
+        (
+            "Runtime catalog profiles",
+            validation.runtime_catalog_profile_count,
+        ),
+        (
+            "Runtime signer profiles",
+            validation.runtime_signer_profile_count,
+        ),
+        ("Wallet profiles", validation.neo_wallet_profile_count),
+        (
+            "Fast-sync snapshot records",
+            validation.fast_sync_snapshot_count,
+        ),
+        ("Journal entries", validation.event_count),
+    ];
+    let rows = counts
+        .iter()
+        .map(|(label, count)| html::row(&[html::cell(label), html::cell(&count.to_string())]))
+        .collect::<Vec<_>>();
+    let body = format!(
+        r#"{breadcrumb}
+{head}
+{consequence}
+<dl class="token-meta" style="display: grid; grid-template-columns: 160px 1fr; gap: 8px; font-size: 13px;">
+    <dt class="muted">Archive</dt><dd class="mono">{path}</dd>
+    <dt class="muted">Written by</dt><dd>NeoNexus {version}, schema v{schema}</dd>
+    <dt class="muted">Exported</dt><dd>{exported}</dd>
+</dl>
+{table}
+<ul class="muted" style="font-size: 13px;">
+  <li>Every node in the archive is created or overwritten: binary path, arguments, ports, storage engine and runtime version.</li>
+  <li>Plugin states and installed packages for those nodes are replaced, and each node's duty, wallet binding and signer-key binding are released and assigned again from the archive. A node this archive does not name keeps its own.</li>
+  <li>Workspace settings, federation servers, runtime catalog and signer profiles, wallet profiles and fast-sync snapshot records are overwritten where the archive has one. A snapshot record loses the cached file and verification it has here, and a wallet profile a node outside the archive still holds keeps its current identity.</li>
+  <li>Journal entries already here are not duplicated; the rest are appended as history and are never delivered as live alerts.</li>
+  <li>Alert routing is not carried by an archive, so this workspace keeps the routing it has.</li>
+  <li>No copy of this workspace is taken first, and none of this can be undone.</li>
+</ul>
+<form method="post" action="/backup/import">
+<input type="hidden" name="archive_path" value="{path}">
+<input type="hidden" name="mode" value="import">
+<input type="hidden" name="confirm" value="yes">
+<div class="form-actions">
+<button class="danger" type="submit">Overwrite this workspace</button>
+<a class="btn" href="/backup">Cancel</a>
+{pending}
+</div>
+</form>"#,
+        breadcrumb = html::breadcrumb(&[("Backup", "/backup"), ("Restore", "")]),
+        head = html::page_head("Restore from an archive", "Nothing has been changed yet.", ""),
+        consequence = html::notice(
+            "danger",
+            "Confirming this overwrites this workspace with the archive below. The list is what the archive holds, not what it will change: a row already here is replaced, a row only here stays.",
+        ),
+        path = html::escape(path),
+        version = html::escape(&validation.application_version),
+        schema = validation.schema_version,
+        exported = crate::web::time::time_cell(Some(validation.exported_at_unix)),
+        table = html::table(&["What the archive holds", "Count"], &rows),
+        pending = html::pending_marker("Applying the archive…"),
+    );
+    Html(html::layout(
+        "Restore from an archive",
+        "backup",
+        html::Flash::default(),
+        &body,
+    ))
+    .into_response()
 }

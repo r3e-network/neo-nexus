@@ -128,4 +128,37 @@ impl Repository {
         tx.commit()?;
         Ok(true)
     }
+
+    /// The operator's exit from an acceptance that cannot complete. The row and
+    /// every piece of its evidence stay; only the hold on this network ends,
+    /// and nothing here claims the new runtime was verified.
+    pub(crate) fn abandon_upgrade_review(
+        &self,
+        node: &NodeConfig,
+        before: &Review,
+        after: &Review,
+        message: &str,
+    ) -> Result<()> {
+        ensure!(
+            before.pending() && !after.pending(),
+            "Unconfirmed upgrade review closure"
+        );
+        let mut db = self.connection()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        ensure!(
+            self.node_by_name_or_id(&node.id)? == *node
+                && self.upgrade_review(&node.id)?.as_ref() == Some(before),
+            "验收记录已变化，请重新确认。"
+        );
+        let count = tx.execute(
+            "UPDATE node_upgrade_reviews SET pending=0,report=?2 WHERE node_id=?1 AND pending=1",
+            params![node.id, serde_json::to_string(after)?],
+        )?;
+        ensure!(count == 1, "验收已结束。");
+        tx.execute("INSERT INTO runtime_events(occurred_at_unix,node_id,node_name,kind,severity,message) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![after.checked_at,node.id,node.name,EventKind::RuntimeUpgradeReview.to_string(),
+                after.status.severity().to_string(),message])?;
+        tx.commit()?;
+        Ok(())
+    }
 }

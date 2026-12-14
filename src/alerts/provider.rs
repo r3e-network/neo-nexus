@@ -47,30 +47,6 @@ impl AlertProvider {
             Self::Datadog => "Datadog Events",
         }
     }
-
-    pub fn target_label(self) -> &'static str {
-        match self {
-            Self::Telegram => "Bot API URL",
-            Self::PagerDuty => "Events API URL",
-            Self::Opsgenie => "Alerts API URL",
-            Self::Datadog => "Events Intake URL",
-            _ => "Webhook URL",
-        }
-    }
-
-    pub fn target_hint(self) -> &'static str {
-        match self {
-            Self::Telegram => "https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>",
-            Self::Slack => "https://hooks.slack.com/services/...",
-            Self::Discord => "https://discord.com/api/webhooks/...",
-            Self::PagerDuty => "https://events.pagerduty.com/v2/enqueue?routing_key=<KEY>",
-            Self::Opsgenie => "https://api.opsgenie.com/v2/alerts?api_key=<GENIE_KEY>",
-            Self::Datadog => {
-                "https://event-management-intake.datadoghq.com/api/v2/events?api_key=<DD_API_KEY>"
-            }
-            Self::Generic => "https://hooks.example.com/neonexus",
-        }
-    }
 }
 
 impl fmt::Display for AlertProvider {

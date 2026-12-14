@@ -4,6 +4,7 @@ use anyhow::Result;
 
 use super::super::{
     validate_download_request, validate_ed25519_public_key, validate_runtime_manifest,
+    validate_signature_url,
 };
 use super::{
     io::{is_https_source, RuntimeCatalogSource},
@@ -68,7 +69,15 @@ pub fn validate_runtime_release(release: &RuntimeRelease) -> Result<()> {
         anyhow::bail!("runtime release architecture is required");
     }
     validate_download_request(&release.download_request())?;
-    validate_runtime_manifest(&release.manifest_for_source(PathBuf::from("runtime-release")))?;
+    // Refused here rather than at install time: an entry whose signature
+    // cannot be fetched safely is a broken catalogue, and the operator should
+    // hear about it while reading the catalogue, not after a download.
+    if let Some(signature_url) = &release.signature_url {
+        validate_signature_url(signature_url)?;
+    }
+    validate_runtime_manifest(
+        &release.manifest_for_source(PathBuf::from("runtime-release"), None),
+    )?;
     Ok(())
 }
 

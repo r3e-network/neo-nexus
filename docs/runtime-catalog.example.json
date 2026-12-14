@@ -30,7 +30,8 @@
       "file_name": "neo-node",
       "executable_name": "neo-node",
       "expected_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "max_bytes": 536870912
+      "max_bytes": 536870912,
+      "signature_url": "https://downloads.example.invalid/neo-rs/v0.1.0/linux-x86_64/neo-node.sig"
     },
     {
       "id": "neo-rs-v0.1.0-windows-x86_64",

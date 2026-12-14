@@ -56,7 +56,12 @@ pub(in crate::config::validation) fn validate_neo_cli_config(
     // ValidatorsCount and StandbyCommittee *only* under a profile, so a private
     // node's whole ProtocolConfiguration was `{"Network": 1230000}` — and
     // neo-cli then dials MainNet seeds with a private magic.
-    check_chain_identity(report, node, &chain_identity(&value));
+    check_chain_identity(
+        report,
+        node,
+        &chain_identity(&value),
+        produces_own_blocks(profile, context),
+    );
     let protocol = &value["ProtocolConfiguration"];
     check_n3_protocol(
         report,

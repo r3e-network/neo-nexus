@@ -19,7 +19,7 @@ pub use self::format::{
 };
 pub use self::format::{ConfigFormat, RenderedConfig, RuntimeConfigProfile};
 pub use self::format::{ConsensusSigner, GenerationContext, ServiceWallet};
-pub use self::generator::{ConfigGenerator, PluginSidecar};
+pub use self::generator::{requested_p2p_bind, ConfigGenerator, P2pBind, PluginSidecar};
 pub use self::validation::{
     ConfigValidationCheck, ConfigValidationReport, ConfigValidationSeverity, ConfigValidator,
 };

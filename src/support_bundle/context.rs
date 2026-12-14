@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::Path};
 use anyhow::{Context, Result};
 
 use crate::{
-    diagnostics::{evaluate_fleet, FleetDiagnostics},
+    diagnostics::{evaluate_fleet, ConfigContextSource, FleetDiagnostics},
     event_journal_report::{event_export_filter, EventJournalReport, DEFAULT_EVENT_EXPORT_LIMIT},
     metrics::{MetricsCollector, MetricsSnapshot},
     readiness_report::WorkspaceReadinessReport,
@@ -43,7 +43,12 @@ impl SupportBundleContext {
             .list_nodes()
             .with_context(|| format!("failed to load nodes from {}", database.display()))?;
         let plugin_states = plugin_states_by_node(repository, &nodes)?;
-        let diagnostics = evaluate_fleet(&nodes, &plugin_states);
+        // The bundle's readiness section has to describe the same files a
+        // launch writes, or the person reading it debugs a node that does not
+        // exist.
+        let registry = crate::core::node_signer::signer_registry_for_any(repository, &nodes)?;
+        let contexts = ConfigContextSource::new(repository, registry.as_ref());
+        let diagnostics = evaluate_fleet(&nodes, &plugin_states, &contexts);
         let readiness_report = WorkspaceReadinessReport::from_diagnostics(
             database,
             &diagnostics,
@@ -71,7 +76,7 @@ impl SupportBundleContext {
             generated_at_unix,
         );
         let log_dir = default_log_dir(database);
-        let log_diagnosis_report = log_diagnosis_report(&nodes, &log_dir)?;
+        let log_diagnosis_report = log_diagnosis_report(&nodes, &log_dir);
         let metrics_snapshot = MetricsCollector::sample_settled(&nodes);
         let running_nodes = nodes
             .iter()

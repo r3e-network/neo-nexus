@@ -91,10 +91,17 @@ fn finish(
                     severity = EventSeverity::Critical;
                 }
             }
-            (
-                format!("历史补验暂停，保留进度，等待重试。{reason}"),
-                severity,
-            )
+            // Retrying cannot clear an unrecoverable failure, so promising a
+            // retry left the operator waiting for progress that never came —
+            // and the only way out, stopping the job, was never named.
+            let text = if err.downcast_ref::<Unrecoverable>().is_some() {
+                format!(
+                    "历史补验无法继续：目标高度已不在本地区块库，本任务不会再前进。请先停止补验（保留证据），再重新选择目标。{reason}"
+                )
+            } else {
+                format!("历史补验暂停，保留进度，等待重试。{reason}")
+            };
+            (text, severity)
         }
     };
     repo.record_event(NewRuntimeEvent {
@@ -106,3 +113,7 @@ fn finish(
     })?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/core/block_cache_backfill_monitor.rs"]
+mod tests;

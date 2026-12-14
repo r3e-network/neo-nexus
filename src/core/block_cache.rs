@@ -310,10 +310,25 @@ fn append_inner(
     let witness_height = pair.as_ref().map(|p| p.height);
     let common = source_height.min(witness_height.unwrap_or(source_height));
     let end = common.min(current.height.saturating_add(count));
-    ensure!(
-        end > current.height || source_height == current.height,
-        "区块库见证尚未追上新增区块，当前共同高度 {common}。"
-    );
+    if end <= current.height && source_height != current.height {
+        // Only a configured witness can hold `end` at the cached tip: without
+        // one `common` is the source height, and an earlier check has already
+        // refused a source that is behind the cache. Naming the witness and
+        // both heights says which node to wait for, instead of leaving the
+        // operator to guess from a refusal that named nobody.
+        match pair.as_ref() {
+            Some(witness) => anyhow::bail!(
+                "区块库见证 {} 尚未追上新增区块：见证高度 {}，来源节点高度 {source_height}，本地区块库高度 {}。等待见证同步后重试。",
+                witness.peer.name,
+                witness.height,
+                current.height
+            ),
+            None => anyhow::bail!(
+                "来源节点高度 {source_height} 未超过本地区块库高度 {}，无法追加区块。",
+                current.height
+            ),
+        }
+    }
     let mut added = 0;
     let started = Instant::now();
     // Stage bounded batches before starting a write transaction. A slow RPC

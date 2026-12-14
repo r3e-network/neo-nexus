@@ -70,6 +70,7 @@ fn release(id: &str, node_type: NodeType, platform: RuntimePlatform) -> RuntimeR
         executable_name: "neo-node".to_string(),
         expected_sha256: "b".repeat(64),
         max_bytes: 2048,
+        signature_url: None,
     }
 }
 
