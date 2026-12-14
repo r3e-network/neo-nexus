@@ -207,6 +207,19 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the eighty-first round
+
+* **One stored procedure carried two opposite runnability verdicts.**
+  `list_skills` validated against the caller catalogue while the panel, the
+  enable gate and a restore all validate against the instance credential
+  the console issues, so a workspace-wide caller read `runnable: true` for
+  a procedure the instance page refuses to enable. The answer is now
+  judged against the instance credential, and the tool description says
+  which credential that is.
+* **One test pins it**: a procedure proposed under a workspace-wide
+  credential that names a workspace-only step lists as not runnable, with
+  the step named. Reverted, it fails on `runnable: true`.
+
 ### Closed in the eightieth round
 
 * **A failed safety snapshot was answered as a snapshot that exists.** The

@@ -54,7 +54,7 @@ pub(crate) fn definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "list_skills",
-            "description": "Read this node's stored skills: the ones an operator has enabled, and the ones proposed, disabled or rejected. A skill only orchestrates tools you can already call, so reading one grants nothing. Every entry carries runnable and blocked_reason: a procedure an operator enabled against an earlier build can name a tool this one no longer offers, and runnable false means following it would fail at that step.",
+            "description": "Read this node's stored skills: the ones an operator has enabled, and the ones proposed, disabled or rejected. A skill only orchestrates tools you can already call, so reading one grants nothing. Every entry carries runnable and blocked_reason: a procedure an operator enabled against an earlier build can name a tool this one no longer offers, and runnable false means following it would fail at that step. Both are judged against the credential this console issues for the instance — the one an operator switches a procedure on for — not against your own catalogue, so a workspace-wide caller is never told a procedure is runnable that the instance page refuses to enable.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         }),
         json!({
@@ -288,7 +288,7 @@ pub(super) fn call(
     tool: &str,
 ) -> Response {
     match tool {
-        "list_skills" => list(state, node, req, confined),
+        "list_skills" => list(state, node, req),
         "propose_skill" => propose(state, node, req, confined),
         "record_skill_outcome" => outcome(state, node, req),
         other => Json(json!({
@@ -300,14 +300,22 @@ pub(super) fn call(
     }
 }
 
-fn list(state: &WebState, node: &NodeConfig, req: &McpRequest, confined: bool) -> Response {
+fn list(state: &WebState, node: &NodeConfig, req: &McpRequest) -> Response {
     let arguments = arguments_of(req);
     if !arguments.as_object().is_some_and(|given| given.is_empty()) {
         return invalid(req.id.as_ref(), "This tool accepts no arguments");
     }
     match state.workspace.list_hermes_skills(&node.id) {
         Ok(skills) => {
-            let catalogue = super::hermes_tools::catalogue(confined);
+            // Judged against the credential this console issues for the
+            // instance, not the caller own: that is the credential an
+            // operator review switches a procedure on for, and the one the
+            // instance panel, the enable gate and a restore all check. A
+            // workspace-wide caller used to be told a procedure was
+            // runnable while the page said this build cannot run it — one
+            // stored row carrying two opposite verdicts about the one
+            // question `runnable` exists to answer.
+            let catalogue = super::hermes_tools::catalogue(true);
             let listed: Vec<Value> = skills
                 .iter()
                 .map(|skill| listed(&catalogue, skill))
@@ -320,7 +328,8 @@ fn list(state: &WebState, node: &NodeConfig, req: &McpRequest, confined: bool) -
     }
 }
 
-/// One stored procedure, with whether this credential could follow it.
+/// One stored procedure, with whether the instance credential this console
+/// issues could follow it.
 ///
 /// A read changes nothing: an enabled procedure this build cannot run stays
 /// enabled, and says so, because switching it off is the operator's decision

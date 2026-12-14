@@ -12824,3 +12824,62 @@ fn a_failed_safety_snapshot_is_answered_as_a_failure() {
     );
     assert!(body.contains("Failed to create safety snapshot"), "{body}");
 }
+/// The same stored procedure answered `runnable: true` to a workspace-wide
+/// credential and "this build cannot run this procedure" on the instance
+/// page: `list_skills` validated against the caller own catalogue while the
+/// review, the panel and a restore all validate against the instance
+/// credential the console actually issues. One row carried two opposite
+/// verdicts about the one question `runnable` exists to answer.
+#[test]
+fn the_skill_list_judges_runnability_by_the_credential_the_console_issues() {
+    let (server, node_a, _node_b, _secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+    let (_admin, admin_secret) = repository
+        .create_api_token("wide-agent", vec![TokenPermission::AdminAll], None)
+        .expect("admin token");
+
+    // A proposal a workspace-wide credential may write: its second step names
+    // a tool only such a credential is offered.
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &admin_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"propose_skill","arguments":{"name":"Back up first","description":"Take a workspace snapshot before acting","steps":[{"tool":"get_node_status"},{"tool":"take_snapshot"}]}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &admin_secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_skills","arguments":{}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body).expect("json-rpc answer");
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text content");
+    let listed: serde_json::Value = serde_json::from_str(text).expect("skills json");
+    let skills = listed["skills"].as_array().expect("skills array");
+    assert_eq!(skills.len(), 1, "{body}");
+    assert_eq!(
+        skills[0]["runnable"], false,
+        "a procedure the instance page refuses to enable must not read as runnable: {body}"
+    );
+    assert!(
+        skills[0]["blocked_reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("take_snapshot"),
+        "the reason has to name the step the instance credential may not call: {body}"
+    );
+}

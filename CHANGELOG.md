@@ -178,6 +178,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A stored procedure is judged runnable by one catalogue, whichever
+  credential asks.** `list_skills` validated against the caller own
+  catalogue while the instance panel, the review that switches a procedure
+  on and a restore all validate against the instance credential the console
+  issues. A workspace-wide caller was therefore told a procedure naming
+  `take_snapshot` was runnable while the page said this build cannot run it
+  and refused to enable it — one stored row carrying two opposite verdicts
+  about the one question `runnable` exists to answer. The answer is now
+  judged against the instance credential, and the tool description says so.
 - **A failed safety snapshot no longer reads as a snapshot that exists,
   and the export budget is the workspace own.** `take_snapshot` returned a
   failed export as an ordinary tool result, so a model reading the text as
