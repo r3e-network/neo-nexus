@@ -143,6 +143,19 @@ seventy-seventh through ninetieth rounds, so this file stays inside the
 maintenance-file line limit the source-quality gate enforces. Nothing in them is
 open work.
 
+### Closed in the hundred and twentieth round
+
+* **A skill step the dispatcher would refuse passed validation.** Schema
+  validation only checked the JSON-schema keywords the catalogue publishes, so
+  a step could pass it and still fail at execution: `get_workspace_events` with
+  an unknown event kind label, `query_node_rpc` with a method outside the
+  read-only allowlist, and `plan_runtime_change` with neither or both of
+  `package_id` and `rollback`. `propose_skill`, `list_skills`, the instance
+  panel and the enable gate now apply those dispatcher constraints too.
+* **One test pins it**: four refused proposals followed by a valid one, plus a
+  stored row with a refused step that must list as not runnable and refuse to
+  be enabled. Reverted, the unknown-kind proposal is stored and the test fails.
+
 ### Closed in the hundred and nineteenth round
 
 * **A stored skill that breaks the shape rules read as runnable and could be

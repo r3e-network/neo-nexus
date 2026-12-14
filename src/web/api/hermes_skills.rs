@@ -180,6 +180,64 @@ pub(crate) fn validate_steps(catalogue: &[Value], steps: &[HermesSkillStep]) -> 
                 );
             }
         }
+        check_step_semantics(position, &step.tool, arguments)?;
+    }
+    Ok(())
+}
+
+/// Constraints the dispatchers enforce beyond the JSON schema a step is
+/// checked against.
+///
+/// `get_workspace_events` rejects an event kind label this build does not
+/// know, `query_node_rpc` refuses any method outside the read-only console
+/// allowlist, and `plan_runtime_change` needs exactly one of `package_id` or
+/// `rollback: true`. None of those is expressible in the published input
+/// schema without listing every value or hand-writing a schema subset, so a
+/// step can pass the schema check and still fail the moment it runs. Checking
+/// them here keeps the list, the panel and the review gate from calling such
+/// a procedure runnable or enabling it.
+///
+/// The RPC method is checked against both families' read-only allowlists; the
+/// family of the node is still enforced by the dispatcher, because a stored
+/// procedure does not carry it here.
+fn check_step_semantics(
+    position: usize,
+    tool: &str,
+    arguments: &serde_json::Map<String, Value>,
+) -> anyhow::Result<()> {
+    match tool {
+        "get_workspace_events" => {
+            if let Some(kind) = arguments.get("kind").and_then(Value::as_str) {
+                anyhow::ensure!(
+                    kind.parse::<EventKind>().is_ok(),
+                    "Step {position} passes \"kind\" = \"{kind}\" to \"get_workspace_events\", which is not an event kind this build knows"
+                );
+            }
+        }
+        "query_node_rpc" => {
+            if let Some(method) = arguments.get("method").and_then(Value::as_str) {
+                let method = method.trim();
+                let allowed = crate::core::node_chain::NEO_N3_READ_ONLY_RPC_METHODS
+                    .contains(&method)
+                    || crate::core::node_chain::NEOX_READ_ONLY_RPC_METHODS.contains(&method);
+                anyhow::ensure!(
+                    allowed,
+                    "Step {position} passes \"method\" = \"{method}\" to \"query_node_rpc\", which is not a read-only RPC method this console allows"
+                );
+            }
+        }
+        "plan_runtime_change" => {
+            let package = arguments.get("package_id").and_then(Value::as_str);
+            let rollback = arguments
+                .get("rollback")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            anyhow::ensure!(
+                package.is_some() != rollback,
+                "Step {position} must give \"plan_runtime_change\" exactly one of \"package_id\" or \"rollback\": true"
+            );
+        }
+        _ => {}
     }
     Ok(())
 }

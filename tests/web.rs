@@ -14984,3 +14984,145 @@ fn a_stored_skill_that_breaks_the_shape_rules_is_neither_runnable_nor_enabled() 
         "the panel must warn about the stored procedure: {page}"
     );
 }
+
+/// A step that passes the published schema can still be one the dispatcher
+/// refuses every time it runs. Such a procedure was stored, listed as runnable
+/// and enabled, and the agent found out only at step one.
+#[test]
+fn a_skill_step_that_the_dispatcher_would_refuse_is_not_stored_or_runnable() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("save association");
+
+    for (label, arguments, expected) in [
+        (
+            "an event kind this build does not know",
+            r#"{"name":"Unknown kind","description":"Read an event kind that does not exist","steps":[{"tool":"get_workspace_events","arguments":{"kind":"no-such-kind"}}]}"#,
+            "not an event kind this build knows",
+        ),
+        (
+            "a method outside the read-only console",
+            r#"{"name":"Broadcast","description":"Ask the node to broadcast a transaction","steps":[{"tool":"query_node_rpc","arguments":{"method":"sendrawtransaction"}}]}"#,
+            "not a read-only RPC method this console allows",
+        ),
+        (
+            "a runtime change with no package and no rollback",
+            r#"{"name":"Empty plan","description":"Plan a change without saying which","steps":[{"tool":"plan_runtime_change","arguments":{}}]}"#,
+            "exactly one of",
+        ),
+        (
+            "a runtime change with both a package and a rollback",
+            r#"{"name":"Both plans","description":"Plan both a package and a rollback","steps":[{"tool":"plan_runtime_change","arguments":{"package_id":"pkg-1","rollback":true}}]}"#,
+            "exactly one of",
+        ),
+    ] {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"propose_skill","arguments":{arguments}}}}}"#
+        );
+        let (status, answer) = mcp_call(&http, base, &node_a, &secret, &body);
+        assert_eq!(status, 200, "{label}: {answer}");
+        assert!(answer.contains(expected), "{label}: {answer}");
+    }
+    assert!(
+        repository
+            .list_hermes_skills(&node_a)
+            .expect("skills")
+            .is_empty(),
+        "a refused proposal must not be written"
+    );
+
+    // A procedure the dispatcher accepts is still proposed.
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"propose_skill","arguments":{"name":"Read before acting","description":"Check the journal, height and runtime plan first","steps":[{"tool":"get_workspace_events","arguments":{"kind":"node-started"}},{"tool":"query_node_rpc","arguments":{"method":"getblockcount"}},{"tool":"plan_runtime_change","arguments":{"rollback":true}}]}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        !body.contains("not an event kind") && !body.contains("exactly one of"),
+        "a procedure the dispatcher accepts was refused: {body}"
+    );
+    let stored = repository.list_hermes_skills(&node_a).expect("skills");
+    assert_eq!(stored.len(), 1, "{body}");
+
+    // A stored row written before this check existed is reported unreadable
+    // and cannot be switched on.
+    {
+        let connection = rusqlite::Connection::open(&server.db_path).expect("workspace database");
+        connection
+            .execute(
+                "INSERT INTO hermes_skills (id, node_id, name, description, steps, origin, state, rationale, created_at_unix, updated_at_unix, use_count, helped_count, last_used_at_unix)
+                 VALUES ('skill-broadcast', ?1, 'Broadcast from an older build', 'Ask the node to broadcast', ?2, 'agent', 'proposed', '', 1, 1, 0, 0, NULL)",
+                rusqlite::params![
+                    node_a,
+                    r#"[{"tool":"query_node_rpc","arguments":{"method":"sendrawtransaction"},"note":""}]"#,
+                ],
+            )
+            .expect("insert stored skill with a refused step");
+    }
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_skills","arguments":{}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body).expect("json-rpc answer");
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text content");
+    let listed: serde_json::Value = serde_json::from_str(text).expect("skills json");
+    let blocked = listed["skills"]
+        .as_array()
+        .expect("skills array")
+        .iter()
+        .find(|skill| skill["id"] == "skill-broadcast")
+        .expect("stored skill");
+    assert_eq!(
+        blocked["runnable"], false,
+        "a procedure whose step the dispatcher refuses must not read as runnable: {body}"
+    );
+    assert!(
+        blocked["blocked_reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("not a read-only RPC method this console allows"),
+        "the reason has to name the refused step: {body}"
+    );
+
+    let review = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_a}/hermes/skills/skill-broadcast/state"),
+        "state=enabled",
+    );
+    assert_eq!(review.status(), 303);
+    assert_eq!(
+        repository
+            .load_hermes_skill(&node_a, "skill-broadcast")
+            .expect("load")
+            .expect("skill")
+            .state,
+        neo_nexus::agents::hermes_skill::HermesSkillState::Proposed,
+        "a procedure whose step the dispatcher refuses must stay a proposal"
+    );
+    let location = review.header("location").expect("redirect target");
+    let page = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("node page");
+    assert!(
+        page.contains("cannot be enabled")
+            && page.contains("not a read-only RPC method this console allows"),
+        "the refusal must say why the procedure cannot be enabled: {page}"
+    );
+}

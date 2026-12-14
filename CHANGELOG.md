@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A skill step the dispatcher would refuse is no longer stored or called**
+  **runnable.** Schema validation accepted steps whose arguments the tool then
+  rejects: an event kind label this build does not know, an RPC method outside
+  the read-only console allowlist, and a runtime-change plan with neither or
+  both of `package_id` and `rollback`. Proposal, the list the agent reads, the
+  instance panel and the enable gate now refuse or block those steps, so the
+  failure surfaces at review rather than at execution.
 - **A stored skill that breaks the shape rules is no longer called runnable**
   **or enabled.** The shape rules — at least one step, at most eight, bounded
   notes — were checked only when a skill was written, while the list the agent
