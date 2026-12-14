@@ -10245,6 +10245,72 @@ fn a_plugin_package_is_removed_only_when_it_is_out_of_the_launch_configuration()
     assert!(location.contains("not%20removed"), "{location}");
 }
 
+/// A package record whose files are gone must not render as installed.
+///
+/// The record is written once, at install time, and nothing re-checks it, so a
+/// directory removed by hand left a row reading "installed" over files this
+/// host no longer has — the same gap the runtime table closed with its own
+/// on-disk column.
+#[test]
+fn a_plugin_package_record_without_files_does_not_render_as_installed() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo
+        .create_node(NewNode {
+            name: "pkg-missing-node".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32642,
+            p2p_port: 32643,
+            ws_port: None,
+        })
+        .expect("node");
+    let work_dir = neo_nexus::types::node_workspace_path(
+        server.db_path.parent().expect("root").join("nodes"),
+        &node.id,
+    )
+    .expect("work dir");
+    let package_dir = work_dir.join("Plugins").join("RpcServer");
+    repo.upsert_plugin_installation(&neo_nexus::plugins::PluginInstallation {
+        node_id: node.id.clone(),
+        plugin_id: neo_nexus::catalog::PluginId::RpcServer,
+        installed_path: package_dir.clone(),
+        manifest_path: package_dir.join(".neonexus").join("manifest.json"),
+        source_path: PathBuf::from("rpc-server.zip"),
+        sha256: "ab".repeat(32),
+        package_bytes: 8,
+        installed_files: 1,
+        expanded_bytes: 8,
+        installed_at_unix: 1_760_000_000,
+    })
+    .expect("record");
+    let url = format!("{base}/plugins?node={}", node.id);
+
+    let missing = get_page(&http, &session, &url).into_string().expect("html");
+    assert!(
+        missing.contains("record only"),
+        "a record over files this host does not have must not read as installed: {missing}"
+    );
+
+    // The same record, with the files it names actually present.
+    std::fs::create_dir_all(package_dir.join(".neonexus")).expect("mkdir package");
+    std::fs::write(package_dir.join(".neonexus").join("manifest.json"), b"{}")
+        .expect("write manifest");
+    let present = get_page(&http, &session, &url).into_string().expect("html");
+    assert!(
+        present.contains(">installed<"),
+        "a package that is on disk still reads as installed: {present}"
+    );
+    assert!(!present.contains("record only"), "{present}");
+}
+
 /// Applying a fast-sync archive rewrites a node's chain data directory and
 /// cannot be undone, so it is reached through a page that says what will be
 /// written and where — not through a form on a table row that fires on one

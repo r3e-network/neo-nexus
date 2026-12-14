@@ -135,7 +135,13 @@ fn render_inline_plugins_panel(
                     || r#"<span class="muted">none</span>"#.to_string(),
                     |pkg| {
                         let short: String = pkg.sha256.chars().take(10).collect();
-                        format!(r#"<span class="badge running">installed ({short})</span>"#)
+                        if pkg.is_on_disk() {
+                            format!(r#"<span class="badge running">installed ({short})</span>"#)
+                        } else {
+                            format!(
+                                r#"<span class="badge stopped">record only ({short}) — files missing</span>"#
+                            )
+                        }
                     },
                 );
             let status = if !toggles {

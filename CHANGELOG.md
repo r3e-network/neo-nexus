@@ -166,6 +166,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A plugin package record whose files are gone no longer reads as
+  installed.** The record is written once, at install time, and nothing
+  re-checked it, so a directory removed by hand left a row saying `installed`
+  over files this host no longer has — the same gap the runtime table closed
+  with its own on-disk column. The Plugins page and the node's configuration
+  tab now check the files the record names and say `record only — files
+  missing` when they are not there.
 - **`--import-backup` records the import in the workspace journal.** The
   console has written a `BackupImported` entry since the import was first
   wired there; the CLI mutated a workspace with no audit entry at all, so an

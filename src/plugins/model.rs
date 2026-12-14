@@ -26,6 +26,23 @@ pub struct PluginInstallation {
     pub installed_at_unix: u64,
 }
 
+impl PluginInstallation {
+    /// Whether the files this record names are still where the record says.
+    ///
+    /// The record is written once, at install time, and nothing re-checks it. A
+    /// directory removed by hand leaves a row that reads as an installed package
+    /// over files this host no longer has — the same gap the runtime table closed
+    /// with its own on-disk column, and the reason a badge must not say
+    /// "installed" from the database alone.
+    pub fn is_on_disk(&self) -> bool {
+        self.installed_path.is_dir() && self.manifest_path.is_file()
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/plugins/model/tests.rs"]
+mod tests;
+
 #[derive(Serialize)]
 pub(super) struct InstalledPluginManifest {
     pub(super) schema_version: u32,

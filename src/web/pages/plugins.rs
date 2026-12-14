@@ -391,8 +391,13 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], wanted: &str) -> String {
                             html::urlencoding_lite(&node.id),
                             html::urlencoding_lite(&pkg.plugin_id.to_string()),
                         );
+                        let badge = if pkg.is_on_disk() {
+                            r#"<span class="badge running">installed</span>"#
+                        } else {
+                            r#"<span class="badge stopped">record only — files missing</span>"#
+                        };
                         format!(
-                            r#"<span class="badge running">installed</span> <span class="mono muted" style="font-size:11px;">{} ({short})</span> {remove}"#,
+                            r#"{badge} <span class="mono muted" style="font-size:11px;">{} ({short})</span> {remove}"#,
                             format_bytes(pkg.package_bytes),
                         )
                     },
