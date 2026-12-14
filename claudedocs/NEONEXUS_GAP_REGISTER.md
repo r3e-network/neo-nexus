@@ -207,6 +207,24 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the seventy-second round
+
+* **A published name held by a link was replaced instead of refused.**
+  `ensure_replaceable` decided with `Path::exists` and `Path::is_file`, and both
+  follow links: a published name that was a symbolic link to a regular file
+  passed the check, so publishing renamed the link aside and deleted it — an
+  operator who had pointed an export somewhere else found a plain file there
+  and no link, and whatever the link had named was never touched again. A link
+  whose target was gone read as nothing at all, so it was neither refused nor
+  set aside and a rollback had nothing to put back. The name is now inspected
+  with `fs::symlink_metadata`, which does not follow links, so anything that is
+  not a regular file is refused before a byte is written, and an inspection
+  error other than a missing name is returned with the path instead of being
+  read as absent.
+* **Two tests pin it**: a name held by a link is refused before anything is
+  written, and so is a dangling one. Where a link cannot be created the tests
+  return early and say so. Reverted to the follow-the-link check, both fail.
+
 ### Closed in the seventy-first round
 
 * **A stored skill step could hold an argument the tool would refuse.**
