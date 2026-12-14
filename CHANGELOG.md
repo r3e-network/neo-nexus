@@ -234,6 +234,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The live chain probe no longer calls an unreadable signing key an absent**
+  **one.** `maybe_probe_live_chain` asked the signer registry for the node's
+  public key and folded every failure into `None`, so a node whose bound
+  backend was missing from this build's registry — or whose private lab
+  profile could not be read — got a "No node key" badge and a designation
+  summary saying it had no key to compare, while the instance page beside it
+  reported the backend as unavailable. The probe now distinguishes a key that
+  is absent from one that could not be read: the governance line warns that
+  standing is unknown and names why, the designation badge reads "Key not
+  read", and the summary says whether the node is among the designated keys
+  was not checked. A local signer's configured key is still read as before.
 - **The security tab no longer presents an unreadable lab profile as an**
   **ordinary node.** `render_tab_security` matched the stored record with
   `if let Ok(Some(profile))`, so a lab membership that failed to parse or read

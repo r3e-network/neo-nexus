@@ -29,6 +29,10 @@ pub struct LiveChainProbe {
     pub governance: Option<Result<GovernanceSnapshot, String>>,
     pub designation: Option<Result<RoleDesignation, String>>,
     pub bound_public_key: Option<String>,
+    /// Why the signing key is unknown when the node has a key but it could
+    /// not be read. `None` with `bound_public_key` `None` means the node has
+    /// no key; `Some` means the key is unknown rather than absent.
+    pub bound_public_key_error: Option<String>,
 }
 
 /// The managed config, as text, redacted, with live drift detection.
@@ -610,9 +614,11 @@ fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainPro
 
             let governance_html = match &probe.governance {
                 Some(Ok(gov)) => {
-                    let standing = probe.bound_public_key.as_deref().map_or_else(
-                        String::new,
-                        |pk| {
+                    let standing = match (
+                        probe.bound_public_key.as_deref(),
+                        probe.bound_public_key_error.as_deref(),
+                    ) {
+                        (Some(pk), _) => {
                             let committee_badge = if gov.is_committee_member(pk) {
                                 r#"<span class="badge running">Committee Member</span>"#
                             } else {
@@ -638,8 +644,15 @@ fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainPro
                                 </div>"#,
                                 html::escape(pk)
                             )
-                        },
-                    );
+                        }
+                        (None, Some(reason)) => html::notice(
+                            "warn",
+                            &format!(
+                                "Standing for this node's signing key is unknown: the key could not be read ({reason}), so its committee, validator and candidate standing is not shown. This is not a node with no key."
+                            ),
+                        ),
+                        (None, None) => String::new(),
+                    };
                     let candidate_rows = gov
                         .candidates
                         .iter()
@@ -679,10 +692,26 @@ fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainPro
 
             let designation_html = match &probe.designation {
                 Some(Ok(desig)) => {
+                    let unreadable_key = desig
+                        .includes_node_key
+                        .is_none()
+                        .then_some(probe.bound_public_key_error.as_deref())
+                        .flatten();
                     let badge = match desig.includes_node_key {
                         Some(true) => r#"<span class="badge running">Designated</span>"#,
                         Some(false) => r#"<span class="badge error">Not designated</span>"#,
+                        None if unreadable_key.is_some() => {
+                            r#"<span class="badge stopped">Key not read</span>"#
+                        }
                         None => r#"<span class="badge stopped">No node key</span>"#,
+                    };
+                    let summary = match unreadable_key {
+                        Some(reason) => format!(
+                            "{} key(s) hold {}; whether this node's key is among them was not checked because the key could not be read ({reason}).",
+                            desig.designated.len(),
+                            desig.role.label(),
+                        ),
+                        None => desig.summary(),
                     };
                     let key_rows = desig
                         .designated
@@ -707,7 +736,7 @@ fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainPro
                             {keys_table}
                         </div>"#,
                         role = html::escape(desig.role.label()),
-                        summary = html::escape(&desig.summary()),
+                        summary = html::escape(&summary),
                     )
                 }
                 Some(Err(err)) => html::notice(

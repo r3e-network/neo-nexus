@@ -14561,3 +14561,112 @@ fn an_unparseable_lab_profile_is_not_shown_as_an_ordinary_node() {
         "an unreadable lab membership was reported as an ordinary unbound node: {page}"
     );
 }
+
+/// A live chain probe on a node whose signing key cannot be resolved read the
+/// unreadable key as an absent one: the designation badge said "No node key"
+/// and the summary said the node had no key to compare, while the instance page
+/// beside it said the backend was unavailable. The probe has to say the key is
+/// unknown rather than absent.
+#[test]
+fn a_chain_probe_with_an_unreadable_signing_key_does_not_say_the_node_has_no_key() {
+    use axum::{routing::post, Json, Router};
+    use serde_json::{json, Value};
+
+    const MEMBER: &str = "03b209fd4f53a7170ea4444e0cb0a6bb6a53c2bd016926989cf85f9b0fba17a70c";
+
+    let server = spawn_server();
+    let app = Router::new().route(
+        "/",
+        post(|Json(request): Json<Value>| async move {
+            let result = match request["method"].as_str().unwrap_or_default() {
+                "getpeers" => json!([]),
+                "getconnectioncount" => json!(2),
+                "getrawmempool" => json!([]),
+                "getblockcount" => json!(12),
+                "getblockhash" => json!(format!("{:064x}", 11)),
+                "getcommittee" | "getnextblockvalidators" => json!([MEMBER]),
+                "getcandidates" => json!([{ "publickey": MEMBER, "votes": "1" }]),
+                "invokefunction" => json!({
+                    "state": "HALT",
+                    "stack": [{ "type": "Array", "value": [] }]
+                }),
+                _ => Value::Null,
+            };
+            Json(json!({ "jsonrpc": "2.0", "id": request["id"], "result": result }))
+        }),
+    );
+    let rpc_port = server._runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a free loopback port");
+        let port = listener.local_addr().expect("bound address").port();
+        tokio::spawn(async move {
+            serve(listener, app).await.expect("stub node RPC");
+        });
+        port
+    });
+
+    let node_id = create_node(&server.db_path, "probe-node", rpc_port);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .set_node_role(&node_id, Some(NodeRole::StateValidator))
+        .expect("an on-chain designated duty");
+    repository
+        .set_node_signer_key(
+            &node_id,
+            Some(
+                &neo_nexus::signing::SignerKeyRef::new("missing-custody", "key-1")
+                    .expect("a well-formed key reference"),
+            ),
+        )
+        .expect("a signer binding");
+    let db = rusqlite::Connection::open(&server.db_path).expect("workspace database");
+    db.execute(
+        "UPDATE nodes SET status = 'running' WHERE id = ?1",
+        rusqlite::params![node_id],
+    )
+    .expect("mark the node running");
+    drop(db);
+
+    let http = agent();
+    let session = signed_in(&http, &server.base_url);
+    let response = get_page(
+        &http,
+        &session,
+        &format!(
+            "{}/nodes/{}?tab=tab-networking&probe=chain",
+            server.base_url, node_id
+        ),
+    );
+    let status = response.status();
+    let location = response.header("location").unwrap_or_default().to_string();
+    let page = response.into_string().unwrap_or_default();
+    assert_eq!(
+        status, 200,
+        "status {status}, location {location}, body {page}"
+    );
+    assert!(
+        page.contains("On-Chain Role Designation"),
+        "the probe must have queried the designation: {page}"
+    );
+    assert!(
+        page.contains("Key not read"),
+        "an unreadable signing key must read as unknown, not as an absent key: {page}"
+    );
+    assert!(
+        page.contains("missing-custody") || page.contains("not configured"),
+        "the page must say why the key could not be read: {page}"
+    );
+    assert!(
+        !page.contains("No node key"),
+        "an unreadable signing key was reported as no key: {page}"
+    );
+    assert!(
+        !page.contains("has no key to compare"),
+        "the designation summary claimed the node has no key to compare: {page}"
+    );
+    assert!(
+        page.contains("signing key is unknown: the key could not be read"),
+        "governance standing must say the key could not be read: {page}"
+    );
+}

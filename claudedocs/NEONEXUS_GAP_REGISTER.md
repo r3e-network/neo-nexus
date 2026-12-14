@@ -143,6 +143,20 @@ seventy-seventh through ninetieth rounds, so this file stays inside the
 maintenance-file line limit the source-quality gate enforces. Nothing in them is
 open work.
 
+### Closed in the hundred and sixteenth round
+
+* **The live chain probe rendered an unreadable signing key as an absent one.**
+  `maybe_probe_live_chain` folded the signer binding read, the private lab
+  validator key read and `registry.key_info` into `Option<String>`, so a
+  missing backend or malformed lab profile produced the "No node key" badge
+  and the summary "this node has no key to compare". The probe now carries
+  why the key is unknown: governance standing warns that the key could not be
+  read, the designation badge reads "Key not read", and the summary says the
+  comparison was skipped. A local signer's configured key still resolves.
+* **One test pins it**: a running validator node bound to a backend this
+  registry does not contain, probed against a stub JSON-RPC server. Reverted,
+  the page answers "No node key" and the test fails.
+
 ### Closed in the hundred and fifteenth round
 
 * **The security tab rendered an unreadable lab profile as an ordinary node.**

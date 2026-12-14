@@ -474,21 +474,67 @@ pub async fn execute_node_rpc(
     .await
 }
 
+/// The key this node signs with, read from the signer registry.
+///
+/// A local signer owns one configured public key and answers `key_info` only
+/// through the native SignClient gRPC plugin, so its configured key is the key
+/// the binding names. Every other backend that could not answer leaves the key
+/// unknown, and the caller reports that instead of an absent key.
 fn resolve_bound_public_key(
     registry: &crate::signing::SignerRegistry,
     key_ref: &crate::signing::SignerKeyRef,
-) -> Option<String> {
-    if let Ok(crate::signer_client::Outcome::Allowed(info)) = registry.key_info(key_ref) {
-        return Some(info.public_key);
+) -> Result<String, String> {
+    let query_error = match registry.key_info(key_ref) {
+        Ok(crate::signer_client::Outcome::Allowed(info)) => return Ok(info.public_key),
+        Ok(crate::signer_client::Outcome::Refused(refusal)) => format!(
+            "the signer backend refused the key query for {} ({})",
+            key_ref.key_id,
+            refusal.summary()
+        ),
+        Err(error) => format!("{error:#}"),
+    };
+    let Ok(backend) = registry.backend(&key_ref.backend_id) else {
+        return Err(format!(
+            "the signing key {} could not be read: {query_error}",
+            key_ref.key_id
+        ));
+    };
+    match backend.local_signer_config() {
+        Some(config) => Ok(config.public_key().to_string()),
+        None => Err(format!(
+            "the signing key {} on backend {} could not be read: {query_error}",
+            key_ref.key_id, key_ref.backend_id
+        )),
     }
-    registry
-        .backend(&key_ref.backend_id)
-        .ok()
-        .and_then(|backend| {
-            backend
-                .local_signer_config()
-                .map(|c| c.public_key().to_string())
-        })
+}
+
+/// The key the live probe compares governance standing and role designation
+/// against, and why it is missing when it is.
+///
+/// An unreadable binding or lab profile is not a node with no key: the two
+/// read results stay separate from a definite absence so the probe never
+/// reports an unread key as an absent one.
+fn probe_bound_key(
+    registry: &crate::signing::SignerRegistry,
+    signer: Result<Option<crate::signing::SignerKeyRef>, String>,
+    lab_public: Result<Option<String>, String>,
+) -> (Option<String>, Option<String>) {
+    let mut reasons = Vec::new();
+    match signer {
+        Ok(Some(key_ref)) => match resolve_bound_public_key(registry, &key_ref) {
+            Ok(key) => return (Some(key), None),
+            Err(error) => reasons.push(error),
+        },
+        Ok(None) => {}
+        Err(error) => reasons.push(error),
+    }
+    match lab_public {
+        Ok(Some(key)) => return (Some(key), None),
+        Ok(None) => {}
+        Err(error) => reasons.push(error),
+    }
+    let reason = (!reasons.is_empty()).then(|| reasons.join("; "));
+    (None, reason)
 }
 
 async fn maybe_probe_live_chain(
@@ -507,26 +553,25 @@ async fn maybe_probe_live_chain(
     // The Result is kept: a duty that could not be read is not a duty with no
     // chain designation, and the probe says which it was.
     let role = state.workspace.load_node_role(&node.id);
+    // Neither read may collapse into "this node has no key": the probe wires
+    // the outcomes to the designation badge and governance standing, and a
+    // binding that could not be read is reported as unknown.
     let signer = state
         .workspace
         .load_node_signer_key(&node.id)
-        .ok()
-        .flatten();
+        .map_err(|error| format!("the stored signer binding could not be read: {error:#}"));
     let lab_public = state
         .engine_state()
         .repository
         .lab_validator_key(&node.id)
-        .ok()
-        .flatten();
+        .map_err(|error| format!("the private lab validator key could not be read: {error:#}"));
     let registry = state.custody().registry().clone();
     let endpoint = crate::rpc_health::node_rpc_endpoint(&node);
     let family = node.node_type.family();
     let timeout = std::time::Duration::from_secs(3);
     tokio::task::spawn_blocking(move || {
-        let bound_public_key = signer
-            .as_ref()
-            .and_then(|key_ref| resolve_bound_public_key(&registry, key_ref))
-            .or(lab_public);
+        let (bound_public_key, bound_public_key_error) =
+            probe_bound_key(&registry, signer, lab_public);
         let peers = crate::core::node_chain::peer_telemetry(&endpoint, family, timeout)
             .map_err(|err| err.message().to_string());
         let mempool = crate::core::node_chain::mempool_telemetry(&endpoint, family, timeout)
@@ -561,6 +606,7 @@ async fn maybe_probe_live_chain(
             governance,
             designation,
             bound_public_key,
+            bound_public_key_error,
         }
     })
     .await
