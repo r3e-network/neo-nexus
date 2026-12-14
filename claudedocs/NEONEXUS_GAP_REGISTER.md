@@ -130,82 +130,31 @@ pinned, held by another node's acceptance, or unscheduled. `plan_node_upgrade`
 itself stays policy-free on purpose: it answers whether a newer compatible
 package is installed, and the caller adds what would happen to it.
 
-### Closed in the thirty-second through forty-sixth and fiftieth through sixty-fifth rounds
+### Closed in the thirty-second through sixty-fifth rounds
 
 Those entries are kept verbatim in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md), so this
 file stays inside the maintenance-file line limit the source-quality gate
 enforces. Nothing in them is open work.
 
-### Closed in the forty-seventh round
+### Closed in the ninety-fifth round
 
-The highest-harm item the forty-sixth round left open, read in the source
-first: a failed database read was an empty fleet.
-
-* **`EngineState::nodes()` returned an empty list when the workspace could not
-  be read**, and four callers acted on "there are no nodes" as if it were a
-  fact. `reconcile_exits` reaped finished processes and then dropped every exit
-  that matched no node, so a crash was neither journalled nor restarted and the
-  next sweep settled the node as merely stopped; `run_due_restarts` consumed the
-  pending timestamp and cleared the schedule of every node it could not see; the
-  observation loop's `forget_missing` dropped everything it remembered about
-  every node; and `reconcile_startup` settled nothing. The read is now a
-  `Result`, the fleet is read *before* exits are reaped and *before* due
-  restarts are consumed, and each caller returns with a warning instead of
-  acting on an empty list.
-* **A restart hold that could not be read counted as no hold.** Both
-  `schedule_restart` and `run_due_restarts` used `if let Ok(Some(..))`, so a
-  failed read let the watchdog relaunch a node an operator had parked while
-  editing it — the one thing the hold exists to prevent. An unreadable hold is
-  now treated as a hold, and the journal entry says that it could not be read.
-* **One test pins the distinction**: a workspace whose file has been moved away
-  answers with an error rather than an empty fleet.
-
-### Closed in the forty-eighth round
-
-The two runtime items the forty-sixth round's plugin-and-version audit left
-open, read in the source first. Both were reproduced: with the old rule in
-place the two new tests fail.
-
-* **A reinstalled runtime left a node unable to start *and* unable to be
-  rebound.** `Plan::build` refused any package whose path and version matched
-  the node's, so once a reinstall replaced the file the version history pins,
-  the node's `after` stamp resolved to nothing: `verify_binding` cancelled the
-  launch, `rollback_target` refused, and the one repair — binding the package
-  that is registered now — was refused as "already using the selected
-  version". The node page hid that option as well. The refusal is now an exact
-  stamp match (`src/core/runtime_change.rs:358-371`), automatic operations keep
-  the old rule, and `already_bound` decides what the page offers
-  (`src/web/pages/nodes/detail_tabs/summary.rs:414-426`).
-* **A console install could take over a registered package id.**
-  `upsert_runtime_installation` upserts on `package_id`, and the only guard was
-  "same client, version and platform", so a release republished under an id
-  that was already registered with a different file rewrote the record nodes
-  were bound to. `apply` now refuses that before downloading
-  (`src/web/runtime_ops.rs:85-99`), as `register_scheduled_package` already
-  did.
-* **Two tests pin the repair**: a reinstalled package is bindable and the node
-  launches again, and a recovery plan still may not re-bind the same slot.
-
-### Closed in the forty-ninth round
-
-The telemetry item the forty-sixth round's metrics audit left open, read in the
-source first.
-
-* **An unreadable peer or mempool reply was a zero.** `probe_neo_n3_peers` took
-  `connected_array.map_or(0, ..)` and `unwrap_or(0)` on the count call,
-  `probe_neox_peers` turned every unparseable `net_peerCount` into `0`, and the
-  mempool probes did the same for `getrawmempool` and `txpool_status` — so a node
-  that answered in a shape this build does not understand read as `isolated` or
-  idle, and the CLI exited non-zero on it. Every one of those paths now fails
-  with the shape it could not read (`src/chain_state/peers.rs`,
-  `src/chain_state/mempool.rs`), a `getpeers` reply without a connected list
-  falls through to the count call instead of reporting isolation, and an empty
-  list is still a real zero. `reply_quantity` in `src/chain_state/model.rs` is
-  the one place that decides whether a reply states a number.
-* **Three tests pin it**: a reply that states no quantity is not a zero, a
-  `getpeers` reply without a connected list states nothing, and a mempool reply
-  carrying neither list states nothing.
+* **The documentation could no longer grow.** Three maintenance files sat
+  within a few lines of the 1000-line limit the source-quality gate enforces:
+  `docs/AGENT_API.md` at 996, `CHANGELOG.md` at 983 and this register at 977.
+  The next round that documented itself would have failed the build on the
+  gate rather than on the code.
+* **Split, not trimmed.** The headless CLI and JSON automation reference
+  moved verbatim to `docs/AGENT_CLI.md`, headings promoted one level and a
+  pointer left behind; the oldest unreleased fixes moved to
+  `docs/CHANGELOG-archive.md`, whose 4.0.0 and earlier entries moved to
+  `docs/CHANGELOG-archive-legacy.md`; and the forty-seventh through
+  forty-ninth closure entries moved to the register archive. Nothing was
+  rewritten or dropped, and both registers say what now lives where.
+* **The backup documentation gate follows the move.** `DOCUMENTED_IN` reads
+  `docs/AGENT_CLI.md` as well, so a claim about the export in the new file is
+  measured against the bytes the exporter writes exactly as before, and
+  `docs/AGENT_API.md` keeps the measured description beside its pointer.
 
 ### Closed in the ninety-fourth round
 

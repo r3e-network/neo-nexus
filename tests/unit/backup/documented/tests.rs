@@ -34,9 +34,10 @@ use crate::{
 
 /// Every operator document that shows or discusses the backup commands. The
 /// rendered `neo-nexus --help` is checked alongside them.
-const DOCUMENTED_IN: [&str; 4] = [
+const DOCUMENTED_IN: [&str; 5] = [
     "README.md",
     "docs/AGENT_API.md",
+    "docs/AGENT_CLI.md",
     "docs/TROUBLESHOOTING.md",
     "docs/MIGRATION-v4.3.md",
 ];

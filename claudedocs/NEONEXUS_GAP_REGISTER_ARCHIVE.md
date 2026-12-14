@@ -1,12 +1,11 @@
 # NeoNexus Gap Register — archive
 
 The round-by-round closure entries from the thirty-second through the
-forty-sixth round and from the fiftieth through the sixty-fifth round, moved
-here verbatim from
+sixty-fifth round, moved here verbatim from
 [`NEONEXUS_GAP_REGISTER.md`](NEONEXUS_GAP_REGISTER.md) so that file stays inside
 the maintenance-file line limit the source-quality gate enforces. Nothing in
 this file is open work: the live register keeps the status table, the entries
-that are still open, and the closures from the forty-seventh round onwards.
+that are still open, and the closures from the sixty-sixth round onwards.
 
 ### Closed in the thirty-second round
 
@@ -507,6 +506,76 @@ Still open from the same audits:
   forty-eighth round.
 * The plugin "installed" badge reads the database and never the disk, and the
   recorded digest describes an upload temporary file that is then deleted.
+
+### Closed in the forty-seventh round
+
+The highest-harm item the forty-sixth round left open, read in the source
+first: a failed database read was an empty fleet.
+
+* **`EngineState::nodes()` returned an empty list when the workspace could not
+  be read**, and four callers acted on "there are no nodes" as if it were a
+  fact. `reconcile_exits` reaped finished processes and then dropped every exit
+  that matched no node, so a crash was neither journalled nor restarted and the
+  next sweep settled the node as merely stopped; `run_due_restarts` consumed the
+  pending timestamp and cleared the schedule of every node it could not see; the
+  observation loop's `forget_missing` dropped everything it remembered about
+  every node; and `reconcile_startup` settled nothing. The read is now a
+  `Result`, the fleet is read *before* exits are reaped and *before* due
+  restarts are consumed, and each caller returns with a warning instead of
+  acting on an empty list.
+* **A restart hold that could not be read counted as no hold.** Both
+  `schedule_restart` and `run_due_restarts` used `if let Ok(Some(..))`, so a
+  failed read let the watchdog relaunch a node an operator had parked while
+  editing it — the one thing the hold exists to prevent. An unreadable hold is
+  now treated as a hold, and the journal entry says that it could not be read.
+* **One test pins the distinction**: a workspace whose file has been moved away
+  answers with an error rather than an empty fleet.
+
+### Closed in the forty-eighth round
+
+The two runtime items the forty-sixth round's plugin-and-version audit left
+open, read in the source first. Both were reproduced: with the old rule in
+place the two new tests fail.
+
+* **A reinstalled runtime left a node unable to start *and* unable to be
+  rebound.** `Plan::build` refused any package whose path and version matched
+  the node's, so once a reinstall replaced the file the version history pins,
+  the node's `after` stamp resolved to nothing: `verify_binding` cancelled the
+  launch, `rollback_target` refused, and the one repair — binding the package
+  that is registered now — was refused as "already using the selected
+  version". The node page hid that option as well. The refusal is now an exact
+  stamp match (`src/core/runtime_change.rs:358-371`), automatic operations keep
+  the old rule, and `already_bound` decides what the page offers
+  (`src/web/pages/nodes/detail_tabs/summary.rs:414-426`).
+* **A console install could take over a registered package id.**
+  `upsert_runtime_installation` upserts on `package_id`, and the only guard was
+  "same client, version and platform", so a release republished under an id
+  that was already registered with a different file rewrote the record nodes
+  were bound to. `apply` now refuses that before downloading
+  (`src/web/runtime_ops.rs:85-99`), as `register_scheduled_package` already
+  did.
+* **Two tests pin the repair**: a reinstalled package is bindable and the node
+  launches again, and a recovery plan still may not re-bind the same slot.
+
+### Closed in the forty-ninth round
+
+The telemetry item the forty-sixth round's metrics audit left open, read in the
+source first.
+
+* **An unreadable peer or mempool reply was a zero.** `probe_neo_n3_peers` took
+  `connected_array.map_or(0, ..)` and `unwrap_or(0)` on the count call,
+  `probe_neox_peers` turned every unparseable `net_peerCount` into `0`, and the
+  mempool probes did the same for `getrawmempool` and `txpool_status` — so a node
+  that answered in a shape this build does not understand read as `isolated` or
+  idle, and the CLI exited non-zero on it. Every one of those paths now fails
+  with the shape it could not read (`src/chain_state/peers.rs`,
+  `src/chain_state/mempool.rs`), a `getpeers` reply without a connected list
+  falls through to the count call instead of reporting isolation, and an empty
+  list is still a real zero. `reply_quantity` in `src/chain_state/model.rs` is
+  the one place that decides whether a reply states a number.
+* **Three tests pin it**: a reply that states no quantity is not a zero, a
+  `getpeers` reply without a connected list states nothing, and a mempool reply
+  carrying neither list states nothing.
 
 ### Closed in the sixty-fifth round
 

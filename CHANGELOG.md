@@ -137,6 +137,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The maintenance documents were split instead of being left at the gate.**
+  Three files sat within a few lines of the 1000-line maintenance limit the
+  source-quality gate enforces, so the next documented round would have failed
+  the build. The headless CLI and JSON automation reference moved verbatim to
+  `docs/AGENT_CLI.md`; the oldest unreleased fixes moved to
+  `docs/CHANGELOG-archive.md`, whose 4.0.0 and earlier entries moved to
+  `docs/CHANGELOG-archive-legacy.md`; and the forty-seventh through forty-ninth
+  closure entries moved to the register archive. The backup documentation gate
+  now reads the new CLI reference as well.
 - **Applying a fast-sync snapshot goes through a page that says what it will
   write.** The apply was a form on an inventory row: one click, nothing to read,
   and a rewrite of a node's chain data directory that cannot be undone. The row
@@ -829,127 +838,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page said the upload was verified against a signature; NeoNexus only checks
   the SHA-256 digest the operator supplies, and verifies no publisher signature
   at all. It now says exactly that.
-- **A plugin list or a runtime directory that cannot be read is no longer
-  rendered as empty.** A failed listing fell back to an empty vector, so a
-  workspace whose plugin records could not be read showed no plugins and no
-  error, and the runtime directory page did the same. Both surfaces now state
-  that the list could not be read, and the runtime page gives the redacted
-  reason.
-- **A runtime catalogue change is journalled under its own kind.** Saving a
-  catalogue profile wrote no event at all, and deleting one reused the runtime
-  upgrade policy event, so the journal could not tell a catalogue change from an
-  upgrade policy change. Saving now writes runtime-catalog-profile-updated and
-  deleting uses the same new kind.
-- **A refused transaction submission now carries the node's own reason.** When
-  the node answered a JSON-RPC error, the outcome said the transaction "may
-  already exist" — a guess that sent operators looking for a duplicate that was
-  never there. The node's own message is now kept, redacted and bounded to 400
-  characters with its error code, and the outcome says the node refused the
-  transaction and did not write it to the pool.
-- **A node that reports no validity window is refused instead of given an
-  unbounded one.** A missing maxvaliduntilblockincrement fell back to an
-  unlimited window, so a transaction could be signed with an expiry the node
-  never agreed to. The quote now fails closed when the node reports no usable
-  window.
-- **A wallet page that cannot read its bindings says so.** A failed read
-  rendered every wallet as unbound and offered a Delete link for each, so an
-  operator could conclude a bound signer wallet was unbound and delete its
-  profile. An unreadable binding now renders as unknown, offers no delete, and
-  the page carries a warning.
-- **Deleting a wallet profile against an unreadable workspace is no longer a
-  404.** A read failure and a genuinely absent profile both answered "not
-  found", so a transient failure looked like a profile that had never existed.
-  Only an absent profile is a 404 now; a failed read is a 500 that names the
-  reason.
-- **API token comparison is now what its comment claimed.** The comparison
-  returned on the first differing byte while the comment called it constant
-  time. It now accumulates over every byte without an early exit.
-- **The headless transaction panel says how to broadcast.** It stated that the
-  CLI signs without broadcasting but not what the operator does next. It now
-  names the signed_transaction_base64 field the CLI prints, says the CLI has no
-  broadcast step, and that the console queries on the page are read-only and
-  cannot send it.
-- **A runtime installation record can be removed, through a page that says what
-  survives.** Nothing deleted one, so a package installed from the wrong profile
-  stayed in the table for good — and the same release could never be installed
-  again, because the install path refuses a release that already has a record.
-  `/runtimes` now links each row to a server-rendered confirmation page that
-  names the package, states that no file is deleted, lists the nodes that match
-  the record and would stop reading as registered runtimes, and refuses while a
-  runtime job is running. The removal is journalled under its own kind.
-- **A runtime record no longer reads as an installed runtime over a binary that
-  is gone.** The record is written once, at install time, and nothing re-checked
-  it: a directory removed by hand left a row reading as installed, and the tiles
-  counted it and summed its bytes. The table now says whether the recorded
-  binary is still on disk, the counts and the storage tile report what is, and a
-  record that outruns the disk is stated rather than counted.
-- **A log line that merely says something was not found is no longer diagnosed
-  as a missing file.** The rule matched a bare `not found`, which neo-go and
-  neo-rs write for peers, transactions, accounts and blocks — so an ordinary
-  lookup produced a Critical "Missing file or command" with a recommendation to
-  probe the binary path, and, because that rule is evaluated before the crash and
-  lock rules, it could hide the real cause on a line that mentioned both. The
-  rule now matches the forms a missing path actually takes.
-- **A log window that holds no complete line is no longer reported as a log that
-  was never written.** A file larger than the window whose last line has no
-  newline yields no readable line, and four surfaces called that the same thing
-  as an empty log: the diagnosis said the log had no retained output, the logs
-  page said the node had not written anything, the monitoring tab said the
-  buffer was clean, and the CLI printed "No log output recorded". Each now says
-  what is true of the window.
-- **The log diagnosis counts every pattern it found, not only the rows it
-  shows.** Findings are one per kind and capped at five, so "Found 5 actionable
-  log pattern(s)" over thirteen matching lines read as a total. The summary now
-  states how many matches and how many kinds there were, and how many it shows.
-- **A support bundle no longer calls itself fine when it has no log evidence.**
-  The status counted criticals and warnings only, so a workspace whose logs were
-  moved, or never written, produced `status: ok` over entries that all read
-  `no-log`. Those entries now put the bundle into `review`, and the README
-  counts them.
-- **The support bundle says what it does not redact.** `privacy.txt` described
-  a "redacted node inventory", while the inventory and the log diagnosis carry
-  absolute host paths — which on Windows and macOS include the account name. The
-  note now says so instead of implying the whole file was scrubbed.
-- **A finding's line number in the support bundle says what it counts.** When
-  the reader could not count the lines before the window, the number is a
-  position inside the window; the page and the CLI both said so and the text
-  report did not, so a support engineer opened the file at a line that was not
-  there.
-- **Truncating one node's log goes through a confirmation page.** The control
-  posted straight to the truncation with `data-confirm`, which is behaviour of
-  the bundled script: with scripting disabled the first click destroyed the log
-  with nothing in between to read. Both entries are now links to a page that
-  names the file, its size and whether the node is still writing to it.
-- **Creating an API token or importing a wallet profile refuses a path that is
-  not a workspace.** Opening a database creates it, so a mistyped path minted a
-  token — and printed the bearer secret — into a workspace the running console
-  never reads. Every other token command already refused such a path.
-- **`--designation` fails only when a key was compared and found absent.** With
-  no public key nothing about this node was checked, yet it exited 1 — so a
-  script gating on the exit code alarmed on a node that may well be designated.
-  The JSON field was nullable for the same reason; the exit code now agrees.
-- **The headless restart hold is idempotent, and keeps the original hold.** A
-  release on a node that was never held journalled a policy change that never
-  happened, and a second hold overwrote the time and reason an incident review
-  reads. Both now say nothing changed and journal nothing.
-- **The help text describes the workbench options as what they are.** `--bind`,
-  `--port`, `--web-token-file` and `--web-public-origin` are parsed only after
-  `--web`, so a command written from the help was rejected as unknown. The help
-  now shows them as `--web` sub-options, lists `-h` and `-V`, and says that a
-  node with no verdict yet does not fail `--fleet-health`.
-- **An operator's restart hold now binds the agent's own tools.** `restart_node`
-  and `start_node` ignored a hold the watchdog honours; the lifecycle budget
-  counts starts and stops over a full hour of the journal, a failed action
-  returns `isError`, and confined IaC and drift answers carry file names.
-- **A removal or a failed read no longer states the opposite of the fact.**
-  Deleting a runtime installation record says that a stopped node bound to it
-  will refuse to start; a failed pin no longer replaces the Critical reason a
-  node was left stopped; and a failed duty, wallet, hold or quarantine read is
-  no longer rendered as an absence, including in the live chain probe.
-- **The node page states only the binds and upgrades it computed.** The P2P bind
-  comes from the generator's own rule, a loopback multiaddress is offered only
-  for a loopback bind, and a newer package reads as installed rather than as an
-  available upgrade while it is pinned, held or unscheduled.
 
 ### Removed
 

@@ -448,7 +448,7 @@ Tests are kept out of `src/` so the source tree reads as production only:
 ## Documentation
 
 - [Web workbench](docs/web.md) explains the server, the auth model, cloud deployment, and the API surface.
-- [Agent Protocol & Automation API](docs/AGENT_API.md) covers REST API endpoints, API token RBAC, and headless CLI JSON automation commands.
+- [Agent Protocol & Automation API](docs/AGENT_API.md) covers REST API endpoints, API token RBAC, MCP tools and the signer relay; the [headless CLI & JSON automation reference](docs/AGENT_CLI.md) covers the commands, their JSON schemas and the thresholds this build fixes.
 - [Troubleshooting & Operations Runbook](docs/TROUBLESHOOTING.md) provides operator runbooks for config drift reconciliation, P2P isolation, mempool congestion, port collisions, and disaster recovery.
 - [Node Support & Lifecycle Verification](docs/NODE_SUPPORT_VERIFICATION_REPORT.md) records the comprehensive audit and verification for all 5 node engines, rolling upgrades, configuration conflict detection, checkpoint snapshots, and plugin management.
 - [Plugin Support Matrix](docs/PLUGIN_SUPPORT_MATRIX.md) details plugin and extension capabilities across Neo N3 and Neo X runtimes (C# DLL ZIP installer, sidecar injection, and build-time features).

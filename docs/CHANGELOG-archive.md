@@ -169,6 +169,128 @@ limit; the newest unreleased entries stay in that file.
   name. `fs::rename` already replaces an existing file atomically on both
   platforms, so nothing is deleted first, and a move that fails takes the staged
   download with it.
+- **A plugin list or a runtime directory that cannot be read is no longer
+  rendered as empty.** A failed listing fell back to an empty vector, so a
+  workspace whose plugin records could not be read showed no plugins and no
+  error, and the runtime directory page did the same. Both surfaces now state
+  that the list could not be read, and the runtime page gives the redacted
+  reason.
+- **A runtime catalogue change is journalled under its own kind.** Saving a
+  catalogue profile wrote no event at all, and deleting one reused the runtime
+  upgrade policy event, so the journal could not tell a catalogue change from an
+  upgrade policy change. Saving now writes runtime-catalog-profile-updated and
+  deleting uses the same new kind.
+- **A refused transaction submission now carries the node's own reason.** When
+  the node answered a JSON-RPC error, the outcome said the transaction "may
+  already exist" — a guess that sent operators looking for a duplicate that was
+  never there. The node's own message is now kept, redacted and bounded to 400
+  characters with its error code, and the outcome says the node refused the
+  transaction and did not write it to the pool.
+- **A node that reports no validity window is refused instead of given an
+  unbounded one.** A missing maxvaliduntilblockincrement fell back to an
+  unlimited window, so a transaction could be signed with an expiry the node
+  never agreed to. The quote now fails closed when the node reports no usable
+  window.
+- **A wallet page that cannot read its bindings says so.** A failed read
+  rendered every wallet as unbound and offered a Delete link for each, so an
+  operator could conclude a bound signer wallet was unbound and delete its
+  profile. An unreadable binding now renders as unknown, offers no delete, and
+  the page carries a warning.
+- **Deleting a wallet profile against an unreadable workspace is no longer a
+  404.** A read failure and a genuinely absent profile both answered "not
+  found", so a transient failure looked like a profile that had never existed.
+  Only an absent profile is a 404 now; a failed read is a 500 that names the
+  reason.
+- **API token comparison is now what its comment claimed.** The comparison
+  returned on the first differing byte while the comment called it constant
+  time. It now accumulates over every byte without an early exit.
+- **The headless transaction panel says how to broadcast.** It stated that the
+  CLI signs without broadcasting but not what the operator does next. It now
+  names the signed_transaction_base64 field the CLI prints, says the CLI has no
+  broadcast step, and that the console queries on the page are read-only and
+  cannot send it.
+- **A runtime installation record can be removed, through a page that says what
+  survives.** Nothing deleted one, so a package installed from the wrong profile
+  stayed in the table for good — and the same release could never be installed
+  again, because the install path refuses a release that already has a record.
+  `/runtimes` now links each row to a server-rendered confirmation page that
+  names the package, states that no file is deleted, lists the nodes that match
+  the record and would stop reading as registered runtimes, and refuses while a
+  runtime job is running. The removal is journalled under its own kind.
+- **A runtime record no longer reads as an installed runtime over a binary that
+  is gone.** The record is written once, at install time, and nothing re-checked
+  it: a directory removed by hand left a row reading as installed, and the tiles
+  counted it and summed its bytes. The table now says whether the recorded
+  binary is still on disk, the counts and the storage tile report what is, and a
+  record that outruns the disk is stated rather than counted.
+- **A log line that merely says something was not found is no longer diagnosed
+  as a missing file.** The rule matched a bare `not found`, which neo-go and
+  neo-rs write for peers, transactions, accounts and blocks — so an ordinary
+  lookup produced a Critical "Missing file or command" with a recommendation to
+  probe the binary path, and, because that rule is evaluated before the crash and
+  lock rules, it could hide the real cause on a line that mentioned both. The
+  rule now matches the forms a missing path actually takes.
+- **A log window that holds no complete line is no longer reported as a log that
+  was never written.** A file larger than the window whose last line has no
+  newline yields no readable line, and four surfaces called that the same thing
+  as an empty log: the diagnosis said the log had no retained output, the logs
+  page said the node had not written anything, the monitoring tab said the
+  buffer was clean, and the CLI printed "No log output recorded". Each now says
+  what is true of the window.
+- **The log diagnosis counts every pattern it found, not only the rows it
+  shows.** Findings are one per kind and capped at five, so "Found 5 actionable
+  log pattern(s)" over thirteen matching lines read as a total. The summary now
+  states how many matches and how many kinds there were, and how many it shows.
+- **A support bundle no longer calls itself fine when it has no log evidence.**
+  The status counted criticals and warnings only, so a workspace whose logs were
+  moved, or never written, produced `status: ok` over entries that all read
+  `no-log`. Those entries now put the bundle into `review`, and the README
+  counts them.
+- **The support bundle says what it does not redact.** `privacy.txt` described
+  a "redacted node inventory", while the inventory and the log diagnosis carry
+  absolute host paths — which on Windows and macOS include the account name. The
+  note now says so instead of implying the whole file was scrubbed.
+- **A finding's line number in the support bundle says what it counts.** When
+  the reader could not count the lines before the window, the number is a
+  position inside the window; the page and the CLI both said so and the text
+  report did not, so a support engineer opened the file at a line that was not
+  there.
+- **Truncating one node's log goes through a confirmation page.** The control
+  posted straight to the truncation with `data-confirm`, which is behaviour of
+  the bundled script: with scripting disabled the first click destroyed the log
+  with nothing in between to read. Both entries are now links to a page that
+  names the file, its size and whether the node is still writing to it.
+- **Creating an API token or importing a wallet profile refuses a path that is
+  not a workspace.** Opening a database creates it, so a mistyped path minted a
+  token — and printed the bearer secret — into a workspace the running console
+  never reads. Every other token command already refused such a path.
+- **`--designation` fails only when a key was compared and found absent.** With
+  no public key nothing about this node was checked, yet it exited 1 — so a
+  script gating on the exit code alarmed on a node that may well be designated.
+  The JSON field was nullable for the same reason; the exit code now agrees.
+- **The headless restart hold is idempotent, and keeps the original hold.** A
+  release on a node that was never held journalled a policy change that never
+  happened, and a second hold overwrote the time and reason an incident review
+  reads. Both now say nothing changed and journal nothing.
+- **The help text describes the workbench options as what they are.** `--bind`,
+  `--port`, `--web-token-file` and `--web-public-origin` are parsed only after
+  `--web`, so a command written from the help was rejected as unknown. The help
+  now shows them as `--web` sub-options, lists `-h` and `-V`, and says that a
+  node with no verdict yet does not fail `--fleet-health`.
+- **An operator's restart hold now binds the agent's own tools.** `restart_node`
+  and `start_node` ignored a hold the watchdog honours; the lifecycle budget
+  counts starts and stops over a full hour of the journal, a failed action
+  returns `isError`, and confined IaC and drift answers carry file names.
+- **A removal or a failed read no longer states the opposite of the fact.**
+  Deleting a runtime installation record says that a stopped node bound to it
+  will refuse to start; a failed pin no longer replaces the Critical reason a
+  node was left stopped; and a failed duty, wallet, hold or quarantine read is
+  no longer rendered as an absence, including in the live chain probe.
+- **The node page states only the binds and upgrades it computed.** The P2P bind
+  comes from the generator's own rule, a loopback multiaddress is offered only
+  for a loopback bind, and a newer package reads as installed rather than as an
+  available upgrade while it is pinned, held or unscheduled.
+
 ## [4.4.0] - 2026-12-13
 
 ### Added
@@ -638,203 +760,8 @@ findings from an Ultra CodeReview pass.
   regions, and mobile navigation were reworked for keyboard and screen-reader
   use. Background jobs no longer force a focus-destroying page refresh.
 
-## [4.0.0] — 2026-08-28
+## [4.0.0] and earlier
 
-The workbench is now a web service. One binary runs an HTTP server; operators
-open the printed address in a browser. The desktop GUI is removed.
-
-### Added
-
-- **Web workbench** (`src/web/`): axum + tokio server, server-side rendered
-  pages, and an embedded-assets policy (CSS/JS live in Rust string constants,
-  so the source tree stays free of frontend files and the binary stays
-  self-contained).
-  - Pages: fifteen destinations in four sidebar groups — Fleet (Home, Nodes with
-    per-node Start/Stop/Restart, Monitor, Logs), Operations (Readiness, Alerts,
-    Federation, Private network roles), Assets (Runtimes, Plugins, Snapshots,
-    Wallets, Config), and Insights (Metrics, Settings). Monitor, Logs, Plugins,
-    Snapshots, Wallets, Federation, Roles, Config, and Settings had no browser
-    surface before 4.0, and five of them had no CLI action at all, so removing
-    the desktop shell had left them reachable only through the Rust API.
-    Each reads through the `core::` facade — the same readiness, lifecycle,
-    metrics, and catalogue calls the CLI makes.
-  - Auth: single strong operator token from `--web-token-file` or
-    `NEONEXUS_WEB_TOKEN_FILE` (interactive-only bootstrap on loopback; only its
-    SHA-256 digest is retained), per-peer login throttling, exact-origin checks
-    for protected writes, and an HttpOnly, SameSite=Strict session cookie with
-    `Secure` on HTTPS deployments and 12-hour sliding expiry.
-  - API: `/api/fleet`, `/api/readiness`, `/api/metrics-prometheus`,
-    `/healthz`. Status badges poll every 5 s; all controls work without
-    JavaScript (plain form posts + flash messages).
-  - Lifecycle controls run the SAME core pipeline the CLI uses — readiness,
-    managed config, supervised launch — so browser and script operators
-    behave identically.
-  - **Node manager**: register (`/nodes/new`), correct (`/nodes/{id}/edit`) and
-    remove (`/nodes/{id}/delete`) nodes from the browser, which the removed
-    desktop editor had been the only frontend for. A rejected save returns the
-    operator's own text with the reason beside the field it belongs to.
-    Validation borrows the domain's rules rather than restating them —
-    `validate_node_ports`, `NodeType::supports_storage_engine`,
-    `parse_argv_text` — and adds the two checks the workspace needs and the type
-    system cannot see: a name already taken, and a port another node holds
-    (including across the RPC/P2P pair, which would bind fine and then fail).
-    Storage is only offered as a choice on clients that have one; the Neo X
-    clients' embedded stores are stated, not presented as knobs. "Suggest free
-    ports" asks the same planner the launch path uses, so it avoids both the
-    fleet's ports and the host's. Deletion is a two-step flow naming what else
-    goes with the node. Registration, updates and deletions are journaled as
-    `node-created`, `node-updated` and `node-deleted` events.
-- **Supervision engine** (`src/supervision.rs`): the background loop the
-  workbench had been missing. The desktop shell's frame tick was what drained
-  probe results, spawned interval probes, ran the watchdog and delivered alert
-  webhooks; removing `src/app/` removed the heartbeat but not the settings that
-  described it, so the workbench went on offering policies that nothing executed
-  — the Alerts page showed a delivery history that could never grow, and a node
-  that died stayed "Running" until someone looked. The engine now, on its own
-  tick: reaps finished processes and journals the exit, restarts crashed ones
-  within the watchdog policy, probes RPC health and federation peers on their
-  configured intervals, routes qualifying journal entries to the webhook, and
-  settles nodes that report Running without a process behind them. Policies are
-  re-read each tick, so a change in Settings applies without a restart. It shares
-  the server's one `ProcessSupervisor`, so a node the watchdog restarts is a node
-  the browser can stop.
-- Node launch and stop moved into that engine and the browser delegates to it,
-  replacing two copies of the pipeline with one: a manual start and an automatic
-  restart now take the same path against the same supervisor.
-- `ProcessSupervisor` gained `disown_all`/`disown`, because its `Drop` terminates
-  everything registered. A one-shot `--node-start` reported a node as launched and
-  then killed it on the way out of `main`; it now hands the process over
-  explicitly, and `--node-stop` reaches it by the pid the workspace recorded
-  rather than only rewriting the row. Stopping no longer waits out a grace period
-  on platforms where no graceful signal was actually sent.
-- `src/health_events.rs`: the status-to-severity and status-to-wording helpers the
-  engine needs, which had lived inside `src/app/` and were not about drawing a
-  window.
-- **Lifecycle and control audit trail.** Sweeping which event kinds still had a
-  producer turned up 52 of 65 with none, and the ones that mattered were actions
-  the workbench itself offers: Start, Stop and Restart wrote no journal entry, so
-  "who stopped this node at 03:00" had no answer; neither did the plugin toggle,
-  the workspace config export, or saving any of the four policies. All of them
-  are journaled now, carrying the node they refer to so an entry is
-  attributable rather than merely present. The remaining unproduced kinds belong
-  to capabilities that still have no frontend and are listed under Known gaps
-  rather than being quietly left out.
-- **Startup reconciliation** in the engine: nodes left recorded as Running by a
-  previous instance are checked against the host before anything is concluded.
-  One whose process is still alive keeps its status — a workbench killed with
-  SIGKILL leaves its nodes running, and clearing those rows would lose the only
-  handle on them, so the next Start would launch a second node onto the same
-  ports. One whose process is gone is settled and journaled as
-  `RuntimeRecovered`. A pid answered by a *different* program is settled too but
-  reported separately, because the number was recycled and the old process is
-  not coming back. `Repository::clear_transient_runtime_state`, which had no
-  production caller after the desktop shell went away, is deliberately not used
-  here: it clears every Running row unconditionally, which is correct for an app
-  that kills its own children on exit and wrong for a server.
-- **Controlled runtime installation** (`/runtimes`): browse an enabled catalog
-  profile, review a release, then install it. The review shows the catalogue and
-  source it came from, the package platform beside this host's, the size limit,
-  the expected digest, and whether a signer key is even configured — so an
-  unsigned source cannot be presented as verified. Browsing reads the catalogue
-  and writes nothing; the form carries only a profile id and a release id and the
-  server re-resolves the URL, so the page cannot be pointed at an arbitrary host.
-  A release built for another platform is refused before any bytes are
-  transferred, an already-installed one is refused rather than silently
-  replaced, and `RuntimePackageManager::install` checks digest, platform and
-  signature before copying, so a verification failure leaves the host untouched.
-- **Readable time** (`src/web/time.rs`): every table that showed a raw Unix
-  second now shows `2026-08-29 12:47Z` with the elapsed reading beneath it
-  ("3m ago"), and a machine-readable `<time datetime>`. Fixed-width so a column
-  aligns, UTC because that is what the logs, events and probes are written in.
-  The conversion is days-since-epoch arithmetic rather than another dependency,
-  and is tested against independently known anchors and the leap-year rollovers
-  where hand-rolled date code usually breaks.
-- **Layout and interaction polish**: wide tables scroll instead of squeezing
-  eight columns into slivers; a page with a job in flight refreshes itself when
-  it finishes and stays put when idle; the flash and job panels announce through
-  `aria-live`; the active nav item carries `aria-current`; headings keep their
-  spacing whether or not they sit in a page header; federation probe history
-  gained the breadcrumb the rest of the sub-pages use.
-- **Background jobs** (`src/web/jobs.rs`): the install runs on its own thread
-  behind a one-job-per-lane registry, so a multi-minute download cannot time out
-  a browser, a reload still shows it running, and two concurrent installs cannot
-  interleave writes into the same tree. The page reports state, result and
-  failure reason.
-- `--web` / `--bind` / `--port` / `--web-token-file` /
-  `--web-public-origin` launch options. No options starts the web workbench (the
-  default interactive experience).
-- End-to-end web suite (`tests/web.rs`): real server on an ephemeral port,
-  auth boundary, JSON API, node creation through the repository, and the
-  stop-path persistence, all over plain HTTP.
-- `make web-smoke` and a cross-platform web smoke step in CI.
-- `docs/web.md` for the server, auth model, and cloud deployment.
-
-### Changed
-
-- `--source-quality` no longer enforces a 200-line budget on Rust source
-  files; the maintenance-file budget (1000 lines) is unchanged.
-- `README.md` rewritten for the web-first posture.
-
-### Removed
-
-- The native desktop application: `src/app/` (the egui/eframe shell, views,
-  widgets, and theme layer), the `eframe`/`egui`/`egui-phosphor` and `image`
-  dependencies, the ten `tests/ui_*` contract suites, and the
-  `--native-ui-audit` gate with its CLI actions and CI steps.
-- `--gui` (removed in favour of the default web experience; the flag now
-  explains where the workbench went).
-
-### Known gaps
-
-The workbench reaches every surface the desktop shell offered, but not every
-action on them:
-
-- **Inventory pages are read-only where the action writes to the host or leaves
-  the machine.** Snapshot import and apply, wallet profile import, delivering a
-  real alert (the page previews routing only), and private-network
-  materialisation remain CLI/API operations.
-- **Several desktop capabilities still have no frontend at all**, discoverable
-  as event kinds with no producer: role application (`RoleApplied`), plugin
-  package install (`PluginInstalled`), the snapshot lifecycle (`SnapshotSaved`,
-  `SnapshotVerified`, `SnapshotDownloaded`, `SnapshotCached`, `SnapshotApplied`),
-  wallet profile import and deletion, private-network materialisation with its
-  signer sidecars, backup export/import/validation, log clearing, and runtime
-  smoke tests. Each is implemented in the core layer; none is reachable.
-- **Scheduled runtime upgrades are not enforced.** The policy is stored,
-  validated and displayed, and `RuntimePackageManager::plan_node_upgrade`,
-  `plan_catalog_upgrade` and `plan_catalog_fleet_upgrades` all exist — but
-  nothing calls them, so no node is ever upgraded on an interval. The Settings
-  page now says so rather than implying the policy is live. The scheduler in
-  `src/app/runtime_upgrade_policy/execution.rs` went away with the desktop
-  shell and has not been replaced.
-- `/api/metrics-prometheus` sits behind the session cookie, so an external
-  Prometheus scraper must authenticate as a browser does or scrape through an
-  internal route.
-- TLS is not terminated in the binary; a reverse proxy is expected in front of
-  the bound address.
-
-## [3.1.0] — 2026-07-15
-
-### Added
-
-- Full v3.1 UI visual system (PR-01–15): theme density metrics scaffold,
-  frozen kit (`list_row_frame`, `confirm_bar`, `page_chrome`, `busy_inline`),
-  shell chrome tokens, nodes tab + density persistence (`appearance.ui_density`),
-  Settings Storage density control with immediate Compact control metrics.
-- `page_chrome` on all primaries and nested hubs; readiness/journal list matrix.
-- Density geometry contracts (`tests/ui_density_geometry.rs`).
-
-### Changed
-
-- Home fleet always uses `node_row` matrix (no alternate grid selection geometry).
-- Nodes Studio tools migrated to `ToolbarAction` toolbar.
-
-## [3.0.0] — prior
-
-- Six-primary information architecture, partial widget kit, god-state split,
-  headless UI contract tests.
-
-[4.3.0]: https://github.com/r3e-network/neo-nexus/compare/v4.2.0...v4.3.0
-[4.2.0]: https://github.com/r3e-network/neo-nexus/compare/v4.1.0...v4.2.0
-[4.0.0]: https://github.com/r3e-network/neo-nexus/compare/v3.1.0...v4.0.0
-[3.1.0]: https://github.com/r3e-network/neo-nexus/compare/v3.0.0...v3.1.0
+The 4.0.0, 3.1.0 and 3.0.0 entries moved verbatim to
+[docs/CHANGELOG-archive-legacy.md](CHANGELOG-archive-legacy.md), so this file
+stays inside the maintenance-file line limit the source-quality gate enforces.
