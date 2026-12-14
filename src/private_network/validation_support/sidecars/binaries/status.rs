@@ -65,21 +65,21 @@ fn signer_sidecar_binary_status(
 }
 
 fn signer_sidecar_path_lookup_status(binary: &str) -> (LaunchPackValidationStatus, String) {
-    find_signer_binary_on_path(binary).map_or_else(
-        || {
-            (
-                LaunchPackValidationStatus::Fail,
-                format!("sidecar binary was not found on PATH: {binary}"),
-            )
-        },
-        |resolved| {
-            executable_file_status(
-                &resolved,
-                format!(
-                    "sidecar binary resolves through PATH to {}",
-                    resolved.display()
-                ),
-            )
-        },
-    )
+    match find_signer_binary_on_path(binary) {
+        Ok(Some(resolved)) => executable_file_status(
+            &resolved,
+            format!(
+                "sidecar binary resolves through PATH to {}",
+                resolved.display()
+            ),
+        ),
+        Ok(None) => (
+            LaunchPackValidationStatus::Fail,
+            format!("sidecar binary was not found on PATH: {binary}"),
+        ),
+        Err(error) => (
+            LaunchPackValidationStatus::Fail,
+            format!("sidecar binary could not be inspected on PATH: {binary} ({error})"),
+        ),
+    }
 }

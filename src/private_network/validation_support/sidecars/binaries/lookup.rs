@@ -1,20 +1,45 @@
 use std::{
-    env,
+    env, fs,
     path::{Path, PathBuf},
 };
 
-pub(super) fn find_signer_binary_on_path(binary: &str) -> Option<PathBuf> {
-    let paths = env::var_os("PATH")?;
+use anyhow::{Context, Result};
+
+pub(super) fn find_signer_binary_on_path(binary: &str) -> Result<Option<PathBuf>> {
+    let Some(paths) = env::var_os("PATH") else {
+        return Ok(None);
+    };
     let candidate_names = signer_path_candidate_names(Path::new(binary));
     for directory in env::split_paths(&paths) {
         for candidate_name in &candidate_names {
             let candidate = directory.join(candidate_name);
-            if candidate.is_file() {
-                return Some(candidate);
+            let metadata = fs::metadata(&candidate);
+            if candidate_on_path(&candidate, metadata)? {
+                return Ok(Some(candidate));
             }
         }
     }
-    None
+    Ok(None)
+}
+
+/// Whether a PATH candidate is a regular file; only NotFound is a miss.
+///
+/// A metadata failure other than absence is returned so a permission refusal
+/// or malformed entry is not reported as a binary that is not on PATH.
+pub(super) fn candidate_on_path(
+    candidate: &Path,
+    metadata: std::io::Result<fs::Metadata>,
+) -> Result<bool> {
+    match metadata {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "sidecar binary candidate {} could not be inspected",
+                candidate.display()
+            )
+        }),
+    }
 }
 
 #[cfg(windows)]

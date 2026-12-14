@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A signer sidecar binary candidate that cannot be inspected is no longer
+  called missing from PATH.** `find_signer_binary_on_path` asked
+  `candidate.is_file()`, which folds a metadata failure into false, so a
+  permission refusal or malformed PATH entry was reported as binary not found.
+  The lookup now returns a result: a regular file resolves, another kind and
+  NotFound continue, and any other failure reports the candidate and reason.
 - **A log read that fails is no longer treated as an empty collection round.**
   The collector discarded the result of `read_range` with `.ok()`, so a
   permission refusal or I/O failure became "nothing new" with no warning. The
