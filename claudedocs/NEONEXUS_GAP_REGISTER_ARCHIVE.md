@@ -1,11 +1,11 @@
 # NeoNexus Gap Register — archive
 
 The round-by-round closure entries from the thirty-second through the
-sixty-fifth round, moved here verbatim from
+sixty-ninth round, moved here verbatim from
 [`NEONEXUS_GAP_REGISTER.md`](NEONEXUS_GAP_REGISTER.md) so that file stays inside
 the maintenance-file line limit the source-quality gate enforces. Nothing in
 this file is open work: the live register keeps the status table, the entries
-that are still open, and the closures from the sixty-sixth round onwards.
+that are still open, and the closures from the seventieth round onwards.
 
 ### Closed in the thirty-second round
 
@@ -576,6 +576,80 @@ source first.
 * **Three tests pin it**: a reply that states no quantity is not a zero, a
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
+
+### Closed in the sixty-ninth round
+
+* **A smoke sweep ran the node's binary for an agent whose operator had paused
+  healing.** The agent configuration the console hands out lists
+  `smoke_test_node` among the tools that act on a node, under the heading that
+  says every one of them needs the autonomous-healing grant. `restart_node`,
+  `start_node` and `stop_node` enforced it; the sweep checked only its
+  ten-per-hour budget, so a paused instance still executed its installed binary.
+  The grant is now checked before the budget, and the tool description an agent
+  reads says so.
+* **The existing refusal test covers it**: the loop that asserts every acting
+  tool is forbidden without the grant now includes `smoke_test_node`. Without
+  the check it fails with a 200 and a real sweep result.
+
+### Closed in the sixty-eighth round
+
+* **Every export that writes a text file beside a JSON file could publish one
+  half of itself.** The readiness report, the event journal export and the
+  launch-pack validation all wrote the text with `fs::write` and then the JSON,
+  and `fs::write` truncates before it writes. So a reader could see a
+  half-written artifact; a failure on the second write left a report with no
+  machine-readable half; and replacing a file an earlier export had left
+  destroyed it before the new set was known to be publishable.
+  `src/utils/artifact.rs` now publishes a set as one unit: every file is staged
+  under a unique temporary name, a published name held by something that is not
+  a regular file is refused before anything is written, an existing file is
+  moved aside rather than deleted, and a failure part-way through puts the
+  previous set back and says what is left to do. All four writers use it — the
+  release packager keeps only its own staging, and its sixty-seventh-round
+  publish and rollback logic is gone.
+* **Three tests pin the helper and one pins a writer**: a set is published whole
+  and replaces the previous one, a name held by a directory is refused before
+  anything is written, a publish that fails part-way restores the previous
+  file, and a readiness export that cannot finish leaves no text half and no
+  staging file behind.
+
+### Closed in the sixty-seventh round
+
+* **A release package that failed to finish publishing had already replaced
+  the one that was published.** `package_binary` deleted the archive under its
+  final name, renamed the new one into place, and only then wrote the sidecar
+  manifest and the checksum — so a failure anywhere in the last two steps left
+  a directory holding a new archive beside the manifest and checksum of the
+  old one. The set looks complete, does not verify, and the package the
+  operator already had is gone. The whole set is now staged under temporary
+  names before any published name changes, the digest the manifest carries is
+  taken from the archive about to be published, a published name held by
+  anything that is not a regular file is refused before anything is written,
+  and publishing moves the existing files aside rather than deleting them so a
+  failure part-way through puts the previous package back.
+* **Two tests pin it**: a run that cannot finish leaves the previous archive
+  and checksum byte-for-byte and no staging or set-aside file behind, and
+  re-packaging a version replaces the whole set and still verifies.
+
+### Closed in the sixty-sixth round
+
+* **Every staged upgrade workspace in one test run drew the same launch
+  ports.** `setup()` handed each workspace 21202 and 21204, and the launch
+  port probe binds for real, so a sibling workspace holding a port turned
+  the launch into a readiness blocker long before `verify_binding` ran.
+  `changed_file_after_switch_cannot_launch_or_leave_a_starting_lease` failed
+  at random, and the same collision could make a launch that was supposed to
+  be rejected succeed. Ports are now handed out per `setup()`, and
+  `two_workspaces_in_one_run_do_not_share_launch_ports` pins the invariant.
+* **Seen once, not reproduced, and left alone**:
+  `rejected_start_recovers_verified_process_and_pins_the_previous_version`
+  failed a single time at its `activate_staged(..).unwrap_err()`, with no port
+  collision in play. The candidate is the 600 ms settle window of
+  `confirm_startup` in `src/supervisor/process/lifecycle.rs`, which reports
+  `Survived` whenever `try_wait` has not answered by the deadline — a first
+  run of a freshly written executable under antivirus could exceed it. Nine
+  further runs, three of them under 24 CPU burners, passed. No speculative
+  change was made; the observation is recorded here instead.
 
 ### Closed in the sixty-fifth round
 
