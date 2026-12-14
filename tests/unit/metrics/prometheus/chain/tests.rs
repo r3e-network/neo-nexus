@@ -17,6 +17,7 @@ fn answering() -> ChainMetricRow {
         seconds_since_head_block: Some(3),
         observed_magic: Some(1_230_000),
         sampled_at_unix: Some(1_770_000_000),
+        health_judged_at_unix: Some(1_770_000_005),
     }
 }
 
@@ -73,6 +74,7 @@ fn an_unread_value_produces_no_series_rather_than_a_zero() {
         seconds_since_height_changed: None,
         seconds_since_head_block: None,
         sampled_at_unix: None,
+        health_judged_at_unix: None,
         ..answering()
     };
     let text = render(&[unread]);
@@ -85,6 +87,7 @@ fn an_unread_value_produces_no_series_rather_than_a_zero() {
         "neonexus_node_seconds_since_height_changed",
         "neonexus_node_seconds_since_head_block",
         "neonexus_node_sampled_at_unix",
+        "neonexus_node_health_judged_at_unix",
     ] {
         assert!(
             text.contains(&format!("# TYPE {name} gauge")),
@@ -122,10 +125,15 @@ fn a_measured_zero_is_published() {
 fn a_node_with_no_verdict_publishes_no_health_series() {
     let unjudged = ChainMetricRow {
         health_state: None,
+        health_judged_at_unix: None,
         ..answering()
     };
     let text = render(&[unjudged]);
     assert!(!text.contains("neonexus_node_health{"), "{text}");
+    assert!(
+        !text.contains("neonexus_node_health_judged_at_unix{"),
+        "a timestamp for a verdict that does not exist: {text}"
+    );
 
     let judged = render(&[answering()]);
     assert!(judged.contains(r#"state="healthy""#), "{judged}");
@@ -171,6 +179,7 @@ fn every_value_that_was_read_reaches_the_exposition() {
         "neonexus_node_seconds_since_height_changed",
         "neonexus_node_seconds_since_head_block",
         "neonexus_node_sampled_at_unix",
+        "neonexus_node_health_judged_at_unix",
     ] {
         assert!(
             text.contains(&format!("{name}{{")),
@@ -206,6 +215,22 @@ fn sample_freshness_is_published_as_an_absolute_timestamp() {
     let text = render(&[answering()]);
     assert!(text.contains("neonexus_node_sampled_at_unix{"), "{text}");
     assert!(text.contains("} 1770000000\n"), "{text}");
+}
+
+/// The `state` label says *what* the workspace concluded, and until this
+/// family existed nothing in the exposition said *when*. A supervision loop
+/// that has stopped leaves `neonexus_node_health{state="healthy"}` published
+/// for as long as the database keeps it, and a scraper reading that series
+/// sees a healthy node. Absolute, for the same reason the sample timestamp
+/// is: the exposition has no clock of its own.
+#[test]
+fn a_verdict_publishes_the_moment_it_was_judged() {
+    let text = render(&[answering()]);
+    assert!(
+        text.contains("neonexus_node_health_judged_at_unix{"),
+        "{text}"
+    );
+    assert!(text.contains("} 1770000005\n"), "{text}");
 }
 
 /// An empty fleet emits nothing at all, rather than a page of headers with no

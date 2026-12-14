@@ -41,6 +41,16 @@ pub struct ChainMetricRow {
     /// `None` before a node has ever been judged — which is not `unknown`, and
     /// not anything else either.
     pub health_state: Option<String>,
+    /// When that judgement was last confirmed, as an absolute timestamp.
+    ///
+    /// The `state` label says *what* the workspace concluded, and until now
+    /// nothing in the exposition said *when*. A supervision loop that has
+    /// stopped leaves `neonexus_node_health{state="healthy"}` published for
+    /// as long as the database keeps it, and a scraper reading that series
+    /// sees a healthy node. Absent for a node never judged, exactly like
+    /// `health_state` — a timestamp for a verdict that does not exist would
+    /// be a second fabrication on top of the first.
+    pub health_judged_at_unix: Option<u64>,
     /// Whether the supervisor believes a process is running. Always known, so
     /// always emitted.
     pub process_running: bool,
@@ -99,6 +109,20 @@ pub(in crate::metrics::prometheus) fn push_chain_metrics(
             with_state.push(("state", state.clone()));
             push_sample(output, "neonexus_node_health", &with_state, 1);
         }
+    }
+
+    push_header(
+        output,
+        "neonexus_node_health_judged_at_unix",
+        "Unix timestamp of the evaluation behind neonexus_node_health. Absent for a node never judged.",
+    );
+    for (labels, row) in &labeled {
+        push_optional(
+            output,
+            "neonexus_node_health_judged_at_unix",
+            labels,
+            row.health_judged_at_unix,
+        );
     }
 
     push_header(

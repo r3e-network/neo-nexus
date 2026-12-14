@@ -61,6 +61,7 @@ fn fully_populated_row() -> ChainMetricRow {
         seconds_since_head_block: Some(3),
         observed_magic: Some(1_230_000),
         sampled_at_unix: Some(1_770_000_000),
+        health_judged_at_unix: Some(1_770_000_005),
     }
 }
 

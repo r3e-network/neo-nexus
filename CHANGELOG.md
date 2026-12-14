@@ -166,6 +166,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The exposition now says when a health verdict was reached.** The `state`
+  label said what the workspace concluded and nothing said when, so a
+  supervision loop that had stopped left `neonexus_node_health{state="healthy"}`
+  published for as long as the database kept it and a scraper read a healthy
+  node. `neonexus_node_health_judged_at_unix` carries the evaluation timestamp
+  as an absolute value, so `time() - neonexus_node_health_judged_at_unix > 300`
+  catches the stale verdict; it is absent, like the state itself, for a node
+  nobody has judged.
 - **A peer or mempool reply that cannot be read is no longer counted as zero.**
   A `getpeers` answer without a connected list, an unparseable
   `getconnectioncount`, `net_peerCount`, `eth_getBlockTransactionCountByNumber`

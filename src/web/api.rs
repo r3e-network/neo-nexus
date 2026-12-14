@@ -61,6 +61,9 @@ pub fn chain_metric_rows(
                 health_state: view
                     .and_then(|view| view.health.as_ref())
                     .map(|health| health.state.persist_key().to_string()),
+                health_judged_at_unix: view
+                    .and_then(|view| view.health.as_ref())
+                    .map(|health| health.evaluated_at_unix),
                 process_running: node.status.is_running(),
                 block_height: latest.and_then(|latest| latest.block_height.value().copied()),
                 header_height: latest.and_then(|latest| latest.header_height.value().copied()),

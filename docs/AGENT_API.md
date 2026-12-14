@@ -431,8 +431,9 @@ neonexus_node_rpc_latency_seconds{node_id="node-a1b2",node_name="rpc-1",client="
 Also published per node: `neonexus_node_header_height`,
 `neonexus_node_peers_connected`, `neonexus_node_head_lag_blocks`,
 `neonexus_node_seconds_since_height_changed`,
-`neonexus_node_seconds_since_head_block` and
-`neonexus_node_sampled_at_unix`.
+`neonexus_node_seconds_since_head_block`,
+`neonexus_node_sampled_at_unix` and
+`neonexus_node_health_judged_at_unix`.
 
 The two staleness witnesses answer different questions, and a rule written
 against one is wrong against the other.
@@ -445,6 +446,10 @@ local clock, and is absent rather than zero when the clock looks wrong.
 because the exposition has no clock of its own: write
 `time() - neonexus_node_sampled_at_unix > 120` for "this node has not been
 sampled for two minutes".
+`neonexus_node_health_judged_at_unix` is the same for the verdict itself: the
+`state` label says what the workspace concluded and this says when, so
+`time() - neonexus_node_health_judged_at_unix > 300` catches a supervision
+loop that has stopped and left a stale `healthy` behind.
 
 Also published:
 

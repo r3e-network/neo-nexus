@@ -700,6 +700,24 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the fiftieth round
+
+The last telemetry item the forty-sixth round's metrics audit left open.
+
+* **A health verdict published no age.** `ChainMetricRow` carried
+  `health_state` and nothing else about the judgement, so the exposition
+  said what the workspace concluded and never when. A supervision loop that
+  had stopped left `neonexus_node_health{state="healthy"}` in place for as
+  long as the database kept it, and a scraper read a healthy node.
+  `neonexus_node_health_judged_at_unix` now carries
+  `NodeHealth::evaluated_at_unix` (`src/web/api.rs`,
+  `src/metrics/prometheus/families/chain.rs`), absent for a node never
+  judged — a timestamp for a verdict that does not exist would be a second
+  fabrication on top of the first.
+* **Three tests pin it**: the moment is published as an absolute timestamp,
+  an unjudged node publishes neither series, and an unread timestamp emits
+  no sample rather than a zero.
+
 ### Found in the thirty-fourth round, now fully closed
 
 Four read-only audits of the capability surfaces. Ranked by operator harm;
