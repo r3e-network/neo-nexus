@@ -10,6 +10,33 @@ These entries were written for the unreleased line and moved here verbatim
 so [CHANGELOG.md](../CHANGELOG.md) stays within the maintenance-file size
 limit; the newest unreleased entries stay in that file.
 
+- **A database that cannot be read no longer looks like an empty fleet.** The
+  supervision loop turned a failed node-list read into "there are no nodes"
+  and every caller then acted on it: finished processes were reaped and
+  dropped without a journal entry, scheduled restarts were cancelled with
+  nothing recorded, the observation loop forgot what it knew about every node,
+  and a restart hold that could not be read counted as no hold at all — so a
+  node an operator had parked while editing it could be relaunched. The read
+  now fails loudly: exits stay for the next tick, schedules stay pending, the
+  observation pass is skipped, and an unreadable hold is treated as a hold.
+- **An empty attention queue no longer contradicts the tiles above it.** The
+  queue's header read "last judged 3s ago" from the *newest* verdict while the
+  summary tiles on the same page read "oldest verdict 3h old", so one node
+  judged a second ago hid a node nobody had judged for hours — on the one
+  screen whose whole job is to say that nothing needs doing. It now names the
+  oldest verdict.
+- **A workspace export is owner-only on Windows too.** The archive is plaintext
+  JSON — node inventory, wallet profile records and event text — and on Windows
+  it inherited the export directory's ACL, which under a default user profile
+  lets other local accounts read it. It is now created with the same owner-only
+  protection the workspace gives a config that holds a wallet unlock password,
+  before anything is written, and the documentation gate measures that rather
+  than asserting it.
+- **`--import-backup` says when it created the workspace it imported into.**
+  Opening a database creates it, so a mistyped path imported into a workspace
+  nothing reads and still reported success. Rebuilding a workspace elsewhere is
+  legitimate — the CI acceptance job does exactly that — so the import is not
+  refused; both outputs now say that the target did not exist.
 - **Every member of a launch pack now gets its own health-check budget.** One
   deadline for the whole run let the first member consume the entire timeout and
   failed every later one at its first check. Each wait now starts its own budget,
