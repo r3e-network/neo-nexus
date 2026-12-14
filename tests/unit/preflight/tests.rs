@@ -124,3 +124,30 @@ fn preflight_warns_for_unexpected_runtime_name() -> Result<()> {
     }));
     Ok(())
 }
+
+/// A binary path the host refuses to inspect is not a binary that is missing.
+#[test]
+fn preflight_does_not_call_an_uninspectable_binary_path_missing() {
+    let report = inspect_node_binary(&node(
+        PathBuf::from("neo-go\0"),
+        NodeType::NeoGo,
+        Vec::new(),
+    ));
+
+    let binary_check = report
+        .checks
+        .iter()
+        .find(|check| check.title == "Binary path")
+        .expect("the binary path check ran");
+    assert_eq!(binary_check.severity, PreflightSeverity::Critical);
+    assert!(
+        binary_check.detail.contains("could not be inspected"),
+        "{}",
+        binary_check.detail
+    );
+    assert!(
+        !binary_check.detail.contains("was not found"),
+        "an inspection failure must not be reported as missing: {}",
+        binary_check.detail
+    );
+}

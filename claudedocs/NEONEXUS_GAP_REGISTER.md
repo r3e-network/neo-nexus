@@ -282,6 +282,17 @@ Nothing in them is open work.
 * **One test pins it**: a unit test passes a NUL-containing config path to the
   drift detector and requires an error naming the failed inspection and never
   a missing configuration. Reverted, it fails.
+### Closed in the hundred and thirty-sixth round
+
+* **A binary path that could not be inspected was called missing in preflight.**
+  The runtime preflight asked `Path::exists()` after `resolve_command_path`
+  returned nothing, so an unreadable or malformed path read as not found or
+  not found on PATH. `unresolved_binary_path_detail` now reads the metadata
+  once: only NotFound says not found, a path that exists but is not a file
+  keeps its wording, and any other failure names the reason.
+* **One test pins it**: a unit test inspects a node whose binary path carries a
+  NUL byte and requires the Binary path check to say it could not be inspected
+  and never that it was not found. Reverted, it fails.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

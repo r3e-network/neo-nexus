@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A preflight binary path that cannot be inspected is no longer called
+  missing.** The runtime preflight asked `Path::exists()` about a binary that
+  did not resolve, so a permission error or a malformed path was reported as
+  not found or not found on PATH. Only absence now reads as not found, a path
+  that exists but is not a file keeps its wording, and an inspection failure
+  names the reason.
 - **A configuration path that cannot be inspected is no longer called
   missing.** Drift detection asked `Path::exists()` about the node config and
   each neo-cli sidecar, so a permission error or a malformed path was answered

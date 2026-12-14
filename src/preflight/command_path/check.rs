@@ -56,11 +56,18 @@ fn unresolved_binary_path_check(binary_path: &Path) -> RuntimePreflightCheck {
 }
 
 fn unresolved_binary_path_detail(binary_path: &Path) -> String {
-    if binary_path.exists() {
-        format!("{} exists but is not a file.", binary_path.display())
-    } else if should_search_path(binary_path) {
-        format!("{} was not found on PATH.", binary_path.display())
-    } else {
-        format!("{} was not found.", binary_path.display())
+    match fs::metadata(binary_path) {
+        Ok(_) => format!("{} exists but is not a file.", binary_path.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if should_search_path(binary_path) {
+                format!("{} was not found on PATH.", binary_path.display())
+            } else {
+                format!("{} was not found.", binary_path.display())
+            }
+        }
+        Err(error) => format!(
+            "{} could not be inspected ({error}).",
+            binary_path.display()
+        ),
     }
 }
