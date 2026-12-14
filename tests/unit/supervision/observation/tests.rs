@@ -533,3 +533,102 @@ fn an_unreadable_health_table_stops_the_verdict_and_says_so_once() {
         "a failure after a recovery is a new failure"
     );
 }
+
+/// The scheduling read and the per-wake read that starts a comparison both hang
+/// off the private lab membership. When that table cannot be read the round
+/// starts no comparison at all, and it used to say nothing — so the audit
+/// progress and chain dispute answers kept coming from records nothing was
+/// refreshing, and the compare page still promised automatic retries.
+#[test]
+fn an_unreadable_lab_table_stops_the_comparisons_and_says_so_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let left = running_node(&state, "n3-left", NodeType::NeoGo, 1, 10333);
+    let _right = running_node(&state, "n3-right", NodeType::NeoGo, 2, 10334);
+    let nodes = state.nodes().unwrap();
+    let now = 1_770_000_000;
+
+    // A membership row this build cannot decode: the write lands, the read
+    // fails, and every other writer in the workspace keeps working. The
+    // profile stays valid so only the lab group read is broken.
+    let unreadable_magic =
+        "INSERT INTO lab_members (node_id, magic, position, profile, wallet_digest)
+         VALUES (?1, 5000000000, 0,
+                '{\"network_magic\":123,\"seed_nodes\":[],\"validators_count\":0,
+                \"committee_public_keys\":[],\"consensus_enabled\":false}', NULL)";
+    let readable_magic = "UPDATE lab_members SET magic = 123 WHERE node_id = ?1";
+    let broken_again = "UPDATE lab_members SET magic = 5000000000 WHERE node_id = ?1";
+    // `Repository::connection` is private to the repository module, so the row
+    // is written through the workspace file itself.
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+
+    let journalled = |state: &EngineState| {
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::LabGroupsUnreadable)
+            .collect::<Vec<_>>()
+    };
+
+    let mut observation = ObservationState::default();
+    // A healthy scheduling pass leaves a pair to compare, which is what makes
+    // the per-wake read that starts a comparison run at all.
+    observation.consistency.tick(&state, &nodes, now, None);
+    assert_eq!(
+        journalled(&state).len(),
+        0,
+        "a readable lab table says nothing"
+    );
+
+    db.execute(unreadable_magic, rusqlite::params![left.id])
+        .unwrap();
+    observation.consistency.poll(&state, &nodes);
+    observation.consistency.poll(&state, &nodes);
+
+    let events = journalled(&state);
+    assert_eq!(
+        events.len(),
+        1,
+        "an outage must say so once, not once a second: {events:?}"
+    );
+    assert_eq!(events[0].severity, crate::events::EventSeverity::Warning);
+    assert!(
+        events[0].message.contains("started no chain comparison"),
+        "the entry must say what did not run: {}",
+        events[0].message
+    );
+    assert!(
+        state
+            .repository
+            .list_all_events()
+            .unwrap()
+            .iter()
+            .all(|event| event.kind != EventKind::ChainComparisonChanged),
+        "a round that could not read the lab table must not start a comparison"
+    );
+
+    // The scheduling read fails too, and must not repeat the entry.
+    observation.consistency.tick(&state, &nodes, now, None);
+    assert_eq!(journalled(&state).len(), 1);
+
+    // The read recovers, so the next failure is a new one and says so again.
+    db.execute(readable_magic, rusqlite::params![left.id])
+        .unwrap();
+    observation.consistency.tick(&state, &nodes, now, None);
+    assert_eq!(
+        journalled(&state).len(),
+        1,
+        "a recovered read is not a new failure"
+    );
+
+    db.execute(broken_again, rusqlite::params![left.id])
+        .unwrap();
+    observation.consistency.tick(&state, &nodes, now, None);
+    assert_eq!(
+        journalled(&state).len(),
+        2,
+        "a failure after a recovery is a new failure"
+    );
+}

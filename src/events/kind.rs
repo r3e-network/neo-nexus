@@ -103,6 +103,12 @@ define_event_kinds! {
     RpcConsoleCommand => "rpc-console-command",
     NodeHealthChanged => "node-health-changed",
     ChainComparisonChanged => "chain-comparison-changed",
+    // The private lab membership could not be read, so this round scheduled
+    // no pair and started no comparison. A kind of its own for the reason
+    // the unreadable policies have one: nothing else in the journal
+    // distinguishes "no pair needed comparing" from "the workspace did not
+    // answer", and the saved audits stop being refreshed either way.
+    LabGroupsUnreadable => "lab-groups-unreadable",
     RouteResponseMismatch => "route-response-mismatch",
     RouteResponseMatched => "route-response-matched",
     ConsensusHealthChanged => "consensus-health-changed",

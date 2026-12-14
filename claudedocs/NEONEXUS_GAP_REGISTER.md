@@ -207,6 +207,23 @@ source first.
   `getpeers` reply without a connected list states nothing, and a mempool reply
   carrying neither list states nothing.
 
+### Closed in the ninety-second round
+
+* **Chain comparison stopped in silence when the private lab membership
+  could not be read.** The scheduling pass and the per-wake pass that starts
+  a comparison both hang off one read of `lab_members`, and a failed read
+  returned without a word: no pair was scheduled, no unfinished pair was
+  retried, and nothing in the journal distinguished that from a fleet with
+  nothing to compare. The audit progress and chain dispute answers kept coming
+  from records nothing was refreshing, and the compare page still promised
+  that monitoring retries missing evidence automatically.
+* **It now says so once per outage**, naming what did not run, and resumes
+  quietly once the table can be read again. The block cache review already
+  journalled its own unreadable lab table; the comparison scheduler did not.
+* **A test pins it**: a membership row whose magic this build cannot hold
+  leaves one entry across two per-wake passes and a scheduling pass, and a
+  second after a recovery. Reverted, it fails on a journal with no such entry.
+
 ### Closed in the ninety-first round
 
 * **Two monitors stopped in silence when their target list could not be

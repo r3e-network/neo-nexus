@@ -188,6 +188,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A chain comparison round that could not read the private lab membership
+  now says it started nothing.** The scheduling pass and the per-wake pass
+  that starts a comparison both hang off one read of the lab membership
+  table, and a failed read returned without a word: no pair was scheduled, no
+  unfinished pair was retried, and nothing in the journal distinguished that
+  from a fleet with nothing to compare. The audit progress and chain dispute
+  answers kept coming from records nothing was refreshing, and the compare
+  page still promised that monitoring retries missing evidence automatically.
+  The round now writes one `lab-groups-unreadable` entry per outage naming
+  what did not run, and resumes quietly once the table can be read again.
 - **Two monitors that could not read their target list now say they ran
   nothing.** The NeoFS monitor and the historical recheck monitor each hang
   their whole round off one read — the registered services, the job list —

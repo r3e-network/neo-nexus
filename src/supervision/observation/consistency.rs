@@ -1,7 +1,7 @@
 //! Run one bounded comparison at a time, off the liveness and restart paths.
 use crate::{
     core::chain_comparison::{audit, Audit, Verdict, Window},
-    events::{EventKind, EventSeverity},
+    events::{EventKind, EventSeverity, NewRuntimeEvent},
     observe::HealthState,
     roles::NodeRole,
     supervision::state::EngineState,
@@ -42,6 +42,13 @@ pub(super) struct Tracker {
     outcomes: HashMap<(String, String), Option<Condition>>,
     consensus: HashMap<String, String>,
     groups: HashMap<u32, (crate::core::consensus::quorum::Condition, usize)>,
+    /// Whether the last pass could not read the private lab membership.
+    ///
+    /// Both the scheduling read and the per-wake read that starts a
+    /// comparison hang off this one table, so the entry saying chain
+    /// comparison has stopped is written once per outage rather than once
+    /// a second.
+    lab_read_failing: bool,
 }
 
 impl Tracker {
@@ -73,18 +80,24 @@ impl Tracker {
         if let Err(err) = self.group_health(state, nodes, now, histories) {
             log::warn!("Cannot evaluate lab quorum: {err}");
         }
-        if let Ok(labs) = state.repository.lab_groups() {
-            match state.repository.unfinished_chain_pairs() {
-                Ok(pairs) => self.unfinished = pairs,
-                Err(error) => log::warn!("Cannot load outstanding chain checks: {error}"),
+        match state.repository.lab_groups() {
+            Ok(labs) => {
+                self.lab_groups_readable();
+                match state.repository.unfinished_chain_pairs() {
+                    Ok(pairs) => self.unfinished = pairs,
+                    Err(error) => {
+                        log::warn!("Cannot load outstanding chain checks: {error}")
+                    }
+                }
+                let pairs = cohorts(nodes, &labs, &self.unfinished);
+                let keys = pairs
+                    .iter()
+                    .map(|(a, b)| (&a.id, &b.id))
+                    .collect::<std::collections::HashSet<_>>();
+                self.outcomes.retain(|(a, b), _| keys.contains(&(a, b)));
+                self.remaining = pairs.len();
             }
-            let pairs = cohorts(nodes, &labs, &self.unfinished);
-            let keys = pairs
-                .iter()
-                .map(|(a, b)| (&a.id, &b.id))
-                .collect::<std::collections::HashSet<_>>();
-            self.outcomes.retain(|(a, b), _| keys.contains(&(a, b)));
-            self.remaining = pairs.len();
+            Err(error) => self.lab_groups_unreadable(state, &error),
         }
     }
 
@@ -108,8 +121,15 @@ impl Tracker {
         if self.remaining == 0 {
             return;
         }
-        let Ok(labs) = state.repository.lab_groups() else {
-            return;
+        let labs = match state.repository.lab_groups() {
+            Ok(labs) => {
+                self.lab_groups_readable();
+                labs
+            }
+            Err(error) => {
+                self.lab_groups_unreadable(state, &error);
+                return;
+            }
         };
         let pairs = cohorts(nodes, &labs, &self.unfinished);
         if pairs.is_empty() {
@@ -137,6 +157,46 @@ impl Tracker {
             })
             .map_err(|err| log::warn!("cannot start comparison: {err}"))
             .ok();
+    }
+
+    /// Say once that the lab table could not be read, and say it again only
+    /// after a read has succeeded in between.
+    ///
+    /// Without the entry, a workspace whose lab membership this build cannot
+    /// decode keeps answering audit-progress and chain-dispute questions
+    /// from records nothing is refreshing any more, and the compare page
+    /// still promises that monitoring retries missing evidence.
+    fn lab_groups_unreadable(&mut self, state: &EngineState, error: &anyhow::Error) {
+        if self.lab_read_failing {
+            return;
+        }
+        self.lab_read_failing = true;
+        log::warn!(
+            "neo-nexus: could not read the private lab membership, starting no chain comparison: {error}"
+        );
+        let message = crate::redaction::redact_multiline(&format!(
+            "The private lab membership could not be read, so this round started no chain comparison: no pair was scheduled and no unfinished pair was retried. The saved audits are no longer being refreshed, so the audit progress and chain dispute answers keep showing the last records. {error}"
+        ));
+        if let Err(write_error) = state.repository.record_event(NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::LabGroupsUnreadable,
+            severity: EventSeverity::Warning,
+            message,
+        }) {
+            log::error!(
+                "neo-nexus: could not journal that the private lab membership is unreadable: {write_error}"
+            );
+        }
+    }
+
+    fn lab_groups_readable(&mut self) {
+        if self.lab_read_failing {
+            self.lab_read_failing = false;
+            log::info!(
+                "neo-nexus: the private lab membership could be read again; chain comparison resumes"
+            );
+        }
     }
 
     fn record(
