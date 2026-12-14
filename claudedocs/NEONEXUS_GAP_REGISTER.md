@@ -479,6 +479,19 @@ Nothing in them is open work.
 * **One test pins it**: a unit test verifies a path with an embedded NUL and
   requires the could-not-be-inspected message rather than the wrong-kind one.
   Reverted, it says must be a dist directory.
+### Closed in the hundred and fifty-first round
+
+* **A plugin package source whose metadata could not be read after
+  canonicalization was reported as not a file.** `verified_plugin_source` asked
+  `canonical.is_file()` after resolving the path, which returns false for a
+  failed stat and for a removal race as well as for a directory. A shared
+  classifier now reads the metadata: a regular file proceeds, another existing
+  kind says it is not a file, NotFound says the source was not found, and any
+  other failure names the inspection error.
+* **One test pins it**: a unit test passes PermissionDenied and NotFound
+  metadata and a real regular file to the classifier and requires the
+  inspection error, the not-found wording, and a successful path. Reverted,
+  the permission failure says it is not a file.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

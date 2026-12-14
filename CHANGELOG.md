@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A plugin package path that cannot be inspected after canonicalization is
+  no longer called a non-file.** `verified_plugin_source` asked `is_file()`
+  after resolving the path, which folded a metadata failure and a removal race
+  into the same not-a-file refusal. The check now classifies the metadata:
+  a regular file proceeds, another existing kind is not a file, NotFound says
+  the source was not found, and any other failure names the inspection error.
 - **A release package input that cannot be inspected is no longer called a
   wrong kind of input.** `resolve_release_manifest` asked `Path::is_dir()`
   before deciding whether the input was a dist directory, manifest or archive,
