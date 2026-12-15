@@ -73,8 +73,26 @@ fn neofs_background_assessment_only_sends_metrics_and_records_advice() {
     assert!(!calls[0].to_string().contains("private-store"));
 }
 
+/// A metrics port owned by this process for the life of one test.
+///
+/// An ephemeral port released by one test can be handed to a parallel test
+/// before the NeoFS service is started, and the launch then refuses the port
+/// as occupied. A private range below the operating system's dynamic range,
+/// handed out once per fixture, keeps these tests independent of each other.
+fn test_metrics_listener() -> TcpListener {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: AtomicU16 = AtomicU16::new(28_100);
+    loop {
+        let port = NEXT.fetch_add(1, Ordering::Relaxed);
+        assert!(port < 28_250, "NeoFS test port range exhausted");
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) {
+            return listener;
+        }
+    }
+}
+
 fn register(server: &Server, chat: &Chat, source: &Path, name: &str, ir: bool) -> PathBuf {
-    let metrics = TcpListener::bind("127.0.0.1:0").unwrap();
+    let metrics = test_metrics_listener();
     register_reserved(server, chat, source, name, ir, &metrics)
 }
 
@@ -185,6 +203,17 @@ fn neofs_chat_binds_approval_to_config_and_process_and_stops_with_missing_files(
 }
 
 #[test]
+fn neofs_fixture_ports_stay_in_the_private_range_and_differ() {
+    let first = test_metrics_listener();
+    let second = test_metrics_listener();
+    let a = first.local_addr().unwrap().port();
+    let b = second.local_addr().unwrap().port();
+    assert!((28_100..28_250).contains(&a), "{a}");
+    assert!((28_100..28_250).contains(&b), "{b}");
+    assert_ne!(a, b);
+}
+
+#[test]
 fn neofs_inner_ring_rejects_a_watch_only_consensus_identity() {
     let server = spawn_server();
     let chat = Chat::patient(&server, "");
@@ -246,7 +275,8 @@ fn neofs_auto_recovery_respects_operator_stop_and_drift() {
             .any(|e| e.message.contains(text))
     };
     let crash = || fs::write(dir.join("crash"), "").unwrap();
-    act(&chat, "启动 NeoFS store");
+    let started = act(&chat, "启动 NeoFS store");
+    assert!(started.contains("已启动 NeoFS store"), "{started}");
     crash();
     assert!(wait_until(Duration::from_secs(16), || event(
         "自动恢复 · 已启动 NeoFS store"
