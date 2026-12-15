@@ -155,11 +155,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`get_runtime_events` lets an agent read back its own actions.** It returns
   this instance's journal newest first (`limit` 1–100), redacted, and a confined
   credential does not receive another instance's id or name.
-- **A signer backend can be registered from the console and reloaded without
-  a restart.** The registry document was read only at startup, so adding a
-  backend meant editing TOML and restarting. `/signer/backends` lists the
-  loaded profiles, appends a validated local-wallet, local-signer or NeoOS
-  service profile to the document (comments kept) and reloads it live.
+- **A signer backend can be removed from the console after confirmation.** The
+  profile list on `/signer/backends` now links each backend to a page naming
+  what is removed, refusing console or relay routes, bound nodes and the last
+  backend. Removal cuts its `[[backends]]` table out (other comments kept),
+  reloads live and journals `signer-backend-removed`.
 ### Changed
 
 - **The maintenance documents were split instead of being left at the gate.**

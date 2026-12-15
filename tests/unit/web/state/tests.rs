@@ -161,3 +161,40 @@ fn custody_reloads_and_extends_the_registry_document_it_loaded() {
         .collect::<Vec<_>>();
     assert_eq!(ids, vec!["local-a".to_string(), "local-c".to_string()]);
 }
+
+#[test]
+fn custody_removes_a_backend_from_the_registry_document_and_refuses_the_last() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("signers.toml");
+    std::fs::write(
+        &path,
+        registry_with(&[("local-a", "Local A", 9991), ("local-b", "Local B", 9992)]),
+    )
+    .unwrap();
+    let custody = Custody::from_profiles_file(path.clone()).expect("registry loads");
+    let removed = custody
+        .remove_backend("local-b")
+        .expect("second backend removed");
+    assert_eq!(removed.id, "local-b");
+    let ids = custody
+        .profiles()
+        .into_iter()
+        .map(|profile| profile.id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec!["local-a".to_string()]);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("# operator comment survives"), "{saved}");
+    assert!(saved.contains("id = \"local-a\""), "{saved}");
+    assert!(!saved.contains("local-b"), "{saved}");
+    let before = saved.clone();
+    let refused = custody
+        .remove_backend("local-a")
+        .expect_err("the last backend cannot be removed");
+    assert!(refused.to_string().contains("only backend"), "{refused}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    let missing = custody
+        .remove_backend("missing")
+        .expect_err("an unknown backend is refused");
+    assert!(missing.to_string().contains("not loaded"), "{missing}");
+    assert_eq!(custody.profiles().len(), 1);
+}

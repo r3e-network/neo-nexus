@@ -3,7 +3,7 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use axum::{
-    extract::{Form, State},
+    extract::{Form, Path, State},
     response::Response,
 };
 use serde::Deserialize;
@@ -302,6 +302,46 @@ pub async fn reload_registry(State(state): State<WebState>) -> Response {
         .unwrap_or_else(|joined| {
             Err(anyhow!(
                 "the signer registry reload thread did not finish: {joined}"
+            ))
+        });
+    respond("/signer/backends", outcome)
+}
+
+fn remove_blocking(state: &WebState, id: &str) -> Result<String> {
+    if let Some(blocker) = crate::web::pages::signer::removal_blocker(state, id)? {
+        bail!("{blocker}");
+    }
+    let profile = state.custody().remove_backend(id)?;
+    let mut message = format!(
+        "signer backend {} ({}) removed from the registry document and unloaded without a restart",
+        profile.label, profile.id
+    );
+    if let Err(error) = state.commands.record_event(NewRuntimeEvent {
+        node_id: None,
+        node_name: None,
+        kind: EventKind::SignerBackendRemoved,
+        severity: EventSeverity::Info,
+        message: format!(
+            "Signer backend {} ({}) of kind {} was removed from the signer registry document and unloaded.",
+            profile.label,
+            profile.id,
+            profile.kind.slug()
+        ),
+    }) {
+        log::warn!("could not record the signer backend removal of {id}: {error}");
+        message.push_str(&format!(
+            " — the journal entry could not be recorded: {error}"
+        ));
+    }
+    Ok(message)
+}
+
+pub async fn remove_backend(State(state): State<WebState>, Path(id): Path<String>) -> Response {
+    let outcome = tokio::task::spawn_blocking(move || remove_blocking(&state, &id))
+        .await
+        .unwrap_or_else(|joined| {
+            Err(anyhow!(
+                "the signer backend removal thread did not finish: {joined}"
             ))
         });
     respond("/signer/backends", outcome)

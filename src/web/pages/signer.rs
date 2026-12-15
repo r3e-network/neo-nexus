@@ -5,6 +5,8 @@ mod caller;
 mod key;
 mod overview;
 
+pub(crate) use backends::removal_blocker;
+
 use axum::{
     extract::{Path, RawQuery, State},
     http::{header, HeaderValue},
@@ -69,6 +71,28 @@ pub async fn backends_page(State(state): State<WebState>, RawQuery(query): RawQu
     let flash = html::flash(query.as_deref());
     let body = backends::render(&state);
     Html(html::layout("Signer profiles", "signer", flash, &body)).into_response()
+}
+
+/// The confirmation step before one signer backend table leaves the document.
+pub async fn backend_remove_form(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+) -> Response {
+    let body = match backends::remove_confirmation(&state, &id) {
+        Ok(body) => body,
+        Err(error) => {
+            let flash = html::Flash::danger(format!("not removed: {error}"));
+            return axum::response::Redirect::to(&flash.redirect("/signer/backends"))
+                .into_response();
+        }
+    };
+    Html(html::layout(
+        "Remove signer backend",
+        "signer",
+        html::Flash::default(),
+        &body,
+    ))
+    .into_response()
 }
 
 pub async fn key_detail(

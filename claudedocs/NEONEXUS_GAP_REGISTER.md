@@ -218,20 +218,20 @@ Nothing in them is open work.
   and a permission error into the shared check, and a CLI test passes a
   directory as the database to 13 commands and requires each to say it is not
   a regular file and never that it does not exist. Reverted, that test fails.
-### Closed in the hundred and thirtieth round
+### Closed in the two hundred and sixty-third round
 
-* **The backup page called an export path of the wrong kind no export yet.**
-  The page asked `is_dir()` on `export/backup`, which is false both for an
-  absent directory and for a file sitting there or a path whose metadata
-  cannot be read, so a blocked export path read as a workspace never backed
-  up. `ExportDirectoryState` in `src/web/pages/backup.rs` now separates
-  missing, directory, not a directory and unreadable; only absence shows the
-  no-export empty state, the other two name the wrong kind or the read error
-  beside the path, and the restore panel stays available.
-* **Two tests pin it**: a unit test injects a missing path, a directory, a file
-  and a permission error into the classifier, and a web test writes a file at
-  the export path and requires the page to name the wrong kind and never say
-  no archive was generated. Reverted, that test fails.
+* **A signer backend profile could be added to the registry but never removed
+  from the console.** The profile list on `/signer/backends` now links each
+  backend to a confirmation page that names the table being cut out, and the
+  removal refuses console and relay routes, backends still bound by a node and
+  the last declared backend. The matching `[[backends]]` table is removed
+  while every other comment and table stays, the registry swaps in without a
+  restart, and `signer-backend-removed` is journalled or a failed write is
+  named in the flash.
+* **Two tests pin it**: a state unit test removes one backend, checks the
+  comment survives, refuses the last and an unknown id; a web test follows the
+  confirmation page, a bound-node refusal, a refused journal write, the last
+  backend refusal, an unknown backend and a clean removal.
 ### Closed in the two hundred and sixty-second round
 
 * **A stopped row whose dead pid could not be cleared was left that way.** When

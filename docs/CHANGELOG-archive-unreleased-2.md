@@ -5,6 +5,11 @@ unreleased archives stay inside the maintenance-file size limit the
 source-quality gate enforces. Newer unreleased fixes stay in
 [CHANGELOG.md](../CHANGELOG.md) and the first volume.
 
+- **A signer backend can be registered from the console and reloaded without
+  a restart.** The registry document was read only at startup, so adding a
+  backend meant editing TOML and restarting. `/signer/backends` lists the
+  loaded profiles, appends a validated local-wallet, local-signer or NeoOS
+  service profile to the document (comments kept) and reloads it live.
 - **An upgrade acceptance that can never pass can now be abandoned.** A pending
   review held its whole network's scheduled upgrades until it verified, and a
   node left unusable by the switch could never produce one, so the hold was

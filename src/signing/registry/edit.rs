@@ -1,8 +1,9 @@
-//! Adding a backend profile to the registry document the workbench loaded.
+//! Adding and removing backend profiles in the registry document the
+//! workbench loaded.
 //!
-//! The document is kept as text: the new `[[backends]]` table is appended
-//! after checking it parses and opens, so every comment and layout choice the
-//! operator wrote stays where it was.
+//! The document is kept as text: an added table is appended and a removed
+//! table is cut out at its own boundaries, so every comment and layout choice
+//! the operator wrote stays where it was.
 
 use std::{
     fs,
@@ -35,15 +36,7 @@ pub fn add_backend(path: &Path, backend: BackendDocument) -> Result<SignerRegist
         bail!("signer backend id is required");
     }
     let text = read_registry_text(path)?;
-    let document: RegistryDocument = toml::from_str(&text)
-        .with_context(|| format!("signer registry {} is not valid TOML", path.display()))?;
-    if document.version != REGISTRY_VERSION {
-        bail!(
-            "signer registry {} has version {}; expected {REGISTRY_VERSION}",
-            path.display(),
-            document.version
-        );
-    }
+    let document = parse_document(&text, path)?;
     if document
         .backends
         .iter()
@@ -66,14 +59,121 @@ pub fn add_backend(path: &Path, backend: BackendDocument) -> Result<SignerRegist
         candidate.push('\n');
     }
     candidate.push_str(&rendered);
+    let _: RegistryDocument = toml::from_str(&candidate)
+        .context("the new signer backend is not a valid registry entry")?;
+    commit_registry(path, candidate, &format!("the new signer backend {id}"))
+}
+
+/// Cut the table declaring `id` out of `path` and answer the registry the
+/// remaining document opens.
+///
+/// Refused when the table is a console or relay route, when it is the last
+/// declared backend, or when the remaining document would not parse or open.
+pub fn remove_backend(path: &Path, id: &str) -> Result<SignerRegistry> {
+    let id = id.trim();
+    if id.is_empty() {
+        bail!("signer backend id is required");
+    }
+    let text = read_registry_text(path)?;
+    let document = parse_document(&text, path)?;
+    if !document
+        .backends
+        .iter()
+        .any(|existing| existing.id.trim() == id)
+    {
+        bail!(
+            "signer backend {id:?} is not declared in {}",
+            path.display()
+        );
+    }
+    if document.backends.len() == 1 {
+        bail!(
+            "signer backend {id:?} is the only backend declared in {}; the registry document must keep at least one",
+            path.display()
+        );
+    }
+    if document.console_backend.as_deref().map(str::trim) == Some(id) {
+        bail!(
+            "signer backend {id:?} is the console route in {}; move the console route before removing it",
+            path.display()
+        );
+    }
+    if document.relay_backend.as_deref().map(str::trim) == Some(id) {
+        bail!(
+            "signer backend {id:?} is the public relay route in {}; move the relay route before removing it",
+            path.display()
+        );
+    }
+    let mut target = None;
+    for (start, end) in backend_table_ranges(&text) {
+        let block = &text[start..end];
+        let Ok(parsed) =
+            toml::from_str::<RegistryDocument>(&format!("version = {REGISTRY_VERSION}\n{block}"))
+        else {
+            continue;
+        };
+        if parsed.backends.len() == 1 && parsed.backends[0].id.trim() == id {
+            target = Some((start, end));
+            break;
+        }
+    }
+    let Some((start, end)) = target else {
+        bail!(
+            "the table declaring signer backend {id:?} could not be located in {}",
+            path.display()
+        );
+    };
+    let mut candidate = format!("{}{}", &text[..start], &text[end..]);
+    if !candidate.ends_with('\n') {
+        candidate.push('\n');
+    }
+    let _: RegistryDocument = toml::from_str(&candidate)
+        .context("the remaining signer registry is not a valid registry entry")?;
+    commit_registry(path, candidate, &format!("the registry without {id}"))
+}
+
+fn parse_document(text: &str, path: &Path) -> Result<RegistryDocument> {
+    let document: RegistryDocument = toml::from_str(text)
+        .with_context(|| format!("signer registry {} is not valid TOML", path.display()))?;
+    if document.version != REGISTRY_VERSION {
+        bail!(
+            "signer registry {} has version {}; expected {REGISTRY_VERSION}",
+            path.display(),
+            document.version
+        );
+    }
+    Ok(document)
+}
+
+/// Byte ranges of every `[[backends]]` table in the document text.
+fn backend_table_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut headers = Vec::new();
+    let mut offset = 0usize;
+    for line in text.split_inclusive('\n') {
+        let code = line.split('#').next().unwrap_or("").trim();
+        if code.starts_with('[') && code.ends_with(']') {
+            headers.push((offset, code == "[[backends]]"));
+        }
+        offset += line.len();
+    }
+    headers
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, is_backends))| *is_backends)
+        .map(|(index, (start, _))| {
+            let end = headers.get(index + 1).map_or(text.len(), |(next, _)| *next);
+            (*start, end)
+        })
+        .collect()
+}
+
+fn commit_registry(path: &Path, candidate: String, subject: &str) -> Result<SignerRegistry> {
     if candidate.len() as u64 > MAX_REGISTRY_BYTES {
         bail!(
             "signer registry {} would exceed the {MAX_REGISTRY_BYTES}-byte limit",
             path.display()
         );
     }
-    let _: RegistryDocument = toml::from_str(&candidate)
-        .context("the new signer backend is not a valid registry entry")?;
     let directory = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -97,7 +197,7 @@ pub fn add_backend(path: &Path, backend: BackendDocument) -> Result<SignerRegist
             let _ = fs::remove_file(&staging);
             return Err(error).with_context(|| {
                 format!(
-                    "the new signer backend {id} did not validate; {} was left unchanged",
+                    "{subject} did not validate; {} was left unchanged",
                     path.display()
                 )
             });

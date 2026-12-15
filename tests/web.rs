@@ -18538,3 +18538,185 @@ fn console_registers_and_reloads_signer_backend_profiles() {
         .iter()
         .any(|event| event.kind == neo_nexus::events::EventKind::SignerBackendRegistered));
 }
+
+#[test]
+fn console_removes_a_signer_backend_profile_after_confirmation() {
+    let registry_dir = tempfile::tempdir().expect("registry dir");
+    let registry_path = registry_dir.path().join("signers.toml");
+    let key = "031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e";
+    let entry = |id: &str, label: &str, port: u16| {
+        format!("[[backends]]\nid = \"{id}\"\nlabel = \"{label}\"\nkind = \"local-signer\"\nendpoint = \"http://127.0.0.1:{port}\"\npublic_key = \"{key}\"\nnetwork_magic = 860833102\n")
+    };
+    std::fs::write(
+        &registry_path,
+        format!(
+            "version = 1\n# operator comment survives\n{}{}",
+            entry("local-a", "Local A", 9991),
+            entry("local-b", "Local B", 9992)
+        ),
+    )
+    .expect("initial registry");
+    let server = spawn_server_custody(
+        Custody::from_profiles_file(registry_path.clone()).expect("registry loads"),
+    );
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+
+    let page = get_page(&http, &session, &format!("{base}/signer/backends"))
+        .into_string()
+        .expect("profiles page");
+    assert!(page.contains("/signer/backends/local-b/remove"), "{page}");
+
+    let node_id = create_node(&server.db_path, "bound node", 21332);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.set_node_signer_key(
+        &node_id,
+        Some(&neo_nexus::signing::SignerKeyRef::new("local-b", key).expect("key ref")),
+    )
+    .expect("bind node to backend");
+    let blocked = get_page(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/local-b/remove"),
+    )
+    .into_string()
+    .expect("confirmation page");
+    assert!(blocked.contains("Removal is refused"), "{blocked}");
+    assert!(blocked.contains("bound node"), "{blocked}");
+    assert!(blocked.contains("unbind them"), "{blocked}");
+    assert!(!blocked.contains("Remove this backend"), "{blocked}");
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/local-b/remove"),
+        "",
+    );
+    assert_eq!(refused.status(), 303);
+    let flash = neo_nexus::web::html::percent_decode(refused.header("location").expect("redirect"));
+    assert!(flash.contains("still bind a key from local-b"), "{flash}");
+    assert_eq!(server.state.custody().profiles().len(), 2);
+    repo.set_node_signer_key(&node_id, None)
+        .expect("unbind node");
+
+    let confirmation = get_page(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/local-b/remove"),
+    )
+    .into_string()
+    .expect("confirmation page");
+    assert!(
+        confirmation.contains("Nothing has been changed yet"),
+        "{confirmation}"
+    );
+    assert!(
+        confirmation.contains("Remove this backend"),
+        "{confirmation}"
+    );
+
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute_batch(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        )
+        .expect("trigger");
+    let removed = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/local-b/remove"),
+        "",
+    );
+    assert_eq!(removed.status(), 303);
+    let flash = neo_nexus::web::html::percent_decode(removed.header("location").expect("redirect"));
+    assert!(
+        flash.contains("removed from the registry document"),
+        "{flash}"
+    );
+    assert!(
+        flash.contains("journal entry could not be recorded"),
+        "{flash}"
+    );
+    assert!(flash.contains("journal unavailable test"), "{flash}");
+    let ids = server
+        .state
+        .custody()
+        .profiles()
+        .into_iter()
+        .map(|profile| profile.id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec!["local-a".to_string()]);
+    let saved = std::fs::read_to_string(&registry_path).expect("registry text");
+    assert!(saved.contains("# operator comment survives"), "{saved}");
+    assert!(saved.contains("id = \"local-a\""), "{saved}");
+    assert!(!saved.contains("local-b"), "{saved}");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute_batch("DROP TRIGGER refuse_journal")
+        .expect("drop trigger");
+
+    let last_page = get_page(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/local-a/remove"),
+    )
+    .into_string()
+    .expect("last backend page");
+    assert!(
+        last_page.contains("only loaded signer backend"),
+        "{last_page}"
+    );
+    let last_post = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/local-a/remove"),
+        "",
+    );
+    assert_eq!(last_post.status(), 303);
+    let flash =
+        neo_nexus::web::html::percent_decode(last_post.header("location").expect("redirect"));
+    assert!(flash.contains("only loaded signer backend"), "{flash}");
+    assert_eq!(server.state.custody().profiles().len(), 1);
+
+    let missing = get_page(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/missing/remove"),
+    );
+    assert_eq!(missing.status(), 303);
+    let flash = neo_nexus::web::html::percent_decode(missing.header("location").expect("redirect"));
+    assert!(flash.contains("is not loaded"), "{flash}");
+
+    let clean_registered = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/signer/backends"),
+        &format!(
+            "kind=local-signer&id=local-c&label=Local+C&endpoint=http%3A%2F%2F127.0.0.1%3A9993&public_key={key}&network_magic=860833102"
+        ),
+    );
+    assert_eq!(clean_registered.status(), 303);
+    let clean_removed = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/local-c/remove"),
+        "",
+    );
+    assert_eq!(clean_removed.status(), 303);
+    let flash =
+        neo_nexus::web::html::percent_decode(clean_removed.header("location").expect("redirect"));
+    assert!(
+        flash.contains("removed from the registry document"),
+        "{flash}"
+    );
+    assert!(
+        !flash.contains("journal entry could not be recorded"),
+        "{flash}"
+    );
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    assert!(repo
+        .list_recent_events(30)
+        .expect("events")
+        .iter()
+        .any(|event| event.kind == neo_nexus::events::EventKind::SignerBackendRemoved));
+}

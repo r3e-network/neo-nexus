@@ -20,3 +20,18 @@ Nothing in this archive is open work; earlier closures stay in
   as the intent file to `--node-tx-preview-json` and requires the refusal to
   say it is not a regular file and never that it does not exist. Reverted, it
   fails.
+
+### Closed in the hundred and thirtieth round
+
+* **The backup page called an export path of the wrong kind no export yet.**
+  The page asked `is_dir()` on `export/backup`, which is false both for an
+  absent directory and for a file sitting there or a path whose metadata
+  cannot be read, so a blocked export path read as a workspace never backed
+  up. `ExportDirectoryState` in `src/web/pages/backup.rs` now separates
+  missing, directory, not a directory and unreadable; only absence shows the
+  no-export empty state, the other two name the wrong kind or the read error
+  beside the path, and the restore panel stays available.
+* **Two tests pin it**: a unit test injects a missing path, a directory, a file
+  and a permission error into the classifier, and a web test writes a file at
+  the export path and requires the page to name the wrong kind and never say
+  no archive was generated. Reverted, that test fails.

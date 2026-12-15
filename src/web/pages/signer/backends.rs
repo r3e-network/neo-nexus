@@ -1,6 +1,8 @@
 //! Signer profiles page: the loaded backends, the registry document they came
 //! from, and the forms that add one without a restart.
 
+use anyhow::{Context, Result};
+
 use crate::web::{html, WebState};
 
 pub(super) fn render(state: &WebState) -> String {
@@ -22,11 +24,16 @@ pub(super) fn render(state: &WebState) -> String {
             } else {
                 roles.join(" + ")
             };
+            let encoded = html::urlencoding_lite(&profile.id);
+            let action = format!(
+                r#"<a class="btn small danger" href="/signer/backends/{encoded}/remove">Remove</a>"#
+            );
             html::row(&[
                 html::cell(&profile.label),
                 html::cell(&profile.id),
                 html::cell(profile.kind.slug()),
                 html::cell(&route),
+                html::raw_cell(&action),
             ])
         })
         .collect::<Vec<_>>();
@@ -36,7 +43,7 @@ pub(super) fn render(state: &WebState) -> String {
             "No signer backend is loaded. Signing duties stay blocked until a backend is declared.",
         )
     } else {
-        html::table(&["Label", "Id", "Kind", "Route"], &rows)
+        html::table(&["Label", "Id", "Kind", "Route", "Action"], &rows)
     };
     let header = format!(
         "{}{}",
@@ -62,6 +69,104 @@ pub(super) fn render(state: &WebState) -> String {
     format!(
         r#"{header}<p class="muted">Registry document: <code>{document}</code>. Relative paths in a profile resolve against the folder that holds this document.</p>{table}{reload}{forms}"#
     )
+}
+
+/// What stops `id` from being removed from the console, or `None` when it can.
+pub(crate) fn removal_blocker(state: &WebState, id: &str) -> Result<Option<String>> {
+    let custody = state.custody();
+    let profiles = custody.profiles();
+    if !profiles.iter().any(|profile| profile.id == id) {
+        anyhow::bail!("signer backend {id} is not loaded");
+    }
+    let registry = custody.registry();
+    if registry.console_backend_id() == Some(id) {
+        return Ok(Some(format!(
+            "{id} is the console route; move the console route in the registry document before removing it"
+        )));
+    }
+    if registry.relay_backend_id() == Some(id) {
+        return Ok(Some(format!(
+            "{id} is the public relay route; move the relay route in the registry document before removing it"
+        )));
+    }
+    let bindings = state.workspace.list_all_signer_bindings()?;
+    let bound = bindings
+        .iter()
+        .filter(|(_, key)| key.backend_id == id)
+        .map(|(node_id, _)| node_id.clone())
+        .collect::<Vec<_>>();
+    if !bound.is_empty() {
+        let nodes = state.workspace.list_nodes()?;
+        let names = bound
+            .iter()
+            .map(|node_id| {
+                nodes
+                    .iter()
+                    .find(|node| &node.id == node_id)
+                    .map_or_else(|| node_id.clone(), |node| node.name.clone())
+            })
+            .collect::<Vec<_>>();
+        return Ok(Some(format!(
+            "{} node(s) still bind a key from {id}: {}; unbind them before removing this backend",
+            bound.len(),
+            names.join(", ")
+        )));
+    }
+    if profiles.len() == 1 {
+        return Ok(Some(
+            "this is the only loaded signer backend; the registry document must keep at least one"
+                .to_string(),
+        ));
+    }
+    Ok(None)
+}
+
+/// The confirmation step before one signer backend table leaves the document.
+pub(super) fn remove_confirmation(state: &WebState, id: &str) -> Result<String> {
+    let custody = state.custody();
+    let profiles = custody.profiles();
+    let profile = profiles
+        .iter()
+        .find(|profile| profile.id == id)
+        .with_context(|| format!("signer backend {id} is not loaded"))?;
+    let document = custody.profiles_file().map_or_else(
+        || "the registry document".to_string(),
+        |path| path.display().to_string(),
+    );
+    let blocker = removal_blocker(state, id)?;
+    let encoded = html::urlencoding_lite(id);
+    let detail = format!(
+        "Removing {} ({}, {}) deletes its [[backends]] table from {}. Every other table, comment and layout choice is kept; wallet, key and credential files are not touched. Once removed, nodes bound to this backend cannot sign until they are rebound.",
+        profile.label,
+        profile.id,
+        profile.kind.slug(),
+        document
+    );
+    let blocked =
+        blocker.map(|reason| html::notice("warn", &format!("Removal is refused: {reason}")));
+    let actions = if blocked.is_some() {
+        r#"<a class="btn" href="/signer/backends">Back to signer profiles</a>"#.to_string()
+    } else {
+        format!(
+            r#"<form method="post" action="/signer/backends/{encoded}/remove"><button class="danger" type="submit">Remove this backend</button> <a class="btn" href="/signer/backends">Cancel</a></form>"#
+        )
+    };
+    Ok(format!(
+        "{}{}{}{}{}",
+        html::breadcrumb(&[
+            ("Signing keys", "/signer"),
+            ("Signer profiles", "/signer/backends"),
+            ("Remove", ""),
+        ]),
+        html::page_head(
+            &format!("Remove {}?", profile.label),
+            "Nothing has been changed yet.",
+            "",
+        ),
+        html::notice("warn", &detail),
+        blocked.unwrap_or_default(),
+        actions,
+    ))
 }
 
 fn wallet_form() -> String {

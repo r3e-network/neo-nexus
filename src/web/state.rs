@@ -459,6 +459,29 @@ impl Custody {
         Ok(profile)
     }
 
+    /// Remove a backend profile from the registry document and swap the
+    /// opened registry in without a restart. Routes, node bindings and the
+    /// last-backend rule are enforced by the caller and by the document edit.
+    pub fn remove_backend(&self, id: &str) -> Result<SignerBackendProfile> {
+        let path = self
+            .profiles_file()
+            .with_context(|| {
+                format!(
+                    "this workbench was not started with {PROFILES_FILE_ENV}; set it to a signer registry document and restart before removing a backend"
+                )
+            })?
+            .to_path_buf();
+        let profile = self
+            .registry()
+            .profiles()
+            .find(|profile| profile.id == id)
+            .cloned()
+            .with_context(|| format!("signer backend {id} is not loaded"))?;
+        let registry = crate::signing::remove_signer_backend(&path, id)?;
+        *self.write() = registry;
+        Ok(profile)
+    }
+
     /// The client, or why there is none, in words an operator can act on.
     ///
     /// Both refusals are `Err` rather than an `Option`: a handler that forgot to
