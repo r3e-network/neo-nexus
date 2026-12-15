@@ -98,11 +98,17 @@ fn generate_node_config(args: &[String], option: &str) -> Result<GeneratedNodeCo
     let spec = NodeConfigCliSpec::from_args(args)?;
     let node = spec.generated_node();
     let output_path = PathBuf::from(&args[7]);
-    if output_path.is_dir() {
-        anyhow::bail!(
+    match fs::metadata(&output_path) {
+        Ok(metadata) if metadata.is_dir() => anyhow::bail!(
             "node config output {} is a directory; pass a file path",
             output_path.display()
-        );
+        ),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => anyhow::bail!(
+            "node config output {} could not be inspected ({error})",
+            output_path.display()
+        ),
     }
 
     // The path is one the operator named, and it may already hold a config

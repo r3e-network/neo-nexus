@@ -184,6 +184,27 @@ fn regenerating_over_an_existing_config_saves_a_copy_of_it() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_config_output_path_that_cannot_be_inspected_is_named_before_writing() {
+    let error = action_from_args([
+        "neo-nexus",
+        "--generate-node-config",
+        "neo-rs",
+        "testnet",
+        "rocksdb",
+        "20332",
+        "20333",
+        "bad\0config.toml",
+    ])
+    .err()
+    .map(|error| format!("{error:#}"))
+    .unwrap_or_default();
+    assert!(
+        error.contains("node config output") && error.contains("could not be inspected"),
+        "{error}"
+    );
+}
+
 /// A sidecar the bare render does not produce is deleted by the write, so it
 /// needs a copy just as surely as the file being replaced.
 #[test]

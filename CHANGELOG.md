@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A config generation output path that cannot be inspected says so.**
+  `--generate-node-config` asked `Path::is_dir()`, which reports false on a
+  metadata error: a malformed or unreadable output path fell through to the
+  writer and failed with the generic "failed to generate ... config" message.
+  The generator now classifies the path first and names the inspection error;
+  a missing path and a directory keep their existing behaviour.
 - **Removing a plugin package checks its installation record before deleting
   anything.** The removal path folded a failed `list_plugin_installations` read
   into "no record", deleted the package from the node's `Plugins` tree, then
