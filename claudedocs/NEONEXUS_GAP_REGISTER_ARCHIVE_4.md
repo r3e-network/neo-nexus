@@ -483,3 +483,17 @@ Nothing in this archive is open work; earlier closures stay in
   label and kind on the fleet endpoint, then reports false with null label and
   kind after the registry reloads a different backend. Hardcoding loaded true,
   the assertion fails.
+### Closed in the two hundred and seventy-eighth round
+
+* **Two console edits of the signer registry could lose one of them.** Adding,
+  removing, reloading or rerouting a backend read the document and then swapped
+  the opened registry without holding the registry lock across the file edit, so
+  two simultaneous changes could both start from the same text and the second
+  silently overwrite the first. Each edit now holds the write lock from the read
+  through the swap, so concurrent changes queue.
+* **The gap register records G28 as closed**: backend registration, removal,
+  route selection, live reload and the fleet/agent loaded-state fields closed it.
+* **One unit test pins it**: a worker registering a backend while another console
+  change holds the registry lock leaves the document untouched until the lock is
+  released, and the file ends holding both backends. Dropping the lock around
+  the file edit, the assertion fails.

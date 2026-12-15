@@ -22580,3 +22580,23 @@ fn unknown_node_filters_on_config_and_snapshot_pages_are_reported() {
         "the snapshots page must report the unknown node: {snapshots_page}"
     );
 }
+#[test]
+fn an_unknown_monitor_state_filter_is_reported() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let page = get_page(&http, &session, &format!("{base}/monitor?state=bogus"))
+        .into_string()
+        .expect("monitor page");
+    assert!(
+        page.contains(
+            "process state filter &#39;bogus&#39; is not one this build knows (observed, missing)"
+        ),
+        "an unknown process state filter must be reported, not ignored: {page}"
+    );
+    assert!(
+        page.contains("No matching processes"),
+        "an unknown state filter must not list every managed process: {page}"
+    );
+}

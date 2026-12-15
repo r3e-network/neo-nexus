@@ -79,11 +79,19 @@ pub async fn monitor(
                 Some(node) => process_filter(&params).scoped_to(node.id.clone()),
                 None => process_filter(&params),
             };
-            let rows = filter_process_rows(
-                &snapshot.node_processes,
-                &snapshot.missing_processes,
-                &filter,
-            );
+            // A state this build does not know must not read as "all states":
+            // the operator asked to narrow the table and would otherwise be
+            // shown every managed process with nothing saying the filter was
+            // ignored.
+            let rows = if state_filter_problem(&params).is_some() {
+                Vec::new()
+            } else {
+                filter_process_rows(
+                    &snapshot.node_processes,
+                    &snapshot.missing_processes,
+                    &filter,
+                )
+            };
             render_body(
                 &state,
                 &snapshot,
@@ -112,14 +120,33 @@ fn find_node<'a>(
         .find(|node| node.id == wanted || node.name == wanted)
 }
 
-fn process_filter(params: &MonitorQuery) -> ProcessFilter {
-    let state = match params.state.trim().to_ascii_lowercase().as_str() {
+/// The process state the filter names, or `None` for an empty filter. Callers
+/// that must distinguish an unknown value from an omitted one use
+/// [`state_filter_problem`] as well.
+fn process_state(raw: &str) -> Option<ProcessStateFilter> {
+    match raw.trim().to_ascii_lowercase().as_str() {
         "observed" => Some(ProcessStateFilter::Observed),
         "missing" => Some(ProcessStateFilter::Missing),
         _ => None,
-    };
+    }
+}
+
+/// Why the state filter selected nothing, when the value is not one this
+/// build knows. Without this an unknown value was treated as "all states" and
+/// the table listed everything as though no filter had been asked for.
+fn state_filter_problem(params: &MonitorQuery) -> Option<String> {
+    let raw = params.state.trim();
+    if raw.is_empty() || process_state(raw).is_some() {
+        return None;
+    }
+    Some(format!(
+        "The process state filter '{raw}' is not one this build knows (observed, missing), so no process is listed."
+    ))
+}
+
+fn process_filter(params: &MonitorQuery) -> ProcessFilter {
     ProcessFilter::new(
-        state,
+        process_state(&params.state),
         is_on(&params.high_cpu),
         is_on(&params.high_memory),
         params.q.trim(),
@@ -218,6 +245,8 @@ fn render_body(
             ),
         )
     });
+    let state_banner = state_filter_problem(params)
+        .map_or_else(String::new, |problem| html::notice("warn", &problem));
     let hidden_node: Vec<(&str, &str)> = if params.node.trim().is_empty() {
         Vec::new()
     } else {
@@ -233,6 +262,7 @@ fn render_body(
 {node_banner}
 {unknown_banner}
 {unreadable_banner}
+{state_banner}
 {filters}
 {table}"#,
         breadcrumb = breadcrumb,
@@ -242,6 +272,7 @@ fn render_body(
         node_banner = node_banner,
         unknown_banner = unknown_banner,
         unreadable_banner = unreadable_banner,
+        state_banner = state_banner,
         filters = html::typed_filter_form(
             "/monitor",
             &hidden_node,

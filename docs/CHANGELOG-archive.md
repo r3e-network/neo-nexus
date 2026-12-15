@@ -964,6 +964,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   knows, so a `?role=` typo showed no instances and no reason. An unknown
   role now adds a warning naming the value and the available duty slugs and
   still lists no instance, alongside the existing status and network checks.
+- **Configuration and snapshot pages ignored an unknown node filter.** A
+  `?node=` naming a deleted or mistyped instance fell through to the whole
+  workspace view, so the URL named one instance while every row appeared.
+  Both pages now show a warning naming the missing instance and list no row,
+  matching alerts, logs and host health.
+
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

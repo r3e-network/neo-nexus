@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Configuration and snapshot pages ignored an unknown node filter.** A
-  `?node=` naming a deleted or mistyped instance fell through to the whole
-  workspace view, so the URL named one instance while every row appeared.
-  Both pages now show a warning naming the missing instance and list no row,
-  matching alerts, logs and host health.
+- **The host health page treated an unknown process state filter as all states.**
+  A `?state=` value other than `observed` or `missing` fell through to the
+  unfiltered list, so a typo showed every managed process with nothing saying
+  the filter was ignored. The page now warns with the accepted values and lists
+  no process, matching alerts, logs and the instance list.
 
 ### Removed
 

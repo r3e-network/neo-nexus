@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and forty-second round
+
+* **An unknown process state filter listed every managed process.** The host
+  health page parsed `state` with a catch-all that returned no filter, so a
+  typo widened the table instead of narrowing it. An unknown value now warns
+  with the accepted values (observed, missing) and lists no process.
+* **One web test pins it**: the monitor page with state=bogus reports the
+  warning and shows no matching process.
 ### Closed in the three hundred and forty-first round
 
 * **Configuration and snapshot pages ignored an unknown node filter.** A
@@ -981,17 +989,3 @@ Nothing in them is open work.
   two removals around inter-table and end-of-file comments keep all three
   comments while dropping the removed backends. Cutting to the raw range or
   rewriting the route line without its comment, the assertion fails.
-### Closed in the two hundred and seventy-eighth round
-
-* **Two console edits of the signer registry could lose one of them.** Adding,
-  removing, reloading or rerouting a backend read the document and then swapped
-  the opened registry without holding the registry lock across the file edit, so
-  two simultaneous changes could both start from the same text and the second
-  silently overwrite the first. Each edit now holds the write lock from the read
-  through the swap, so concurrent changes queue.
-* **The gap register records G28 as closed**: backend registration, removal,
-  route selection, live reload and the fleet/agent loaded-state fields closed it.
-* **One unit test pins it**: a worker registering a backend while another console
-  change holds the registry lock leaves the document untouched until the lock is
-  released, and the file ends holding both backends. Dropping the lock around
-  the file edit, the assertion fails.
