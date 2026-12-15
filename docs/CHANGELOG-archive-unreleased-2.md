@@ -839,3 +839,9 @@ source-quality gate enforces. Newer unreleased fixes stay in
   page never received. The page now warns naming the value and the duty keys
   it accepts, and shows no plan.
 
+- **The signer audit panel ignored unknown filters.** An `outcome` the panel
+  does not know, or a `key` id no key or audit entry carries, filtered the table
+  down to nothing with no reason given. The panel now warns naming the value
+  and the accepted outcomes, lists no entry for it, and still filters history
+  for a key that was deleted.
+

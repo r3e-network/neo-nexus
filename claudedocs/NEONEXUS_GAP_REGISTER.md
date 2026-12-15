@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and forty-seventh round
+
+* **Alerts, logs and host health answered an unknown node differently.** Alerts
+  and logs did not name the missing instance, and host health fell back to
+  listing every managed process. All three now warn naming the instance and
+  list no entry or process, matching the configuration and snapshot pages.
+* **One web test pins it**: alerts, logs and host health all name ghost-node
+  and the health page lists no managed process.
 ### Closed in the three hundred and forty-sixth round
 
 * **An unreadable backup or support bundle reported as not found.** Both

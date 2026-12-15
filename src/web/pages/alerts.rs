@@ -54,8 +54,12 @@ fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Res
     let nodes = workspace.list_nodes()?;
     let focused_node = find_node(&nodes, &params.node);
     if !params.node.trim().is_empty() && focused_node.is_none() {
-        return Ok(html::note(
-            "Node not found. Clear the node filter to see workspace deliveries.",
+        return Ok(html::notice(
+            "warn",
+            &format!(
+                "No instance named {} is registered in this workspace. It may have been deleted, or the link may be out of date, so no delivery is listed.",
+                params.node.trim()
+            ),
         ));
     }
     let id = focused_node.map(|n| n.id.as_str());

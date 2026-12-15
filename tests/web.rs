@@ -22667,3 +22667,38 @@ fn an_unknown_role_plan_filter_is_reported() {
         "the accepted duties must be named: {page}"
     );
 }
+#[test]
+fn unknown_node_filters_name_the_instance_on_alerts_logs_and_health() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let _node = create_node(&server.db_path, "Known Node", 33533);
+    let session = signed_in(&http, base);
+    let cases = [
+        (
+            "/alerts?node=ghost-node",
+            "No instance named ghost-node is registered in this workspace. It may have been deleted, or the link may be out of date, so no delivery is listed.",
+        ),
+        (
+            "/logs?node=ghost-node",
+            "The selected node no longer exists: ghost-node is not registered in this workspace.",
+        ),
+        (
+            "/monitor?node=ghost-node",
+            "No instance named ghost-node is registered in this workspace. It may have been deleted, or the link may be out of date, so no managed process is listed.",
+        ),
+    ];
+    for (path, expected) in cases {
+        let page = get_page(&http, &session, &format!("{base}{path}"))
+            .into_string()
+            .expect("page");
+        assert!(page.contains(expected), "{path}: {page}");
+    }
+    let monitor = get_page(&http, &session, &format!("{base}/monitor?node=ghost-node"))
+        .into_string()
+        .expect("monitor page");
+    assert!(
+        monitor.contains("No matching processes"),
+        "an unknown node must not list the host's processes: {monitor}"
+    );
+}

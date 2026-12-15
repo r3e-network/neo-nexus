@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An unreadable backup or support bundle archive was reported as missing.** Both
-  download routes answered 404 for every failure, so a permission error or a
-  failed read told an operator the archive was gone while it sat on disk.
-  Wrong names, directories and symlinks still answer 404, while an archive that
-  exists but cannot be inspected or read now answers 500.
+- **Unknown node filters on alerts, logs and host health spoke differently.**
+  Alerts and logs did not name the instance asked for and host health fell
+  back to listing every managed process. All three now warn naming the
+  missing instance and list no row, matching the configuration and snapshot
+  pages.
 
 ### Removed
 

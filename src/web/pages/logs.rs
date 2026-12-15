@@ -311,7 +311,13 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], params: &LogQuery) -> Str
         if !params.node.trim().is_empty() {
             return format!(
                 "{breadcrumb}{head}{}<a class=\"btn\" href=\"/logs\">Choose a node</a>",
-                html::notice("warn", "The selected node no longer exists.")
+                html::notice(
+                    "warn",
+                    &format!(
+                        "The selected node no longer exists: {} is not registered in this workspace.",
+                        params.node.trim()
+                    )
+                )
             );
         }
         return format!(

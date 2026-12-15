@@ -83,7 +83,7 @@ pub async fn monitor(
             // the operator asked to narrow the table and would otherwise be
             // shown every managed process with nothing saying the filter was
             // ignored.
-            let rows = if state_filter_problem(&params).is_some() {
+            let rows = if state_filter_problem(&params).is_some() || unknown_node.is_some() {
                 Vec::new()
             } else {
                 filter_process_rows(
@@ -229,9 +229,10 @@ fn render_body(
         html::notice(
             "warn",
             &format!(
-                "No node named {wanted} is configured in this workspace, so the table \
-                 below is not scoped to one: it lists every managed process. Clear the \
-                 node filter, or reach this page from a node."
+                "No instance named {wanted} is registered in this workspace. It may \
+                 have been deleted, or the link may be out of date, so no managed \
+                 process is listed. Clear the node filter, or reach this page from a \
+                 node."
             ),
         )
     });

@@ -982,11 +982,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **The signer audit panel ignored unknown filters.** An `outcome` the panel
-  does not know, or a `key` id no key or audit entry carries, filtered the table
-  down to nothing with no reason given. The panel now warns naming the value
-  and the accepted outcomes, lists no entry for it, and still filters history
-  for a key that was deleted.
+- **An unreadable backup or support bundle archive was reported as missing.** Both
+  download routes answered 404 for every failure, so a permission error or a
+  failed read told an operator the archive was gone while it sat on disk.
+  Wrong names, directories and symlinks still answer 404, while an archive that
+  exists but cannot be inspected or read now answers 500.
 
 ## Released versions
 
