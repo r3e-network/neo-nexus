@@ -14992,6 +14992,78 @@ fn the_snapshot_budget_counts_the_whole_workspace_including_the_console() {
     assert!(body.contains("3/3"), "{body}");
 }
 
+/// Hermes tool answers still report their outcome when the journal insert
+/// fails, and name the missing entry for the model and the operator.
+#[test]
+fn hermes_tool_answers_name_a_missing_journal_entry() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "journal-agent".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.6.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32942,
+            p2p_port: 32943,
+            ws_port: None,
+        })
+        .expect("create node");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node.id,
+        ))
+        .expect("enrol the agent");
+    let (_admin, admin_secret) = repository
+        .create_api_token("wide-agent", vec![TokenPermission::AdminAll], None)
+        .expect("admin token");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node.id,
+        &admin_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"restart_node"}}"#,
+    );
+    assert_eq!(status, 403, "{body}");
+    assert!(
+        body.contains("Autonomous self-healing is disabled"),
+        "{body}"
+    );
+    assert!(
+        body.contains("journal entry could not be recorded"),
+        "{body}"
+    );
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node.id,
+        &admin_secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"take_snapshot"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("Safety snapshot created successfully"),
+        "{body}"
+    );
+    assert!(
+        body.contains("journal entry could not be recorded"),
+        "{body}"
+    );
+}
 /// A failed export came back as an ordinary tool result, so a model that
 /// reads the text as success went on to the irreversible step the snapshot
 /// was taken for. Every sibling tool sets `isError`.

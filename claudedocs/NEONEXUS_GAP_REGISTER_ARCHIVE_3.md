@@ -9,6 +9,20 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and fiftieth round
+
+* **A release package input whose metadata could not be read was reported as a
+  wrong kind of input.** `resolve_release_manifest` asked `Path::is_dir()`
+  before deciding between a dist directory, a manifest path and an archive, so
+  a malformed or unreadable input fell through to the generic must-be-a-dist
+  message. A metadata read now classifies the input: a directory resolves as
+  before, an existing non-directory keeps the manifest and archive checks,
+  NotFound keeps the existing path handling, and any other failure names the
+  input and reason.
+* **One test pins it**: a unit test verifies a path with an embedded NUL and
+  requires the could-not-be-inspected message rather than the wrong-kind one.
+  Reverted, it says must be a dist directory.
+
 ### Closed in the hundred and fifty-first round
 
 * **A plugin package source whose metadata could not be read after

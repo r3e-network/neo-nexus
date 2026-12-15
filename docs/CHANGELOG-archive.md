@@ -391,6 +391,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   refresh, which only sets a baseline, so its CPU percentage was a since-boot
   average or zero. The store now settles its first reading with two refreshes
   a minimum interval apart, as the one-shot CLI sampler already did.
+- **A transaction submission whose outcome cannot be journaled now says so.**
+  The pre-submit approval entry was required, but the outcome entry after the
+  node answered was written with the result discarded, so a refused insert
+  left an accepted, refused or unknown outcome unrecorded and an ordinary
+  answer. The reply now keeps the node outcome and names the missing entry.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

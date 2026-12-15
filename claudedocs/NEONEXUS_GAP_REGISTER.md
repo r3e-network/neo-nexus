@@ -475,19 +475,19 @@ Nothing in them is open work.
   backups disabled, and PermissionDenied with backups enabled to the helper and
   requires the skip, the skip and the error naming the path and reason.
   Reverted, the last case returns false.
-### Closed in the hundred and fiftieth round
+### Closed in the two hundred and forty-fourth round
 
-* **A release package input whose metadata could not be read was reported as a
-  wrong kind of input.** `resolve_release_manifest` asked `Path::is_dir()`
-  before deciding between a dist directory, a manifest path and an archive, so
-  a malformed or unreadable input fell through to the generic must-be-a-dist
-  message. A metadata read now classifies the input: a directory resolves as
-  before, an existing non-directory keeps the manifest and archive checks,
-  NotFound keeps the existing path handling, and any other failure names the
-  input and reason.
-* **One test pins it**: a unit test verifies a path with an embedded NUL and
-  requires the could-not-be-inspected message rather than the wrong-kind one.
-  Reverted, it says must be a dist directory.
+* **Hermes tool answers swallowed a failed journal write.** Restart, start,
+  stop, safety snapshot, smoke test and the node RPC query recorded their
+  attribution or console entry with `let _ =`, and the healing, restart-hold,
+  rate-limit and export-budget refusals did the same, so a refused insert
+  left the action or refusal with no audit trail while the model and operator
+  saw a plain answer. Each now logs the failure and appends the missing entry
+  to the tool text or JSON error message while keeping the outcome.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  a healing refusal still answers forbidden and a safety snapshot still
+  reports success, and both answers name the missing entry. Reverted to the
+  discarded writes, the refusal lacks the warning and the test fails.
 ### Closed in the two hundred and forty-third round
 
 * **A transaction submission outcome that could not be journaled vanished.**

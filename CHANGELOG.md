@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A transaction submission whose outcome cannot be journaled now says so.**
-  The pre-submit approval entry was required, but the outcome entry after the
-  node answered was written with the result discarded, so a refused insert
-  left an accepted, refused or unknown outcome unrecorded and an ordinary
-  answer. The reply now keeps the node outcome and names the missing entry.
+- **Hermes tool answers now name an audit entry they could not write.** The
+  restart, start, stop, safety snapshot, smoke test and node RPC tools, plus
+  the healing, hold, rate-limit and budget refusals, discarded the result of
+  their journal write, so a refused insert left the action or refusal with no
+  audit trail while the model saw a plain answer. Each answer now names it.
 
 ### Removed
 

@@ -1060,26 +1060,31 @@ pub(super) async fn call(
             // borrow the counted kind: one restart would spend two of the
             // five an agent is held to, and the refusal it then read would
             // name a number twice the actions taken.
-            let _ = state.commands.record_event(NewRuntimeEvent {
-                node_id: Some(node.id.clone()),
-                node_name: Some(node.name.clone()),
-                kind: if is_ok {
-                    EventKind::AgentActionExecuted
-                } else {
-                    EventKind::NodeStartFailed
-                },
-                severity: if is_ok {
-                    EventSeverity::Info
-                } else {
-                    EventSeverity::Critical
-                },
-                message: format!("Hermes Agent executed restart: {reason} — {msg}"),
-            });
+            let warning = state
+                .commands
+                .record_event(NewRuntimeEvent {
+                    node_id: Some(node.id.clone()),
+                    node_name: Some(node.name.clone()),
+                    kind: if is_ok {
+                        EventKind::AgentActionExecuted
+                    } else {
+                        EventKind::NodeStartFailed
+                    },
+                    severity: if is_ok {
+                        EventSeverity::Info
+                    } else {
+                        EventSeverity::Critical
+                    },
+                    message: format!("Hermes Agent executed restart: {reason} — {msg}"),
+                })
+                .err()
+                .map(|error| journal_failure_note(&error))
+                .unwrap_or_default();
             Json(json!({
                 "jsonrpc": "2.0",
                 "id": req.id,
                 "result": {
-                    "content": [{ "type": "text", "text": format!("Autonomous restart outcome: {msg} ({reason})") }],
+                    "content": [{ "type": "text", "text": format!("Autonomous restart outcome: {msg} ({reason}){warning}") }],
                     // A failed action used to come back as an ordinary
                     // result, so a model reading the text as success planned
                     // its next step on a restart that never happened.
@@ -1125,14 +1130,19 @@ pub(super) async fn call(
                 Ok(m) => {
                     // Attribution only: `stop_node` has already journalled
                     // the transition under the counted kind.
-                    let _ = state.commands.record_event(NewRuntimeEvent {
-                        node_id: Some(node.id.clone()),
-                        node_name: Some(node.name.clone()),
-                        kind: EventKind::AgentActionExecuted,
-                        severity: EventSeverity::Info,
-                        message: format!("Hermes Agent executed stop: {reason} — {m}"),
-                    });
-                    (true, m)
+                    let warning = state
+                        .commands
+                        .record_event(NewRuntimeEvent {
+                            node_id: Some(node.id.clone()),
+                            node_name: Some(node.name.clone()),
+                            kind: EventKind::AgentActionExecuted,
+                            severity: EventSeverity::Info,
+                            message: format!("Hermes Agent executed stop: {reason} — {m}"),
+                        })
+                        .err()
+                        .map(|error| journal_failure_note(&error))
+                        .unwrap_or_default();
+                    (true, format!("{m}{warning}"))
                 }
                 Err(e) => {
                     // Journalled as itself. It used to be reported to the
@@ -1142,15 +1152,20 @@ pub(super) async fn call(
                     // `NodeExited` would claim an exit that did not happen,
                     // so this is its own kind. It leaves the node as it was,
                     // so it spends no lifecycle budget.
-                    let _ = state.commands.record_event(NewRuntimeEvent {
-                        node_id: Some(node.id.clone()),
-                        node_name: Some(node.name.clone()),
-                        kind: EventKind::AgentActionFailed,
-                        severity: EventSeverity::Critical,
-                        message: format!("Hermes Agent stop failed: {reason} — {e}"),
-                    });
+                    let warning = state
+                        .commands
+                        .record_event(NewRuntimeEvent {
+                            node_id: Some(node.id.clone()),
+                            node_name: Some(node.name.clone()),
+                            kind: EventKind::AgentActionFailed,
+                            severity: EventSeverity::Critical,
+                            message: format!("Hermes Agent stop failed: {reason} — {e}"),
+                        })
+                        .err()
+                        .map(|error| journal_failure_note(&error))
+                        .unwrap_or_default();
                     log::warn!("Hermes Agent stop_node failed for {}: {e:#}", node.id);
-                    (false, e.to_string())
+                    (false, format!("{e}{warning}"))
                 }
             };
             Json(json!({
@@ -1200,26 +1215,31 @@ pub(super) async fn call(
             };
             // Attribution only, for the same reason as the restart above:
             // `launch_node` has already journalled the counted transition.
-            let _ = state.commands.record_event(NewRuntimeEvent {
-                node_id: Some(node.id.clone()),
-                node_name: Some(node.name.clone()),
-                kind: if is_ok {
-                    EventKind::AgentActionExecuted
-                } else {
-                    EventKind::NodeStartFailed
-                },
-                severity: if is_ok {
-                    EventSeverity::Info
-                } else {
-                    EventSeverity::Critical
-                },
-                message: format!("Hermes Agent executed start — {msg}"),
-            });
+            let warning = state
+                .commands
+                .record_event(NewRuntimeEvent {
+                    node_id: Some(node.id.clone()),
+                    node_name: Some(node.name.clone()),
+                    kind: if is_ok {
+                        EventKind::AgentActionExecuted
+                    } else {
+                        EventKind::NodeStartFailed
+                    },
+                    severity: if is_ok {
+                        EventSeverity::Info
+                    } else {
+                        EventSeverity::Critical
+                    },
+                    message: format!("Hermes Agent executed start — {msg}"),
+                })
+                .err()
+                .map(|error| journal_failure_note(&error))
+                .unwrap_or_default();
             Json(json!({
                 "jsonrpc": "2.0",
                 "id": req.id,
                 "result": {
-                    "content": [{ "type": "text", "text": format!("Autonomous start outcome: {msg}") }],
+                    "content": [{ "type": "text", "text": format!("Autonomous start outcome: {msg}{warning}") }],
                     "isError": !is_ok
                 }
             }))
@@ -1256,7 +1276,7 @@ pub(super) async fn call(
             .await
             .map_err(|e| anyhow::anyhow!("snapshot task failed: {e}"))
             .and_then(|res| res);
-            let (is_ok, msg) = match outcome {
+            let (is_ok, mut msg) = match outcome {
                 Ok(export) => (
                     true,
                     format!(
@@ -1271,7 +1291,7 @@ pub(super) async fn call(
             // The failure is journalled too. Recording only the success left
             // a run of failed exports with no trace at all, in a journal whose
             // whole purpose is to say what this credential did.
-            let _ = state.commands.record_event(NewRuntimeEvent {
+            if let Err(error) = state.commands.record_event(NewRuntimeEvent {
                 node_id: Some(node.id.clone()),
                 node_name: Some(node.name.clone()),
                 kind: if is_ok {
@@ -1285,7 +1305,9 @@ pub(super) async fn call(
                     EventSeverity::Critical
                 },
                 message: format!("Hermes Agent executed safety snapshot: {msg}"),
-            });
+            }) {
+                msg.push_str(&journal_failure_note(&error));
+            }
             Json(json!({
                 "jsonrpc": "2.0",
                 "id": req.id,
@@ -1345,17 +1367,19 @@ pub(super) async fn call(
             };
             let label = status.label().to_ascii_uppercase();
 
-            let text = format!(
+            let mut text = format!(
                 "SRE Smoke Test Result: {}\nNode: {}\nClient: {}\nDetails: {}",
                 label, node.name, node.node_type, msg
             );
-            let _ = state.commands.record_event(NewRuntimeEvent {
+            if let Err(error) = state.commands.record_event(NewRuntimeEvent {
                 node_id: Some(node.id.clone()),
                 node_name: Some(node.name.clone()),
                 kind: EventKind::RuntimeSmokeTested,
                 severity: status.journal_severity(),
                 message: format!("Hermes autonomous smoke sweep: {} — {}", label, msg),
-            });
+            }) {
+                text.push_str(&journal_failure_note(&error));
+            }
             Json(json!({
                 "jsonrpc": "2.0",
                 "id": req.id,
@@ -1750,7 +1774,7 @@ pub(super) async fn call(
             };
             // Journalled before the answer is clipped for the tool: the entry
             // records the size of the rendered answer, which is the whole of it.
-            let _ = state
+            let warning = state
                 .commands
                 .record_event(crate::core::node_chain::console_event(
                     node,
@@ -1758,7 +1782,9 @@ pub(super) async fn call(
                     &method,
                     &params_json,
                     &outcome,
-                ));
+                ))
+                .err()
+                .map(|error| journal_failure_note(&error));
             match outcome {
                 Ok(body) => Json(json!({
                     "jsonrpc": "2.0",
@@ -1766,17 +1792,26 @@ pub(super) async fn call(
                     "result": {
                         "content": [{
                             "type": "text",
-                            "text": crate::core::node_chain::bounded_tool_output(&body)
+                            "text": crate::core::node_chain::bounded_tool_output(&format!(
+                                "{body}{}",
+                                warning.unwrap_or_default()
+                            ))
                         }]
                     }
                 }))
                 .into_response(),
-                Err(error) => Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": req.id,
-                    "error": { "code": -32000, "message": error }
-                }))
-                .into_response(),
+                Err(error) => {
+                    let message = match warning {
+                        Some(warning) => format!("{error}{warning}"),
+                        None => error,
+                    };
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": { "code": -32000, "message": message }
+                    }))
+                    .into_response()
+                }
             }
         }
         "get_runtime_events" => {
@@ -2134,6 +2169,14 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
     })
 }
 
+/// Turn a failed audit write into the note appended to a Hermes tool answer.
+/// The action or refusal keeps its outcome; the model and operator both learn
+/// that the journal trail is incomplete and why.
+fn journal_failure_note(error: &anyhow::Error) -> String {
+    log::warn!("Hermes tool action was not journalled: {error}");
+    format!(" Warning: the journal entry could not be recorded: {error}")
+}
+
 /// The autonomous-healing grant, and the audit entry its absence leaves.
 ///
 /// A refusal that writes nothing is invisible. The rate limit already
@@ -2150,7 +2193,7 @@ fn require_autonomous_healing(
     if association.is_some_and(|assoc| assoc.autonomous_healing) {
         return None;
     }
-    let _ = state.commands.record_event(NewRuntimeEvent {
+    let message = match state.commands.record_event(NewRuntimeEvent {
         node_id: Some(node.id.clone()),
         node_name: Some(node.name.clone()),
         kind: EventKind::AgentActionRefused,
@@ -2158,14 +2201,20 @@ fn require_autonomous_healing(
         message: format!(
             "Hermes Agent {tool} refused: autonomous self-healing is disabled for this node instance"
         ),
-    });
+    }) {
+        Ok(_) => "Autonomous self-healing is disabled for this node instance".to_string(),
+        Err(error) => format!(
+            "Autonomous self-healing is disabled for this node instance.{}",
+            journal_failure_note(&error)
+        ),
+    };
     Some(
         (
             StatusCode::FORBIDDEN,
             Json(json!({
                 "jsonrpc": "2.0",
                 "id": id,
-                "error": { "code": -32001, "message": "Autonomous self-healing is disabled for this node instance" }
+                "error": { "code": -32001, "message": message }
             })),
         )
             .into_response(),
@@ -2343,7 +2392,10 @@ fn budget_refusal(
     if recent < limit {
         return None;
     }
-    let _ = state.commands.record_event(NewRuntimeEvent {
+    let base = format!(
+        "Circuit breaker active: {recent}/{limit} {what} recorded for {scope} in the last hour. Operator investigation is required before this tool will act again."
+    );
+    let message = match state.commands.record_event(NewRuntimeEvent {
         node_id: Some(node.id.clone()),
         node_name: Some(node.name.clone()),
         kind: EventKind::AgentActionRefused,
@@ -2351,16 +2403,17 @@ fn budget_refusal(
         message: format!(
             "Hermes autonomous action refused by its rate limit: {recent}/{limit} {what} in the last hour"
         ),
-    });
+    }) {
+        Ok(_) => base,
+        Err(error) => format!("{base}{}", journal_failure_note(&error)),
+    };
     Some(
         Json(json!({
             "jsonrpc": "2.0",
             "id": id,
             "error": {
                 "code": -32000,
-                "message": format!(
-                    "Circuit breaker active: {recent}/{limit} {what} recorded for {scope} in the last hour. Operator investigation is required before this tool will act again."
-                )
+                "message": message
             }
         }))
         .into_response(),
@@ -2395,7 +2448,10 @@ fn check_restart_hold(
             // in the journal beside it: an agent that keeps trying to restart a
             // node someone is editing is a fact an operator has to be able to
             // see, and the answer to the model is not evidence of it.
-            let _ = state.commands.record_event(NewRuntimeEvent {
+            let base = format!(
+                "An operator is holding automatic restarts of this node, placed at unix {until}{because}. The hold has no expiry and this tool does not lift it; ask the operator to release it."
+            );
+            let message = match state.commands.record_event(NewRuntimeEvent {
                 node_id: Some(node.id.clone()),
                 node_name: Some(node.name.clone()),
                 kind: EventKind::AgentActionRefused,
@@ -2403,16 +2459,17 @@ fn check_restart_hold(
                 message: format!(
                     "Hermes Agent {tool} refused: an operator is holding automatic restarts of this node, placed at unix {until}{because}"
                 ),
-            });
+            }) {
+                Ok(_) => base,
+                Err(error) => format!("{base}{}", journal_failure_note(&error)),
+            };
             Some(
                 Json(json!({
                     "jsonrpc": "2.0",
                     "id": id,
                     "error": {
                         "code": -32002,
-                        "message": format!(
-                            "An operator is holding automatic restarts of this node, placed at unix {until}{because}. The hold has no expiry and this tool does not lift it; ask the operator to release it."
-                        )
+                        "message": message
                     }
                 }))
                 .into_response(),
