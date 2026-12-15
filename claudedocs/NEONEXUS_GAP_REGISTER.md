@@ -671,6 +671,19 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and ninety-eighth round
+
+* **The agent configuration tool hid the node's restart hold and runtime pin.**
+  `get_node_config` returned labels and the signer lease but not two own-node
+  guardrails a copilot must respect before proposing restarts or upgrades, so
+  it could not tell a held or pinned node from a free one. Both are now
+  returned (`restart_hold` with time and reason, `version_pin` with reason and
+  time) for confined and operator callers, a failed read is an error rather
+  than null, and the tool description and agent API docs name them.
+* **One web test pins it**: the confined and operator answers are checked for
+  both fields while the confined answer still hides host paths. Reverted to
+  omitting the fields, the test fails.
+
 ### Closed in the hundred and ninety-seventh round
 
 * **The backup page claimed every artifact was captured and the review page
@@ -984,15 +997,3 @@ Nothing in them is open work.
   keeps the new-database note.
 * **One CLI unit test pins it**: a directory target and an invalid path each
   report their own error. Reverted to `is_file()`, the test fails.
-### Closed in the hundred and seventy-fourth round
-
-* **Two replica path checks reported a failed inspection as a wrong path.**
-  `core/block_cache/replay.rs` and `repository/nodes_plugins/nodes/replica.rs`
-  used `is_symlink()`, `is_dir()` and `try_exists()` directly, folding a
-  metadata error into "Invalid node directory", "there is already chain data"
-  or "Invalid replica path". Both now classify missing, directory, file,
-  symlink and other entries from one metadata result and propagate the OS
-  error, leaving the existing messages for genuinely wrong paths.
-* **Two unit tests pin it**: a permission-denied classification reports the
-  inspection failure with its path, while directories, files and missing paths
-  keep their existing categories. Reverted to the old folding, both fail.

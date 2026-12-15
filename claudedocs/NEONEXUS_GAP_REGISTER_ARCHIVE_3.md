@@ -9,6 +9,19 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and seventy-fourth round
+
+* **Two replica path checks reported a failed inspection as a wrong path.**
+  `core/block_cache/replay.rs` and `repository/nodes_plugins/nodes/replica.rs`
+  used `is_symlink()`, `is_dir()` and `try_exists()` directly, folding a
+  metadata error into "Invalid node directory", "there is already chain data"
+  or "Invalid replica path". Both now classify missing, directory, file,
+  symlink and other entries from one metadata result and propagate the OS
+  error, leaving the existing messages for genuinely wrong paths.
+* **Two unit tests pin it**: a permission-denied classification reports the
+  inspection failure with its path, while directories, files and missing paths
+  keep their existing categories. Reverted to the old folding, both fail.
+
 ### Closed in the hundred and seventy-third round
 
 * **A config output path that cannot be inspected was treated as a file.**

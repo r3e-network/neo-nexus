@@ -70,7 +70,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name": "get_node_config",
-            "description": "Inspect declarative configuration, role, ports, network, storage engine, chain data directory when resolvable, grouping labels, and signer lease for this node, with the copilot enrolment, the last heartbeat this console recorded and whether the agent still counts as alive. A credential confined to one instance receives the binary's file name and no host paths.",
+            "description": "Inspect declarative configuration, role, ports, network, storage engine, chain data directory when resolvable, grouping labels, signer lease, automatic-restart hold and runtime version pin for this node, with the copilot enrolment, the last heartbeat this console recorded and whether the agent still counts as alive. A credential confined to one instance receives the binary's file name and no host paths.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -736,6 +736,14 @@ pub(super) async fn call(
                 Ok(labels) => labels,
                 Err(err) => return read_failed(req.id.as_ref(), "the node grouping labels", &err),
             };
+            let restart_hold = match state.workspace.node_restart_hold(&node.id) {
+                Ok(hold) => hold,
+                Err(err) => return read_failed(req.id.as_ref(), "the restart hold", &err),
+            };
+            let version_pin = match state.engine_state().repository.runtime_pin(&node.id) {
+                Ok(pin) => pin,
+                Err(err) => return read_failed(req.id.as_ref(), "the runtime pin", &err),
+            };
             let (data_directory_known, data_directory_path) =
                 match crate::types::node_workspace_path(
                     state.workspace_child_dir("nodes"),
@@ -783,6 +791,18 @@ pub(super) async fn call(
                     "backend_id": k.backend_id,
                     "key_id": k.key_id,
                 })),
+                "restart_hold": restart_hold.as_ref().map(|(held_at_unix, reason)| {
+                    serde_json::json!({
+                        "held_at_unix": held_at_unix,
+                        "reason": reason,
+                    })
+                }),
+                "version_pin": version_pin.as_ref().map(|pin| {
+                    serde_json::json!({
+                        "reason": pin.reason,
+                        "at_unix": pin.at_unix,
+                    })
+                }),
                 "hermes_copilot": assoc.map(|a| {
                     // The console already decides whether this agent counts as
                     // alive — the instance page, the fleet list and the agent

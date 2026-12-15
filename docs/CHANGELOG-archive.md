@@ -157,6 +157,15 @@ limit; the newest unreleased entries stay in that file.
   malformed or duplicate records, restore upserts the records it names in the
   same transaction while other records stay, and the summaries and confirmation
   page count them and say the files themselves are not carried.
+- **The backup page claimed every artifact was captured and the review page
+  said alert routing never travels.** The page promised the archive captured
+  every file and the review said alert routing was not carried, although
+  non-secret routing settings have travelled since the hundred and sixty-second
+  round and only the webhook URL is withheld. Both pages now say the archive
+  carries database records and policies, list what is not carried — chain data
+  and logs, files named by records, private lab memberships and wallets, read
+  routes, and observation history — note that package files are not copied, and
+  explain the blank webhook URL restored with routing settings.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

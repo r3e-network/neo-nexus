@@ -581,7 +581,7 @@ Nous Hermes AI Copilot Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for au
   node editor nor this control grants it.
 - **Available Autonomous Tools**:
   - `get_node_status`: Inspect process status, chain health verdict, restart hold, ports, signer lease and the block height the RPC probe returned. Peer count and sync progress are **not** measured by this tool — an absent reading is named as absent rather than reported as zero. Use `get_peer_health` for live peer connectivity and `diagnose_node` for block progress
-  - `get_node_config`: Inspect declarative role, network, grouping labels (environment, owner, tags), and signer lease
+  - `get_node_config`: Inspect declarative role, network, grouping labels (environment, owner, tags), signer lease, automatic-restart hold and runtime version pin
   - `get_node_logs`: Stream recent log observation tail. A log file that
     cannot be read is an error, not output
   - `get_workspace_events`: The journal entries that belong to no single instance, newest first, `limit` 1–100 and an optional `kind` label. A failed read is a warning entry and the read working again an information entry of the same kind, so both ends of an outage are here; an unknown `kind` is refused rather than answered as no history

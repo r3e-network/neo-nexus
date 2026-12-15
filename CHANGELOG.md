@@ -953,15 +953,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `ws_port` independently of HTTP RPC. The row now reports the configured
   port (or `Not configured` when none), so an operator can see the listener a
   node will open.
-- **The backup page claimed every artifact was captured and the review page
-  said alert routing never travels.** The page promised the archive captured
-  every file and the review said alert routing was not carried, although
-  non-secret routing settings have travelled since the hundred and sixty-second
-  round and only the webhook URL is withheld. Both pages now say the archive
-  carries database records and policies, list what is not carried — chain data
-  and logs, files named by records, private lab memberships and wallets, read
-  routes, and observation history — note that package files are not copied, and
-  explain the blank webhook URL restored with routing settings.
+- **The agent configuration tool hid the node's restart hold and runtime pin.**
+  `get_node_config` returned labels and the signer lease but not two own-node
+  guardrails a copilot must respect before proposing restarts or upgrades, so
+  it could not tell a held or pinned node from a free one. Both are now
+  returned (`restart_hold` with time and reason, `version_pin` with reason and
+  time) for confined and operator callers, a failed read is an error rather
+  than null, and the tool description names them.
 
 ### Removed
 

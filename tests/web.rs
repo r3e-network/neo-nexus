@@ -11867,6 +11867,16 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
                 .expect("labels"),
         )
         .expect("save labels");
+    repository
+        .hold_node_restarts(&node.id, "operator inspection", 1_700_000_000)
+        .expect("hold restarts");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute(
+            "INSERT INTO node_runtime_pins(node_id, reason, at_unix, revision) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![node.id, "rollback", 1_700_000_100_i64, "pin-rev"],
+        )
+        .expect("pin runtime");
     let secret = repository
         .create_api_token(
             "agent-path-probe",
@@ -11917,6 +11927,22 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
         serde_json::json!(["validator", "eu-west"]),
         "the grouping tags must reach the agent: {body}"
     );
+    assert_eq!(
+        confined_config["restart_hold"]["reason"], "operator inspection",
+        "the agent must see the automatic-restart hold it has to respect: {body}"
+    );
+    assert_eq!(
+        confined_config["restart_hold"]["held_at_unix"],
+        serde_json::json!(1_700_000_000_u64)
+    );
+    assert_eq!(
+        confined_config["version_pin"]["reason"], "rollback",
+        "the agent must see the runtime pin: {body}"
+    );
+    assert_eq!(
+        confined_config["version_pin"]["at_unix"],
+        serde_json::json!(1_700_000_100_u64)
+    );
     assert!(
         !body.contains("Data_LevelDB_"),
         "a confined credential was told the host data directory: {body}"
@@ -11956,6 +11982,11 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
         operator_config["labels"]["tags"],
         serde_json::json!(["validator", "eu-west"])
     );
+    assert_eq!(
+        operator_config["restart_hold"]["reason"],
+        "operator inspection"
+    );
+    assert_eq!(operator_config["version_pin"]["reason"], "rollback");
 }
 
 /// The configuration object a `get_node_config` answer carries.
