@@ -52,6 +52,7 @@ fn validate_backup_node(
         plugin_installations,
         bindings,
         hermes,
+        labels,
     } = restored_node(node_backup)?;
     validate_node_plugin_inventory(&node, &plugins, &plugin_installations)?;
     validate_node_hermes(&node, &hermes, skill_ids)?;
@@ -89,6 +90,9 @@ fn validate_backup_node(
     }
     counts.skill_count += hermes.skills.len();
     counts.skill_demoted_count += hermes.demoted_skill_count;
+    if !labels.is_empty() {
+        counts.label_count += 1;
+    }
     Ok(())
 }
 

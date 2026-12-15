@@ -9,7 +9,9 @@ use crate::{
     repository::{validate_node_config, RestoredHermesAgent},
     roles::NodeRole,
     signing::SignerKeyRef,
-    types::{validate_node_id, Network, NodeConfig, NodeStatus, NodeType, StorageEngine},
+    types::{
+        validate_node_id, Network, NodeConfig, NodeLabels, NodeStatus, NodeType, StorageEngine,
+    },
 };
 
 use super::super::schema::{HermesSkillBackup, NodeBackup, PluginInstallationBackup};
@@ -47,6 +49,7 @@ pub(in crate::backup) struct RestoredNode {
     pub(in crate::backup) plugin_installations: Vec<PluginInstallation>,
     pub(in crate::backup) bindings: RestoredNodeBindings,
     pub(in crate::backup) hermes: RestoredNodeHermes,
+    pub(in crate::backup) labels: NodeLabels,
 }
 
 pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNode> {
@@ -104,12 +107,23 @@ pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNo
             .with_context(|| format!("backup node {} has an invalid signer binding", backup.id))?,
     };
 
+    // Labels are stored as values an operator can also type in the form, so an
+    // archive carrying a label the form would refuse is refused here with the
+    // node named rather than written past the limits.
+    let labels = NodeLabels::from_parts(
+        &backup.labels.environment,
+        &backup.labels.owner,
+        &backup.labels.tags,
+    )
+    .with_context(|| format!("backup node {} has invalid grouping labels", backup.id))?;
+
     Ok(RestoredNode {
         node,
         plugins,
         plugin_installations,
         bindings,
         hermes,
+        labels,
     })
 }
 

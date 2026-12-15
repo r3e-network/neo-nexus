@@ -34,6 +34,9 @@ pub struct RestoredNodeBundle {
     /// Procedures the archive held enabled that this build cannot run, and
     /// that are therefore restored proposed.
     pub demoted_skill_count: usize,
+    /// Grouping labels the archive recorded for this node; an empty set clears
+    /// any labels the overwritten node carried.
+    pub labels: crate::types::NodeLabels,
 }
 
 pub struct WorkspaceBackupRestore {
@@ -74,6 +77,8 @@ pub struct WorkspaceBackupRestoreCounts {
     /// Of those, how many the archive held enabled and this build cannot run,
     /// and which are therefore restored proposed.
     pub skill_demoted_count: usize,
+    /// Nodes restored with grouping labels.
+    pub label_count: usize,
 }
 
 impl Repository {
@@ -147,6 +152,7 @@ impl Repository {
         let mut healing_grant_withheld_count = 0;
         let mut skill_count = 0;
         let mut skill_demoted_count = 0;
+        let mut label_count = 0;
 
         for bundle in &data.nodes {
             plugin_state_count += bundle.plugins.len();
@@ -160,6 +166,10 @@ impl Repository {
                 &bundle.node.id,
                 &bundle.plugin_installations,
             )?;
+            Self::replace_node_labels_tx(&transaction, &bundle.node.id, &bundle.labels)?;
+            if !bundle.labels.is_empty() {
+                label_count += 1;
+            }
             Self::set_node_role_tx(&transaction, &bundle.node.id, bundle.role)?;
             Self::restore_node_hermes_tx(
                 &transaction,
@@ -225,6 +235,7 @@ impl Repository {
             healing_grant_withheld_count,
             skill_count,
             skill_demoted_count,
+            label_count,
         })
     }
 

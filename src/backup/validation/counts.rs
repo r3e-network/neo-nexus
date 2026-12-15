@@ -12,4 +12,6 @@ pub(in crate::backup) struct BackupValidationCounts {
     /// Of those, how many the archive holds enabled and this build cannot
     /// run, so a restore will land them proposed.
     pub(in crate::backup) skill_demoted_count: usize,
+    /// Nodes carrying grouping labels (environment, owner or tags).
+    pub(in crate::backup) label_count: usize,
 }

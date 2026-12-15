@@ -44,5 +44,14 @@ pub(super) fn backup_export_summary(
             })
             .count(),
         skill_count: backup.nodes.iter().map(|node| node.skills.len()).sum(),
+        label_count: backup
+            .nodes
+            .iter()
+            .filter(|node| {
+                !node.labels.environment.trim().is_empty()
+                    || !node.labels.owner.trim().is_empty()
+                    || node.labels.tags.iter().any(|tag| !tag.trim().is_empty())
+            })
+            .count(),
     }
 }

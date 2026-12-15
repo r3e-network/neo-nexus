@@ -21,6 +21,7 @@ impl WorkspaceBackupImport {
             format!("created-nodes: {}", self.created_nodes),
             format!("updated-nodes: {}", self.updated_nodes),
             format!("roles: {}", self.role_count),
+            format!("grouped-labels: {}", self.label_count),
             format!("wallet-bindings: {}", self.wallet_binding_count),
             format!("signer-bindings: {}", self.signer_binding_count),
             format!("plugin-states: {}", self.plugin_state_count),

@@ -87,6 +87,13 @@ limit; the newest unreleased entries stay in that file.
   `wallet_profile_id`; existing workspaces with conflicting rows release the
   lease from every claimant and journal why instead of guessing which node
   should keep it.
+- **An unreadable token store was reported as an invalid credential.** Bearer
+  authentication called `verify_token_secret` and matched only `Ok(Some(token))`;
+  a database read error fell through to the ordinary 401, telling an API client
+  its credential was rejected while the workspace could not be read, which
+  could send automation rotating a valid key. The middleware now logs the
+  failure and answers 500 `internal server error` for a token verification
+  error, keeping 401 only for an unknown or expired token.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

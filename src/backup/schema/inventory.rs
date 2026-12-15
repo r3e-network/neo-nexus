@@ -40,6 +40,25 @@ pub struct NodeBackup {
     /// The procedures stored for this node's agent.
     #[serde(default)]
     pub skills: Vec<HermesSkillBackup>,
+    /// Operator-assigned grouping labels (environment, owner, tags).
+    ///
+    /// Labels live in their own table and are not part of the node row, so an
+    /// archive that did not carry them restored a fleet with every label gone
+    /// while the summary reported the nodes as fully restored. `default` keeps
+    /// archives written before this field readable; such an archive has no
+    /// labels and restores none, exactly as it has no duty.
+    #[serde(default)]
+    pub labels: NodeLabelsBackup,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeLabelsBackup {
+    #[serde(default)]
+    pub environment: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

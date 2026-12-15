@@ -953,13 +953,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `ws_port` independently of HTTP RPC. The row now reports the configured
   port (or `Not configured` when none), so an operator can see the listener a
   node will open.
-- **An unreadable token store was reported as an invalid credential.** Bearer
-  authentication called `verify_token_secret` and matched only `Ok(Some(token))`;
-  a database read error fell through to the ordinary 401, telling an API client
-  its credential was rejected while the workspace could not be read, which
-  could send automation rotating a valid key. The middleware now logs the
-  failure and answers 500 `internal server error` for a token verification
-  error, keeping 401 only for an unknown or expired token.
+- **Workspace backups dropped every node's grouping labels.** Labels live in the
+  separate `node_labels` table, so `NodeBackup` carried none and an archive
+  restored a fleet with every environment, owner and tag erased while the
+  summary reported the nodes as fully restored. The archive now carries a
+  defaulted `labels` block (archives written before it still load), export
+  reads the stored labels, restore validates them and writes or clears them
+  in the same transaction, and export, validation, import and the console
+  confirmation page count the labelled nodes.
 
 ### Removed
 

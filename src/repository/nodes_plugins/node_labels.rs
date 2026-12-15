@@ -60,6 +60,28 @@ impl Repository {
             |row| row.get(0),
         )?;
         anyhow::ensure!(exists, "node {node_id} was not found");
+        Self::write_node_labels_on(&connection, node_id, &labels)
+    }
+
+    /// Replace a restored node's labels inside the workspace-restore
+    /// transaction. An empty label set removes the row, so an archive that
+    /// carries no labels for a node does not leave labels from the node this
+    /// restore overwrote behind.
+    pub(in crate::repository) fn replace_node_labels_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        node_id: &str,
+        labels: &NodeLabels,
+    ) -> Result<()> {
+        crate::types::validate_node_id(node_id)?;
+        let labels = NodeLabels::from_parts(&labels.environment, &labels.owner, &labels.tags)?;
+        Self::write_node_labels_on(transaction, node_id, &labels)
+    }
+
+    fn write_node_labels_on(
+        connection: &rusqlite::Connection,
+        node_id: &str,
+        labels: &NodeLabels,
+    ) -> Result<()> {
         if labels.is_empty() {
             connection.execute(
                 "DELETE FROM node_labels WHERE node_id = ?1",

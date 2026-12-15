@@ -19,6 +19,7 @@ pub(super) fn prepare_nodes(backup: &WorkspaceBackup) -> Result<Vec<RestoredNode
                 plugin_installations,
                 bindings,
                 hermes,
+                labels,
             } = restored_node(node_backup)?;
             Ok(RestoredNodeBundle {
                 node,
@@ -30,6 +31,7 @@ pub(super) fn prepare_nodes(backup: &WorkspaceBackup) -> Result<Vec<RestoredNode
                 agent: hermes.agent,
                 skills: hermes.skills,
                 demoted_skill_count: hermes.demoted_skill_count,
+                labels,
             })
         })
         .collect()

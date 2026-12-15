@@ -27,6 +27,8 @@ pub struct WorkspaceBackupExport {
     pub healing_grant_withheld_count: usize,
     /// Procedures stored for those agents.
     pub skill_count: usize,
+    /// Nodes carrying grouping labels (environment, owner or tags).
+    pub label_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -60,6 +62,8 @@ pub struct WorkspaceBackupImport {
     /// Of those, how many the archive held enabled and this build cannot run,
     /// and which are therefore restored proposed rather than switched on.
     pub skill_demoted_count: usize,
+    /// Nodes restored with grouping labels.
+    pub label_count: usize,
     pub schema_version: u16,
     pub exported_at_unix: u64,
 }
@@ -91,4 +95,6 @@ pub struct WorkspaceBackupValidation {
     /// Of those, how many the archive holds enabled and this build cannot
     /// run, so a restore will land them proposed.
     pub skill_demoted_count: usize,
+    /// Nodes carrying grouping labels in the archive.
+    pub label_count: usize,
 }
