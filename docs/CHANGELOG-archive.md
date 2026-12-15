@@ -617,6 +617,13 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   it and only later found nothing could sign. The proposal text now names the
   missing restricted signing identity and states the node cannot sign until it
   is configured, matching the binding page and save flash.
+- **A signature whose usage entry could not be recorded says so.** The node
+  signer route dropped a failed `neo-wallet-profile-used` write, so a signed
+  transaction or refusal could reach the caller with nothing in the journal and
+  no note. The route now returns the missing-entry note: the signed report
+  carries `signing_usage_recorded` and `signing_usage_error`, a refusal names it
+  in its error, and a submitted transaction appends it to its result; the
+  journal write is still logged.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

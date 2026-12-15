@@ -397,3 +397,15 @@ Nothing in this archive is open work; earlier closures stay in
 * **Two web tests pin it**: with a trigger refusing journal writes, a role
   change flashes a warning naming the journal while the duty still changes, and
   an export answer names the missing journal entry.
+
+### Closed in the two hundred and twenty-fifth round
+
+* **A backup carrying an unknown non-empty duty restored the node as no duty.**
+  `restored_node` folded a role it could not parse into `None`, so a validator
+  came back as a relay, an existing duty on the target node was cleared, and
+  the summary reported zero duties. A non-empty role this build cannot name now
+  fails validation with the node and value named; absent or empty roles still
+  restore as no duty.
+* **One domain test pins it**: an archive whose role is replaced with an
+  unknown value is refused with the node id and the value, and writes nothing;
+  reverting to the fold imports it with zero duties.

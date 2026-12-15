@@ -127,6 +127,7 @@ pub async fn set_hermes_skill_state(
             // The review is already written. A journal entry that fails is
             // logged rather than reported as a failed review: telling the
             // operator the change did not happen would be false.
+            let mut message = format!("Skill \"{}\" {verb}", skill.name);
             if let Err(error) = state.commands.record_event(NewRuntimeEvent {
                 node_id: Some(id.clone()),
                 node_name: None,
@@ -135,11 +136,11 @@ pub async fn set_hermes_skill_state(
                 message: format!("Skill \"{}\" {verb} by an operator", skill.name),
             }) {
                 log::error!("Skill review journal entry could not be written: {error:#}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error:#}"
+                ));
             }
-            Redirect::to(
-                &html::Flash::ok(format!("Skill \"{}\" {verb}", skill.name)).redirect(&back),
-            )
-            .into_response()
+            Redirect::to(&html::Flash::ok(message).redirect(&back)).into_response()
         }
         Ok(false) => Redirect::to(
             &html::Flash::danger("This node holds no skill by that id, so nothing was changed.")
@@ -288,6 +289,10 @@ pub async fn write_hermes_skill(
     }
     match state.commands.save_hermes_skill(&skill) {
         Ok(HermesSkillSave::Saved) => {
+            let mut message = format!(
+                "Skill \"{}\" was written. It does nothing until you enable it here.",
+                skill.name
+            );
             if let Err(error) = state.commands.record_event(NewRuntimeEvent {
                 node_id: Some(node.id.clone()),
                 node_name: Some(node.name.clone()),
@@ -300,15 +305,11 @@ pub async fn write_hermes_skill(
                 ),
             }) {
                 log::error!("Operator skill journal entry could not be written: {error:#}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error:#}"
+                ));
             }
-            Redirect::to(
-                &html::Flash::ok(format!(
-                    "Skill \"{}\" was written. It does nothing until you enable it here.",
-                    skill.name
-                ))
-                .redirect(&back),
-            )
-            .into_response()
+            Redirect::to(&html::Flash::ok(message).redirect(&back)).into_response()
         }
         Ok(HermesSkillSave::NameTaken { existing }) => refuse(
             &back,

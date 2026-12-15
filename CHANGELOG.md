@@ -957,13 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A signature whose usage entry could not be recorded says so.** The node
-  signer route dropped a failed `neo-wallet-profile-used` write, so a signed
-  transaction or refusal could reach the caller with nothing in the journal and
-  no note. The route now returns the missing-entry note: the signed report
-  carries `signing_usage_recorded` and `signing_usage_error`, a refusal names it
-  in its error, and a submitted transaction appends it to its result; the
-  journal write is still logged.
+- **An operator skill write or review names a journal entry it could not
+  record.** Both handlers logged a failed audit write and still showed a plain
+  success flash, so a skill could be written or enabled with no entry saying
+  who did it. The flash now appends the missing-entry note while the skill
+  state change still stands, and the error is still logged.
 
 ### Removed
 

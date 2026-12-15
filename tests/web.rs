@@ -14356,6 +14356,82 @@ fn an_operator_can_write_a_procedure_and_it_lands_proposed() {
     );
 }
 
+#[test]
+fn operator_skill_writes_name_an_unrecorded_journal_entry() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node_id = create_node(&server.db_path, "skill-journal", 31412);
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_id,
+        ))
+        .expect("save association");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute_batch(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        )
+        .expect("trigger");
+    let body = [
+        format!("name={}", html::urlencoding_lite("Journal-less")),
+        format!(
+            "description={}",
+            html::urlencoding_lite("A procedure whose audit entry cannot be written")
+        ),
+        "tool=get_node_status".to_string(),
+        "arguments=".to_string(),
+        format!("note={}", html::urlencoding_lite("read once")),
+    ]
+    .join("&");
+    let written = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/hermes/skills"),
+        &body,
+    );
+    assert_eq!(written.status(), 303);
+    let flash = html::percent_decode(written.header("location").expect("location"));
+    assert!(
+        flash.contains("Skill \"Journal-less\" was written"),
+        "{flash}"
+    );
+    assert!(
+        flash.contains("journal entry could not be recorded")
+            && flash.contains("journal unavailable test"),
+        "a written skill must name its missing audit entry: {flash}"
+    );
+    let stored = repository.list_hermes_skills(&node_id).expect("skills");
+    assert_eq!(stored.len(), 1);
+    let review = post_form_as(
+        &http,
+        &session,
+        &format!(
+            "{base}/nodes/{node_id}/hermes/skills/{}/state",
+            stored[0].id
+        ),
+        "state=enabled",
+    );
+    assert_eq!(review.status(), 303);
+    let flash = html::percent_decode(review.header("location").expect("location"));
+    assert!(flash.contains("Skill \"Journal-less\" enabled"), "{flash}");
+    assert!(
+        flash.contains("journal entry could not be recorded")
+            && flash.contains("journal unavailable test"),
+        "a skill review must name its missing audit entry: {flash}"
+    );
+    assert_eq!(
+        repository
+            .load_hermes_skill(&node_id, &stored[0].id)
+            .expect("load")
+            .expect("skill")
+            .state,
+        neo_nexus::agents::hermes_skill::HermesSkillState::Enabled
+    );
+}
+
 /// A procedure an operator writes is held to the rules a proposal is held to:
 /// the tools the agent credential issued for this instance may call, the
 /// arguments those tools accept, and a name this node does not already hold.

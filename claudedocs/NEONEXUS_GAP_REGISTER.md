@@ -155,6 +155,17 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and ninetieth round
+
+* **An operator skill write or review hid a failed audit write.** The skill
+  authoring and review handlers logged a failed runtime event and still showed
+  a plain success flash, so a procedure could be written or enabled with no
+  entry saying who did it. Both flashes now append the missing-entry note while
+  the skill change still stands, and the failure is still logged.
+* **One web test pins it**: with journal inserts refused, writing a procedure
+  and then enabling it both answer success and name the unrecorded entry and
+  trigger error while the stored procedure reaches enabled. Dropping either
+  note, the assertions fail.
 ### Closed in the two hundred and eighty-ninth round
 
 * **A signed transaction whose usage event could not be written did not say so.**
@@ -987,14 +998,3 @@ Nothing in them is open work.
 * **One web test pins it**: a second workspace archive copied over the path
   after review is refused with the changed-archive message and imports nothing;
   skipping the comparison imports it instead.
-### Closed in the two hundred and twenty-fifth round
-
-* **A backup carrying an unknown non-empty duty restored the node as no duty.**
-  `restored_node` folded a role it could not parse into `None`, so a validator
-  came back as a relay, an existing duty on the target node was cleared, and
-  the summary reported zero duties. A non-empty role this build cannot name now
-  fails validation with the node and value named; absent or empty roles still
-  restore as no duty.
-* **One domain test pins it**: an archive whose role is replaced with an
-  unknown value is refused with the node id and the value, and writes nothing;
-  reverting to the fold imports it with zero duties.
