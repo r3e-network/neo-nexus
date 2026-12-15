@@ -27,6 +27,7 @@ pub(in crate::backup) fn validate_backup_summary(
         workspace_setting_count: backup.workspace_settings.len(),
         remote_server_count: backup.remote_servers.len(),
         runtime_catalog_profile_count: backup.runtime_catalog_profiles.len(),
+        runtime_installation_count: backup.runtime_installations.len(),
         runtime_signer_profile_count: backup.runtime_signer_profiles.len(),
         neo_wallet_profile_count: backup.neo_wallet_profiles.len(),
         fast_sync_snapshot_count: backup.fast_sync_snapshots.len(),

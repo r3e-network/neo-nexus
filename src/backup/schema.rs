@@ -11,7 +11,7 @@ pub use inventory::{
 pub use payload::WorkspaceBackup;
 pub use profiles::{
     FastSyncSnapshotBackup, N3CacheSourceBackup, NeoFsMonitorBackup, NeoWalletProfileBackup,
-    RemoteServerProfileBackup, RuntimeCatalogProfileBackup, RuntimeSignerProfileBackup,
-    WorkspaceSettingBackup,
+    RemoteServerProfileBackup, RuntimeCatalogProfileBackup, RuntimeInstallationBackup,
+    RuntimeSignerProfileBackup, WorkspaceSettingBackup,
 };
 pub use summary::{WorkspaceBackupExport, WorkspaceBackupImport, WorkspaceBackupValidation};

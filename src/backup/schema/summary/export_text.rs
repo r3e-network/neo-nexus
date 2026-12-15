@@ -25,6 +25,7 @@ impl WorkspaceBackupExport {
                 "runtime-catalog-profiles: {}",
                 self.runtime_catalog_profile_count
             ),
+            format!("runtime-installations: {}", self.runtime_installation_count),
             format!(
                 "runtime-signer-profiles: {}",
                 self.runtime_signer_profile_count

@@ -140,6 +140,7 @@ pub async fn handle_backup_export(State(state): State<WebState>) -> Response {
             // Calculate total profile count
             let total_profiles = export.remote_server_count
                 + export.runtime_catalog_profile_count
+                + export.runtime_installation_count
                 + export.runtime_signer_profile_count
                 + export.neo_wallet_profile_count;
 
@@ -395,7 +396,7 @@ pub async fn handle_backup_import(
             }
             let imported = state_for_task.commands.import_backup(&path)?;
             let message = format!(
-                "workspace backup imported — {} nodes created, {} updated, {} duties, {} labelled nodes, {} restart holds, {} version pins, {} inspection sources, {} identity witnesses, {} identity watches, {} signer bindings, {} NeoFS monitors, {} automatic cache sources, {} events, {} agent registrations, {} agent procedures ({} healing grants not restored, {} procedures restored proposed because this build cannot run them)",
+                "workspace backup imported — {} nodes created, {} updated, {} duties, {} labelled nodes, {} restart holds, {} version pins, {} inspection sources, {} identity witnesses, {} identity watches, {} signer bindings, {} runtime records, {} NeoFS monitors, {} automatic cache sources, {} events, {} agent registrations, {} agent procedures ({} healing grants not restored, {} procedures restored proposed because this build cannot run them)",
                 imported.created_nodes,
                 imported.updated_nodes,
                 imported.role_count,
@@ -406,6 +407,7 @@ pub async fn handle_backup_import(
                 imported.identity_witness_count,
                 imported.identity_watch_count,
                 imported.signer_binding_count,
+                imported.runtime_installation_count,
                 imported.neofs_monitor_count,
                 imported.n3_cache_source_count,
                 imported.event_count,

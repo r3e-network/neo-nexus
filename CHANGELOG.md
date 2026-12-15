@@ -953,13 +953,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `ws_port` independently of HTTP RPC. The row now reports the configured
   port (or `Not configured` when none), so an operator can see the listener a
   node will open.
-- **Workspace backups dropped every node's identity watches.** Watch entries
-  live in `identity_watches`, so an archive restored a workspace whose identity
-  monitoring had silently stopped watching every selected identity. `NodeBackup`
-  now carries a defaulted `identity_watches` list (legacy archives still load),
-  export reads the stored watches, restore validates duties and fingerprints
-  and replaces the overwritten node's list in the same transaction, and the
-  summaries and confirmation page count the entries.
+- **Workspace backups dropped the installed runtime registry.** Runtime package
+  records live in `runtime_installations`, so an archive restored a workspace
+  whose runtime list was empty and whose upgrade planning and rollback baseline
+  had no registered packages. The archive now carries a defaulted
+  `runtime_installations` list (legacy archives still load), export records
+  each package path, checksum and signature evidence, validation refuses
+  malformed or duplicate records, restore upserts the records it names in the
+  same transaction while other records stay, and the summaries and confirmation
+  page count them and say the files themselves are not carried.
 
 ### Removed
 

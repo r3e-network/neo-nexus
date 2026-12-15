@@ -7,7 +7,7 @@ use crate::backup::{
     restore::{
         restored_fast_sync_snapshot, restored_neo_wallet_profile, restored_neofs_monitor,
         restored_remote_server_profile, restored_runtime_catalog_profile,
-        restored_runtime_signer_profile, restored_workspace_setting,
+        restored_runtime_installation, restored_runtime_signer_profile, restored_workspace_setting,
     },
     schema::WorkspaceBackup,
 };
@@ -16,6 +16,7 @@ pub(super) fn validate_backup_profiles(backup: &WorkspaceBackup) -> Result<()> {
     validate_workspace_settings(backup)?;
     validate_remote_servers(backup)?;
     validate_runtime_catalog_profiles(backup)?;
+    validate_runtime_installations(backup)?;
     validate_runtime_signer_profiles(backup)?;
     validate_neo_wallet_profiles(backup)?;
     validate_fast_sync_snapshots(backup)?;
@@ -63,6 +64,19 @@ fn validate_runtime_catalog_profiles(backup: &WorkspaceBackup) -> Result<()> {
             profile.id.trim(),
         )?;
         restored_runtime_catalog_profile(profile)?;
+    }
+    Ok(())
+}
+
+fn validate_runtime_installations(backup: &WorkspaceBackup) -> Result<()> {
+    let mut package_ids = BTreeSet::new();
+    for installation in &backup.runtime_installations {
+        let restored = restored_runtime_installation(installation)?;
+        insert_unique_value(
+            &mut package_ids,
+            "runtime package id",
+            restored.package_id.trim(),
+        )?;
     }
     Ok(())
 }

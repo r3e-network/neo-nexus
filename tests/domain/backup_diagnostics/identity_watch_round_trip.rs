@@ -36,6 +36,7 @@ fn seed_watches(repo: &Repository, node: &NodeConfig, watches: Vec<RestoredIdent
         workspace_settings: Vec::new(),
         remote_servers: Vec::new(),
         runtime_catalog_profiles: Vec::new(),
+        runtime_installations: Vec::new(),
         runtime_signer_profiles: Vec::new(),
         neo_wallet_profiles: Vec::new(),
         fast_sync_snapshots: Vec::new(),

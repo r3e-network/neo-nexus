@@ -90,6 +90,7 @@ pub struct WorkspaceBackupRestore {
     pub workspace_settings: Vec<WorkspaceSetting>,
     pub remote_servers: Vec<RemoteServerProfile>,
     pub runtime_catalog_profiles: Vec<RuntimeCatalogProfile>,
+    pub runtime_installations: Vec<crate::runtime::RuntimeInstallation>,
     pub runtime_signer_profiles: Vec<RuntimeSignerProfile>,
     pub neo_wallet_profiles: Vec<NeoWalletProfile>,
     pub fast_sync_snapshots: Vec<NewFastSyncSnapshot>,
@@ -111,6 +112,7 @@ pub struct WorkspaceBackupRestoreCounts {
     pub workspace_setting_count: usize,
     pub remote_server_count: usize,
     pub runtime_catalog_profile_count: usize,
+    pub runtime_installation_count: usize,
     pub runtime_signer_profile_count: usize,
     pub neo_wallet_profile_count: usize,
     pub fast_sync_snapshot_count: usize,
@@ -195,6 +197,9 @@ impl Repository {
         }
         for profile in &data.runtime_catalog_profiles {
             Self::upsert_runtime_catalog_profile_on(&transaction, profile)?;
+        }
+        for installation in &data.runtime_installations {
+            Self::upsert_runtime_installation_tx(&transaction, installation)?;
         }
         for profile in &data.runtime_signer_profiles {
             Self::upsert_runtime_signer_profile_on(&transaction, profile)?;
@@ -336,6 +341,7 @@ impl Repository {
             workspace_setting_count,
             remote_server_count: data.remote_servers.len(),
             runtime_catalog_profile_count: data.runtime_catalog_profiles.len(),
+            runtime_installation_count: data.runtime_installations.len(),
             runtime_signer_profile_count: data.runtime_signer_profiles.len(),
             neo_wallet_profile_count: data.neo_wallet_profiles.len(),
             fast_sync_snapshot_count: data.fast_sync_snapshots.len(),

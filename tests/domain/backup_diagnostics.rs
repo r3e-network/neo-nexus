@@ -21,5 +21,7 @@ mod labels_round_trip;
 mod neofs_monitor_round_trip;
 #[path = "backup_diagnostics/restart_hold_round_trip.rs"]
 mod restart_hold_round_trip;
+#[path = "backup_diagnostics/runtime_installation_round_trip.rs"]
+mod runtime_installation_round_trip;
 #[path = "backup_diagnostics/runtime_pin_round_trip.rs"]
 mod runtime_pin_round_trip;

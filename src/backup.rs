@@ -15,8 +15,8 @@ pub use self::schema::{
     EventBackup, FastSyncSnapshotBackup, HermesAgentBackup, HermesSkillBackup, N3CacheSourceBackup,
     NeoFsMonitorBackup, NeoWalletProfileBackup, NodeBackup, NodeIdentityWatchBackup, PluginBackup,
     PluginInstallationBackup, RemoteServerProfileBackup, RuntimeCatalogProfileBackup,
-    RuntimeSignerProfileBackup, WorkspaceBackup, WorkspaceBackupExport, WorkspaceBackupImport,
-    WorkspaceBackupValidation, WorkspaceSettingBackup,
+    RuntimeInstallationBackup, RuntimeSignerProfileBackup, WorkspaceBackup, WorkspaceBackupExport,
+    WorkspaceBackupImport, WorkspaceBackupValidation, WorkspaceSettingBackup,
 };
 pub use self::workspace_exporter::WorkspaceBackupExporter;
 pub use self::workspace_importer::WorkspaceBackupImporter;

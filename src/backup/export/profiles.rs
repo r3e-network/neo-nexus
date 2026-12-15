@@ -1,12 +1,12 @@
 use crate::{
     federation::RemoteServerProfile,
-    runtime::{RuntimeCatalogProfile, RuntimeSignerProfile},
+    runtime::{RuntimeCatalogProfile, RuntimeInstallation, RuntimeSignerProfile},
     wallet::NeoWalletProfile,
 };
 
 use super::super::schema::{
     NeoFsMonitorBackup, NeoWalletProfileBackup, RemoteServerProfileBackup,
-    RuntimeCatalogProfileBackup, RuntimeSignerProfileBackup,
+    RuntimeCatalogProfileBackup, RuntimeInstallationBackup, RuntimeSignerProfileBackup,
 };
 
 pub(in crate::backup) fn neofs_monitor_backup(
@@ -47,6 +47,25 @@ pub(in crate::backup) fn runtime_catalog_profile_backup(
         last_loaded_at_unix: profile.last_loaded_at_unix,
         last_signature_verified: profile.last_signature_verified,
         last_bytes: profile.last_bytes,
+    }
+}
+
+pub(in crate::backup) fn runtime_installation_backup(
+    installation: RuntimeInstallation,
+) -> RuntimeInstallationBackup {
+    RuntimeInstallationBackup {
+        package_id: installation.package_id,
+        label: installation.label,
+        node_type: installation.node_type.to_string(),
+        version: installation.version,
+        os: installation.platform.os,
+        arch: installation.platform.arch,
+        binary_path: installation.binary_path.display().to_string(),
+        sha256: installation.sha256,
+        signature_verified: installation.signature_verified,
+        signer_public_key: installation.signer_public_key,
+        bytes: installation.bytes,
+        installed_at_unix: installation.installed_at_unix,
     }
 }
 

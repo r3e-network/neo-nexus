@@ -5,6 +5,15 @@ impl Repository {
         Self::write_installation(&self.connection()?, installation)
     }
 
+    /// Upsert a restored runtime installation record inside the workspace-restore
+    /// transaction. The binary it names is not touched.
+    pub(in crate::repository) fn upsert_runtime_installation_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        installation: &RuntimeInstallation,
+    ) -> Result<()> {
+        Self::write_installation(transaction, installation)
+    }
+
     pub(crate) fn register_scheduled_package(
         &self,
         installation: &RuntimeInstallation,

@@ -6,7 +6,7 @@ use super::super::{
     export::{
         event_backup, fast_sync_snapshot_backup, neo_wallet_profile_backup, neofs_monitor_backup,
         node_backup, remote_server_profile_backup, runtime_catalog_profile_backup,
-        runtime_signer_profile_backup, workspace_setting_backup,
+        runtime_installation_backup, runtime_signer_profile_backup, workspace_setting_backup,
     },
     schema::WorkspaceBackup,
 };
@@ -89,6 +89,11 @@ fn read_workspace(
         .into_iter()
         .map(remote_server_profile_backup)
         .collect();
+    let runtime_installations = repository
+        .list_runtime_installations()?
+        .into_iter()
+        .map(runtime_installation_backup)
+        .collect();
     let runtime_signer_profiles = repository
         .list_runtime_signer_profiles()?
         .into_iter()
@@ -127,6 +132,7 @@ fn read_workspace(
         workspace_settings,
         remote_servers,
         runtime_catalog_profiles,
+        runtime_installations,
         runtime_signer_profiles,
         neo_wallet_profiles,
         fast_sync_snapshots,

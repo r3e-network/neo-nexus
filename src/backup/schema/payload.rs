@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     EventBackup, FastSyncSnapshotBackup, N3CacheSourceBackup, NeoFsMonitorBackup,
     NeoWalletProfileBackup, NodeBackup, RemoteServerProfileBackup, RuntimeCatalogProfileBackup,
-    RuntimeSignerProfileBackup, WorkspaceSettingBackup,
+    RuntimeInstallationBackup, RuntimeSignerProfileBackup, WorkspaceSettingBackup,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +18,10 @@ pub struct WorkspaceBackup {
     pub remote_servers: Vec<RemoteServerProfileBackup>,
     #[serde(default)]
     pub runtime_catalog_profiles: Vec<RuntimeCatalogProfileBackup>,
+    /// Installed runtime package records. `default` keeps archives written
+    /// before this field readable.
+    #[serde(default)]
+    pub runtime_installations: Vec<RuntimeInstallationBackup>,
     #[serde(default)]
     pub runtime_signer_profiles: Vec<RuntimeSignerProfileBackup>,
     #[serde(default)]

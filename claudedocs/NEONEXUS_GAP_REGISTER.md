@@ -671,6 +671,23 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and ninety-sixth round
+
+* **Workspace backups dropped the installed runtime registry.** Runtime package
+  records live in `runtime_installations`, so an archive restored a workspace
+  whose runtime list was empty and whose upgrade planning and rollback baseline
+  had no registered packages. The archive now carries a defaulted
+  `runtime_installations` list (legacy archives still load), export records
+  each package path, checksum and signature evidence, validation refuses
+  malformed or duplicate records, restore upserts the records it names in the
+  same transaction while other records stay, and the summaries and confirmation
+  page count them and say the files themselves are not carried.
+* **Three domain tests pin it**: records survive a snapshot and import round
+  trip with every field intact and are counted; unrelated target records stay
+  and legacy archives load without removing them; and empty ids, duplicates,
+  bad checksums or unknown runtimes are refused. Reverted to skipping the
+  restore write, two tests fail.
+
 ### Closed in the hundred and ninety-fifth round
 
 * **Workspace backups dropped every node's identity watches.** Watch entries
@@ -973,28 +990,3 @@ Nothing in them is open work.
   with the OS error; missing paths and directories behave as before.
 * **One CLI unit test pins it**: an invalid output path names the inspection
   failure before any write is attempted. Reverted to `is_dir()`, the test fails.
-### Closed in the hundred and seventy-second round
-
-* **A plugin package removal ran before its installation record could be read.**
-  `src/web/pages/plugins.rs` folded a failed `list_plugin_installations` read
-  into "no managed source", deleted the package directory, then failed to delete
-  the record and left the managed upload archive behind. A failed read now
-  refuses with "not removed: plugin installation record could not be read",
-  before any file is touched.
-* **One web test pins it**: dropping the installation table and posting the
-  removal keeps the package file and archive and shows the read failure.
-  Reverted to the old `.ok()` fold, the package directory is deleted and the
-  test fails.
-### Closed in the hundred and seventy-first round
-
-* **A neo-cli runtime-root check reported a path it could not resolve as a root
-  mismatch.** `check_neo_cli_signing_runtime_root` used `unwrap_or` and
-  `unwrap_or_else` on `canonicalize`, so a permission or malformed-path error on
-  the working directory was compared as the raw path and answered with
-  "place a per-node neo-cli runtime" — advice for a mismatch nobody had
-  established. Both the binary and working directory now report "could not be
-  resolved" with the OS error; a genuinely missing working directory keeps the
-  normal comparison.
-* **One unit test pins it**: a working directory with an invalid path reports
-  the resolution failure and does not contain the hard-coded mismatch advice.
-  Reverted to the old fallback, the test fails.

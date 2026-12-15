@@ -49,6 +49,7 @@ fn an_archive(
         workspace_settings: Vec::new(),
         remote_servers: Vec::new(),
         runtime_catalog_profiles: Vec::new(),
+        runtime_installations: Vec::new(),
         runtime_signer_profiles: Vec::new(),
         neo_wallet_profiles: profiles,
         fast_sync_snapshots: Vec::new(),

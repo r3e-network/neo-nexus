@@ -1,3 +1,5 @@
+use std::{path::PathBuf, str::FromStr};
+
 use anyhow::{Context, Result};
 
 use crate::{
@@ -5,14 +7,15 @@ use crate::{
     repository::{RestoredN3CacheSource, RestoredNeoFsMonitor},
     runtime::{
         validate_runtime_catalog_profile, validate_runtime_signer_profile, RuntimeCatalogProfile,
-        RuntimeSignerProfile,
+        RuntimeInstallation, RuntimePlatform, RuntimeSignerProfile,
     },
+    types::NodeType,
     wallet::{validate_neo_wallet_profile, NeoWalletProfile},
 };
 
 use super::super::schema::{
     N3CacheSourceBackup, NeoFsMonitorBackup, NeoWalletProfileBackup, RemoteServerProfileBackup,
-    RuntimeCatalogProfileBackup, RuntimeSignerProfileBackup,
+    RuntimeCatalogProfileBackup, RuntimeInstallationBackup, RuntimeSignerProfileBackup,
 };
 
 pub(in crate::backup) fn restored_n3_cache_source(
@@ -63,6 +66,50 @@ pub(in crate::backup) fn restored_remote_server_profile(
     };
     validate_remote_server_profile(&profile)?;
     Ok(profile)
+}
+
+pub(in crate::backup) fn restored_runtime_installation(
+    backup: &RuntimeInstallationBackup,
+) -> Result<RuntimeInstallation> {
+    let package_id = backup.package_id.trim().to_string();
+    anyhow::ensure!(!package_id.is_empty(), "backup runtime package id is empty");
+    anyhow::ensure!(
+        !backup.label.trim().is_empty(),
+        "backup runtime package {package_id} has no label"
+    );
+    let node_type = NodeType::from_str(&backup.node_type)
+        .with_context(|| format!("backup runtime package {package_id} has invalid runtime"))?;
+    let version = backup.version.trim().to_string();
+    anyhow::ensure!(
+        !version.is_empty(),
+        "backup runtime package {package_id} has no version"
+    );
+    anyhow::ensure!(
+        !backup.os.trim().is_empty() && !backup.arch.trim().is_empty(),
+        "backup runtime package {package_id} has an invalid platform"
+    );
+    anyhow::ensure!(
+        !backup.binary_path.trim().is_empty(),
+        "backup runtime package {package_id} has no binary path"
+    );
+    let sha256 = crate::snapshots::normalize_sha256(&backup.sha256)
+        .with_context(|| format!("backup runtime package {package_id} has an invalid checksum"))?;
+    Ok(RuntimeInstallation {
+        package_id,
+        label: backup.label.trim().to_string(),
+        node_type,
+        version,
+        platform: RuntimePlatform {
+            os: backup.os.clone(),
+            arch: backup.arch.clone(),
+        },
+        binary_path: PathBuf::from(&backup.binary_path),
+        sha256,
+        signature_verified: backup.signature_verified,
+        signer_public_key: backup.signer_public_key.clone(),
+        bytes: backup.bytes,
+        installed_at_unix: backup.installed_at_unix,
+    })
 }
 
 pub(in crate::backup) fn restored_runtime_catalog_profile(

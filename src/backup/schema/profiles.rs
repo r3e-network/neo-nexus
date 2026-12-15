@@ -31,6 +31,26 @@ pub struct RuntimeCatalogProfileBackup {
     pub last_bytes: Option<u64>,
 }
 
+/// One installed runtime package record.
+///
+/// The record names the binary on disk; the file itself is not carried in the
+/// archive, just as a wallet profile does not carry its wallet file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeInstallationBackup {
+    pub package_id: String,
+    pub label: String,
+    pub node_type: String,
+    pub version: String,
+    pub os: String,
+    pub arch: String,
+    pub binary_path: String,
+    pub sha256: String,
+    pub signature_verified: bool,
+    pub signer_public_key: Option<String>,
+    pub bytes: u64,
+    pub installed_at_unix: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuntimeSignerProfileBackup {
     pub id: String,
