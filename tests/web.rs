@@ -1267,6 +1267,44 @@ fn a_monitor_refusal_lands_in_its_own_panel() {
     );
 }
 
+/// Federation interval bounds are checked rather than silently clamped: the
+/// form promises a range, and a value outside it used to be rewritten to the
+/// edge while the save reported plain success.
+#[test]
+fn a_federation_interval_outside_the_accepted_range_is_refused_not_clamped() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    for (raw, expected) in [
+        ("5", "Federation probe interval is too short"),
+        ("99999", "Federation probe interval is too long"),
+    ] {
+        let refused = post_form_as(
+            &http,
+            &session,
+            &format!("{base}/settings/federation"),
+            &format!("enabled=Enabled&interval_seconds={raw}"),
+        );
+        assert_eq!(refused.status(), 200, "the form comes back");
+        let body = refused.into_string().expect("utf-8 body");
+        assert!(body.contains(expected), "{body}");
+        assert_eq!(
+            body.matches(r#"id="federation-interval-error""#).count(),
+            1,
+            "{body}"
+        );
+    }
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    assert_eq!(
+        repo.load_remote_federation_monitor_policy()
+            .expect("policy")
+            .interval_seconds,
+        neo_nexus::federation::RemoteFederationMonitorPolicy::DEFAULT_INTERVAL_SECONDS,
+        "a refused save must leave the stored interval alone"
+    );
+}
+
 /// A blank webhook field means "keep what is stored". Echoing the redacted value
 /// back into the database would destroy the real target.
 #[test]

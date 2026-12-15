@@ -61,3 +61,34 @@ fn cached_file_state_separates_absence_from_other_contents() {
         Some("The cached file is no longer on disk. Cache the snapshot again first.".to_string())
     );
 }
+fn snapshot_fixture() -> FastSyncSnapshot {
+    FastSyncSnapshot {
+        id: "snap-1".to_string(),
+        label: "mainnet 100".to_string(),
+        network: Network::Mainnet,
+        node_type: NodeType::NeoGo,
+        source_path: std::path::PathBuf::from("snap.acc"),
+        source_url: None,
+        download_file_name: None,
+        download_max_bytes: 1024,
+        expected_sha256: "00".repeat(32),
+        cached_path: None,
+        verified_sha256: None,
+        verified_at_unix: None,
+        bytes: None,
+    }
+}
+
+/// A filtered view that matches nothing is not an empty snapshot inventory.
+#[test]
+fn an_empty_filtered_snapshot_table_does_not_claim_none_are_registered() {
+    let snapshot = snapshot_fixture();
+    let filtered = snapshot_table(&[], std::slice::from_ref(&snapshot), &[]);
+    assert!(
+        filtered.contains("No snapshot matches these filters"),
+        "{filtered}"
+    );
+    assert!(!filtered.contains("No snapshots registered"), "{filtered}");
+    let empty = snapshot_table(&[], &[], &[]);
+    assert!(empty.contains("No snapshots registered"), "{empty}");
+}

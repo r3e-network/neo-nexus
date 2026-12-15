@@ -338,7 +338,7 @@ fn render_body(
                 },
             ],
         ),
-        table = snapshot_table(visible, nodes),
+        table = snapshot_table(visible, all, nodes),
     )
 }
 
@@ -350,13 +350,26 @@ fn count(snapshots: &[FastSyncSnapshot], wanted: impl Fn(&FastSyncSnapshot) -> b
         .to_string()
 }
 
-fn snapshot_table(snapshots: &[FastSyncSnapshot], nodes: &[NodeConfig]) -> String {
+fn snapshot_table(
+    snapshots: &[FastSyncSnapshot],
+    all: &[FastSyncSnapshot],
+    nodes: &[NodeConfig],
+) -> String {
     if snapshots.is_empty() {
+        if all.is_empty() {
+            return html::empty_state(
+                "No snapshots registered",
+                "No fast-sync snapshot is registered in this workspace. Register one to attach it to \
+                 a compatible instance.",
+                "",
+            );
+        }
+        // A filtered view that matches nothing is not an empty inventory.
         return html::empty_state(
-            "No snapshots registered",
-            "No fast-sync snapshot is registered in this workspace. Register one to attach it to \
-             a compatible instance.",
-            "",
+            "No snapshot matches these filters",
+            "Fast-sync snapshots are registered in this workspace, but none match the filters \
+             above. Clear the filters to see them.",
+            r#"<a class="btn" href="/snapshots">Clear the filters</a>"#,
         );
     }
     let rows = snapshots

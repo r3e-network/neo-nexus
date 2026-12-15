@@ -9,6 +9,18 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and ninety-ninth round
+
+* **The fleet API did not report a node's restart hold or runtime pin.** The
+  node page and agent configuration tool exposed both guardrails, while
+  `/api/fleet` returned only labels and signer binding, so external monitors
+  could not tell a held or pinned node from a free one. Fleet nodes now carry
+  `restart_hold` and `version_pin` (null when unset), a failed read answers 500
+  instead of nulls, and the OpenAPI schema describes both fields.
+* **One web test pins it**: the fleet answer carries both fields for a guarded
+  node and nulls for a free one, and dropping either table fails the answer
+  with 500. Reverted to returning nulls, the test fails.
+
 ### Closed in the hundred and ninety-eighth round
 
 * **The agent configuration tool hid the node's restart hold and runtime pin.**

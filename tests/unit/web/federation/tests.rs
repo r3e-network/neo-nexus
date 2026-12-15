@@ -157,7 +157,11 @@ fn a_peer_that_was_never_polled_is_unknown() {
     assert!(!reading.is_current());
 
     let readings = std::collections::HashMap::from([("a".to_string(), reading)]);
-    let table = profile_table(&[peer], &readings);
+    let table = profile_table(
+        std::slice::from_ref(&peer),
+        std::slice::from_ref(&peer),
+        &readings,
+    );
     assert!(
         table.contains("Unknown"),
         "the row must not claim a status: {table}"
@@ -186,7 +190,11 @@ fn the_row_keeps_the_recorded_status_and_names_why_it_is_not_current() {
     );
     let readings = std::collections::HashMap::from([("a".to_string(), reading)]);
 
-    let table = profile_table(&[peer], &readings);
+    let table = profile_table(
+        std::slice::from_ref(&peer),
+        std::slice::from_ref(&peer),
+        &readings,
+    );
 
     assert!(
         table.contains("healthy"),
@@ -196,5 +204,36 @@ fn the_row_keeps_the_recorded_status_and_names_why_it_is_not_current() {
     assert!(
         table.contains("Not current (Disabled). Last recorded message:"),
         "the message must not read as a statement about the peer now: {table}"
+    );
+}
+/// A filter that matches nothing is not a workspace with no peers configured.
+#[test]
+fn an_empty_filtered_table_does_not_claim_no_servers_are_configured() {
+    let peer = profile("a", true, "https://a.example.com");
+    let readings = std::collections::HashMap::default();
+    let filtered = profile_table(std::slice::from_ref(&peer), &[], &readings);
+    assert!(
+        filtered.contains("No federation server matches these filters"),
+        "{filtered}"
+    );
+    assert!(!filtered.contains("No federation servers"), "{filtered}");
+    let empty = profile_table(&[], &[], &readings);
+    assert!(empty.contains("No federation servers"), "{empty}");
+}
+
+/// The removal review must not promise polling when the shared monitor is off.
+#[test]
+fn polling_description_names_a_stopped_monitor() {
+    assert_eq!(
+        polling_description(true, true),
+        "Polled for its public status on the federation interval"
+    );
+    assert_eq!(
+        polling_description(false, true),
+        "Not polled — recorded, but disabled"
+    );
+    assert_eq!(
+        polling_description(true, false),
+        "Not polled — the federation monitor is off"
     );
 }

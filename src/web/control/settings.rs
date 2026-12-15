@@ -271,8 +271,11 @@ pub async fn save_federation_monitor(
         let policy = RemoteFederationMonitorPolicy {
             enabled: settings::choice_is_enabled(&input.enabled),
             interval_seconds: interval,
+        };
+        if let Some(problem) = policy.validation_message() {
+            anyhow::bail!("{problem}");
         }
-        .normalized();
+        let policy = policy.normalized();
         let message = format!("federation monitor saved — {}", policy.describe());
         state
             .commands

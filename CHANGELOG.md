@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Confirming a backup restore now checks it is the archive that was
-  reviewed.** The review page returned only the path, so a file replaced
-  between review and confirmation applied a different archive under the
-  earlier approval. The review embeds a SHA-256 and size fingerprint, and a
-  confirmation without a matching fingerprint is refused and must be reviewed.
+- **Federation and snapshot pages stop misstating what is configured.** A
+  filter matching nothing claimed no snapshots or peers were registered, and
+  the peer removal review promised polling while the monitor was off. Filtered
+  empty states now say nothing matched, probe history notes its 12-row window,
+  and a federation interval outside 30 to 7200 seconds is refused, not clamped.
 
 ### Removed
 

@@ -671,6 +671,19 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and twenty-seventh round
+
+* **Federation and snapshot pages misreported filtered-empty and polling state.**
+  A filter that matched nothing rendered the unconfigured empty state on both
+  pages; the peer removal review looked only at the peer switch and promised
+  polling while the federation monitor was off; probe history showed 12 rows
+  without saying older probes exist; and an out-of-range federation interval
+  was clamped to 30 or 7200 while reporting success. Filtered-empty states now
+  name the filters, removal reads the monitor policy, probe history notes its
+  window, and the interval is validated before saving.
+* **Four tests pin it**: filtered-empty table states for both pages, the
+  polling description with the monitor off, and a web test refusing 5 and 99999
+  seconds without changing the stored 120.
 ### Closed in the two hundred and twenty-sixth round
 
 * **An archive replaced between review and confirmation was imported anyway.**
@@ -980,15 +993,3 @@ Nothing in them is open work.
   through confined and operator callers; the confined answer hides the other
   instances' ids and names while the operator answer carries them. Reverted to
   hiding the fields, the test fails.
-
-### Closed in the hundred and ninety-ninth round
-
-* **The fleet API did not report a node's restart hold or runtime pin.** The
-  node page and agent configuration tool exposed both guardrails, while
-  `/api/fleet` returned only labels and signer binding, so external monitors
-  could not tell a held or pinned node from a free one. Fleet nodes now carry
-  `restart_hold` and `version_pin` (null when unset), a failed read answers 500
-  instead of nulls, and the OpenAPI schema describes both fields.
-* **One web test pins it**: the fleet answer carries both fields for a guarded
-  node and nulls for a free one, and dropping either table fails the answer
-  with 500. Reverted to returning nulls, the test fails.

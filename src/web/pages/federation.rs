@@ -141,7 +141,7 @@ fn render_body(state: &WebState, params: &FederationQuery) -> anyhow::Result<Str
                 },
             ],
         ),
-        table = profile_table(&visible, &readings),
+        table = profile_table(&profiles, &visible, &readings),
     ))
 }
 
@@ -216,17 +216,27 @@ fn reason_badge(reason: &str) -> String {
 
 fn profile_table(
     profiles: &[RemoteServerProfile],
+    visible: &[RemoteServerProfile],
     readings: &std::collections::HashMap<String, ProbeReading>,
 ) -> String {
-    if profiles.is_empty() {
+    if visible.is_empty() {
+        if profiles.is_empty() {
+            return html::empty_state(
+                "No federation servers",
+                "A federation server is another NeoNexus workspace whose fleet summary this one \
+                 polls. Add its base URL below.",
+                "",
+            );
+        }
+        // A filter that matched nothing is not an unconfigured workspace.
         return html::empty_state(
-            "No federation servers",
-            "A federation server is another NeoNexus workspace whose fleet summary this one \
-             polls. Add its base URL below.",
-            "",
+            "No federation server matches these filters",
+            "Federation servers are configured in this workspace, but none match the filters \
+             above. Clear the filters to see them.",
+            r#"<a class="btn" href="/federation">Clear the filters</a>"#,
         );
     }
-    let rows = profiles
+    let rows = visible
         .iter()
         .map(|profile| {
             let reading = readings.get(&profile.id);
@@ -458,9 +468,17 @@ pub async fn probes(State(state): State<WebState>, Path(id): Path<String>) -> Re
         Ok(format!(
             r#"<h1>{name} probe history</h1>
 {back}
+{window_note}
 {table}"#,
             name = html::escape(&profile.name),
             back = html::breadcrumb(&[("Federation", "/federation"), ("Probe history", "")]),
+            window_note = if rows.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    r#"<p class="muted">Newest first; the latest {PROBE_WINDOW} probes are shown here. The workspace keeps up to 100 probes per server.</p>"#
+                )
+            },
             table = if rows.is_empty() {
                 html::empty_state(
                     "No probes recorded yet",
@@ -510,6 +528,21 @@ fn enabled_badge(enabled: bool) -> String {
         r#"<span class="{class}">{}</span>"#,
         if enabled { "enabled" } else { "disabled" }
     )
+}
+
+/// Whether this peer is being polled right now, for the removal review.
+///
+/// The list page warns when the federation monitor is off; the removal page
+/// used to look only at the peer's own switch and promised polling that a
+/// stopped monitor was not doing.
+fn polling_description(enabled: bool, monitor_enabled: bool) -> &'static str {
+    if !enabled {
+        "Not polled — recorded, but disabled"
+    } else if !monitor_enabled {
+        "Not polled — the federation monitor is off"
+    } else {
+        "Polled for its public status on the federation interval"
+    }
 }
 
 fn tri_state(raw: &str) -> Option<bool> {
@@ -668,15 +701,20 @@ pub async fn delete_form(State(state): State<WebState>, Path(id): Path<String>) 
         return Redirect::to(&flash.redirect("/federation")).into_response();
     };
 
+    let monitor = match state.workspace.load_remote_federation_monitor_policy() {
+        Ok(policy) => policy.normalized(),
+        Err(error) => {
+            let flash = html::Flash::danger(format!(
+                "The federation monitor policy could not be read ({error}), so it is unknown whether {id} is being polled; nothing was removed. Try again."
+            ));
+            return Redirect::to(&flash.redirect("/federation")).into_response();
+        }
+    };
     let detail = "The probe history stored for this peer is deleted with it. The peer's own \
                   deployment is not touched and nothing is sent to it, but the record of what it \
                   reported cannot be recovered: adding it back means entering its name and base URL \
                   again, and its history starts empty.";
-    let polling = if profile.enabled {
-        "Polled for its public status on the federation interval"
-    } else {
-        "Not polled — recorded, but disabled"
-    };
+    let polling = polling_description(profile.enabled, monitor.enabled);
     let description = if profile.description.trim().is_empty() {
         "—".to_string()
     } else {

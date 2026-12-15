@@ -306,6 +306,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   validator restored as a relay and any duty the target node held was cleared,
   with the summary reporting zero duties. Import validation now fails with the
   node and value named; absent or empty roles still restore as no duty.
+- **Confirming a backup restore now checks it is the archive that was
+  reviewed.** The review page returned only the path, so a file replaced
+  between review and confirmation applied a different archive under the
+  earlier approval. The review embeds a SHA-256 and size fingerprint, and a
+  confirmation without a matching fingerprint is refused and must be reviewed.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
