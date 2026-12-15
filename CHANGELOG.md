@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two replica path checks no longer fold a failed metadata read into a wrong
+  answer.** The offline replay destination check and the verified replica
+  publication check asked `Path::is_symlink()` / `is_dir()` / `try_exists()`, so a
+  permission or I/O error was reported as an invalid node directory, an existing
+  chain-data directory or an invalid replica path instead of naming the failed
+  inspection. Both now classify missing, directory, file, symlink and other
+  entries through one metadata result and propagate the OS error.
 - **A config generation output path that cannot be inspected says so.**
   `--generate-node-config` asked `Path::is_dir()`, which reports false on a
   metadata error: a malformed or unreadable output path fell through to the

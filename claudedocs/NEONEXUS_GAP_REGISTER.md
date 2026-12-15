@@ -663,6 +663,18 @@ Nothing in them is open work.
   managed config and requires `ApplicationConfiguration.Consensus.Enabled`
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
+### Closed in the hundred and seventy-fourth round
+
+* **Two replica path checks reported a failed inspection as a wrong path.**
+  `core/block_cache/replay.rs` and `repository/nodes_plugins/nodes/replica.rs`
+  used `is_symlink()`, `is_dir()` and `try_exists()` directly, folding a
+  metadata error into "Invalid node directory", "there is already chain data"
+  or "Invalid replica path". Both now classify missing, directory, file,
+  symlink and other entries from one metadata result and propagate the OS
+  error, leaving the existing messages for genuinely wrong paths.
+* **Two unit tests pin it**: a permission-denied classification reports the
+  inspection failure with its path, while directories, files and missing paths
+  keep their existing categories. Reverted to the old folding, both fail.
 ### Closed in the hundred and seventy-third round
 
 * **A config output path that cannot be inspected was treated as a file.**
@@ -979,18 +991,3 @@ Nothing in them is open work.
 * **One test pins it**: a publish failure handed a restore error, a restore
   that succeeded, and no previous package. Reverted, the test no longer
   compiles because the helper is gone.
-
-### Closed in the hundred and twelfth round
-
-* **Two confirmation pages rendered an unreadable directory as an absent one.**
-  The snapshot apply confirmation folded `std::fs::read_dir` into `.ok()` and
-  the plugin removal confirmation used `symlink_metadata(..).is_ok()`: a
-  permission refusal or a path that is not a directory read as "it does not
-  exist yet, and the apply creates it" on one page and as "the removal will
-  be refused rather than reported as done" on the other. Only `NotFound`
-  says the directory is absent now; any other failure is shown with its error
-  and says the page cannot tell whether the path exists or what it holds.
-* **One test pins each page**: a snapshot confirmation whose data directory is
-  a file, and a pure presence label handed a permission refusal. Reverted,
-  the first fails the assertion and the second no longer compiles because the
-  helper is gone.

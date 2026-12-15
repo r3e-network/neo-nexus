@@ -30,15 +30,15 @@ fn destination(repo: &Repository, node: &NodeConfig) -> Result<PathBuf> {
     let dir = node_workspace_path(&root, &node.id)?;
     let target = dir.join("data");
     for path in [&root, &dir] {
-        ensure!(
-            !path.is_symlink() && (!path.try_exists()? || path.is_dir()),
-            "Invalid node directory"
-        );
+        match path_entry_state(path)? {
+            PathEntryState::Missing | PathEntryState::Directory => {}
+            _ => anyhow::bail!("Invalid node directory"),
+        }
     }
-    ensure!(
-        !target.is_symlink() && !target.try_exists()?,
-        "已有链数据，回放仅适用于尚未启动且没有链数据目录的新节点。"
-    );
+    match path_entry_state(&target)? {
+        PathEntryState::Missing => {}
+        _ => anyhow::bail!("已有链数据，回放仅适用于尚未启动且没有链数据目录的新节点。"),
+    }
     Ok(target)
 }
 

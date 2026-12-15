@@ -112,10 +112,16 @@ impl Repository {
             .parent()
             .context("Missing workspace")?
             .join("nodes");
-        ensure!(
-            !root.is_symlink() && !data.is_symlink() && data.is_dir(),
-            "Invalid replica path"
-        );
+        match classify_replica_directory(&root, fs::symlink_metadata(&root))? {
+            ReplicaPathState::Missing | ReplicaPathState::Directory => {}
+            ReplicaPathState::Other => anyhow::bail!("Invalid replica path"),
+        }
+        match classify_replica_directory(data, fs::symlink_metadata(data))? {
+            ReplicaPathState::Directory => {}
+            ReplicaPathState::Missing | ReplicaPathState::Other => {
+                anyhow::bail!("Invalid replica path")
+            }
+        }
         fs::create_dir_all(&root)?;
         let dir = node_workspace_path(&root, &node.id)?;
         self.insert_nodes(vec![(node.clone(),vec![])],|tx,_,n|{
@@ -144,3 +150,29 @@ impl Repository {
         Ok(())
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReplicaPathState {
+    Missing,
+    Directory,
+    Other,
+}
+
+fn classify_replica_directory(
+    path: &Path,
+    metadata: std::io::Result<std::fs::Metadata>,
+) -> Result<ReplicaPathState> {
+    match metadata {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            anyhow::bail!("Invalid replica path")
+        }
+        Ok(metadata) if metadata.is_dir() => Ok(ReplicaPathState::Directory),
+        Ok(_) => Ok(ReplicaPathState::Other),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(ReplicaPathState::Missing),
+        Err(error) => anyhow::bail!("无法检查副本路径 {}（{error}）", path.display()),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/repository/replica_paths/tests.rs"]
+mod tests;

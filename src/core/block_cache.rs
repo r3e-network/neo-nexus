@@ -151,6 +151,34 @@ pub(crate) fn chain_database_file_exists(path: &Path) -> Result<bool> {
         }
     }
 }
+/// What a path entry is without following symbolic links.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PathEntryState {
+    Missing,
+    Directory,
+    File,
+    Symlink,
+    Other,
+}
+
+fn classify_path_entry(
+    path: &Path,
+    metadata: std::io::Result<std::fs::Metadata>,
+) -> Result<PathEntryState> {
+    match metadata {
+        Ok(metadata) if metadata.file_type().is_symlink() => Ok(PathEntryState::Symlink),
+        Ok(metadata) if metadata.is_dir() => Ok(PathEntryState::Directory),
+        Ok(metadata) if metadata.is_file() => Ok(PathEntryState::File),
+        Ok(_) => Ok(PathEntryState::Other),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(PathEntryState::Missing),
+        Err(error) => anyhow::bail!("无法检查路径 {}（{error}）", path.display()),
+    }
+}
+
+pub(crate) fn path_entry_state(path: &Path) -> Result<PathEntryState> {
+    classify_path_entry(path, std::fs::symlink_metadata(path))
+}
+
 fn reader(repo: &Repository) -> Result<Connection> {
     let db = Connection::open_with_flags(path(repo)?, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(Duration::from_secs(2))?;

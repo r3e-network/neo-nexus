@@ -170,3 +170,39 @@ fn a_chain_database_file_that_cannot_be_inspected_is_not_called_incomplete() -> 
     assert!(error.contains("无法检查链数据库文件"), "{error}");
     Ok(())
 }
+
+#[test]
+fn a_replay_path_entry_is_classified_without_folding_inspection_failures() -> Result<()> {
+    let path = std::path::Path::new("/workspace/nodes/example");
+    let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "not found");
+    assert_eq!(
+        super::super::classify_path_entry(path, Err(missing))?,
+        super::super::PathEntryState::Missing
+    );
+    let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "access denied");
+    let error = super::super::classify_path_entry(path, Err(denied))
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(error.contains("无法检查路径"), "{error}");
+    assert!(error.contains("access denied"), "{error}");
+    let directory = tempfile::tempdir()?;
+    let metadata = std::fs::symlink_metadata(directory.path())?;
+    assert_eq!(
+        super::super::classify_path_entry(directory.path(), Ok(metadata))?,
+        super::super::PathEntryState::Directory
+    );
+    let file = directory.path().join("data");
+    std::fs::write(&file, b"x")?;
+    let metadata = std::fs::symlink_metadata(&file)?;
+    assert_eq!(
+        super::super::classify_path_entry(&file, Ok(metadata))?,
+        super::super::PathEntryState::File
+    );
+    let absent = directory.path().join("absent");
+    assert_eq!(
+        super::super::path_entry_state(&absent)?,
+        super::super::PathEntryState::Missing
+    );
+    Ok(())
+}
