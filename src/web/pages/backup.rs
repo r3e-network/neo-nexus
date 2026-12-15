@@ -2,8 +2,10 @@
 //! events — the complete state snapshot exported via CLI or the browser. The
 //! page shows what exists and provides a button to generate a new archive.
 
+use anyhow::Context;
 use axum::{
-    extract::{RawQuery, State},
+    extract::{Path, RawQuery, State},
+    http::{header, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
 };
 
@@ -29,6 +31,50 @@ pub async fn backup_page(State(state): State<WebState>, RawQuery(flash): RawQuer
         &body,
     ))
     .into_response()
+}
+
+/// Download one completed workspace backup archive from the export directory.
+///
+/// The name is resolved through the same rule the listing uses, so only a
+/// regular archive file already listed on the page can be fetched; a path
+/// component, temporary file, unrelated file, directory or symlink is refused.
+pub async fn download_archive(
+    State(state): State<WebState>,
+    Path(file_name): Path<String>,
+) -> Response {
+    let export_dir = state.workspace_child_dir("export").join("backup");
+    let download_name = file_name.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+        let path = crate::backup::backup_archive_path(&export_dir, &file_name)?;
+        std::fs::read(&path)
+            .with_context(|| format!("backup archive {} could not be read", path.display()))
+    })
+    .await;
+    match outcome {
+        Ok(Ok(bytes)) => {
+            let mut response = bytes.into_response();
+            let headers = response.headers_mut();
+            headers.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            );
+            if let Ok(disposition) =
+                HeaderValue::from_str(&format!("attachment; filename=\"{download_name}\""))
+            {
+                headers.insert(header::CONTENT_DISPOSITION, disposition);
+            }
+            response
+        }
+        Ok(Err(error)) => {
+            log::warn!("backup archive download refused: {error:#}");
+            (StatusCode::NOT_FOUND, "backup archive not found").into_response()
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "backup download task unavailable",
+        )
+            .into_response(),
+    }
 }
 
 /// The page again, with the archive path the operator typed and the reason the
@@ -86,8 +132,9 @@ fn render_body(state: &WebState, restore: Option<(&str, &FieldErrors)>) -> anyho
                     .map(|archive| {
                         let path = export_dir.join(&archive.file_name);
                         let check = format!(
-                            r#"<form method="post" action="/backup/import" style="display:inline"><input type="hidden" name="archive_path" value="{}"><button type="submit" name="mode" value="validate" class="btn small">Check archive</button> <button type="submit" name="mode" value="import" class="btn small danger">Review restore</button></form>"#,
-                            html::escape(&path.to_string_lossy())
+                            r#"<a class="btn small" href="/backup/archive/{file}">Download</a> <form method="post" action="/backup/import" style="display:inline"><input type="hidden" name="archive_path" value="{path}"><button type="submit" name="mode" value="validate" class="btn small">Check archive</button> <button type="submit" name="mode" value="import" class="btn small danger">Review restore</button></form>"#,
+                            file = html::urlencoding_lite(&archive.file_name),
+                            path = html::escape(&path.to_string_lossy()),
                         );
                         html::row(&[
                             html::cell(&archive.file_name),

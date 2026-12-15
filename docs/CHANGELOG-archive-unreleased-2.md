@@ -714,3 +714,12 @@ source-quality gate enforces. Newer unreleased fixes stay in
   it. A chain left with fewer than two fresh members reports no reference head
   rather than comparing a node against itself. When the monitor policy cannot
   be read, the default interval is used instead of a hardcoded 15s.
+- **`--generate-node-config` no longer destroys the file it writes over.** The
+  path is one the operator names, and it may already hold a config somebody
+  edited: a rerun with different ports overwrote those edits, and the write
+  removed any plugin sidecar a bare render does not produce, with no copy left
+  behind. `--reconcile-node-config` has always saved one. The generator now does
+  too — for the primary file, every sidecar it replaces and every sidecar it
+  deletes, named `<file>.generate-bak.<timestamp>` — and both the text and JSON
+  reports list what it saved. A first generation has nothing to lose and reports
+  `backup: none` rather than littering a directory with empty copies.

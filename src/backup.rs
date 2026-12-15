@@ -10,7 +10,7 @@ mod workspace_importer;
 #[path = "../tests/unit/backup/documented/tests.rs"]
 mod documented_tests;
 
-pub use self::discovery::{list_backup_archives, BackupArchiveListing};
+pub use self::discovery::{backup_archive_path, list_backup_archives, BackupArchiveListing};
 pub use self::restore::restored_workspace_setting;
 pub use self::schema::{
     EventBackup, FastSyncSnapshotBackup, HermesAgentBackup, HermesSkillBackup, N3CacheSourceBackup,

@@ -957,13 +957,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The generated Hermes profile snippet omitted four tools.** The scoped
-  credential offered `get_workspace_events`, `get_monitoring_health`,
-  `get_role_capabilities` and `query_node_rpc`, but the config snippet an
-  operator pastes into the agent profile named none of them. The snippet now
-  lists every tool the confined credential is offered, and a unit test walks
-  the live confined catalogue so a later tool cannot be added without the
-  snippet following.
+- **Listed backup archives could not be downloaded from the console.** The
+  backup page showed each export's name, size and modification time and
+  offered check and restore, but an operator using a browser had no way to
+  take the archive off the host. Each row now links to a download endpoint
+  that serves only a regular backup archive already in the export directory
+  and refuses other names, temporary files, directories, symlinks and path
+  traversal.
 
 ### Removed
 

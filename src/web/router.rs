@@ -316,6 +316,10 @@ pub fn build_router(state: WebState) -> Router {
             get(pages::backup::backup_page).post(control::handle_backup_export),
         )
         .route("/backup/import", post(control::handle_backup_import))
+        .route(
+            "/backup/archive/{file_name}",
+            get(pages::backup::download_archive),
+        )
         .route("/signer", get(pages::signer::signer))
         .route(
             "/signer/backends",

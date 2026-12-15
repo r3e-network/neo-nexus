@@ -871,6 +871,13 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   label that the node page and copilot tool already showed. Each node now
   carries `ws_port`, `lab_magic` and `health` (null when absent), taken from
   the same inventory snapshot, and the OpenAPI schema documents them.
+- **The generated Hermes profile snippet omitted four tools.** The scoped
+  credential offered `get_workspace_events`, `get_monitoring_health`,
+  `get_role_capabilities` and `query_node_rpc`, but the config snippet an
+  operator pastes into the agent profile named none of them. The snippet now
+  lists every tool the confined credential is offered, and a unit test walks
+  the live confined catalogue so a later tool cannot be added without the
+  snippet following.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -981,15 +988,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   resolves only for a signing duty, exactly as the CLI does and as
   `prepare_node_signer_launch` and `expected_config_context` already assumed;
   a signing duty with no key bound is still refused.
-- **`--generate-node-config` no longer destroys the file it writes over.** The
-  path is one the operator names, and it may already hold a config somebody
-  edited: a rerun with different ports overwrote those edits, and the write
-  removed any plugin sidecar a bare render does not produce, with no copy left
-  behind. `--reconcile-node-config` has always saved one. The generator now does
-  too — for the primary file, every sidecar it replaces and every sidecar it
-  deletes, named `<file>.generate-bak.<timestamp>` — and both the text and JSON
-  reports list what it saved. A first generation has nothing to lose and reports
-  `backup: none` rather than littering a directory with empty copies.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

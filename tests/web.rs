@@ -21091,6 +21091,60 @@ fn backup_page_lists_written_archives_and_skips_other_files() {
         3,
         "the restore form and both archive check forms post to the import route: {page}"
     );
+    assert_eq!(
+        page.matches(r#"href="/backup/archive/neonexus-backup-200.json""#)
+            .count(),
+        1,
+        "each listed archive offers a download link: {page}"
+    );
+    let download = into_response(
+        http.get(&format!("{base}/backup/archive/neonexus-backup-200.json"))
+            .set("cookie", &session)
+            .call(),
+    );
+    assert_eq!(download.status(), 200);
+    assert_eq!(
+        download.header("content-type").unwrap_or_default(),
+        "application/json"
+    );
+    assert!(
+        download
+            .header("content-disposition")
+            .unwrap_or_default()
+            .contains("neonexus-backup-200.json"),
+        "the download names the archive"
+    );
+    assert_eq!(
+        download.into_string().expect("archive body"),
+        "{}",
+        "the download carries the archive bytes"
+    );
+    let anonymous = into_response(
+        http.get(&format!("{base}/backup/archive/neonexus-backup-200.json"))
+            .call(),
+    );
+    assert_ne!(
+        anonymous.status(),
+        200,
+        "an anonymous caller cannot download"
+    );
+    for name in [
+        "notes.txt",
+        "neonexus-backup-300.json.tmp",
+        "neonexus-backup-400.json",
+        "..%2Fneonexus.db",
+    ] {
+        let refused = into_response(
+            http.get(&format!("{base}/backup/archive/{name}"))
+                .set("cookie", &session)
+                .call(),
+        );
+        assert_eq!(
+            refused.status(),
+            404,
+            "only plain completed backup archives may be downloaded, refused {name}"
+        );
+    }
 }
 
 #[test]

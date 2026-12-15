@@ -955,3 +955,17 @@ Nothing in this archive is open work; earlier closures stay in
   trigger stands it stays pending with no entry, then dropping the trigger
   writes exactly one entry and further ticks add none. Dropping the pending
   entry on failure, the assertion fails.
+
+### Closed in the two hundred and sixty-sixth round
+
+* **Agent status and diagnosis did not say a bound signer backend was missing.**
+  `get_node_status` printed only the backend and key ids, and `diagnose_node`
+  carried only whether a signer was bound, so a copilot could see an unusable
+  binding as present without noticing the backend was not loaded in this
+  workbench. The status line now names the backend kind when loaded or says it
+  is not loaded, diagnosis reports `signer_backend_loaded` and adds a next
+  check naming the backend when it is missing, and both follow a live reload.
+* **One web test pins it**: with the bound backend removed from the reloaded
+  registry, status names it not loaded and diagnosis reports false with the next
+  check; restoring the registry flips both to loaded and true. Hardcoding the
+  diagnostic flag true, the assertion fails.
