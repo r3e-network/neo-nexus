@@ -21017,3 +21017,45 @@ fn an_agent_can_read_the_workspace_backup_archives() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn backup_page_lists_written_archives_and_skips_other_files() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let export_dir = server.state.workspace_child_dir("export").join("backup");
+    std::fs::create_dir_all(&export_dir).expect("backup dir");
+    let empty = get_page(&http, &session, &format!("{base}/backup"))
+        .into_string()
+        .expect("html");
+    assert!(empty.contains("Export directory exists."), "{empty}");
+    assert!(
+        empty.contains("no completed backup archive"),
+        "an empty export directory must say no archive is there yet: {empty}"
+    );
+    std::fs::write(export_dir.join("neonexus-backup-100.json"), b"{\"a\":1}").expect("old backup");
+    std::fs::write(export_dir.join("neonexus-backup-200.json"), b"{}").expect("new backup");
+    std::fs::write(export_dir.join("neonexus-backup-300.json.tmp"), b"tmp").expect("temp file");
+    std::fs::create_dir_all(export_dir.join("neonexus-backup-400.json"))
+        .expect("directory with backup name");
+    std::fs::write(export_dir.join("notes.txt"), b"notes").expect("notes");
+    let page = get_page(&http, &session, &format!("{base}/backup"))
+        .into_string()
+        .expect("html");
+    assert!(page.contains("Backup archives"), "{page}");
+    let newer = page
+        .find("neonexus-backup-200.json")
+        .expect("newer archive");
+    let older = page
+        .find("neonexus-backup-100.json")
+        .expect("older archive");
+    assert!(newer < older, "newest archive must be listed first: {page}");
+    assert!(!page.contains("notes.txt"), "{page}");
+    assert!(!page.contains("neonexus-backup-300"), "{page}");
+    assert!(!page.contains("neonexus-backup-400.json"), "{page}");
+    assert!(
+        !page.contains("no completed backup archive"),
+        "a listed archive clears the empty note: {page}"
+    );
+}

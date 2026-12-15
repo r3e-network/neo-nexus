@@ -957,14 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent could not read the workspace backup archives.** Safety
-  snapshots written to the workspace export directory were not visible to
-  Hermes, so a copilot could not say whether a backup archive already existed
-  or how large it was. The new `get_workspace_backups` tool reports the
-  export directory state and lists completed archives newest first with size
-  and modification time, skipping temp files without exposing host paths;
-  extra arguments are refused and a confined credential is neither offered
-  nor allowed to call it.
+- **The backup page did not list the archives in its export directory.** It
+  said the directory existed while leaving the operator to find file names
+  by hand. It now lists completed backup archives newest first with size and
+  modification time, says when the directory has none yet, and reports an
+  unreadable listing as an error rather than as an empty directory.
 
 ### Removed
 

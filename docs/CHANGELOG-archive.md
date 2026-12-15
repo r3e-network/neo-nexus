@@ -739,6 +739,14 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   stage, import mode, cached file state and compatible nodes, with no host
   path or URL; extra arguments are refused and a confined credential is
   neither offered nor allowed to call it.
+- **An agent could not read the workspace backup archives.** Safety
+  snapshots written to the workspace export directory were not visible to
+  Hermes, so a copilot could not say whether a backup archive already existed
+  or how large it was. The new `get_workspace_backups` tool reports the
+  export directory state and lists completed archives newest first with size
+  and modification time, skipping temp files without exposing host paths;
+  extra arguments are refused and a confined credential is neither offered
+  nor allowed to call it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -977,19 +985,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
 - **A busy database no longer blocks starting, stopping or restarting a node
   from the browser.** The external-process sweep held the supervisor lock across
   its database read on every tick; the read now happens before the lock is taken.
-- **The documented peer-health thresholds are the ones the code applies.** The
-  reference described a `min_expected_peers` setting that exists nowhere: the
-  classification is fixed at 0 / 1–2 / 3+ peers, and a reply that cannot be
-  parsed is counted as zero peers rather than reported as unknown.
-- **Parallel agent tool calls can no longer overspend an hourly budget.** Every
-  budgeted tool — restart, stop, start, smoke sweep, safety snapshot, skill
-  proposal and skill outcome report — counted this node's journal and then acted,
-  so two calls arriving together both read a count under the limit and both
-  acted: a model firing parallel tool calls spent more than the budget it was
-  held to, and the journal recorded the overspend. The count and the action are
-  now one step per node, held from before the count is read until the action has
-  finished. Nodes never wait on each other and the read-only tools never take
-  the lock.
 
 ## Released versions
 

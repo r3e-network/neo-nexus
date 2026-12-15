@@ -582,3 +582,16 @@ source-quality gate enforces. Newer unreleased fixes stay in
   overtaken attempts it holds a read transaction, so writers wait behind the
   read rather than racing it. Nothing blocks during the ordinary attempts:
   the fence holds no lock, so the supervisor keeps writing exactly as before.
+- **The documented peer-health thresholds are the ones the code applies.** The
+  reference described a `min_expected_peers` setting that exists nowhere: the
+  classification is fixed at 0 / 1–2 / 3+ peers, and a reply that cannot be
+  parsed is counted as zero peers rather than reported as unknown.
+- **Parallel agent tool calls can no longer overspend an hourly budget.** Every
+  budgeted tool — restart, stop, start, smoke sweep, safety snapshot, skill
+  proposal and skill outcome report — counted this node's journal and then acted,
+  so two calls arriving together both read a count under the limit and both
+  acted: a model firing parallel tool calls spent more than the budget it was
+  held to, and the journal recorded the overspend. The count and the action are
+  now one step per node, held from before the count is read until the action has
+  finished. Nodes never wait on each other and the read-only tools never take
+  the lock.

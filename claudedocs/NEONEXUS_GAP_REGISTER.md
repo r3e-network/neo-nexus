@@ -155,6 +155,18 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and seventh round
+
+* **The backup page did not list archives in its export directory.** It only
+  claimed the directory existed, leaving the operator to find archive file
+  names by hand before restoring. It now lists completed archives newest
+  first with size and modification time using the shared backup archive
+  listing, says when the directory has none yet, and shows an unreadable
+  listing as an error instead of an empty directory.
+* **One web test pins it**: an empty export directory shows the empty note,
+  written archives appear newest first with a temp file, unrelated file and
+  directory-named entry skipped, and the listed archive clears the empty
+  note. Dropping the listing, filter or order fails the assertions.
 ### Closed in the three hundred and sixth round
 
 * **An agent could not read the workspace backup archives.** Safety
@@ -976,15 +988,3 @@ Nothing in them is open work.
   the create and edit forms still save the node and its port change and both
   flashes name the missing entry. Reverted to returning nothing from the
   journal helper, the create flash assertion fails.
-### Closed in the two hundred and forty-seventh round
-
-* **Node binding and detail actions swallowed a failed journal write.** Signer
-  and wallet binding saves, the autonomous-healing toggle, Hermes token
-  provisioning and the node page RPC console recorded their audit event with
-  `let _ =`, so a refused insert still produced an ordinary answer. Each now
-  logs the failure and names the missing entry in its flash or a page notice
-  while keeping the completed action and the one-time secret.
-* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
-  both bindings clear, the healing grant flips, token provisioning still shows
-  its page and the console still answers, and each response names the missing
-  entry. Reverted to dropping the signer note, the signer flash fails.

@@ -681,3 +681,16 @@ Nothing in this archive is open work; earlier closures stay in
   access key creation still shows the secret, deletion completes, the watchdog
   policy saves and the integrity check runs, and each answer names the missing
   entry. Reverted to dropping the policy note, the watchdog flash fails.
+
+### Closed in the two hundred and forty-seventh round
+
+* **Node binding and detail actions swallowed a failed journal write.** Signer
+  and wallet binding saves, the autonomous-healing toggle, Hermes token
+  provisioning and the node page RPC console recorded their audit event with
+  `let _ =`, so a refused insert still produced an ordinary answer. Each now
+  logs the failure and names the missing entry in its flash or a page notice
+  while keeping the completed action and the one-time secret.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  both bindings clear, the healing grant flips, token provisioning still shows
+  its page and the console still answers, and each response names the missing
+  entry. Reverted to dropping the signer note, the signer flash fails.

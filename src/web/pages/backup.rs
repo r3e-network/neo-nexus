@@ -67,6 +67,38 @@ fn render_body(state: &WebState, restore: Option<(&str, &FieldErrors)>) -> anyho
 
     let export_dir = state.workspace_child_dir("export").join("backup");
     let export_state = classify_export_directory(std::fs::metadata(&export_dir));
+    let archive_listing = match &export_state {
+        ExportDirectoryState::Directory => match crate::backup::list_backup_archives(&export_dir) {
+            Err(error) => html::notice(
+                "danger",
+                &format!(
+                    "The backup archives in {} could not be read: {error}",
+                    export_dir.display()
+                ),
+            ),
+            Ok(archives) if archives.is_empty() => html::notice(
+                "",
+                "The export directory exists but no completed backup archive is in it yet.",
+            ),
+            Ok(archives) => {
+                let rows = archives
+                    .iter()
+                    .map(|archive| {
+                        html::row(&[
+                            html::cell(&archive.file_name),
+                            html::cell(&crate::core::operations::format_bytes(archive.bytes)),
+                            html::raw_cell(&crate::web::time::time_cell(archive.modified_at_unix)),
+                        ])
+                    })
+                    .collect::<Vec<_>>();
+                format!(
+                    "<h2>Backup archives</h2>{}",
+                    html::table(&["Archive", "Size", "Modified"], &rows)
+                )
+            }
+        },
+        _ => String::new(),
+    };
 
     Ok(format!(
         r#"<h1>Workspace backup</h1>
@@ -74,6 +106,7 @@ fn render_body(state: &WebState, restore: Option<(&str, &FieldErrors)>) -> anyho
 {description}
 {limits}
 {export_status}
+{archive_listing}
 {actions}"#,
         tiles = html::cards(&[
             ("Nodes", nodes.len().to_string()),
@@ -136,6 +169,7 @@ fn render_body(state: &WebState, restore: Option<(&str, &FieldErrors)>) -> anyho
                 ),
             ),
         },
+        archive_listing = archive_listing,
         // Posts to the route that exists. This read "/backup/export", which is
         // registered nowhere, so the page's only button 404'd and a workspace
         // backup could not be taken from the console at all.
