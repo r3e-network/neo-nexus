@@ -152,27 +152,30 @@ fn probe_neox_mempool(
     agent: &ureq::Agent,
     endpoint: &str,
 ) -> Result<MempoolTelemetry, ChainQueryError> {
-    // Try eth_getBlockTransactionCountByNumber(["pending"])
-    let total_count = if let Ok(res) = call(
+    // Try eth_getBlockTransactionCountByNumber(["pending"]). A reply that
+    // cannot be read as a count is no more usable than a failed call, so it
+    // falls through to txpool_status instead of failing the whole probe while
+    // a supported method is still available.
+    let pending = call(
         agent,
         endpoint,
         "eth_getBlockTransactionCountByNumber",
         json!(["pending"]),
-    ) {
-        reply_quantity(&res).ok_or_else(|| {
-            ChainQueryError::Unexpected(
-                "eth_getBlockTransactionCountByNumber answered without a count".to_string(),
-            )
-        })?
-    } else {
-        // Fallback: txpool_status
-        let res = call(agent, endpoint, "txpool_status", json!([]))?;
-        let field = |name: &str| {
-            res.get(name).and_then(reply_quantity).ok_or_else(|| {
-                ChainQueryError::Unexpected(format!("txpool_status answered without {name}"))
-            })
-        };
-        field("pending")? + field("queued")?
+    )
+    .ok()
+    .and_then(|res| reply_quantity(&res));
+    let total_count = match pending {
+        Some(total_count) => total_count,
+        None => {
+            // Fallback: txpool_status
+            let res = call(agent, endpoint, "txpool_status", json!([]))?;
+            let field = |name: &str| {
+                res.get(name).and_then(reply_quantity).ok_or_else(|| {
+                    ChainQueryError::Unexpected(format!("txpool_status answered without {name}"))
+                })
+            };
+            field("pending")? + field("queued")?
+        }
     };
 
     let congestion = classify_congestion(total_count);

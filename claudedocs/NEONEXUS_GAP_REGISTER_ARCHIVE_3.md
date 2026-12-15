@@ -9,6 +9,22 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and ninety-fourth round
+
+* **Workspace backups dropped every automatic cache source.** The per-network
+  N3 block-cache source and size limit live in `n3_cache_sources`, so an
+  archive restored a workspace whose automatic caching had silently stopped.
+  The archive now carries a defaulted `n3_cache_sources` list (legacy archives
+  still load); export reads the policies, validation refuses malformed,
+  duplicate or non-N3 sources, restore replaces the named networks in the same
+  transaction while other networks keep theirs and a node a kept network
+  depends on is refused, and the summaries and confirmation page count them.
+* **Three domain tests pin it**: a cache source survives a snapshot and import
+  round trip and is counted; malformed, duplicate, unknown or non-N3 sources
+  are refused; and a legacy archive keeps target sources while a node conflict
+  with a kept network is refused before any write. Reverted to skipping the
+  restore write, all three fail.
+
 ### Closed in the hundred and ninety-third round
 
 * **Workspace backups dropped every node's inspection source and identity

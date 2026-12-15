@@ -671,6 +671,16 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and twentieth round
+
+* **A Neo X mempool probe failed instead of asking txpool_status.** When
+  eth_getBlockTransactionCountByNumber answered null or a value that was not a
+  count, the probe returned Unexpected and never tried txpool_status, while the
+  Neo N3 path already fell back for an unreadable detailed reply. Both a failed
+  call and an unreadable reply now reach the fallback.
+* **One unit test pins it**: a stub node answering the pending count with null
+  and txpool_status with 500 pending and 200 queued reports 700 and elevated;
+  reverting the fallback fails the probe.
 ### Closed in the two hundred and nineteenth round
 
 * **A local wallet password changed after startup was accepted for native
@@ -976,19 +986,3 @@ Nothing in them is open work.
   trip and are counted; a legacy archive without the field validates and clears
   the overwritten watches; and an unknown duty, duplicate watch or list above
   32 entries is refused. Reverted to skipping the restore write, two tests fail.
-
-### Closed in the hundred and ninety-fourth round
-
-* **Workspace backups dropped every automatic cache source.** The per-network
-  N3 block-cache source and size limit live in `n3_cache_sources`, so an
-  archive restored a workspace whose automatic caching had silently stopped.
-  The archive now carries a defaulted `n3_cache_sources` list (legacy archives
-  still load); export reads the policies, validation refuses malformed,
-  duplicate or non-N3 sources, restore replaces the named networks in the same
-  transaction while other networks keep theirs and a node a kept network
-  depends on is refused, and the summaries and confirmation page count them.
-* **Three domain tests pin it**: a cache source survives a snapshot and import
-  round trip and is counted; malformed, duplicate, unknown or non-N3 sources
-  are refused; and a legacy archive keeps target sources while a node conflict
-  with a kept network is refused before any write. Reverted to skipping the
-  restore write, all three fail.

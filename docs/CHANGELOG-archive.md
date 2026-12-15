@@ -271,6 +271,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   that followed failed, the page dropped the token and showed only the failure
   — after a rotation the previous token was already dead, losing the caller's
   only credential. The failure page now keeps the token and shown-once notice.
+- **A local wallet's password is re-checked before a node is pointed at it.**
+  The native-service path handed a password file's current contents to node
+  configuration without proving it still unlocked the pinned account, so a
+  changed file was written and only failed when the node started. The password
+  must now decrypt the pinned account and match the key held since startup.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
