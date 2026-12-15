@@ -535,21 +535,33 @@ pub(crate) async fn sign(
     });
     match outcome {
         Ok(Ok(Delivery::Submitted(_))) => back(&node),
-        Ok(Ok(Delivery::Download(bytes,disposition))) => (
+        Ok(Ok(Delivery::Download(bytes, disposition))) => (
             [
                 (header::CONTENT_TYPE, "application/json"),
-                (
-                    header::CONTENT_DISPOSITION,
-                    disposition,
-                ),
+                (header::CONTENT_DISPOSITION, disposition),
                 (header::CACHE_CONTROL, "no-store"),
             ],
             bytes,
         )
             .into_response(),
-        _ => (StatusCode::CONFLICT, Html(html::layout("AI assistant", "assistant", "",
-            r#"<h2>签名请求未完成</h2><p>本次确认已失效。请核对工作台令牌、手续费和完整交易 ID 或签名摘要，检查节点、核验记录与签名策略。</p>
-            <p>如果选择了提交，请先用交易 ID 查回执和事件记录，避免重复转账。</p><a class="btn" href="/assistant">返回助手</a>"#))).into_response(),
+        other => {
+            let reason = match other {
+                Ok(Err(error)) => format!("{error:#}"),
+                Err(error) => format!("签名任务未完成：{error}"),
+                Ok(Ok(_)) => "签名请求没有返回结果。".to_string(),
+            };
+            let reason = crate::redaction::redact_sensitive_text(&reason);
+            let body = format!(
+                r#"<h2>签名请求未完成</h2>{}<p>本次确认已失效。请核对工作台令牌、手续费和完整交易 ID 或签名摘要，检查节点、核验记录与签名策略。</p>
+            <p>如果选择了提交，请先用交易 ID 查回执和事件记录，避免重复转账。</p><a class="btn" href="/assistant">返回助手</a>"#,
+                html::notice("danger", &format!("签名未完成：{reason}"))
+            );
+            (
+                StatusCode::CONFLICT,
+                Html(html::layout("AI assistant", "assistant", "", &body)),
+            )
+                .into_response()
+        }
     }
 }
 

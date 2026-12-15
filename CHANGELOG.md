@@ -957,11 +957,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A stopped transaction cross-check names a missing journal entry.** N3
-  witness and Neo X estimate cross-checks dropped failed
-  `chain-comparison-changed` writes and returned only the failure. The error
-  now keeps its reason and states the audit entry was not recorded, while the
-  transaction still fails the check.
+- **A refused assistant signature says why it failed.** The signing endpoint
+  answered every refusal with one generic page, so a mistyped fee, changed node
+  or signer refusal read the same. The page now shows the redacted reason in a
+  danger notice while keeping the single-use warning and receipt advice.
 
 ### Removed
 

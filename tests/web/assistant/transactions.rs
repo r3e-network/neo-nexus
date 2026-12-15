@@ -191,7 +191,13 @@ fn sign_only_the_reviewed_native_call_and_keep_the_download_out_of_chat() {
         "candidate=031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e",
     );
     assert!(vote.contains("投票给候选人"));
-    assert_eq!(sign(&chat, &vote, "0.012", TOKEN).status(), 409);
+    let wrong_fee = sign(&chat, &vote, "0.012", TOKEN);
+    assert_eq!(wrong_fee.status(), 409);
+    let refusal = wrong_fee.into_string().unwrap_or_default();
+    assert!(
+        refusal.contains("签名未完成") && refusal.contains("手续费不匹配"),
+        "the refusal page must state why signing failed: {refusal}"
+    );
     let own_key = "candidate=031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e";
     let register = review("注册候选人", own_key);
     assert!(register.contains("注册候选人") && register.contains("注册价格"));

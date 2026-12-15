@@ -155,6 +155,17 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and seventy-second round
+
+* **An assistant signing refusal hid its reason behind one generic page.** The
+  assistant signing endpoint answered every failed or refused signature with
+  the same page, so a mistyped fee, a changed node or a signer policy refusal
+  were indistinguishable. The page now shows the redacted error in a danger
+  notice above the single-use warning and receipt advice, covering both a
+  returned failure and a join error, with no token or payload disclosure.
+* **One web test pins it**: signing a reviewed vote with the wrong fee still
+  answers conflict, and the page now states the signature did not complete and
+  names the fee mismatch. Removing the reason notice, the assertion fails.
 ### Closed in the two hundred and seventy-first round
 
 * **A stopped transaction cross-check dropped its journal entry when the write
@@ -978,14 +989,3 @@ Nothing in them is open work.
   each journal one entry naming the cause (not once per round, and again after
   recovery), and a blocked timeline insert is named on the state change.
   Reverted to the swallowed writes, all three fail.
-
-### Closed in the two hundred and fourth round
-
-* **The node monitoring panel reported an unreadable sample history as not
-  enough history.** Its sample query used `unwrap_or_default()`, so a failed
-  read rendered the "not enough sampled history yet" message as though no
-  rounds existed. The panel now shows a warning naming the read failure and
-  stating that it does not mean no samples were recorded.
-* **One unit test pins it**: the chart helper renders the warning for an error
-  and never the no-history message. Reverted to the old wording, the test
-  fails.

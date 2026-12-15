@@ -152,3 +152,14 @@ Nothing in this archive is open work; earlier closures stay in
 * **Two web tests pin it**: confined and operator config answers carry the
   binding, fleet guarded and free nodes carry it or null, and dropping the
   wallet table fails the fleet answer with 500. Reverted to null, both fail.
+
+### Closed in the two hundred and fourth round
+
+* **The node monitoring panel reported an unreadable sample history as not
+  enough history.** Its sample query used `unwrap_or_default()`, so a failed
+  read rendered the "not enough sampled history yet" message as though no
+  rounds existed. The panel now shows a warning naming the read failure and
+  stating that it does not mean no samples were recorded.
+* **One unit test pins it**: the chart helper renders the warning for an error
+  and never the no-history message. Reverted to the old wording, the test
+  fails.

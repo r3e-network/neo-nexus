@@ -521,6 +521,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   `runtime-fleet-upgrade-run` writes, losing the only record that a pass was
   triggered or completed. Refused events are now kept and written on a later
   pass, once each, while the pass itself still runs.
+- **A stopped transaction cross-check names a missing journal entry.** N3
+  witness and Neo X estimate cross-checks dropped failed
+  `chain-comparison-changed` writes and returned only the failure. The error
+  now keeps its reason and states the audit entry was not recorded, while the
+  transaction still fails the check.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
