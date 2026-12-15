@@ -745,3 +745,12 @@ source-quality gate enforces. Newer unreleased fixes stay in
   with its own on-disk column. The Plugins page and the node's configuration
   tab now check the files the record names and say `record only — files
   missing` when they are not there.
+- **A restored procedure this build cannot run is no longer switched on.**
+  Every path that writes a procedure checks it against the tool catalogue —
+  the agent's own proposal, the form an operator writes with, and the review
+  that switches one on — and a restore checked none of them, so an archive
+  written by another build could hand this workspace a procedure that was
+  switched on and named a tool that no longer exists. It lands `proposed`
+  instead, which is where a procedure this build cannot run belongs, and the
+  validation summary, the import summary, the CLI text and the restore
+  confirmation page all report how many were restored that way.

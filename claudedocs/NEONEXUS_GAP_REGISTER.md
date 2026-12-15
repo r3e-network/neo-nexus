@@ -157,6 +157,17 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and thirty-second round
+
+* **Readiness diagnostics queried duties and lab membership per node.** The
+  dashboard, Operations page and readiness API already load every node duty
+  and can load lab membership once, yet each node configuration context
+  opened SQLite again for both, adding two reads per node on every visit.
+  ConfigContextSource::with_fleet_context now takes those maps and
+  expected_config_context_with_parts builds the same context without
+  re-reading them, while existing per-node callers keep their lookup.
+* **One domain test pins it**: a node with a recorded duty produces identical
+  diagnostics through the preloaded source and the per-node source.
 ### Closed in the three hundred and thirty-first round
 
 * **A pending upgrade acceptance was visible only on its subject node.** The
@@ -978,17 +989,3 @@ Nothing in them is open work.
 * **One web test pins it**: signing a reviewed vote with the wrong fee still
   answers conflict, and the page now states the signature did not complete and
   names the fee mismatch. Removing the reason notice, the assertion fails.
-### Closed in the two hundred and seventy-first round
-
-* **A stopped transaction cross-check dropped its journal entry when the write
-  failed.** The N3 witness cross-check and the Neo X estimate cross-check both
-  wrote `chain-comparison-changed` through an error branch that discarded the
-  write result, so a momentary journal refusal left only the failure with no
-  audit entry. A shared helper now journals the redacted warning and, when the
-  journal refuses it, returns an error that keeps the original reason and says
-  the audit entry was not recorded.
-* **One unit test pins it**: the helper records a warning event named for the
-  node when the journal accepts it and returns the error unchanged; under a
-  trigger refusing inserts the returned error carries the original reason, the
-  missing-entry note and the trigger message while no event is added.
-  Dropping the note, the assertion fails.

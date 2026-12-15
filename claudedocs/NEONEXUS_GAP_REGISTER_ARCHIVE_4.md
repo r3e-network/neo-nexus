@@ -379,3 +379,18 @@ Nothing in this archive is open work; earlier closures stay in
   makes the pending journal hold the event with nothing recorded; after the
   trigger drops the next flush writes exactly one entry and a further flush
   adds none. Dropping the retained event on failure, the assertion fails.
+
+### Closed in the two hundred and seventy-first round
+
+* **A stopped transaction cross-check dropped its journal entry when the write
+  failed.** The N3 witness cross-check and the Neo X estimate cross-check both
+  wrote `chain-comparison-changed` through an error branch that discarded the
+  write result, so a momentary journal refusal left only the failure with no
+  audit entry. A shared helper now journals the redacted warning and, when the
+  journal refuses it, returns an error that keeps the original reason and says
+  the audit entry was not recorded.
+* **One unit test pins it**: the helper records a warning event named for the
+  node when the journal accepts it and returns the error unchanged; under a
+  trigger refusing inserts the returned error carries the original reason, the
+  missing-entry note and the trigger message while no event is added.
+  Dropping the note, the assertion fails.

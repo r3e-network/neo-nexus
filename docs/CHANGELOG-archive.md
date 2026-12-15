@@ -905,6 +905,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   matched no row and the false result was reported as an absent enrolment.
   The endpoint now checks that the instance is registered and answers `404`
   when it is not, while a registered node with no agent keeps its refusal.
+- **A pending upgrade acceptance was visible only on its subject node.** The
+  node detail page showed the acceptance, but the operations overview did
+  not show which acceptance was pending or which other nodes on the same
+  client, network and lab scope it held back. The Operations page now lists
+  each pending acceptance with its subject link, scope, summary and the
+  nodes it holds, using the same workspace reviews the copilot tool reads.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -984,15 +990,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   panel names the step that cannot run, so neither an agent nor an operator
   reads "enabled" as "the agent can follow this". A read changes nothing:
   the stored state stays what the operator decided.
-- **A restored procedure this build cannot run is no longer switched on.**
-  Every path that writes a procedure checks it against the tool catalogue —
-  the agent's own proposal, the form an operator writes with, and the review
-  that switches one on — and a restore checked none of them, so an archive
-  written by another build could hand this workspace a procedure that was
-  switched on and named a tool that no longer exists. It lands `proposed`
-  instead, which is where a procedure this build cannot run belongs, and the
-  validation summary, the import summary, the CLI text and the restore
-  confirmation page all report how many were restored that way.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

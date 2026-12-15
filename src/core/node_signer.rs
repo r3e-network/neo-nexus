@@ -398,8 +398,26 @@ pub fn expected_config_context(
     node: &NodeConfig,
     config_path: &Path,
 ) -> Result<GenerationContext> {
-    let (context, role) = base_config_context(repository, node, config_path)?;
-    if repository.lab_profile(&node.id)?.is_some() {
+    let role = repository.load_node_role(&node.id)?;
+    let in_lab = repository.lab_profile(&node.id)?.is_some();
+    expected_config_context_with_parts(repository, registry, node, config_path, role, in_lab)
+}
+
+/// The same expectation when the caller already loaded the node duty and lab
+/// membership, so a fleet pass does not query both per node.
+pub fn expected_config_context_with_parts(
+    repository: &Repository,
+    registry: Option<&SignerRegistry>,
+    node: &NodeConfig,
+    config_path: &Path,
+    role: Option<NodeRole>,
+    in_lab: bool,
+) -> Result<GenerationContext> {
+    let mut context = role.map_or_else(GenerationContext::default, GenerationContext::for_role);
+    if let Some(parent) = config_path.parent() {
+        context = context.with_node_dir(parent);
+    }
+    if in_lab {
         return repository.lab_context(node, context, config_path);
     }
     let Some(role) = role.filter(|role| role.requires_signer()) else {

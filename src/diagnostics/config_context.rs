@@ -11,6 +11,7 @@
 //! The resolver is the same read-only one drift detection and the export use,
 //! so a finding on the readiness page describes the file a launch writes.
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -33,6 +34,8 @@ use crate::{
 pub struct ConfigContextSource<'a> {
     repository: &'a Repository,
     registry: Option<&'a SignerRegistry>,
+    roles: Option<&'a BTreeMap<String, crate::roles::NodeRole>>,
+    labs: Option<&'a HashMap<String, u32>>,
 }
 
 impl<'a> ConfigContextSource<'a> {
@@ -40,6 +43,24 @@ impl<'a> ConfigContextSource<'a> {
         Self {
             repository,
             registry,
+            roles: None,
+            labs: None,
+        }
+    }
+
+    /// Build the source with the fleet duty and lab-membership maps already
+    /// loaded, so diagnostics do not re-query both for every node.
+    pub fn with_fleet_context(
+        repository: &'a Repository,
+        registry: Option<&'a SignerRegistry>,
+        roles: &'a BTreeMap<String, crate::roles::NodeRole>,
+        labs: &'a HashMap<String, u32>,
+    ) -> Self {
+        Self {
+            repository,
+            registry,
+            roles: Some(roles),
+            labs: Some(labs),
         }
     }
 
@@ -70,11 +91,21 @@ impl<'a> ConfigContextSource<'a> {
             Some(path) => path.to_path_buf(),
             None => self.managed_config_path(node)?,
         };
-        crate::core::node_signer::expected_config_context(
+        let role = match self.roles {
+            Some(roles) => roles.get(&node.id).copied(),
+            None => self.repository.load_node_role(&node.id)?,
+        };
+        let in_lab = match self.labs {
+            Some(labs) => labs.contains_key(&node.id),
+            None => self.repository.lab_profile(&node.id)?.is_some(),
+        };
+        crate::core::node_signer::expected_config_context_with_parts(
             self.repository,
             self.registry,
             node,
             &path,
+            role,
+            in_lab,
         )
     }
 }

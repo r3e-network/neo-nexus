@@ -957,12 +957,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A pending upgrade acceptance was visible only on its subject node.** The
-  node detail page showed the acceptance, but the operations overview did
-  not show which acceptance was pending or which other nodes on the same
-  client, network and lab scope it held back. The Operations page now lists
-  each pending acceptance with its subject link, scope, summary and the
-  nodes it holds, using the same workspace reviews the copilot tool reads.
+- **Readiness diagnostics queried duties and lab membership per node.** The
+  dashboard, Operations page and `/api/readiness` already load every node's
+  duty and can load lab membership once, yet each node's configuration
+  context opened SQLite again for both, adding two reads per node on every
+  visit. `ConfigContextSource::with_fleet_context` now takes those maps and
+  `expected_config_context_with_parts` builds the same context without
+  re-reading them, while existing per-node callers keep their lookup.
 
 ### Removed
 

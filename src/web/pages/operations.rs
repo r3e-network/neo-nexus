@@ -55,8 +55,13 @@ pub(crate) fn render(
     }
     let engine = state.engine_state();
     let signer_registry = engine.signer_registry();
-    let contexts =
-        crate::diagnostics::ConfigContextSource::new(&engine.repository, Some(&signer_registry));
+    let labs = engine.repository.lab_groups()?;
+    let contexts = crate::diagnostics::ConfigContextSource::with_fleet_context(
+        &engine.repository,
+        Some(&signer_registry),
+        &roles,
+        &labs,
+    );
     let diagnostics = evaluate_fleet_with_roles(
         &nodes,
         &plugin_states,

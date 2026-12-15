@@ -1,6 +1,22 @@
 use super::super::*;
 
 #[test]
+fn preloaded_fleet_duties_and_lab_membership_match_per_node_reads() {
+    let repo = create_repo();
+    let id = create_node(&repo, "preloaded", NodeType::NeoRs);
+    repo.set_node_role(&id, Some(NodeRole::Observer)).unwrap();
+    let nodes = repo.list_nodes().unwrap();
+    let node = nodes[0].clone();
+    let roles: BTreeMap<String, NodeRole> = repo.list_node_roles().unwrap().into_iter().collect();
+    let labs = std::collections::HashMap::new();
+    let expected_contexts = ConfigContextSource::new(&repo, None);
+    let preloaded_contexts = ConfigContextSource::with_fleet_context(&repo, None, &roles, &labs);
+    let expected = evaluate_node(&node, &nodes, &[], &expected_contexts);
+    let preloaded = evaluate_node(&node, &nodes, &[], &preloaded_contexts);
+    assert_eq!(format!("{preloaded:?}"), format!("{expected:?}"));
+}
+
+#[test]
 fn diagnostics_detect_port_conflicts() {
     let repo = create_repo();
     create_node(&repo, "alpha", NodeType::NeoGo);

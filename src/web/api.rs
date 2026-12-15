@@ -283,9 +283,12 @@ pub fn fleet_diagnostics(state: &WebState) -> anyhow::Result<crate::diagnostics:
     let nodes_root = state.workspace_child_dir("nodes");
     let engine = state.engine_state();
     let signer_registry = engine.signer_registry();
-    let contexts = crate::core::operations::ConfigContextSource::new(
+    let labs = engine.repository.lab_groups()?;
+    let contexts = crate::core::operations::ConfigContextSource::with_fleet_context(
         &engine.repository,
         Some(&signer_registry),
+        &roles,
+        &labs,
     );
     Ok(crate::core::operations::evaluate_fleet_with_roles(
         &nodes,
