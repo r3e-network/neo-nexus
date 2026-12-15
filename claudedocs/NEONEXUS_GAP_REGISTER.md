@@ -155,6 +155,19 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and seventieth round
+
+* **Fleet runtime upgrade events were dropped when the journal refused them.**
+  The upgrade worker wrote `runtime-upgrade-policy-run` and
+  `runtime-fleet-upgrade-run` through a helper that discarded the write
+  result, so a transient journal refusal left no record that an automatic
+  pass was skipped, triggered or completed. A pending journal now keeps
+  refused fleet events and retries them at the start of each later probe pass,
+  writing each once without blocking the pass itself.
+* **One unit test pins it**: a trigger refusing only `runtime-upgrade-policy-run`
+  makes the pending journal hold the event with nothing recorded; after the
+  trigger drops the next flush writes exactly one entry and a further flush
+  adds none. Dropping the retained event on failure, the assertion fails.
 ### Closed in the two hundred and sixty-ninth round
 
 * **A live-pair refusal whose critical block-cache entry could not be written
@@ -984,16 +997,4 @@ Nothing in them is open work.
   `storage_engine`, and the OpenAPI schema describes both fields.
 * **One web test pins it**: the fleet answer's runtime version and storage
   engine match the stored node record. Reverted to empty strings, the test
-  fails.
-
-### Closed in the two hundred and first round
-
-* **A held node whose crash could not be recorded kept its running row.** When
-  the watchdog found an operator-held node crashed, it dropped a failed Error
-  status write with `let _ =`: the row kept claiming to run and the journal
-  mentioned only the hold. The skip entry now names the refused write and its
-  reason, and a failed journal write is logged like other check failures.
-* **One unit test pins it**: with a trigger refusing the Error transition, a
-  held running node's skip entry carries both the hold reason and the refused
-  write, and the row stays as it was. Reverted to ignoring the write, the test
   fails.

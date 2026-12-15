@@ -19,14 +19,55 @@ fn now() -> u64 {
         .map_or(0, |v| v.as_secs())
 }
 
-fn fleet(state: &EngineState, kind: EventKind, severity: EventSeverity, message: String) {
-    let _ = state.repository.record_event(NewRuntimeEvent {
-        node_id: None,
-        node_name: None,
-        kind,
-        severity,
-        message: crate::redaction::redact_multiline(&message),
-    });
+/// Fleet-wide upgrade events the journal refused when first written.
+///
+/// The worker retries them on its next pass instead of losing the only
+/// record that an automatic upgrade pass was triggered or completed.
+#[derive(Default)]
+pub(super) struct PendingFleetJournal {
+    pending: Vec<NewRuntimeEvent>,
+}
+
+impl PendingFleetJournal {
+    pub(super) fn record(
+        &mut self,
+        state: &EngineState,
+        kind: EventKind,
+        severity: EventSeverity,
+        message: String,
+    ) {
+        let event = NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind,
+            severity,
+            message: crate::redaction::redact_multiline(&message),
+        };
+        if let Err(error) = state.repository.record_event(event.clone()) {
+            log::warn!(
+                "neo-nexus: could not journal the {} runtime upgrade event, keeping it for a later pass: {error}",
+                kind.label()
+            );
+            self.pending.push(event);
+        }
+    }
+
+    pub(super) fn flush(&mut self, state: &EngineState) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let mut remaining = Vec::new();
+        for event in std::mem::take(&mut self.pending) {
+            if let Err(error) = state.repository.record_event(event.clone()) {
+                log::warn!(
+                    "neo-nexus: could not journal the pending {} runtime upgrade event yet: {error}",
+                    event.kind.label()
+                );
+                remaining.push(event);
+            }
+        }
+        self.pending = remaining;
+    }
 }
 
 use super::observation::UpgradeAdvisor;
@@ -93,11 +134,14 @@ impl super::state::LoopState {
 pub(super) struct Probe {
     /// Whether the last pass could not read the upgrade policy.
     policy_read_failing: bool,
+    /// Fleet events the journal refused and this probe still owes it.
+    journal: PendingFleetJournal,
 }
 
 impl Probe {
     /// One pass: read the policy, and run the upgrade when it is due.
     pub(super) fn pass(&mut self, state: &EngineState, stop: &AtomicBool) {
+        self.journal.flush(state);
         let policy = match state.repository.load_runtime_upgrade_policy() {
             Ok(policy) => {
                 if self.policy_read_failing {
@@ -147,18 +191,23 @@ impl Probe {
                 return;
             }
         };
-        probe_due(state, policy, stop);
+        probe_due(state, policy, stop, &mut self.journal);
     }
 }
 
-fn probe_due(state: &EngineState, policy: RuntimeUpgradePolicy, stop: &AtomicBool) {
+fn probe_due(
+    state: &EngineState,
+    policy: RuntimeUpgradePolicy,
+    stop: &AtomicBool,
+    journal: &mut PendingFleetJournal,
+) {
     if !policy.is_due(now()) {
         return;
     }
-    let applied = match run(state, &policy, stop) {
+    let applied = match run(state, &policy, stop, journal) {
         Ok(n) => n > 0,
         Err(err) => {
-            fleet(
+            journal.record(
                 state,
                 EventKind::RuntimeUpgradePolicyRun,
                 EventSeverity::Warning,
@@ -175,7 +224,12 @@ fn probe_due(state: &EngineState, policy: RuntimeUpgradePolicy, stop: &AtomicBoo
     }
 }
 
-fn run(state: &EngineState, policy: &RuntimeUpgradePolicy, stop: &AtomicBool) -> Result<usize> {
+fn run(
+    state: &EngineState,
+    policy: &RuntimeUpgradePolicy,
+    stop: &AtomicBool,
+    journal: &mut PendingFleetJournal,
+) -> Result<usize> {
     let repo = &state.repository;
     let pinned = repo.pinned_runtime_ids()?;
     let mut nodes = repo.list_nodes()?;
@@ -210,7 +264,7 @@ fn run(state: &EngineState, policy: &RuntimeUpgradePolicy, stop: &AtomicBool) ->
         return Ok(0);
     }
     let count = plan.ready_count().min(policy.max_nodes_per_run);
-    fleet(
+    journal.record(
         state,
         EventKind::RuntimeUpgradePolicyRun,
         EventSeverity::Info,
@@ -265,7 +319,7 @@ fn run(state: &EngineState, policy: &RuntimeUpgradePolicy, stop: &AtomicBool) ->
             }
         }
     }
-    fleet(
+    journal.record(
         state,
         EventKind::RuntimeFleetUpgradeRun,
         if done == attempts {

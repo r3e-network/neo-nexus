@@ -392,3 +392,56 @@ fn an_unreadable_upgrade_policy_runs_no_pass_and_says_so_once() {
         "a failure after a recovery is a new failure"
     );
 }
+
+#[test]
+fn a_fleet_upgrade_event_refused_by_the_journal_is_retried_without_duplication() {
+    use crate::events::EventSeverity;
+    use crate::supervision::upgrade::PendingFleetJournal;
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::open(directory.path().join("workspace.db")).unwrap();
+    let state = EngineState {
+        repository,
+        data_dir: directory.path().to_path_buf(),
+        supervisor: Arc::new(Mutex::new(ProcessSupervisor::default())),
+        signer_registry: SignerRegistry::empty(),
+        metrics: Arc::new(crate::metrics::MetricsStore::default()),
+    };
+    let db_path = state.repository.db_path().to_path_buf();
+    let recorded = || {
+        state
+            .repository
+            .list_recent_events(20)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::RuntimeUpgradePolicyRun)
+            .count()
+    };
+    let mut journal = PendingFleetJournal::default();
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events WHEN NEW.kind = 'runtime-upgrade-policy-run' BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        )
+        .unwrap();
+    journal.record(
+        &state,
+        EventKind::RuntimeUpgradePolicyRun,
+        EventSeverity::Info,
+        "Runtime upgrade policy triggered.".to_string(),
+    );
+    assert_eq!(recorded(), 0, "nothing lands while the trigger stands");
+    journal.flush(&state);
+    assert_eq!(
+        recorded(),
+        0,
+        "the retained event cannot land while the trigger stands"
+    );
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("DROP TRIGGER refuse_journal")
+        .unwrap();
+    journal.flush(&state);
+    assert_eq!(recorded(), 1, "the retained event is written once");
+    journal.flush(&state);
+    assert_eq!(recorded(), 1, "a later flush writes no duplicate");
+}

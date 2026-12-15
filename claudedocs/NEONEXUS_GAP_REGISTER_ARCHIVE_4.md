@@ -117,3 +117,15 @@ Nothing in this archive is open work; earlier closures stay in
   through confined and operator callers; the confined answer hides the other
   instances' ids and names while the operator answer carries them. Reverted to
   hiding the fields, the test fails.
+
+### Closed in the two hundred and first round
+
+* **A held node whose crash could not be recorded kept its running row.** When
+  the watchdog found an operator-held node crashed, it dropped a failed Error
+  status write with `let _ =`: the row kept claiming to run and the journal
+  mentioned only the hold. The skip entry now names the refused write and its
+  reason, and a failed journal write is logged like other check failures.
+* **One unit test pins it**: with a trigger refusing the Error transition, a
+  held running node's skip entry carries both the hold reason and the refused
+  write, and the row stays as it was. Reverted to ignoring the write, the test
+  fails.

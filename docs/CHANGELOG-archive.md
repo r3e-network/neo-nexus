@@ -511,6 +511,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   green flash claimed success with no journal entry. The database helper now
   answers the warning and the lab page appends it to its success or failure
   message while the lab and its members stay created.
+- **A refused block-cache backfill names a missing critical entry.** When two
+  live nodes agreed on a conflicting height and the `block-cache-reviewed`
+  write was refused, the critical entry was dropped and the operator saw only
+  the refusal. The error now keeps the refusal text and states the audit entry
+  was not recorded, while the batch stays refused.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

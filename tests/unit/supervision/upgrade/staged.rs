@@ -1,5 +1,6 @@
 use super::*;
 use crate::supervision::state::LoopState;
+use crate::supervision::upgrade::PendingFleetJournal;
 use crate::{
     repository::Repository,
     signing::SignerRegistry,
@@ -271,14 +272,30 @@ fn pinned_node_neither_consumes_a_wave_nor_accepts_a_prepared_upgrade() -> Resul
     let plan = Plan::for_operation(repo, first, &new, "scheduled")?;
     PinChange::prepare(repo, first, true)?.apply(repo)?;
     assert!(plan.apply(repo).is_err());
-    assert_eq!(run(&state, &policy, &AtomicBool::new(false))?, 1);
+    assert_eq!(
+        run(
+            &state,
+            &policy,
+            &AtomicBool::new(false),
+            &mut PendingFleetJournal::default()
+        )?,
+        1
+    );
     assert_eq!(repo.node_by_name_or_id(&first.id)?, *first);
     assert_eq!(
         repo.node_by_name_or_id(&nodes[1].id)?.binary_path,
         new.binary_path
     );
     PinChange::prepare(repo, first, false)?.apply(repo)?;
-    assert_eq!(run(&state, &policy, &AtomicBool::new(false))?, 1);
+    assert_eq!(
+        run(
+            &state,
+            &policy,
+            &AtomicBool::new(false),
+            &mut PendingFleetJournal::default()
+        )?,
+        1
+    );
     assert_eq!(
         repo.node_by_name_or_id(&first.id)?.binary_path,
         new.binary_path
