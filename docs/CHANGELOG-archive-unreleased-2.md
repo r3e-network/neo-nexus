@@ -968,3 +968,8 @@ source-quality gate enforces. Newer unreleased fixes stay in
   new `--rotate-api-token <db> <token-id>` replaces the secret in place, prints
   it once and journals `api-token-rotated`.
 
+- **The journal silently replaced an unusable row limit.** A `limit` value that
+  was not a whole number fell back to 100 rows and an out-of-range value was
+  clamped to 500. The page now warns naming the value and what is shown
+  instead, and exporting with such a limit is refused with 400.
+

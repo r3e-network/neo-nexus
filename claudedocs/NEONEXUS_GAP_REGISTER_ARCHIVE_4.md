@@ -722,3 +722,20 @@ Nothing in this archive is open work; earlier closures stay in
 * **One unit test pins it**: with journal inserts refused, applying a prepared
   witness change still sets the witness and its answer names the unrecorded
   entry and trigger error. Dropping the note, the assertion fails.
+### Closed in the two hundred and ninety-sixth round
+
+* **An agent could not read the managed private labs or their quorum state.**
+  The labs page listed each lab, its members and validator-process condition,
+  but Hermes had no tool for them, so a copilot could not tell which network
+  a lab belongs to or how many validators are running. `get_private_labs`
+  now returns every managed lab grouped by network magic with member count,
+  members (id, name, client, version, process status, duty, RPC and P2P
+  ports) and the quorum overview from `quorum::overview`, with quorum null
+  when no report exists; no process is changed and a confined credential is
+  neither offered nor allowed to call it.
+* **One web test pins it**: a wide agent lists one neo-go lab created from a
+  stub runtime, checks member identity, client and process status, checks the
+  quorum magic, configured and running counts, has extra arguments refused
+  with -32602, and a confined credential sees neither the tool nor a
+  permitted call. Dropping the tool, the quorum or the confinement guard,
+  the assertions fail.

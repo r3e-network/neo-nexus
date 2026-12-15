@@ -62,6 +62,32 @@ impl std::str::FromStr for TokenPermission {
     }
 }
 
+/// Resolve an optional lifetime in days into an absolute expiry timestamp.
+///
+/// Blank means no expiry. Anything else must be a whole number of days from 1
+/// to 3650; the message is written for an operator form or CLI refusal.
+pub fn parse_expiry_days(raw: &str) -> anyhow::Result<Option<i64>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    const MAX_DAYS: u64 = 3_650;
+    let days = trimmed.parse::<u64>().map_err(|_| {
+        anyhow::anyhow!(
+            "Enter the expiry as a whole number of days (1 to 3650), or leave it blank to never expire."
+        )
+    })?;
+    if !(1..=MAX_DAYS).contains(&days) {
+        anyhow::bail!(
+            "Enter the expiry as a whole number of days (1 to 3650), or leave it blank to never expire."
+        );
+    }
+    let now = current_unix_timestamp();
+    Ok(Some(
+        now.saturating_add((days as i64).saturating_mul(86_400)),
+    ))
+}
+
 /// An API authentication token that allows programmatic access to protected routes.
 ///
 /// The plaintext secret is ONLY returned at creation time - it must be copied by the user.

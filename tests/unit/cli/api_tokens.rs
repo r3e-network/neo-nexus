@@ -202,3 +202,50 @@ fn rotate_api_token_cli_replaces_the_secret_and_journals() -> Result<()> {
     assert!(missing.is_err(), "an unknown token id must be refused");
     Ok(())
 }
+
+/// Creating from the CLI can carry an expiry in days, and a bad value
+/// issues nothing.
+#[test]
+fn create_api_token_cli_accepts_an_optional_expiry_in_days() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    Repository::open(&db_path)?;
+    let db_arg = db_path.display().to_string();
+    let created = action_from_args([
+        "neo-nexus",
+        "--create-api-token",
+        &db_arg,
+        "ci-expiring",
+        "read_fleet",
+        "30",
+    ])?;
+    let CliAction::PrintWithExitCode { text, exit_code } = created else {
+        anyhow::bail!("expected a token create answer");
+    };
+    assert_eq!(exit_code, 0, "{text}");
+    assert!(text.contains("Created API token 'ci-expiring'"), "{text}");
+    let repository = Repository::open(&db_path)?;
+    let token = repository
+        .list_api_tokens()?
+        .into_iter()
+        .find(|token| token.name == "ci-expiring")
+        .expect("token created");
+    let expires = token.expires_at_unix.expect("expiry recorded");
+    let expected = token.created_at_unix + 30 * 86_400;
+    assert!(
+        (expires - expected).abs() <= 5,
+        "expiry {expires} should be about 30 days after creation {}",
+        token.created_at_unix
+    );
+    let refused = action_from_args([
+        "neo-nexus",
+        "--create-api-token",
+        &db_arg,
+        "ci-bad-expiry",
+        "read_fleet",
+        "abc",
+    ]);
+    assert!(refused.is_err(), "a non-numeric expiry must be refused");
+    assert_eq!(repository.list_api_tokens()?.len(), 1);
+    Ok(())
+}

@@ -957,9 +957,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A missing private lab only said "Lab was not found".** Stop, export and
-  member operations now name the network magic when one was requested, so an
-  operator can tell a deleted lab from a mistyped identifier.
+- **The CLI could create API tokens only without an expiry.** `--create-api-token`
+  now accepts an optional fourth argument, a lifetime in days from 1 to 3650
+  (omitted stays permanent), sharing the console's expiry parser; an invalid
+  value refuses before any token is stored.
 
 ### Removed
 

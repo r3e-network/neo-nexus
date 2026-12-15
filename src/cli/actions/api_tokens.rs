@@ -3,7 +3,7 @@
 use std::str::FromStr;
 
 use super::*;
-use crate::core::security::TokenPermission;
+use crate::core::security::{parse_expiry_days, TokenPermission};
 
 /// `--list-api-tokens <db>`: print all API tokens in tabular format.
 pub(in crate::cli::actions) fn list_api_tokens_action(args: &[String]) -> Result<CliAction> {
@@ -77,11 +77,11 @@ pub(in crate::cli::actions) fn list_api_tokens_json_action(args: &[String]) -> R
     })
 }
 
-/// `--create-api-token <db> <name> [permission]`: generate and store a new API token.
+/// `--create-api-token <db> <name> [permission] [expires-days]`: generate and store a new API token.
 pub(in crate::cli::actions) fn create_api_token_action(args: &[String]) -> Result<CliAction> {
-    if args.len() < 4 || args.len() > 5 {
+    if args.len() < 4 || args.len() > 6 {
         anyhow::bail!(
-            "usage: neo-nexus --create-api-token <db> <name> [read_fleet|read_readiness|admin_all]"
+            "usage: neo-nexus --create-api-token <db> <name> [read_fleet|read_readiness|admin_all] [expires-days]"
         );
     }
 
@@ -110,7 +110,12 @@ pub(in crate::cli::actions) fn create_api_token_action(args: &[String]) -> Resul
         vec![TokenPermission::ReadFleet]
     };
 
-    let (token, secret) = repository.create_api_token(name, permissions.clone(), None)?;
+    let expires_at_unix = match args.get(5) {
+        Some(raw) => parse_expiry_days(raw)?,
+        None => None,
+    };
+    let (token, secret) =
+        repository.create_api_token(name, permissions.clone(), expires_at_unix)?;
 
     let mut text = format!(
         "Created API token '{}' (ID: {})\nPermissions: {}\n\nBearer Token (save now - plaintext secret cannot be recovered):\n{}",

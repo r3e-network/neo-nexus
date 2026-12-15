@@ -71,9 +71,10 @@ pub async fn create_token(
         );
     }
 
-    let expires_at_unix = match parse_token_expiry(&form_data.expires_days) {
+    let expires_at_unix = match crate::wallet::api_token::parse_expiry_days(&form_data.expires_days)
+    {
         Ok(expires) => expires,
-        Err(problem) => return render_form(&state, &form_data, &problem),
+        Err(problem) => return render_form(&state, &form_data, &problem.to_string()),
     };
 
     match state
@@ -432,30 +433,6 @@ pub struct TokenCreateForm {
     admin_all: Option<String>,
     #[serde(default)]
     expires_days: String,
-}
-
-/// How long the access key lives, in days from now. Blank means it never
-/// expires; anything else must be a whole number between 1 and 3650.
-pub(crate) fn parse_token_expiry(raw: &str) -> Result<Option<i64>, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    const MAX_DAYS: u64 = 3_650;
-    let days = trimmed.parse::<u64>().map_err(|_| {
-        "Enter the expiry as a whole number of days (1 to 3650), or leave it blank to never expire."
-            .to_string()
-    })?;
-    if !(1..=MAX_DAYS).contains(&days) {
-        return Err(
-            "Enter the expiry as a whole number of days (1 to 3650), or leave it blank to never expire."
-                .to_string(),
-        );
-    }
-    let now = i64::try_from(crate::web::time::now_unix()).unwrap_or(i64::MAX);
-    Ok(Some(
-        now.saturating_add((days as i64).saturating_mul(86_400)),
-    ))
 }
 
 fn render_body(

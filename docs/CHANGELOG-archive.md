@@ -982,10 +982,9 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **The journal silently replaced an unusable row limit.** A `limit` value that
-  was not a whole number fell back to 100 rows and an out-of-range value was
-  clamped to 500. The page now warns naming the value and what is shown
-  instead, and exporting with such a limit is refused with 400.
+- **A missing private lab only said "Lab was not found".** Stop, export and
+  member operations now name the network magic when one was requested, so an
+  operator can tell a deleted lab from a mistyped identifier.
 
 ## Released versions
 

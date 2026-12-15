@@ -204,7 +204,7 @@ pub async fn provision_hermes_token(
             .into_response();
         }
     };
-    let expires_at_unix = match super::super::api_tokens::parse_token_expiry(&form.expires_days) {
+    let expires_at_unix = match crate::wallet::api_token::parse_expiry_days(&form.expires_days) {
         Ok(expires) => expires,
         Err(problem) => {
             return Redirect::to(

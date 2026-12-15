@@ -120,6 +120,8 @@ Tokens can be minted, inspected, and revoked through either the Web UI (`/settin
 
 ```bash
 cargo run -- --create-api-token /path/to/neonexus.db "ci-orchestrator" admin_all
+# Optional expiry in days (1 to 3650); omit to never expire:
+cargo run -- --create-api-token /path/to/neonexus.db "ci-temporary" read_fleet 30
 ```
 
 **Standard Output**:
