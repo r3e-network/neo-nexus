@@ -671,6 +671,17 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and twelfth round
+
+* **Agent action budgets counted by reading thousands of rows.** The lifecycle
+  breaker and workspace export budget pulled up to 2,000 full event rows per
+  kind and filtered the last hour in memory. A SQLite count over the kind and
+  node indexes now returns the exact hourly total in one query without the row
+  cap, exposed through the workspace query wrapper.
+* **One repository test pins it**: kind, node and cutoff scoping match the
+  replaced in-memory filter, including an exclusive cutoff and workspace-wide
+  counting. Existing web budget tests cover the callers.
+
 ### Closed in the two hundred and eleventh round
 
 * **A full or unavailable assistant conversation was reported as busy.** The
@@ -986,15 +997,3 @@ Nothing in them is open work.
   node and reason; and re-importing without labels clears an overwritten node's
   labels. Reverted to an export that writes no labels, the round-trip test
   fails.
-
-### Closed in the hundred and eighty-eighth round
-
-* **An unreadable token store was reported as an invalid credential.** Bearer
-  authentication matched only `Ok(Some(token))` from `verify_token_secret`, so
-  a database read failure fell through to 401 and told API clients a valid
-  token had been rejected. The middleware now logs the error and answers 500
-  `internal server error` for a verification failure, keeping 401 for an
-  unknown or expired token.
-* **One web test pins it**: with the `api_tokens` table dropped, a request
-  presenting a Bearer token gets 500 `internal server error` rather than
-  `authentication required`. Reverted to the `if let Ok`, the test gets 401.

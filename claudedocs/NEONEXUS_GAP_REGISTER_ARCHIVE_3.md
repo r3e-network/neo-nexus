@@ -9,6 +9,18 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and eighty-eighth round
+
+* **An unreadable token store was reported as an invalid credential.** Bearer
+  authentication matched only `Ok(Some(token))` from `verify_token_secret`, so
+  a database read failure fell through to 401 and told API clients a valid
+  token had been rejected. The middleware now logs the error and answers 500
+  `internal server error` for a verification failure, keeping 401 for an
+  unknown or expired token.
+* **One web test pins it**: with the `api_tokens` table dropped, a request
+  presenting a Bearer token gets 500 `internal server error` rather than
+  `authentication required`. Reverted to the `if let Ok`, the test gets 401.
+
 ### Closed in the hundred and eighty-seventh round
 
 * **The database did not enforce one wallet profile per node.** The application

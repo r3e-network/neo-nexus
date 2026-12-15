@@ -107,6 +107,17 @@ impl WorkspaceQueries {
         self.repository.count_events(filter)
     }
 
+    /// Count one kind of event after a cutoff, optionally for one node.
+    pub fn count_events_since(
+        &self,
+        kind: crate::events::EventKind,
+        node_id: Option<&str>,
+        since_unix: u64,
+    ) -> Result<usize> {
+        self.repository
+            .count_events_since(kind, node_id, since_unix)
+    }
+
     pub fn latest_node_rpc_health(&self, node_id: &str) -> Result<Option<RpcHealthRecord>> {
         crate::core::node_health::latest_node_rpc_health(&self.repository, node_id)
     }

@@ -2242,15 +2242,12 @@ fn count_recent_actions(
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
+    let since = now.saturating_sub(3600);
     let mut recent = 0usize;
     for &kind in kinds {
-        let events = state.workspace.list_events(
-            crate::core::operations::RuntimeEventFilter::of_kind(kind, 2000).for_node(&node.id),
-        )?;
-        recent += events
-            .into_iter()
-            .filter(|e| now.saturating_sub(e.occurred_at_unix) < 3600)
-            .count();
+        recent += state
+            .workspace
+            .count_events_since(kind, Some(&node.id), since)?;
     }
     Ok(recent)
 }
@@ -2318,17 +2315,9 @@ fn count_recent_workspace_exports(state: &WebState) -> anyhow::Result<usize> {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let events =
-        state
-            .workspace
-            .list_events(crate::core::operations::RuntimeEventFilter::of_kind(
-                EventKind::BackupExported,
-                2000,
-            ))?;
-    Ok(events
-        .into_iter()
-        .filter(|e| now.saturating_sub(e.occurred_at_unix) < 3600)
-        .count())
+    state
+        .workspace
+        .count_events_since(EventKind::BackupExported, None, now.saturating_sub(3600))
 }
 
 /// The refusal both budgets answer with, once a count reaches its limit.

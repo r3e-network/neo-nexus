@@ -161,3 +161,85 @@ fn the_scopes_compose_and_the_count_matches_the_rows() {
     assert_eq!(repository.count_events(&filter).unwrap(), 1);
     assert_eq!(repository.list_events(filter).unwrap().len(), 1);
 }
+
+/// The agent action budgets count one kind after a cutoff through SQLite
+/// instead of pulling two thousand rows per kind into memory.
+#[test]
+fn kind_counts_since_respect_kind_node_and_cutoff() {
+    let (dir, repository) = workspace();
+    let (mine, my_name) = node(&repository, "mine", 30332);
+    let (theirs, their_name) = node(&repository, "theirs", 30432);
+    record(
+        &repository,
+        Some((&mine, &my_name)),
+        EventKind::NodeStarted,
+        "up",
+    );
+    record(
+        &repository,
+        Some((&theirs, &their_name)),
+        EventKind::NodeStarted,
+        "up",
+    );
+    record(
+        &repository,
+        None,
+        EventKind::BackupExported,
+        "workspace-wide",
+    );
+    let db = rusqlite::Connection::open(dir.path().join("n.db")).unwrap();
+    db.execute(
+        "UPDATE runtime_events SET occurred_at_unix = 1000 WHERE node_id = ?1",
+        rusqlite::params![mine],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE runtime_events SET occurred_at_unix = 2000 WHERE node_id = ?1",
+        rusqlite::params![theirs],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE runtime_events SET occurred_at_unix = 500 WHERE node_id IS NULL",
+        [],
+    )
+    .unwrap();
+
+    assert_eq!(
+        repository
+            .count_events_since(EventKind::NodeStarted, Some(&mine), 999)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        repository
+            .count_events_since(EventKind::NodeStarted, Some(&mine), 1000)
+            .unwrap(),
+        0,
+        "the cutoff is exclusive like the in-memory filter it replaces"
+    );
+    assert_eq!(
+        repository
+            .count_events_since(EventKind::NodeStarted, Some(&theirs), 1500)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        repository
+            .count_events_since(EventKind::NodeStarted, None, 1500)
+            .unwrap(),
+        1,
+        "the workspace-wide count included the other node's older event"
+    );
+    assert_eq!(
+        repository
+            .count_events_since(EventKind::NodeStopped, Some(&mine), 0)
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        repository
+            .count_events_since(EventKind::BackupExported, None, 400)
+            .unwrap(),
+        1
+    );
+}

@@ -74,6 +74,38 @@ impl Repository {
         )?;
         Ok(count)
     }
+
+    /// How many events of one kind happened after `since_unix`, for one node
+    /// or (with `None`) across the whole workspace.
+    ///
+    /// The budgets that gate agent actions need an exact hourly count. Reading
+    /// the newest rows and filtering in Rust read up to two thousand full
+    /// messages per kind and silently capped the count there; this asks SQLite
+    /// for the count itself through the kind and node indexes.
+    pub fn count_events_since(
+        &self,
+        kind: crate::events::EventKind,
+        node_id: Option<&str>,
+        since_unix: u64,
+    ) -> Result<usize> {
+        let connection = self.connection()?;
+        let node_id = node_id.map(str::trim).filter(|id| !id.is_empty());
+        let count = match node_id {
+            Some(node_id) => connection.query_row(
+                "SELECT COUNT(*) FROM runtime_events
+                  WHERE kind = ?1 AND node_id = ?2 AND occurred_at_unix > ?3",
+                params![kind.label(), node_id, since_unix],
+                |row| row.get::<_, usize>(0),
+            )?,
+            None => connection.query_row(
+                "SELECT COUNT(*) FROM runtime_events
+                  WHERE kind = ?1 AND occurred_at_unix > ?2",
+                params![kind.label(), since_unix],
+                |row| row.get::<_, usize>(0),
+            )?,
+        };
+        Ok(count)
+    }
 }
 
 #[cfg(test)]

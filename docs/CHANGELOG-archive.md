@@ -231,6 +231,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   the same request succeeded or failed depending which entry asked. Both now
   read one shared 500-line constant and the console names 1 to 500 when asked
   for more.
+- **A full or unavailable assistant conversation was reported as busy.** The
+  submit handler mapped every failure to a 409 busy sentence, so a full
+  64-session table or a failed store told the operator to refresh and retry
+  a request that could not succeed. Only a busy conversation is now a 409;
+  other failures keep their own status and sentence.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
