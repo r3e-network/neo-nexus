@@ -85,6 +85,19 @@ fn api_tokens_cli_lifecycle_round_trip() -> Result<()> {
         other => anyhow::bail!("expected PrintWithExitCode, got {other:?}"),
     }
 
+    let journalled = Repository::open(&db_path)?.list_recent_events(20)?;
+    assert!(
+        journalled
+            .iter()
+            .any(|event| event.kind == EventKind::ApiTokenCreated),
+        "the CLI token create must journal its own run"
+    );
+    assert!(
+        journalled
+            .iter()
+            .any(|event| event.kind == EventKind::ApiTokenDeleted),
+        "the CLI token revoke must journal its own run"
+    );
     // 6. List is empty again
     let list_after = action_from_args(["neo-nexus", "--list-api-tokens", &db_arg])?;
     match list_after {
@@ -95,5 +108,51 @@ fn api_tokens_cli_lifecycle_round_trip() -> Result<()> {
         other => anyhow::bail!("expected PrintWithExitCode, got {other:?}"),
     }
 
+    Ok(())
+}
+
+/// Token creation and revocation still complete when the journal insert fails,
+/// and name the missing entry.
+#[test]
+fn api_token_cli_reports_a_missing_journal_entry() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    Repository::open(&db_path)?;
+    rusqlite::Connection::open(&db_path)?.execute(
+        "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        [],
+    )?;
+    let db_arg = db_path.display().to_string();
+    let create = action_from_args(["neo-nexus", "--create-api-token", &db_arg, "ci-journal"])?;
+    let CliAction::PrintWithExitCode { text, exit_code } = create else {
+        anyhow::bail!("expected a token create answer");
+    };
+    assert_eq!(exit_code, 0, "{text}");
+    assert!(text.contains("Created API token 'ci-journal'"), "{text}");
+    assert!(
+        text.contains("warning: the journal entry could not be recorded"),
+        "{text}"
+    );
+    let token = Repository::open(&db_path)?
+        .list_api_tokens()?
+        .into_iter()
+        .find(|token| token.name == "ci-journal")
+        .expect("token created");
+    let revoke = action_from_args([
+        "neo-nexus",
+        "--revoke-api-token",
+        &db_arg,
+        &token.id.to_string(),
+    ])?;
+    let CliAction::PrintWithExitCode { text, exit_code } = revoke else {
+        anyhow::bail!("expected a token revoke answer");
+    };
+    assert_eq!(exit_code, 0, "{text}");
+    assert!(text.contains("Revoked API token"), "{text}");
+    assert!(
+        text.contains("warning: the journal entry could not be recorded"),
+        "{text}"
+    );
+    assert!(Repository::open(&db_path)?.list_api_tokens()?.is_empty());
     Ok(())
 }

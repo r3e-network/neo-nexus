@@ -461,6 +461,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   the Web backup button records. Both now record the export with its node
   count, bytes and path, and name a failed journal write in the output (or on
   stderr for JSON) while keeping the archive.
+- **CLI wallet import and runtime rebind now journal their own runs.**
+  Importing a wallet profile and rebinding a node runtime wrote the same
+  workspace changes their Web controls journal without the audit entry. Both
+  now record `neo-wallet-profile-imported` and `node-updated`, and name a failed
+  journal write in their output while keeping the stored change.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

@@ -281,28 +281,19 @@ Nothing in them is open work.
   signer plan binary carries a NUL path and requires the sidecar binary check
   to say it could not be inspected and never that it is missing. Reverted, it
   fails.
-### Closed in the hundred and thirty-fifth round
+### Closed in the two hundred and fifty-eighth round
 
-* **A configuration path that could not be inspected was called missing.** The
-  drift detector asked `Path::exists()` about the node config and every
-  neo-cli sidecar, so an unreadable or malformed path became a missing
-  configuration file or a missing plugin sidecar. It now reads metadata once:
-  only NotFound reports absence, and any other failure is returned with the
-  path and reason before reconciliation writes anything.
-* **One test pins it**: a unit test passes a NUL-containing config path to the
-  drift detector and requires an error naming the failed inspection and never
-  a missing configuration. Reverted, it fails.
-### Closed in the hundred and thirty-sixth round
-
-* **A binary path that could not be inspected was called missing in preflight.**
-  The runtime preflight asked `Path::exists()` after `resolve_command_path`
-  returned nothing, so an unreadable or malformed path read as not found or
-  not found on PATH. `unresolved_binary_path_detail` now reads the metadata
-  once: only NotFound says not found, a path that exists but is not a file
-  keeps its wording, and any other failure names the reason.
-* **One test pins it**: a unit test inspects a node whose binary path carries a
-  NUL byte and requires the Binary path check to say it could not be inspected
-  and never that it was not found. Reverted, it fails.
+* **CLI API token management left no audit entry.** The Web settings page
+  records `api-token-created` and `api-token-deleted`, while
+  `--create-api-token` and `--revoke-api-token` minted or revoked the same
+  credentials and recorded nothing. Both now record their event with the
+  console wording, and when the journal write fails they name the missing
+  entry in their output while still printing the one-time secret or reporting
+  the revocation.
+* **Two unit tests pin it**: the existing lifecycle test requires both journal
+  entries to exist, and a new test under a trigger refusing `runtime_events`
+  inserts requires the token to be created and revoked with the warning line.
+  Reverted to dropping the write, the create warning assertion fails.
 ### Closed in the two hundred and fifty-seventh round
 
 * **CLI wallet import and runtime rebind left no audit entry.** The Web wallet

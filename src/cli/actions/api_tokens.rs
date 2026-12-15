@@ -112,13 +112,26 @@ pub(in crate::cli::actions) fn create_api_token_action(args: &[String]) -> Resul
 
     let (token, secret) = repository.create_api_token(name, permissions.clone(), None)?;
 
-    let text = format!(
+    let mut text = format!(
         "Created API token '{}' (ID: {})\nPermissions: {}\n\nBearer Token (save now - plaintext secret cannot be recovered):\n{}",
         token.name,
         token.id,
         permissions.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", "),
         secret
     );
+    if let Some(note) = super::journal_cli_event(
+        &repository,
+        NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::ApiTokenCreated,
+            severity: EventSeverity::Info,
+            message: format!("created API token '{}' ({})", token.name, token.id),
+        },
+    ) {
+        text.push('\n');
+        text.push_str(&note);
+    }
 
     Ok(CliAction::PrintWithExitCode { exit_code: 0, text })
 }
@@ -136,9 +149,19 @@ pub(in crate::cli::actions) fn revoke_api_token_action(args: &[String]) -> Resul
     if deleted == 0 {
         anyhow::bail!("API token with ID '{token_id}' was not found in workspace");
     }
-
-    Ok(CliAction::PrintWithExitCode {
-        exit_code: 0,
-        text: format!("Revoked API token '{token_id}'"),
-    })
+    let mut text = format!("Revoked API token '{token_id}'");
+    if let Some(note) = super::journal_cli_event(
+        &repository,
+        NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::ApiTokenDeleted,
+            severity: EventSeverity::Info,
+            message: format!("deleted API token '{token_id}'"),
+        },
+    ) {
+        text.push('\n');
+        text.push_str(&note);
+    }
+    Ok(CliAction::PrintWithExitCode { exit_code: 0, text })
 }
