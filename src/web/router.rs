@@ -316,6 +316,14 @@ pub fn build_router(state: WebState) -> Router {
         )
         .route("/backup/import", post(control::handle_backup_import))
         .route("/signer", get(pages::signer::signer))
+        .route(
+            "/signer/backends",
+            get(pages::signer::backends_page).post(signer_control::register_backend),
+        )
+        .route(
+            "/signer/backends/reload",
+            post(signer_control::reload_registry),
+        )
         .route("/signer/keys/generate", post(signer_control::generate))
         .route("/signer/keys/{id}", get(pages::signer::key_detail))
         .route(

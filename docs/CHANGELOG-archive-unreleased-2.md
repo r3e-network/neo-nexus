@@ -5,6 +5,16 @@ unreleased archives stay inside the maintenance-file size limit the
 source-quality gate enforces. Newer unreleased fixes stay in
 [CHANGELOG.md](../CHANGELOG.md) and the first volume.
 
+- **An upgrade acceptance that can never pass can now be abandoned.** A pending
+  review held its whole network's scheduled upgrades until it verified, and a
+  node left unusable by the switch could never produce one, so the hold was
+  permanent and deleting the node was the only exit. `放弃升级验收` /
+  `abandon upgrade review` and `--node-version-json … abandon-review` close it:
+  the baseline, progress and every conflict stay, the hold ends, and the
+  confirmation names the scope, the peers it releases and whether this node is
+  pinned. A closed review is no longer summarised as `验收通过` unless it
+  verified. The exit is operator-only: no agent tool releases a network-wide hold.
+
 - **`docs/AGENT_API.md` no longer calls the session cookie encrypted.** The
   value is an opaque random handle with nothing in it, held server-side; the
   sentence invited an operator to treat a copied cookie as protected.

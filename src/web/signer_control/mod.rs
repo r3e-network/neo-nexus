@@ -2,10 +2,12 @@
 //! its boundary, switch it off, and register the callers that may ask it to
 //! sign.
 
+mod backends;
 mod callers;
 mod forms;
 mod keys;
 
+pub use backends::*;
 pub use callers::*;
 pub use forms::*;
 pub use keys::*;

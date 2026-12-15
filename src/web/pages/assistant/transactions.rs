@@ -95,9 +95,8 @@ impl Flow {
             .workspace
             .load_node_signer_key(&node.id)?
             .context("请先在节点的 Security & Signer 中绑定签名器。")?;
-        let backend = state
-            .custody()
-            .registry()
+        let registry = state.custody().registry();
+        let backend = registry
             .backend(&key.backend_id)
             .context("找不到已绑定的签名器。")?;
         let capabilities = backend.capabilities();

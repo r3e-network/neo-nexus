@@ -5,8 +5,8 @@
 
 use std::{
     collections::HashMap,
-    path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -20,8 +20,9 @@ use crate::{
         WORKLOAD_KEY_FILE_ENV,
     },
     signing::{
-        ConfiguredSignerBackend, LocalWalletSigner, ServiceSignerBackend, SignerBackendKind,
-        SignerBackendProfile, SignerCapabilities, SignerRegistry,
+        ConfiguredSignerBackend, LocalWalletSigner, ServiceSignerBackend, SignerBackendDocument,
+        SignerBackendKind, SignerBackendProfile, SignerCapabilities, SignerRegistry,
+        PROFILES_FILE_ENV,
     },
     supervisor::ProcessSupervisor,
 };
@@ -256,7 +257,7 @@ impl WebState {
             repository: self.repository.clone(),
             data_dir: self.data_dir.clone(),
             supervisor: self.shared_supervisor(),
-            signer_registry: self.custody.registry().clone(),
+            signer_registry: self.custody.registry(),
             metrics: Arc::clone(&self.metrics),
         }
     }
@@ -286,7 +287,7 @@ impl WebState {
     /// configuration and a connection agent rather than a second path anywhere.
     /// A local-wallet backend returns an explicit error because it is never
     /// exposed through the public relay or remote administration handlers.
-    pub fn signer(&self) -> Result<&SignerClient> {
+    pub fn signer(&self) -> Result<SignerClient> {
         self.custody.relay_client()
     }
 
@@ -305,14 +306,21 @@ impl WebState {
 /// changes any of those routes.
 #[derive(Clone)]
 pub struct Custody {
-    registry: SignerRegistry,
+    registry: Arc<RwLock<SignerRegistry>>,
+    profiles_file: Option<PathBuf>,
 }
 
 impl Custody {
     fn from_env() -> Result<Self> {
-        Ok(Self {
-            registry: SignerRegistry::from_process_environment()?,
-        })
+        let (registry, profiles_file) = SignerRegistry::from_process_environment_with_file()?;
+        Ok(Self::shared(registry, profiles_file))
+    }
+
+    fn shared(registry: SignerRegistry, profiles_file: Option<PathBuf>) -> Self {
+        Self {
+            registry: Arc::new(RwLock::new(registry)),
+            profiles_file,
+        }
     }
 
     #[cfg(test)]
@@ -322,24 +330,25 @@ impl Custody {
         local_signer: Option<LocalSignerConfig>,
         service: Option<SignerConfig>,
     ) -> Result<Self> {
-        Ok(Self {
-            registry: SignerRegistry::from_legacy_components(
-                selected,
-                local_wallet,
-                local_signer,
-                service,
-            )?,
-        })
+        Ok(Self::shared(
+            SignerRegistry::from_legacy_components(selected, local_wallet, local_signer, service)?,
+            None,
+        ))
     }
 
     pub fn from_registry(registry: SignerRegistry) -> Self {
-        Self { registry }
+        Self::shared(registry, None)
+    }
+
+    /// Custody loaded from a registry document, remembering that file so the
+    /// console can reload or extend the same document.
+    pub fn from_profiles_file(path: PathBuf) -> Result<Self> {
+        let registry = SignerRegistry::from_file(&path)?;
+        Ok(Self::shared(registry, Some(path)))
     }
 
     pub fn unconfigured() -> Self {
-        Self {
-            registry: SignerRegistry::empty(),
-        }
+        Self::shared(SignerRegistry::empty(), None)
     }
 
     /// Custody pointed at a service the caller resolved — the seam a test uses to
@@ -356,35 +365,98 @@ impl Custody {
         Self::single_local_wallet(signer)
     }
 
+    fn read(&self) -> RwLockReadGuard<'_, SignerRegistry> {
+        self.registry
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, SignerRegistry> {
+        self.registry
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     pub fn kind(&self) -> Option<SignerBackendKind> {
-        if let Ok(backend) = self.registry.console_backend() {
+        let registry = self.read();
+        if let Ok(backend) = registry.console_backend() {
             return Some(backend.profile().kind);
         }
-        let mut profiles = self.registry.profiles();
+        let mut profiles = registry.profiles();
         let only = profiles.next()?;
         profiles.next().is_none().then_some(only.kind)
     }
 
     pub fn capabilities(&self) -> SignerCapabilities {
-        self.registry
+        self.read()
             .console_backend()
             .map(ConfiguredSignerBackend::capabilities)
             .unwrap_or_else(|_| SignerCapabilities::local_wallet(false, false, false))
     }
 
-    pub fn local_wallet_signer(&self) -> Option<&LocalWalletSigner> {
-        self.registry
-            .console_backend()
-            .ok()
-            .and_then(ConfiguredSignerBackend::local_wallet_signer)
+    /// Run a call against the console local wallet, if that is what the
+    /// console backend is. A reference cannot leave the registry lock, so the
+    /// caller names what it needs from the signer instead.
+    pub fn with_local_wallet_signer<T>(
+        &self,
+        call: impl FnOnce(&LocalWalletSigner) -> T,
+    ) -> Option<T> {
+        let registry = self.read();
+        let backend = registry.console_backend().ok()?;
+        let signer = backend.local_wallet_signer()?;
+        Some(call(signer))
     }
 
-    pub fn profiles(&self) -> impl Iterator<Item = &SignerBackendProfile> {
-        self.registry.profiles()
+    pub fn profiles(&self) -> Vec<SignerBackendProfile> {
+        self.read().profiles().cloned().collect()
     }
 
-    pub fn registry(&self) -> &SignerRegistry {
-        &self.registry
+    /// The loaded registry, cloned out of the lock. The configuration is small
+    /// and cloned per request or per engine snapshot, so a reload never
+    /// strands a caller holding a guard.
+    pub fn registry(&self) -> SignerRegistry {
+        self.read().clone()
+    }
+
+    /// The registry document this custody was loaded from, when it has one.
+    pub fn profiles_file(&self) -> Option<&Path> {
+        self.profiles_file.as_deref()
+    }
+
+    /// Read the registry document again and swap it in. A document that no
+    /// longer parses or opens is refused and the loaded registry stays, so a
+    /// typo in the file never leaves the workbench with no backends.
+    pub fn reload(&self) -> Result<()> {
+        let path = self.profiles_file().with_context(|| {
+            format!(
+                "this workbench was not started with {PROFILES_FILE_ENV}, so there is no registry document to reload"
+            )
+        })?;
+        let registry = SignerRegistry::from_file(path)?;
+        *self.write() = registry;
+        Ok(())
+    }
+
+    /// Append a backend profile to the registry document and swap the opened
+    /// registry in without a restart.
+    pub fn register_backend(&self, backend: SignerBackendDocument) -> Result<SignerBackendProfile> {
+        let path = self
+            .profiles_file()
+            .with_context(|| {
+                format!(
+                    "this workbench was not started with {PROFILES_FILE_ENV}; set it to a signer registry document and restart before adding a backend"
+                )
+            })?
+            .to_path_buf();
+        let id = backend.id.trim().to_string();
+        let registry = crate::signing::add_signer_backend(&path, backend)?;
+        let profile = registry
+            .profiles()
+            .find(|profile| profile.id == id)
+            .cloned()
+            .with_context(|| format!("signer backend {id} is missing from {}", path.display()))?;
+        *self.write() = registry;
+        Ok(profile)
     }
 
     /// The client, or why there is none, in words an operator can act on.
@@ -392,27 +464,29 @@ impl Custody {
     /// Both refusals are `Err` rather than an `Option`: a handler that forgot to
     /// ask would then answer with an empty list, which reads as "no keys" and is a
     /// lie about a custody service that may be running fine three hosts away.
-    pub fn client(&self) -> Result<&SignerClient> {
-        self.registry
+    pub fn client(&self) -> Result<SignerClient> {
+        let registry = self.read();
+        registry
             .console_backend()
             .and_then(|backend| {
                 backend.service().context(
                     "the console backend is a local wallet and has no remote administration surface",
                 )
             })
-            .map(ServiceSignerBackend::admin_client)
+            .map(|service| service.admin_client().clone())
             .map_err(|error| anyhow!("{error}"))
     }
 
-    pub fn relay_client(&self) -> Result<&SignerClient> {
-        self.registry
+    pub fn relay_client(&self) -> Result<SignerClient> {
+        let registry = self.read();
+        registry
             .relay_backend()
             .and_then(|backend| {
                 backend
                     .service()
                     .context("the public relay route is not service-backed")
             })
-            .map(ServiceSignerBackend::admin_client)
+            .map(|service| service.admin_client().clone())
             .map_err(|error| anyhow!("{error}"))
     }
 
@@ -426,7 +500,7 @@ impl Custody {
     /// without exactly one admin identity. The `None` branch remains for tests
     /// and direct library constructors, which may build a relay-only client.
     pub fn admin(&self) -> Result<Admin> {
-        let client = self.client()?.clone();
+        let client = self.client()?;
         if client.config().admin().is_none() {
             bail!(
                 "{URL_ENV} is configured without an admin identity. Set exactly one of \
@@ -469,9 +543,10 @@ impl Custody {
             SignerBackendKind::LocalWallet,
         )?;
         let backend = ConfiguredSignerBackend::local_wallet(profile, signer)?;
-        Ok(Self {
-            registry: SignerRegistry::new([backend], Some(id), None)?,
-        })
+        Ok(Self::shared(
+            SignerRegistry::new([backend], Some(id), None)?,
+            None,
+        ))
     }
 
     fn single_neo_os_service(config: SignerConfig) -> Result<Self> {
@@ -480,9 +555,10 @@ impl Custody {
         let profile = SignerBackendProfile::new(&id, kind.label(), kind)?;
         let service = ServiceSignerBackend::new(SignerClient::new(config), None);
         let backend = ConfiguredSignerBackend::neo_os_service(profile, service)?;
-        Ok(Self {
-            registry: SignerRegistry::new([backend], Some(id.clone()), Some(id))?,
-        })
+        Ok(Self::shared(
+            SignerRegistry::new([backend], Some(id.clone()), Some(id))?,
+            None,
+        ))
     }
 
     fn single_compatible_neo_os_service(client: SignerClient) -> Result<Self> {
@@ -493,9 +569,10 @@ impl Custody {
             profile,
             ServiceSignerBackend::new(client, None),
         )?;
-        Ok(Self {
-            registry: SignerRegistry::new([backend], Some(id.clone()), Some(id))?,
-        })
+        Ok(Self::shared(
+            SignerRegistry::new([backend], Some(id.clone()), Some(id))?,
+            None,
+        ))
     }
 }
 

@@ -1,5 +1,6 @@
 //! Capability-aware signer surface for local wallets and Rust signer services.
 
+mod backends;
 mod caller;
 mod key;
 mod overview;
@@ -62,6 +63,14 @@ pub async fn signer(State(state): State<WebState>, RawQuery(query): RawQuery) ->
     .await
 }
 
+/// The signer profiles page: loaded backends, their document, and the forms
+/// that add one or reload the document.
+pub async fn backends_page(State(state): State<WebState>, RawQuery(query): RawQuery) -> Response {
+    let flash = html::flash(query.as_deref());
+    let body = backends::render(&state);
+    Html(html::layout("Signer profiles", "signer", flash, &body)).into_response()
+}
+
 pub async fn key_detail(
     State(state): State<WebState>,
     Path(id): Path<String>,
@@ -112,8 +121,11 @@ async fn render_tab(
     audit_filter: &overview::AuditFilter,
 ) -> Response {
     let banner = overview::custody_notice(state.custody());
-    let body = match state.custody().local_wallet_signer() {
-        Some(signer) => overview::render_local_wallet(&banner, signer, tab),
+    let local_wallet = state
+        .custody()
+        .with_local_wallet_signer(|signer| overview::render_local_wallet(&banner, signer, tab));
+    let body = match local_wallet {
+        Some(body) => body,
         None => match state.custody().ask(overview::inventory).await {
             Ok(inventory) => overview::render_body(&banner, &inventory, secret, tab, audit_filter),
             Err(error) => overview::closed_page(&banner, &error, secret, tab),

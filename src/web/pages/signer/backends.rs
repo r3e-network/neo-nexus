@@ -1,0 +1,126 @@
+//! Signer profiles page: the loaded backends, the registry document they came
+//! from, and the forms that add one without a restart.
+
+use crate::web::{html, WebState};
+
+pub(super) fn render(state: &WebState) -> String {
+    let custody = state.custody();
+    let profiles = custody.profiles();
+    let registry = custody.registry();
+    let rows = profiles
+        .iter()
+        .map(|profile| {
+            let mut roles = Vec::new();
+            if registry.console_backend_id() == Some(profile.id.as_str()) {
+                roles.push("console");
+            }
+            if registry.relay_backend_id() == Some(profile.id.as_str()) {
+                roles.push("public relay");
+            }
+            let route = if roles.is_empty() {
+                "explicit node binding only".to_string()
+            } else {
+                roles.join(" + ")
+            };
+            html::row(&[
+                html::cell(&profile.label),
+                html::cell(&profile.id),
+                html::cell(profile.kind.slug()),
+                html::cell(&route),
+            ])
+        })
+        .collect::<Vec<_>>();
+    let table = if rows.is_empty() {
+        html::notice(
+            "warn",
+            "No signer backend is loaded. Signing duties stay blocked until a backend is declared.",
+        )
+    } else {
+        html::table(&["Label", "Id", "Kind", "Route"], &rows)
+    };
+    let header = format!(
+        "{}{}",
+        html::breadcrumb(&[("Signing keys", "/signer"), ("Signer profiles", "")]),
+        html::page_head(
+            "Signer profiles",
+            "Named signing backends, their registry document, and how to extend it without a restart.",
+            "",
+        )
+    );
+    let Some(path) = custody.profiles_file() else {
+        return format!(
+            "{header}{table}{}",
+            html::notice(
+                "warn",
+                "This workbench was not started with NEONEXUS_SIGNER_PROFILES_FILE, so there is no registry document this console can extend or reload. Signer backends are read from the process environment at startup; point NEONEXUS_SIGNER_PROFILES_FILE at a TOML registry document (see docs/signer-profiles.example.toml) and restart NeoNexus to manage profiles here."
+            )
+        );
+    };
+    let document = html::escape(&path.display().to_string());
+    let reload = r#"<section class="surface"><div class="section-head"><h2>Registry document</h2></div><p class="muted">Reloading reads the document again. A document that no longer parses or opens is refused and the loaded backends stay in place.</p><form method="post" action="/signer/backends/reload"><button type="submit" class="btn">Reload registry</button></form></section>"#;
+    let forms = [wallet_form(), local_signer_form(), service_form()].join("");
+    format!(
+        r#"{header}<p class="muted">Registry document: <code>{document}</code>. Relative paths in a profile resolve against the folder that holds this document.</p>{table}{reload}{forms}"#
+    )
+}
+
+fn wallet_form() -> String {
+    r#"<section class="surface"><div class="section-head"><h2>Register a local encrypted wallet</h2><span class="muted">NEP-6 wallet opened by this process. Neo N3 signing only unless a capability is enabled.</span></div>
+<form method="post" action="/signer/backends"><input type="hidden" name="kind" value="local-wallet">
+<div class="grid">
+<label class="field"><span>Backend id</span><input name="id" required placeholder="validator-wallet"></label>
+<label class="field"><span>Label</span><input name="label" required placeholder="Validator wallet"></label>
+<label class="field"><span>Wallet path</span><input name="wallet_path" required placeholder="wallets/validator.json"></label>
+<label class="field"><span>Password file</span><input name="password_file" required placeholder="wallets/validator.txt"></label>
+<label class="field"><span>Account (optional)</span><input name="account"></label>
+<label class="field"><span>Network</span><input name="network" required placeholder="N3TestNet"></label>
+<label class="field"><span>Network magic</span><input name="network_magic" required inputmode="numeric" placeholder="894710606"></label>
+<label class="field"><span>Transaction signing</span><select name="allow_transaction"><option value="">enabled (default)</option><option value="false">disabled</option><option value="true">enabled</option></select></label>
+<label class="field"><span>Consensus signing</span><select name="allow_consensus"><option value="">disabled (default)</option><option value="true">enabled</option><option value="false">disabled</option></select></label>
+<label class="field"><span>Raw signing</span><select name="allow_raw"><option value="">disabled (default)</option><option value="true">enabled</option><option value="false">disabled</option></select></label>
+</div>
+<button type="submit">Add local wallet backend</button>
+</form></section>"#
+        .to_string()
+}
+
+fn local_signer_form() -> String {
+    r#"<section class="surface"><div class="section-head"><h2>Register a locally deployed signer</h2><span class="muted">Native Neo SecureSign gRPC signer on this host. Loopback only.</span></div>
+<form method="post" action="/signer/backends"><input type="hidden" name="kind" value="local-signer">
+<div class="grid">
+<label class="field"><span>Backend id</span><input name="id" required placeholder="local-grpc"></label>
+<label class="field"><span>Label</span><input name="label" required placeholder="Local signer"></label>
+<label class="field"><span>Endpoint</span><input name="endpoint" required placeholder="http://127.0.0.1:9991"></label>
+<label class="field"><span>Public key</span><input name="public_key" required placeholder="03..."></label>
+<label class="field"><span>Network magic</span><input name="network_magic" required inputmode="numeric" placeholder="894710606"></label>
+</div>
+<button type="submit">Add local signer backend</button>
+</form></section>"#
+        .to_string()
+}
+
+fn service_form() -> String {
+    r#"<section class="surface"><div class="section-head"><h2>Register a NeoOS signer service</h2><span class="muted">Remote custody over HTTPS. Credential files are paths, never their contents.</span></div>
+<form method="post" action="/signer/backends"><input type="hidden" name="kind" value="neo-os-service">
+<div class="grid">
+<label class="field"><span>Backend id</span><input name="id" required placeholder="custody-eu"></label>
+<label class="field"><span>Label</span><input name="label" required placeholder="Custody (EU)"></label>
+<label class="field"><span>Service URL</span><input name="url" required placeholder="https://signer.example"></label>
+<label class="field"><span>Timeout seconds (optional)</span><input name="timeout_seconds" inputmode="numeric" placeholder="10"></label>
+<label class="field"><span>Admin token file</span><input name="admin_token_file" placeholder="secrets/admin.token"></label>
+<label class="field"><span>Admin caller id</span><input name="admin_caller_id" placeholder="console"></label>
+<label class="field"><span>Admin workload key file</span><input name="admin_workload_key_file" placeholder="secrets/admin.key"></label>
+<label class="field"><span>Admin workload subject</span><input name="admin_workload_subject"></label>
+<label class="field"><span>Admin origin</span><input name="admin_origin"></label>
+<label class="field"><span>Signing token file</span><input name="signing_token_file" placeholder="secrets/signing.token"></label>
+<label class="field"><span>Signing caller id</span><input name="signing_caller_id" placeholder="neonexus-signing"></label>
+<label class="field"><span>Signing workload key file</span><input name="signing_workload_key_file" placeholder="secrets/signing.key"></label>
+<label class="field"><span>Signing workload subject</span><input name="signing_workload_subject"></label>
+<label class="field"><span>Node bridge endpoint (optional)</span><input name="endpoint" placeholder="http://127.0.0.1:9991"></label>
+<label class="field"><span>Node bridge public key (optional)</span><input name="public_key" placeholder="03..."></label>
+<label class="field"><span>Node bridge network magic (optional)</span><input name="network_magic" inputmode="numeric" placeholder="894710606"></label>
+</div>
+<button type="submit">Add signer service backend</button>
+</form></section>"#
+        .to_string()
+}

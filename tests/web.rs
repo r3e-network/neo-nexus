@@ -4378,12 +4378,16 @@ fn a_console_with_no_custody_says_so_and_asks_nothing() {
     assert_eq!(page.status(), 200);
     let text = page.into_string().expect("utf-8 body");
     assert!(text.contains("Custody is not configured"), "{text}");
-    // The refusal names a mechanism the operator cannot reach from the console,
-    // so the page also says where signer backends come from and what declares
-    // them, instead of stopping at "not configured".
+    // The refusal must not stop at "not configured": the page says where
+    // signer backends come from, names the setting that declares them, and
+    // links the page that manages the registry document.
     assert!(
-        text.contains("this console cannot add one"),
-        "the page says the console cannot register a backend: {text}"
+        text.contains("registry document declared by NEONEXUS_SIGNER_PROFILES_FILE"),
+        "the page says how signer backends are declared: {text}"
+    );
+    assert!(
+        text.contains("href=\"/signer/backends\""),
+        "the page links the signer profiles page: {text}"
     );
     assert!(
         text.contains("NEONEXUS_SIGNER_PROFILES_FILE"),
@@ -18378,4 +18382,159 @@ fn fleet_api_refuses_an_unreadable_wallet_lease_table() {
         500,
         "an unreadable wallet lease table must fail the fleet answer"
     );
+}
+
+#[test]
+fn console_registers_and_reloads_signer_backend_profiles() {
+    let registry_dir = tempfile::tempdir().expect("registry dir");
+    let registry_path = registry_dir.path().join("signers.toml");
+    let key = "031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e";
+    std::fs::write(
+        &registry_path,
+        format!("version = 1\n# operator comment survives\n[[backends]]\nid = \"local-a\"\nlabel = \"Local A\"\nkind = \"local-signer\"\nendpoint = \"http://127.0.0.1:9991\"\npublic_key = \"{key}\"\nnetwork_magic = 860833102\n"),
+    )
+    .expect("initial registry");
+    let custody = Custody::from_profiles_file(registry_path.clone()).expect("registry loads");
+    let server = spawn_server_custody(custody);
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+
+    let page = get_page(&http, &session, &format!("{base}/signer/backends"))
+        .into_string()
+        .expect("profiles page");
+    assert!(page.contains("Signer profiles"), "{page}");
+    assert!(
+        page.contains("Register a locally deployed signer"),
+        "{page}"
+    );
+    assert!(page.contains("local-a"), "loaded backend listed: {page}");
+    assert!(page.contains("/signer/backends/reload"), "{page}");
+
+    // A journal that refuses inserts must not swallow the registration: the
+    // change lands and the flash names the missing entry.
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute_batch(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        )
+        .expect("trigger");
+    let body = format!(
+        "kind=local-signer&id=local-b&label=Local+B&endpoint=http%3A%2F%2F127.0.0.1%3A9992&public_key={key}&network_magic=860833102"
+    );
+    let registered = post_form_as(&http, &session, &format!("{base}/signer/backends"), &body);
+    assert_eq!(registered.status(), 303);
+    let location = registered.header("location").expect("redirect").to_string();
+    let flash = neo_nexus::web::html::percent_decode(&location);
+    assert!(flash.contains("registered as local-signer"), "{flash}");
+    assert!(
+        flash.contains("journal entry could not be recorded"),
+        "{flash}"
+    );
+    assert!(flash.contains("journal unavailable test"), "{flash}");
+    assert!(server
+        .state
+        .custody()
+        .profiles()
+        .iter()
+        .any(|profile| profile.id == "local-b"));
+    let saved = std::fs::read_to_string(&registry_path).expect("registry text");
+    assert!(saved.contains("# operator comment survives"), "{saved}");
+    assert!(saved.contains("id = \"local-b\""), "{saved}");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute_batch("DROP TRIGGER refuse_journal")
+        .expect("drop trigger");
+
+    let before = saved.clone();
+    let mismatched = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/signer/backends"),
+        &format!(
+            "kind=local-signer&id=local-c&label=Local+C&wallet_path=wallet.json&endpoint=http%3A%2F%2F127.0.0.1%3A9993&public_key={key}&network_magic=860833102"
+        ),
+    );
+    assert_eq!(mismatched.status(), 303);
+    let flash =
+        neo_nexus::web::html::percent_decode(mismatched.header("location").expect("redirect"));
+    assert!(
+        flash.contains("local-signer profiles do not use these fields: wallet_path"),
+        "{flash}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&registry_path).expect("registry text"),
+        before
+    );
+
+    let duplicate = post_form_as(&http, &session, &format!("{base}/signer/backends"), &body);
+    let flash =
+        neo_nexus::web::html::percent_decode(duplicate.header("location").expect("redirect"));
+    assert!(flash.contains("already declared"), "{flash}");
+
+    std::fs::write(
+        &registry_path,
+        "version = 1\n[[backends]]\nid = \"broken\"\n",
+    )
+    .expect("broken registry");
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/reload"),
+        "",
+    );
+    assert_eq!(refused.status(), 303);
+    let flash = neo_nexus::web::html::percent_decode(refused.header("location").expect("redirect"));
+    assert!(flash.contains("not saved"), "{flash}");
+    assert!(server
+        .state
+        .custody()
+        .profiles()
+        .iter()
+        .any(|profile| profile.id == "local-b"));
+
+    std::fs::write(
+        &registry_path,
+        format!("version = 1\n[[backends]]\nid = \"local-a\"\nlabel = \"Local A\"\nkind = \"local-signer\"\nendpoint = \"http://127.0.0.1:9991\"\npublic_key = \"{key}\"\nnetwork_magic = 860833102\n[[backends]]\nid = \"local-c\"\nlabel = \"Local C\"\nkind = \"local-signer\"\nendpoint = \"http://127.0.0.1:9993\"\npublic_key = \"{key}\"\nnetwork_magic = 860833102\n"),
+    )
+    .expect("repaired registry");
+    let reloaded = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/reload"),
+        "",
+    );
+    assert_eq!(reloaded.status(), 303);
+    let flash =
+        neo_nexus::web::html::percent_decode(reloaded.header("location").expect("redirect"));
+    assert!(flash.contains("2 backend(s) loaded"), "{flash}");
+    let ids = server
+        .state
+        .custody()
+        .profiles()
+        .into_iter()
+        .map(|profile| profile.id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec!["local-a".to_string(), "local-c".to_string()]);
+
+    let clean = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/signer/backends"),
+        &format!(
+            "kind=local-signer&id=local-d&label=Local+D&endpoint=http%3A%2F%2F127.0.0.1%3A9994&public_key={key}&network_magic=860833102"
+        ),
+    );
+    let flash = neo_nexus::web::html::percent_decode(clean.header("location").expect("redirect"));
+    assert!(flash.contains("registered as local-signer"), "{flash}");
+    assert!(
+        !flash.contains("journal entry could not be recorded"),
+        "{flash}"
+    );
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    assert!(repo
+        .list_recent_events(20)
+        .expect("events")
+        .iter()
+        .any(|event| event.kind == neo_nexus::events::EventKind::SignerBackendRegistered));
 }

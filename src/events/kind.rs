@@ -43,6 +43,7 @@ define_event_kinds! {
     NodeExited => "node-exited",
     NodeStartFailed => "node-start-failed",
     NodeSignerBound => "node-signer-bound",
+    SignerBackendRegistered => "signer-backend-registered",
     PluginUpdated => "plugin-updated",
     PluginInstalled => "plugin-installed",
     PluginPackageRemoved => "plugin-package-removed",

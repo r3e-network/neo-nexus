@@ -8,8 +8,12 @@ mod backend;
 mod catalog;
 mod document;
 
+mod edit;
+
 pub use backend::{ConfiguredSignerBackend, ServiceSignerBackend};
 pub use catalog::SignerRegistry;
+pub use document::BackendDocument as SignerBackendDocument;
+pub use edit::add_backend as add_signer_backend;
 
 pub const PROFILES_FILE_ENV: &str = "NEONEXUS_SIGNER_PROFILES_FILE";
 

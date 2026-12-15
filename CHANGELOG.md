@@ -155,15 +155,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`get_runtime_events` lets an agent read back its own actions.** It returns
   this instance's journal newest first (`limit` 1–100), redacted, and a confined
   credential does not receive another instance's id or name.
-- **An upgrade acceptance that can never pass can now be abandoned.** A pending
-  review held its whole network's scheduled upgrades until it verified, and a
-  node left unusable by the switch could never produce one, so the hold was
-  permanent and deleting the node was the only exit. `放弃升级验收` /
-  `abandon upgrade review` and `--node-version-json … abandon-review` close it:
-  the baseline, progress and every conflict stay, the hold ends, and the
-  confirmation names the scope, the peers it releases and whether this node is
-  pinned. A closed review is no longer summarised as `验收通过` unless it
-  verified. The exit is operator-only: no agent tool releases a network-wide hold.
+- **A signer backend can be registered from the console and reloaded without
+  a restart.** The registry document was read only at startup, so adding a
+  backend meant editing TOML and restarting. `/signer/backends` lists the
+  loaded profiles, appends a validated local-wallet, local-signer or NeoOS
+  service profile to the document (comments kept) and reloads it live.
 ### Changed
 
 - **The maintenance documents were split instead of being left at the gate.**

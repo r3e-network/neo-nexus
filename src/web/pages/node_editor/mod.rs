@@ -115,7 +115,7 @@ impl EditorContext {
                 .workspace
                 .list_runtime_installations()
                 .context("failed to read the runtime installations")?,
-            profiles: state.custody().profiles().cloned().collect(),
+            profiles: state.custody().profiles(),
             leases: state
                 .workspace
                 .list_all_signer_bindings()

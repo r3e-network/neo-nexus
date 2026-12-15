@@ -231,7 +231,7 @@ where
     T: serde::de::DeserializeOwned + Serialize + Send + 'static,
 {
     let client = match state.signer() {
-        Ok(client) => client.clone(),
+        Ok(client) => client,
         Err(error) => return unavailable(&error),
     };
     let caller = match Relayed::from_headers(headers) {

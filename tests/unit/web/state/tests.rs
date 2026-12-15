@@ -66,3 +66,98 @@ fn backend_selection_never_falls_back() {
     assert!(Custody::resolve(Some(SignerBackendKind::LocalSigner), None, None, None).is_err());
     assert!(Custody::resolve(Some(SignerBackendKind::NeoOsService), None, None, None).is_err());
 }
+
+fn local_signer_document(
+    id: &str,
+    label: &str,
+    port: u16,
+) -> crate::signing::SignerBackendDocument {
+    crate::signing::SignerBackendDocument {
+        id: id.to_string(),
+        label: label.to_string(),
+        kind: "local-signer".to_string(),
+        wallet_path: None,
+        password_file: None,
+        account: None,
+        network: None,
+        network_magic: Some(860_833_102),
+        allow_transaction: None,
+        allow_consensus: None,
+        allow_raw: None,
+        endpoint: Some(format!("http://127.0.0.1:{port}")),
+        public_key: Some(PUBLIC_KEY.to_string()),
+        url: None,
+        timeout_seconds: None,
+        admin_token_file: None,
+        admin_caller_id: None,
+        admin_workload_key_file: None,
+        admin_workload_subject: None,
+        admin_origin: None,
+        signing_token_file: None,
+        signing_caller_id: None,
+        signing_workload_key_file: None,
+        signing_workload_subject: None,
+    }
+}
+
+fn registry_with(backends: &[(&str, &str, u16)]) -> String {
+    let mut text = String::from("version = 1\n# operator comment survives\n");
+    for (id, label, port) in backends {
+        text.push_str(&format!(
+            "[[backends]]\nid = \"{id}\"\nlabel = \"{label}\"\nkind = \"local-signer\"\nendpoint = \"http://127.0.0.1:{port}\"\npublic_key = \"{PUBLIC_KEY}\"\nnetwork_magic = 860833102\n"
+        ));
+    }
+    text
+}
+
+#[test]
+fn custody_reloads_and_extends_the_registry_document_it_loaded() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("signers.toml");
+    std::fs::write(&path, registry_with(&[("local-a", "Local A", 9991)])).unwrap();
+    let custody = Custody::from_profiles_file(path.clone()).expect("registry loads");
+    assert_eq!(custody.profiles().len(), 1);
+    assert_eq!(custody.profiles_file(), Some(path.as_path()));
+
+    let profile = custody
+        .register_backend(local_signer_document("local-b", "Local B", 9992))
+        .expect("second backend registered");
+    assert_eq!(profile.id, "local-b");
+    assert_eq!(custody.profiles().len(), 2);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("# operator comment survives"), "{saved}");
+    assert!(saved.contains("id = \"local-b\""), "{saved}");
+
+    let before = saved.clone();
+    let refused = custody
+        .register_backend(local_signer_document("local-b", "Duplicate", 9994))
+        .expect_err("duplicate backend refused");
+    assert!(
+        refused.to_string().contains("already declared"),
+        "{refused}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    assert_eq!(custody.profiles().len(), 2);
+
+    std::fs::write(&path, "version = 1\n[[backends]]\nid = \"broken\"\n").unwrap();
+    let refused = custody.reload().expect_err("broken document refused");
+    assert!(!refused.to_string().is_empty());
+    assert_eq!(
+        custody.profiles().len(),
+        2,
+        "a broken reload keeps the loaded registry"
+    );
+
+    std::fs::write(
+        &path,
+        registry_with(&[("local-a", "Local A", 9991), ("local-c", "Local C", 9993)]),
+    )
+    .unwrap();
+    custody.reload().expect("repaired document reloads");
+    let ids = custody
+        .profiles()
+        .into_iter()
+        .map(|profile| profile.id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec!["local-a".to_string(), "local-c".to_string()]);
+}

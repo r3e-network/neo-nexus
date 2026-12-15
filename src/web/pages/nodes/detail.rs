@@ -597,7 +597,7 @@ async fn maybe_probe_live_chain(
         .repository
         .lab_validator_key(&node.id)
         .map_err(|error| format!("the private lab validator key could not be read: {error:#}"));
-    let registry = state.custody().registry().clone();
+    let registry = state.custody().registry();
     let endpoint = crate::rpc_health::node_rpc_endpoint(&node);
     let family = node.node_type.family();
     let timeout = std::time::Duration::from_secs(3);

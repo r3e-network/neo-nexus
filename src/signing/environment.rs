@@ -1,6 +1,6 @@
 //! One process-level signer-registry loader shared by Web and CLI.
 
-use std::{env, str::FromStr};
+use std::{env, path::PathBuf, str::FromStr};
 
 use anyhow::{bail, Context, Result};
 
@@ -16,7 +16,15 @@ impl SignerRegistry {
     /// Load the named registry document, or the legacy single-backend
     /// environment, into the same registry type. Mixing the two is rejected.
     pub fn from_process_environment() -> Result<Self> {
-        if let Some(registry) = Self::from_env_file()? {
+        Self::from_process_environment_with_file().map(|(registry, _)| registry)
+    }
+
+    /// Like [`Self::from_process_environment`], and also names the registry
+    /// document it was loaded from, so the console can reload or extend the
+    /// same file instead of guessing which environment variable was set.
+    pub fn from_process_environment_with_file() -> Result<(Self, Option<PathBuf>)> {
+        if let Some(path) = registry_file_from_env()? {
+            let registry = Self::from_file(&path)?;
             let conflicts = env::vars_os()
                 .filter_map(|(name, _)| name.into_string().ok())
                 .filter(|name| {
@@ -30,13 +38,16 @@ impl SignerRegistry {
                     conflicts.join(", ")
                 );
             }
-            return Ok(registry);
+            return Ok((registry, Some(path)));
         }
         let selected = selected_backend_from_env()?;
         let local_wallet = LocalWalletConfig::from_env()?;
         let local_signer = LocalSignerConfig::from_env()?;
         let service = SignerConfig::from_env()?;
-        Self::from_legacy_components(selected, local_wallet, local_signer, service)
+        Ok((
+            Self::from_legacy_components(selected, local_wallet, local_signer, service)?,
+            None,
+        ))
     }
 
     pub(crate) fn from_legacy_components(
@@ -87,6 +98,17 @@ impl SignerRegistry {
                 }
                 single_neo_os_service(config)
             }
+        }
+    }
+}
+
+fn registry_file_from_env() -> Result<Option<PathBuf>> {
+    match env::var(PROFILES_FILE_ENV) {
+        Ok(value) if value.trim().is_empty() => bail!("{PROFILES_FILE_ENV} must not be blank"),
+        Ok(value) => Ok(Some(PathBuf::from(value.trim()))),
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(env::VarError::NotUnicode(_)) => {
+            bail!("{PROFILES_FILE_ENV} must contain valid Unicode")
         }
     }
 }

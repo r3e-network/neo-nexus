@@ -7,9 +7,9 @@ use super::super::SignerTab;
 
 pub fn custody_notice(custody: &Custody) -> String {
     let registry = registry_notice(custody);
-    if let Some(signer) = custody.local_wallet_signer() {
+    let local = custody.with_local_wallet_signer(|signer| {
         let key = signer.key_info();
-        return format!(
+        format!(
             "{}{}",
             registry,
             custody_band(
@@ -22,7 +22,10 @@ pub fn custody_notice(custody: &Custody) -> String {
                     fingerprint(signer.wallet_sha256())
                 ),
             )
-        );
+        )
+    });
+    if let Some(body) = local {
+        return body;
     }
     let client = match custody.client() {
         Ok(client) => client,
@@ -32,13 +35,15 @@ pub fn custody_notice(custody: &Custody) -> String {
             // With no profile at all, the band names a mechanism the operator
             // cannot reach from here. Say where the answer actually lives: the
             // manager's own environment, before it starts.
-            if custody.profiles().next().is_none() {
+            if custody.profiles().is_empty() {
                 band.push_str(&html::notice(
                     "warn",
-                    "NeoNexus reads signer backends from its own process environment when it starts, and this console cannot add one. Declare the backends the manager should load — a TOML registry pointed at by NEONEXUS_SIGNER_PROFILES_FILE is the recommended form — then restart NeoNexus.",
+                    "NeoNexus reads signer backends from its own process environment or a registry document declared by NEONEXUS_SIGNER_PROFILES_FILE when it starts. Open Signer profiles to see the loaded backends; when the workbench was started from a registry document, that page can add a profile and reload it without a restart.",
                 ));
             }
-            return format!("{registry}{band}");
+            return format!(
+                "{registry}{band}<p class=\"muted\"><a class=\"btn small\" href=\"/signer/backends\">Signer profiles</a></p>"
+            );
         }
     };
     let config = client.config();
@@ -81,7 +86,7 @@ pub fn custody_notice(custody: &Custody) -> String {
 }
 
 fn registry_notice(custody: &Custody) -> String {
-    let profiles = custody.profiles().collect::<Vec<_>>();
+    let profiles = custody.profiles();
     if profiles.is_empty() {
         return String::new();
     }
@@ -116,7 +121,7 @@ fn registry_notice(custody: &Custody) -> String {
         })
         .collect::<String>();
     format!(
-        r#"<section class="surface"><div class="section-head"><h2>Signer profiles</h2><span class="muted">{} loaded; every route is explicit and has no fallback.</span></div><ul class="summary-list">{rows}</ul></section>"#,
+        r#"<section class="surface"><div class="section-head"><h2>Signer profiles</h2><span class="muted">{} loaded; every route is explicit and has no fallback.</span><a class="btn small" href="/signer/backends">Signer profiles</a></div><ul class="summary-list">{rows}</ul></section>"#,
         profiles.len()
     )
 }

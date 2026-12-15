@@ -246,7 +246,7 @@ pub fn signer_binding(
     node: &NodeConfig,
     selected: Option<&SignerKeyRef>,
 ) -> String {
-    let profiles = state.custody().profiles().collect::<Vec<_>>();
+    let profiles = state.custody().profiles();
     let selected_backend = selected.map(|key| key.backend_id.as_str()).unwrap_or("");
     let selected_key = selected.map(|key| key.key_id.as_str()).unwrap_or("");
     let current = selected.map_or_else(
@@ -346,13 +346,12 @@ pub fn signer_binding(
         None => "The key owned by that backend (leave blank for single-key backends; both values form one durable route).".to_string(),
     };
     // The empty state used to say "configure the signer registry" and stop there:
-    // no form, no link, no named mechanism. It now says what is true — the
-    // registry comes from the manager's own environment, this console cannot add
-    // to it — and names the one setting that declares backends.
+    // no form, no link, no named mechanism. It now names the setting that
+    // declares backends and links the page that manages the registry document.
     let availability = if profiles.is_empty() {
         r#"<div class="notice warn" style="margin-bottom: 16px;">
 <strong>No signer backend is available.</strong>
-<p class="muted" style="margin: 6px 0 0 0;">NeoNexus reads signer backends from its own process environment when it starts, and this console cannot add one. Declare the backends the manager should load — a TOML registry pointed at by <code>NEONEXUS_SIGNER_PROFILES_FILE</code> is the recommended form — then restart NeoNexus. Loaded backends are listed on <a href="/signer">Security &amp; Signer</a>, and this node can be bound to one below.</p>
+<p class="muted" style="margin: 6px 0 0 0;">NeoNexus reads signer backends from its own process environment or a registry document declared by <code>NEONEXUS_SIGNER_PROFILES_FILE</code> when it starts. Open <a href="/signer/backends">Signer profiles</a> to add a profile to that document and reload it without a restart, or see the loaded backends on <a href="/signer">Security &amp; Signer</a>. This node can be bound to one below.</p>
 </div>"#
             .to_string()
     } else {
@@ -395,7 +394,8 @@ pub(crate) fn plan_signer_binding(
     let key = match (backend_id.is_empty(), key_id.is_empty()) {
         (true, true) => None,
         (false, _) => {
-            let backend = state.custody().registry().backend(backend_id)?;
+            let registry = state.custody().registry();
+            let backend = registry.backend(backend_id)?;
             let resolved_key_id = if key_id.is_empty() {
                 backend.sole_key_id().ok_or_else(|| {
                     anyhow::anyhow!(
