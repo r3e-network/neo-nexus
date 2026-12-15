@@ -17,6 +17,7 @@ fn seed_monitors(repo: &Repository, monitors: Vec<RestoredNeoFsMonitor>) {
         neo_wallet_profiles: Vec::new(),
         fast_sync_snapshots: Vec::new(),
         neofs_monitors: monitors,
+        n3_cache_sources: Vec::new(),
         nodes: Vec::new(),
         events: Vec::new(),
     };

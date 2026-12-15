@@ -24,4 +24,6 @@ pub(in crate::backup) struct BackupValidationCounts {
     pub(in crate::backup) inspection_source_count: usize,
     /// Nodes requiring a second independent identity witness.
     pub(in crate::backup) identity_witness_count: usize,
+    /// Networks following an automatic N3 block-cache source.
+    pub(in crate::backup) n3_cache_source_count: usize,
 }

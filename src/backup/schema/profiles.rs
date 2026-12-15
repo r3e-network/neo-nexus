@@ -70,6 +70,14 @@ pub struct NeoFsMonitorBackup {
     pub port: u16,
 }
 
+/// One network's automatic N3 block-cache source and raw size limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct N3CacheSourceBackup {
+    pub magic: u32,
+    pub node_id: String,
+    pub max_mib: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FastSyncSnapshotBackup {
     pub id: String,

@@ -1,4 +1,6 @@
 use super::*;
+#[path = "backup_diagnostics/cache_source_round_trip.rs"]
+mod cache_source_round_trip;
 #[path = "backup_diagnostics/diagnostics.rs"]
 mod diagnostics;
 #[path = "backup_diagnostics/duty_round_trip.rs"]

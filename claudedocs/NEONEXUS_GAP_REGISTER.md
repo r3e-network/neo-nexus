@@ -671,6 +671,22 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and ninety-fourth round
+
+* **Workspace backups dropped every automatic cache source.** The per-network
+  N3 block-cache source and size limit live in `n3_cache_sources`, so an
+  archive restored a workspace whose automatic caching had silently stopped.
+  The archive now carries a defaulted `n3_cache_sources` list (legacy archives
+  still load); export reads the policies, validation refuses malformed,
+  duplicate or non-N3 sources, restore replaces the named networks in the same
+  transaction while other networks keep theirs and a node a kept network
+  depends on is refused, and the summaries and confirmation page count them.
+* **Three domain tests pin it**: a cache source survives a snapshot and import
+  round trip and is counted; malformed, duplicate, unknown or non-N3 sources
+  are refused; and a legacy archive keeps target sources while a node conflict
+  with a kept network is refused before any write. Reverted to skipping the
+  restore write, all three fail.
+
 ### Closed in the hundred and ninety-third round
 
 * **Workspace backups dropped every node's inspection source and identity
@@ -979,20 +995,3 @@ Nothing in them is open work.
 * **Verified by two consecutive full web runs** (278 passed each) after three
   full runs had each failed a different NeoFS timing test; a guard test keeps
   the fixture listeners distinct and inside the private range.
-### Closed in the hundred and sixty-ninth round
-
-* **The headless signed transaction now has a one-shot submit command.**
-  `--node-tx-sign-json` printed `signed_transaction_base64` and stopped, leaving
-  an operator outside the browser to submit it with another tool.
-  `--node-tx-submit-json <db> <node> <intent.json> <approval-sha256>
-  <confirmed-txid>` requires the reviewed approval hash and the exact preview
-  transaction id, re-simulates and re-signs the intent, rechecks the expiry and
-  node binding, then calls the assistant's single-submission path
-  (`sendrawtransaction` once, no retry). It returns the preview fields with
-  `broadcast: true` and the submission message, and journals the same
-  `transaction-submission` events before and after the request.
-* **One core test pins it**: the existing signed-wallet fixture now rejects a
-  wrong transaction id before any node call, and then confirms a matching id,
-  requiring the single submitted payload to start with the reviewed unsigned
-  bytes and the acknowledgement to match. Reverted by removing the id check,
-  the test fails.

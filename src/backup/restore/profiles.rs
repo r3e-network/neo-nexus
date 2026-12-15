@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 
 use crate::{
     federation::{validate_remote_server_profile, RemoteServerProfile},
-    repository::RestoredNeoFsMonitor,
+    repository::{RestoredN3CacheSource, RestoredNeoFsMonitor},
     runtime::{
         validate_runtime_catalog_profile, validate_runtime_signer_profile, RuntimeCatalogProfile,
         RuntimeSignerProfile,
@@ -11,9 +11,31 @@ use crate::{
 };
 
 use super::super::schema::{
-    NeoFsMonitorBackup, NeoWalletProfileBackup, RemoteServerProfileBackup,
+    N3CacheSourceBackup, NeoFsMonitorBackup, NeoWalletProfileBackup, RemoteServerProfileBackup,
     RuntimeCatalogProfileBackup, RuntimeSignerProfileBackup,
 };
+
+pub(in crate::backup) fn restored_n3_cache_source(
+    backup: &N3CacheSourceBackup,
+) -> Result<RestoredN3CacheSource> {
+    crate::types::validate_node_id(&backup.node_id)
+        .with_context(|| format!("backup automatic cache source {} is unsafe", backup.node_id))?;
+    anyhow::ensure!(
+        backup.magic > 0,
+        "backup automatic cache source for node {} has an invalid network magic",
+        backup.node_id
+    );
+    anyhow::ensure!(
+        (1..=65_536).contains(&backup.max_mib),
+        "backup automatic cache source for node {} has a limit outside 1..=65536 MiB",
+        backup.node_id
+    );
+    Ok(RestoredN3CacheSource {
+        magic: backup.magic,
+        node_id: backup.node_id.clone(),
+        max_mib: backup.max_mib,
+    })
+}
 
 pub(in crate::backup) fn restored_neofs_monitor(
     backup: &NeoFsMonitorBackup,

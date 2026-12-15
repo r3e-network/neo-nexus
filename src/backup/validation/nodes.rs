@@ -11,7 +11,7 @@ use crate::{
     catalog::PluginState,
     plugins::PluginInstallation,
     repository::RestoredIdentityBinding,
-    types::NodeConfig,
+    types::{ChainFamily, NodeConfig, NodeType},
 };
 
 #[derive(Default)]
@@ -21,6 +21,7 @@ struct ValidationIndex {
     wallet_profiles: BTreeMap<String, String>,
     signer_keys: BTreeMap<(String, String), String>,
     skill_ids: BTreeSet<String>,
+    nodes: BTreeMap<String, (NodeType, u16)>,
 }
 
 pub(super) fn validate_backup_nodes(backup: &WorkspaceBackup) -> Result<BackupValidationCounts> {
@@ -35,8 +36,48 @@ pub(super) fn validate_backup_nodes(backup: &WorkspaceBackup) -> Result<BackupVa
     for node_backup in &backup.nodes {
         validate_backup_node(node_backup, &known_node_ids, &mut index, &mut counts)?;
     }
+    validate_n3_cache_sources(backup, &index.nodes)?;
+    counts.n3_cache_source_count = backup.n3_cache_sources.len();
 
     Ok(counts)
+}
+
+fn validate_n3_cache_sources(
+    backup: &WorkspaceBackup,
+    nodes: &BTreeMap<String, (NodeType, u16)>,
+) -> Result<()> {
+    let mut magics = BTreeSet::new();
+    let mut node_ids = BTreeSet::new();
+    for source in &backup.n3_cache_sources {
+        let restored = crate::backup::restore::restored_n3_cache_source(source)?;
+        anyhow::ensure!(
+            magics.insert(restored.magic),
+            "backup has duplicate automatic cache source network {}",
+            restored.magic
+        );
+        anyhow::ensure!(
+            node_ids.insert(restored.node_id.clone()),
+            "backup uses node {} as the automatic cache source for two networks",
+            restored.node_id
+        );
+        let Some((node_type, rpc_port)) = nodes.get(&restored.node_id) else {
+            anyhow::bail!(
+                "backup automatic cache source {} is not a node in this archive",
+                restored.node_id
+            );
+        };
+        anyhow::ensure!(
+            node_type.family() == ChainFamily::NeoN3,
+            "backup automatic cache source {} is not a Neo N3 node",
+            restored.node_id
+        );
+        anyhow::ensure!(
+            *rpc_port > 0,
+            "backup automatic cache source {} has RPC disabled",
+            restored.node_id
+        );
+    }
+    Ok(())
 }
 
 fn validate_backup_node(
@@ -56,6 +97,9 @@ fn validate_backup_node(
         restart_hold,
         runtime_pin,
     } = restored_node(node_backup)?;
+    index
+        .nodes
+        .insert(node.id.clone(), (node.node_type, node.rpc_port));
     validate_node_plugin_inventory(&node, &plugins, &plugin_installations)?;
     validate_node_hermes(&node, &hermes, &mut index.skill_ids)?;
     validate_node_ports_are_unique(&node, &mut index.ports)?;

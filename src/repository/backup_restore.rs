@@ -31,6 +31,14 @@ pub struct RestoredIdentityBinding {
     pub generation: String,
 }
 
+/// One network's automatic N3 block-cache source restored from an archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoredN3CacheSource {
+    pub magic: u32,
+    pub node_id: String,
+    pub max_mib: u32,
+}
+
 /// A registered NeoFS monitoring endpoint restored from an archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoredNeoFsMonitor {
@@ -76,6 +84,7 @@ pub struct WorkspaceBackupRestore {
     pub neo_wallet_profiles: Vec<NeoWalletProfile>,
     pub fast_sync_snapshots: Vec<NewFastSyncSnapshot>,
     pub neofs_monitors: Vec<RestoredNeoFsMonitor>,
+    pub n3_cache_sources: Vec<RestoredN3CacheSource>,
     pub nodes: Vec<RestoredNodeBundle>,
     pub events: Vec<RestoredRuntimeEvent>,
 }
@@ -96,6 +105,7 @@ pub struct WorkspaceBackupRestoreCounts {
     pub neo_wallet_profile_count: usize,
     pub fast_sync_snapshot_count: usize,
     pub neofs_monitor_count: usize,
+    pub n3_cache_source_count: usize,
     pub event_count: usize,
     /// Agent associations restored, so a restore that dropped them cannot
     /// look identical to one that had none to restore.
@@ -258,6 +268,10 @@ impl Repository {
             }
         }
 
+        // Cache sources name restored nodes, so they are written after every
+        // node row exists and before the per-node bindings are assigned.
+        Self::replace_n3_cache_sources_tx(&transaction, &data.n3_cache_sources)?;
+
         for bundle in &data.nodes {
             Self::set_node_wallet_tx(
                 &transaction,
@@ -307,6 +321,7 @@ impl Repository {
             neo_wallet_profile_count: data.neo_wallet_profiles.len(),
             fast_sync_snapshot_count: data.fast_sync_snapshots.len(),
             neofs_monitor_count: data.neofs_monitors.len(),
+            n3_cache_source_count: data.n3_cache_sources.len(),
             event_count,
             agent_count,
             healing_grant_withheld_count,

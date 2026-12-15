@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    EventBackup, FastSyncSnapshotBackup, NeoFsMonitorBackup, NeoWalletProfileBackup, NodeBackup,
-    RemoteServerProfileBackup, RuntimeCatalogProfileBackup, RuntimeSignerProfileBackup,
-    WorkspaceSettingBackup,
+    EventBackup, FastSyncSnapshotBackup, N3CacheSourceBackup, NeoFsMonitorBackup,
+    NeoWalletProfileBackup, NodeBackup, RemoteServerProfileBackup, RuntimeCatalogProfileBackup,
+    RuntimeSignerProfileBackup, WorkspaceSettingBackup,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +28,10 @@ pub struct WorkspaceBackup {
     /// before this field readable.
     #[serde(default)]
     pub neofs_monitors: Vec<NeoFsMonitorBackup>,
+    /// Automatic N3 block-cache sources per network magic. `default` keeps
+    /// archives written before this field readable.
+    #[serde(default)]
+    pub n3_cache_sources: Vec<N3CacheSourceBackup>,
     pub nodes: Vec<NodeBackup>,
     pub events: Vec<EventBackup>,
 }

@@ -29,6 +29,7 @@ pub(super) fn backup_export_summary(
         neo_wallet_profile_count: backup.neo_wallet_profiles.len(),
         fast_sync_snapshot_count: backup.fast_sync_snapshots.len(),
         neofs_monitor_count: backup.neofs_monitors.len(),
+        n3_cache_source_count: backup.n3_cache_sources.len(),
         event_count: backup.events.len(),
         agent_count: backup
             .nodes

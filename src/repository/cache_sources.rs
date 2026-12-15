@@ -139,6 +139,117 @@ impl Repository {
         read_sources(&self.connection()?)
     }
 
+    /// Apply the automatic cache sources an archive carries inside the
+    /// workspace-restore transaction. Sources the archive names replace the
+    /// rows for their networks as a set; networks it does not name keep theirs.
+    /// Every source must name a Neo N3 node with RPC enabled that is not the
+    /// witness of the same network, and a node used by a kept source is refused
+    /// before anything is written.
+    pub(in crate::repository) fn replace_n3_cache_sources_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        sources: &[RestoredN3CacheSource],
+    ) -> Result<()> {
+        let mut magics = std::collections::BTreeSet::new();
+        let mut node_ids = std::collections::BTreeSet::new();
+        for source in sources {
+            ensure!(
+                source.magic > 0,
+                "backup automatic cache source for node {} has an invalid network magic",
+                source.node_id
+            );
+            ensure!(
+                (1..=65_536).contains(&source.max_mib),
+                "backup automatic cache source for node {} has a limit outside 1..=65536 MiB",
+                source.node_id
+            );
+            ensure!(
+                magics.insert(source.magic),
+                "backup has duplicate automatic cache source network {}",
+                source.magic
+            );
+            ensure!(
+                node_ids.insert(source.node_id.clone()),
+                "backup uses node {} as the automatic cache source for two networks",
+                source.node_id
+            );
+            let row = transaction
+                .query_row(
+                    "SELECT node_type, rpc_port FROM nodes WHERE id = ?1",
+                    params![source.node_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, u16>(1)?)),
+                )
+                .optional()?;
+            let Some((node_type, rpc_port)) = row else {
+                anyhow::bail!(
+                    "backup automatic cache source {} is not a node in this workspace",
+                    source.node_id
+                );
+            };
+            let node_type: crate::types::NodeType = node_type.parse()?;
+            ensure!(
+                node_type.family() == crate::types::ChainFamily::NeoN3,
+                "backup automatic cache source {} is not a Neo N3 node",
+                source.node_id
+            );
+            ensure!(
+                rpc_port > 0,
+                "backup automatic cache source {} has RPC disabled",
+                source.node_id
+            );
+            let is_witness: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM n3_cache_witnesses WHERE magic = ?1 AND node_id = ?2)",
+                params![source.magic, source.node_id],
+                |row| row.get(0),
+            )?;
+            ensure!(
+                !is_witness,
+                "backup automatic cache source {} is already the cache witness for network {}",
+                source.node_id,
+                source.magic
+            );
+        }
+        {
+            let mut statement =
+                transaction.prepare("SELECT magic, node_id FROM n3_cache_sources")?;
+            let rows = statement.query_map([], |row| {
+                Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut kept = Vec::new();
+            for row in rows {
+                kept.push(row?);
+            }
+            for (magic, node_id) in kept {
+                if magics.contains(&magic) {
+                    continue;
+                }
+                ensure!(
+                    !node_ids.contains(&node_id),
+                    "backup automatic cache source {node_id} conflicts with workspace network {magic}"
+                );
+            }
+        }
+        for magic in &magics {
+            transaction.execute(
+                "DELETE FROM n3_cache_sources WHERE magic = ?1",
+                params![magic],
+            )?;
+        }
+        for source in sources {
+            transaction
+                .execute(
+                    "INSERT INTO n3_cache_sources(magic,node_id,max_mib) VALUES(?1,?2,?3)",
+                    params![source.magic, source.node_id, source.max_mib],
+                )
+                .with_context(|| {
+                    format!(
+                        "failed to restore the automatic cache source for node {}",
+                        source.node_id
+                    )
+                })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn update_cache_source(
         &self,
         magic: u32,

@@ -124,6 +124,15 @@ limit; the newest unreleased entries stay in that file.
   monitors it names in the same transaction while monitors it does not name
   stay, refusing a port held by a kept monitor, and the summaries and
   confirmation page count them.
+- **Workspace backups dropped every node's inspection source and identity
+  witness.** Both bindings live in their own tables, so an archive restored a
+  workspace whose identity checks silently fell back to trusting the node's own
+  RPC while the summary reported everything restored. `NodeBackup` now carries
+  defaulted `inspection_source` and `identity_witness` blocks (legacy archives
+  still load), export reads them, restore clears the old rows before node
+  updates, writes or clears them after all nodes exist, and validation refuses
+  unknown, self-referencing, shared or chain-mismatched sources; the summaries
+  and confirmation page count both.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

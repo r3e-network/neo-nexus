@@ -953,15 +953,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `ws_port` independently of HTTP RPC. The row now reports the configured
   port (or `Not configured` when none), so an operator can see the listener a
   node will open.
-- **Workspace backups dropped every node's inspection source and identity
-  witness.** Both bindings live in their own tables, so an archive restored a
-  workspace whose identity checks silently fell back to trusting the node's own
-  RPC while the summary reported everything restored. `NodeBackup` now carries
-  defaulted `inspection_source` and `identity_witness` blocks (legacy archives
-  still load), export reads them, restore clears the old rows before node
-  updates, writes or clears them after all nodes exist, and validation refuses
-  unknown, self-referencing, shared or chain-mismatched sources; the summaries
-  and confirmation page count both.
+- **Workspace backups dropped every automatic cache source.** The per-network
+  N3 block-cache source and size limit live in `n3_cache_sources`, so an
+  archive restored a workspace whose automatic caching had silently stopped.
+  The archive now carries a defaulted `n3_cache_sources` list (legacy archives
+  still load); export reads the policies, validation refuses malformed,
+  duplicate or non-N3 sources, restore replaces the named networks in the same
+  transaction while other networks keep theirs and a node a kept network
+  depends on is refused, and the summaries and confirmation page count them.
 
 ### Removed
 

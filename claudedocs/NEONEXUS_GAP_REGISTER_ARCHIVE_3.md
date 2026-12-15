@@ -9,6 +9,24 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and sixty-ninth round
+
+* **The headless signed transaction now has a one-shot submit command.**
+  `--node-tx-sign-json` printed `signed_transaction_base64` and stopped, leaving
+  an operator outside the browser to submit it with another tool.
+  `--node-tx-submit-json <db> <node> <intent.json> <approval-sha256>
+  <confirmed-txid>` requires the reviewed approval hash and the exact preview
+  transaction id, re-simulates and re-signs the intent, rechecks the expiry and
+  node binding, then calls the assistant's single-submission path
+  (`sendrawtransaction` once, no retry). It returns the preview fields with
+  `broadcast: true` and the submission message, and journals the same
+  `transaction-submission` events before and after the request.
+* **One core test pins it**: the existing signed-wallet fixture now rejects a
+  wrong transaction id before any node call, and then confirms a matching id,
+  requiring the single submitted payload to start with the reviewed unsigned
+  bytes and the acknowledgement to match. Reverted by removing the id check,
+  the test fails.
+
 ### Closed in the hundred and sixty-eighth round
 
 * **A shared block-cache path that cannot be inspected was reported as absent.**

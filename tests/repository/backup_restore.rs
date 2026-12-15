@@ -53,6 +53,7 @@ fn an_archive(
         neo_wallet_profiles: profiles,
         fast_sync_snapshots: Vec::new(),
         neofs_monitors: Vec::new(),
+        n3_cache_sources: Vec::new(),
         nodes,
         events: Vec::new(),
     }

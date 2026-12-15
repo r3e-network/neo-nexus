@@ -33,6 +33,7 @@ pub(in crate::backup) fn import_backup(
         neo_wallet_profiles: profiles.neo_wallet_profiles,
         fast_sync_snapshots: profiles.fast_sync_snapshots,
         neofs_monitors: profiles.neofs_monitors,
+        n3_cache_sources: profiles.n3_cache_sources,
         nodes,
         events,
     })?;
@@ -53,6 +54,7 @@ pub(in crate::backup) fn import_backup(
         neo_wallet_profile_count: counts.neo_wallet_profile_count,
         fast_sync_snapshot_count: counts.fast_sync_snapshot_count,
         neofs_monitor_count: counts.neofs_monitor_count,
+        n3_cache_source_count: counts.n3_cache_source_count,
         event_count: counts.event_count,
         agent_count: counts.agent_count,
         healing_grant_withheld_count: counts.healing_grant_withheld_count,

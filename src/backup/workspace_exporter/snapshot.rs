@@ -109,6 +109,15 @@ fn read_workspace(
         .into_iter()
         .map(neofs_monitor_backup)
         .collect();
+    let n3_cache_sources = repository
+        .cache_sources()?
+        .into_iter()
+        .map(|policy| super::super::schema::N3CacheSourceBackup {
+            magic: policy.magic,
+            node_id: policy.node_id,
+            max_mib: policy.max_mib,
+        })
+        .collect();
 
     Ok(WorkspaceBackup {
         schema_version: 8,
@@ -122,6 +131,7 @@ fn read_workspace(
         neo_wallet_profiles,
         fast_sync_snapshots,
         neofs_monitors,
+        n3_cache_sources,
         nodes,
         events,
     })
