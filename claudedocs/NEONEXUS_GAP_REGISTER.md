@@ -432,22 +432,18 @@ Nothing in them is open work.
   PermissionDenied metadata to the classifier and requires the skip in the
   first case and an error naming the path and reason in the second. Reverted,
   the permission failure is read as a skipped entry.
-### Closed in the hundred and forty-seventh round
+### Closed in the two hundred and forty-seventh round
 
-* **A snapshot import treated a dangling link as a free name and followed one
-  at the temporary path.** `copy_archive_file` asked `Path::exists()` about the
-  temporary name and target, which returns false for a dangling link. A link at
-  the temporary name was therefore passed to `File::create` and followed,
-  writing the entry where the link pointed, and a link at the target was
-  silently replaced after the entry was written. The temporary entry is now
-  removed after `symlink_metadata` succeeds and created with `create_new`; the
-  target check reads `symlink_metadata` and only NotFound proceeds, while an
-  existing entry is refused as already present and any other failure names the
-  target and reason.
-* **Tests pin it**: two tests plant dangling links at the target and at the
-  temporary name and require refusal in the first case and a regular file at
-  the target with the link destination untouched in the second; a third passes
-  a PermissionDenied metadata to the classifier. Reverted, all three fail.
+* **Node binding and detail actions swallowed a failed journal write.** Signer
+  and wallet binding saves, the autonomous-healing toggle, Hermes token
+  provisioning and the node page RPC console recorded their audit event with
+  `let _ =`, so a refused insert still produced an ordinary answer. Each now
+  logs the failure and names the missing entry in its flash or a page notice
+  while keeping the completed action and the one-time secret.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  both bindings clear, the healing grant flips, token provisioning still shows
+  its page and the console still answers, and each response names the missing
+  entry. Reverted to dropping the signer note, the signer flash fails.
 ### Closed in the two hundred and forty-sixth round
 
 * **Access key, settings and operations actions swallowed a failed journal

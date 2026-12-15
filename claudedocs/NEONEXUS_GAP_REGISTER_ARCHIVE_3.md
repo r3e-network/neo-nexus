@@ -9,6 +9,23 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and forty-seventh round
+
+* **A snapshot import treated a dangling link as a free name and followed one
+  at the temporary path.** `copy_archive_file` asked `Path::exists()` about the
+  temporary name and target, which returns false for a dangling link. A link at
+  the temporary name was therefore passed to `File::create` and followed,
+  writing the entry where the link pointed, and a link at the target was
+  silently replaced after the entry was written. The temporary entry is now
+  removed after `symlink_metadata` succeeds and created with `create_new`; the
+  target check reads `symlink_metadata` and only NotFound proceeds, while an
+  existing entry is refused as already present and any other failure names the
+  target and reason.
+* **Tests pin it**: two tests plant dangling links at the target and at the
+  temporary name and require refusal in the first case and a regular file at
+  the target with the link destination untouched in the second; a third passes
+  a PermissionDenied metadata to the classifier. Reverted, all three fail.
+
 ### Closed in the hundred and forty-eighth round
 
 * **A publish destination was checked with `Path::exists()` at publish time.**

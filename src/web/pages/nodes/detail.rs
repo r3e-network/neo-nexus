@@ -132,17 +132,25 @@ pub async fn toggle_hermes_healing(
     assoc.autonomous_healing = wanted;
     match state.commands.save_hermes_agent(&assoc) {
         Ok(()) => {
-            let _ = state
-                .commands
-                .record_event(crate::core::operations::NewRuntimeEvent {
-                    node_id: Some(id.clone()),
-                    node_name: None,
-                    kind: crate::core::operations::EventKind::NodeUpdated,
-                    severity: crate::core::operations::EventSeverity::Info,
-                    message: format!("Hermes autonomous healing {label} for node {id}"),
-                });
+            let mut message = format!("Autonomous self-healing {label}");
+            if let Err(error) =
+                state
+                    .commands
+                    .record_event(crate::core::operations::NewRuntimeEvent {
+                        node_id: Some(id.clone()),
+                        node_name: None,
+                        kind: crate::core::operations::EventKind::NodeUpdated,
+                        severity: crate::core::operations::EventSeverity::Info,
+                        message: format!("Hermes autonomous healing {label} for node {id}"),
+                    })
+            {
+                log::warn!("hermes healing change was not journalled: {error}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error}"
+                ));
+            }
             Redirect::to(
-                &html::Flash::ok(format!("Autonomous self-healing {label}"))
+                &html::Flash::ok(message)
                     .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
             )
             .into_response()
@@ -242,7 +250,7 @@ pub async fn provision_hermes_token(
             let secret = rotation.secret;
             let revoked = rotation.revoked;
             let retained = rotation.retained;
-            let _ = state
+            let journal_warning = state
                 .commands
                 .record_event(crate::core::operations::NewRuntimeEvent {
                     node_id: Some(node.id.clone()),
@@ -275,6 +283,13 @@ pub async fn provision_hermes_token(
                             node.name
                         ),
                     },
+                })
+                .err()
+                .map(|error| {
+                    log::warn!("Hermes Agent token provision was not journalled: {error}");
+                    format!(
+                        "Hermes Agent token provisioned, but the journal entry could not be recorded: {error}"
+                    )
                 });
             // Answer this POST with the page itself. The alternative — redirect
             // and carry the secret in the query string — writes the credential
@@ -292,24 +307,32 @@ pub async fn provision_hermes_token(
                     None,
                     "tab-security",
                 ) {
-                    Ok(body) => Html(html::layout_with_density(
-                        "Node",
-                        "nodes",
-                        html::flash(Some(match (revoked, retained) {
-                            (0, 0) => {
-                                "flash=Hermes%20Agent%20scoped%20token%20provisioned"
+                    Ok(body) => {
+                        let body = match journal_warning {
+                            Some(warning) => {
+                                format!("{}\n{body}", html::notice("warn", &warning))
                             }
-                            (_, 0) => {
-                                "flash=Hermes%20Agent%20token%20rotated%3B%20the%20credentials%20it%20replaced%20were%20revoked"
-                            }
-                            _ => {
-                                "flash=Hermes%20Agent%20token%20rotated%3B%20tokens%20that%20also%20carry%20other%20grants%20still%20hold%20this%20agent%20permission"
-                            }
-                        })),
-                        &body,
-                        density,
-                    ))
-                    .into_response(),
+                            None => body,
+                        };
+                        Html(html::layout_with_density(
+                            "Node",
+                            "nodes",
+                            html::flash(Some(match (revoked, retained) {
+                                (0, 0) => {
+                                    "flash=Hermes%20Agent%20scoped%20token%20provisioned"
+                                }
+                                (_, 0) => {
+                                    "flash=Hermes%20Agent%20token%20rotated%3B%20the%20credentials%20it%20replaced%20were%20revoked"
+                                }
+                                _ => {
+                                    "flash=Hermes%20Agent%20token%20rotated%3B%20tokens%20that%20also%20carry%20other%20grants%20still%20hold%20this%20agent%20permission"
+                                }
+                            })),
+                            &body,
+                            density,
+                        ))
+                        .into_response()
+                    }
                     // The credential exists and cannot be shown again, so send the
                     // operator somewhere that says so rather than a blank failure.
                     Err(error) => Redirect::to(
@@ -446,7 +469,10 @@ pub async fn execute_node_rpc(
     crate::web::control::blocking(move || {
         // Recorded before the page renders, so the console's own history list
         // already contains the command that produced this page.
-        let _ = state.commands.record_event(event);
+        let journal_warning = state.commands.record_event(event).err().map(|error| {
+            log::warn!("console command was not journalled: {error}");
+            format!("the console query ran, but the journal entry could not be recorded: {error}")
+        });
         let density = resolve_density(&state);
         match render_detail(
             &state,
@@ -457,14 +483,20 @@ pub async fn execute_node_rpc(
             Some(&console),
             "tab-networking",
         ) {
-            Ok(body) => Html(html::layout_with_density(
-                "Node",
-                "nodes",
-                html::Flash::default(),
-                &body,
-                density,
-            ))
-            .into_response(),
+            Ok(body) => {
+                let body = match journal_warning {
+                    Some(warning) => format!("{}\n{body}", html::notice("warn", &warning)),
+                    None => body,
+                };
+                Html(html::layout_with_density(
+                    "Node",
+                    "nodes",
+                    html::Flash::default(),
+                    &body,
+                    density,
+                ))
+                .into_response()
+            }
             Err(err) => {
                 Redirect::to(&html::Flash::danger(format!("Node error: {err}")).redirect("/nodes"))
                     .into_response()

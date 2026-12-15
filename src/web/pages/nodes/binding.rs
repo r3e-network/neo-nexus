@@ -46,7 +46,7 @@ pub async fn save_signer_binding(
         }
         let key = plan_signer_binding(&state, &node, backend_id, key_id)?;
         state.commands.set_node_signer_key(&node.id, key.as_ref())?;
-        let message = key.as_ref().map_or_else(
+        let mut message = key.as_ref().map_or_else(
             || format!("{} signer binding cleared", node.name),
             |key| {
                 format!(
@@ -55,13 +55,18 @@ pub async fn save_signer_binding(
                 )
             },
         );
-        let _ = state.commands.record_event(NewRuntimeEvent {
+        if let Err(error) = state.commands.record_event(NewRuntimeEvent {
             node_id: Some(node.id),
             node_name: Some(node.name),
             kind: EventKind::NodeSignerBound,
             severity: EventSeverity::Info,
             message: message.clone(),
-        });
+        }) {
+            log::warn!("signer binding change was not journalled: {error}");
+            message.push_str(&format!(
+                " — the journal entry could not be recorded: {error}"
+            ));
+        }
         Ok(message)
     })();
     let flash = result.map_or_else(
@@ -105,30 +110,28 @@ pub async fn save_wallet_binding(
         state
             .commands
             .set_node_wallet(&node.id, target_wallet.as_deref())?;
-        let message = match &target_wallet {
-            Some(wid) => {
-                let msg = format!("{} bound to NEP-6 wallet profile {}", node.name, wid);
-                let _ = state.commands.record_event(NewRuntimeEvent {
-                    node_id: Some(node.id),
-                    node_name: Some(node.name),
-                    kind: EventKind::NeoWalletProfileUsed,
-                    severity: EventSeverity::Info,
-                    message: msg.clone(),
-                });
-                msg
-            }
-            None => {
-                let msg = format!("{} NEP-6 wallet binding cleared", node.name);
-                let _ = state.commands.record_event(NewRuntimeEvent {
-                    node_id: Some(node.id),
-                    node_name: Some(node.name),
-                    kind: EventKind::NodeUpdated,
-                    severity: EventSeverity::Info,
-                    message: msg.clone(),
-                });
-                msg
-            }
+        let (kind, mut message) = match &target_wallet {
+            Some(wid) => (
+                EventKind::NeoWalletProfileUsed,
+                format!("{} bound to NEP-6 wallet profile {}", node.name, wid),
+            ),
+            None => (
+                EventKind::NodeUpdated,
+                format!("{} NEP-6 wallet binding cleared", node.name),
+            ),
         };
+        if let Err(error) = state.commands.record_event(NewRuntimeEvent {
+            node_id: Some(node.id),
+            node_name: Some(node.name),
+            kind,
+            severity: EventSeverity::Info,
+            message: message.clone(),
+        }) {
+            log::warn!("wallet binding change was not journalled: {error}");
+            message.push_str(&format!(
+                " — the journal entry could not be recorded: {error}"
+            ));
+        }
         Ok(message)
     })();
     let flash = result.map_or_else(

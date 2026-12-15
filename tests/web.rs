@@ -11424,6 +11424,103 @@ fn a_wallet_delete_against_an_unreadable_workspace_is_not_a_404() {
     let response = post_form_as(&http, &session, &format!("{base}/wallets/ops/delete"), "");
     assert_eq!(response.status(), 500);
 }
+/// Node binding and detail actions still complete when the journal insert
+/// fails, and name the missing entry.
+#[test]
+fn node_binding_and_detail_audit_failures_are_named() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let id = create_node(&server.db_path, "journal-detail", 33952);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&id))
+        .expect("enrol");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+
+    let signed = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{id}/signer"),
+        "backend_id=&key_id=",
+    );
+    assert_eq!(signed.status(), 303);
+    let location = signed.header("location").unwrap_or("");
+    assert!(
+        location.contains("signer%20binding%20cleared"),
+        "{location}"
+    );
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+
+    let wallet = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{id}/wallet"),
+        "wallet_id=",
+    );
+    assert_eq!(wallet.status(), 303);
+    let location = wallet.header("location").unwrap_or("");
+    assert!(
+        location.contains("NEP-6%20wallet%20binding%20cleared"),
+        "{location}"
+    );
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+
+    let healing = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{id}/agent/toggle-healing"),
+        "healing=yes",
+    );
+    assert_eq!(healing.status(), 303);
+    let location = healing.header("location").unwrap_or("");
+    assert!(
+        location.contains("Autonomous%20self-healing%20enabled"),
+        "{location}"
+    );
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+
+    let token = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{id}/agent/token"),
+        "",
+    );
+    assert_eq!(token.status(), 200);
+    let page = token.into_string().expect("html");
+    assert!(
+        page.contains("journal entry could not be recorded"),
+        "{page}"
+    );
+
+    let rpc = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{id}/rpc"),
+        "method=getversion&params_json=%5B%5D",
+    );
+    assert_eq!(rpc.status(), 200);
+    let page = rpc.into_string().expect("html");
+    assert!(
+        page.contains("journal entry could not be recorded"),
+        "{page}"
+    );
+}
 /// Access key, settings and operations answers still complete when the journal
 /// insert fails, but they name the missing entry.
 #[test]

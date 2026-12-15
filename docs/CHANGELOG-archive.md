@@ -406,6 +406,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   and per-node runtime preparation, grouping labels and network updates
   discarded the result of their journal write behind a plain flash. Each now
   keeps the completed action and appends the missing entry to its flash.
+- **Access key, settings and operations actions now name a failed journal
+  write.** API key creation and revocation, watchdog, monitor and federation
+  policy saves and operations buttons such as the integrity check discarded
+  their audit result, so a refused insert showed an ordinary answer. Each now
+  keeps the completed action and names the missing entry in its answer.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
