@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The signer audit panel ignored unknown filters.** An `outcome` the panel
-  does not know, or a `key` id no key or audit entry carries, filtered the table
-  down to nothing with no reason given. The panel now warns naming the value
-  and the accepted outcomes, lists no entry for it, and still filters history
-  for a key that was deleted.
+- **An unreadable backup or support bundle archive was reported as missing.** Both
+  download routes answered 404 for every failure, so a permission error or a
+  failed read told an operator the archive was gone while it sat on disk.
+  Wrong names, directories and symlinks still answer 404, while an archive that
+  exists but cannot be inspected or read now answers 500.
 
 ### Removed
 

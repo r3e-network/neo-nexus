@@ -2,7 +2,6 @@
 //! events — the complete state snapshot exported via CLI or the browser. The
 //! page shows what exists and provides a button to generate a new archive.
 
-use anyhow::Context;
 use axum::{
     extract::{Path, RawQuery, State},
     http::{header, HeaderValue, StatusCode},
@@ -44,11 +43,17 @@ pub async fn download_archive(
 ) -> Response {
     let export_dir = state.workspace_child_dir("export").join("backup");
     let download_name = file_name.clone();
-    let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
-        let path = crate::backup::backup_archive_path(&export_dir, &file_name)?;
-        std::fs::read(&path)
-            .with_context(|| format!("backup archive {} could not be read", path.display()))
-    })
+    let outcome = tokio::task::spawn_blocking(
+        move || -> Result<Vec<u8>, crate::backup::BackupArchiveError> {
+            let path = crate::backup::backup_archive_path(&export_dir, &file_name)?;
+            std::fs::read(&path).map_err(|error| {
+                crate::backup::BackupArchiveError::Unreadable(format!(
+                    "backup archive {} could not be read: {error}",
+                    path.display()
+                ))
+            })
+        },
+    )
     .await;
     match outcome {
         Ok(Ok(bytes)) => {
@@ -66,8 +71,17 @@ pub async fn download_archive(
             response
         }
         Ok(Err(error)) => {
-            log::warn!("backup archive download refused: {error:#}");
-            (StatusCode::NOT_FOUND, "backup archive not found").into_response()
+            log::warn!("backup archive download failed: {}", error.detail());
+            match error {
+                crate::backup::BackupArchiveError::Refused(_) => {
+                    (StatusCode::NOT_FOUND, "backup archive not found").into_response()
+                }
+                crate::backup::BackupArchiveError::Unreadable(_) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "backup archive could not be read",
+                )
+                    .into_response(),
+            }
         }
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,

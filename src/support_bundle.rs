@@ -12,7 +12,8 @@ mod render;
 mod tests;
 
 pub use discovery::{
-    list_support_bundle_archives, support_bundle_archive_path, SupportBundleArchiveListing,
+    list_support_bundle_archives, support_bundle_archive_path, SupportBundleArchiveError,
+    SupportBundleArchiveListing,
 };
 pub use exporter::WorkspaceSupportBundleExporter;
 pub use model::{

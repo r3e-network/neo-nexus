@@ -523,3 +523,18 @@ Nothing in this archive is open work; earlier closures stay in
   arguments refused with -32602, and a confined credential sees neither the
   tool nor a permitted call. Hiding the tool from wide credentials or dropping
   the confinement guard, the assertion fails.
+### Closed in the two hundred and eighty-first round
+
+* **An agent could not list the installed runtime packages it was allowed to
+  switch to.** `get_runtime_history` returned the current registration, undo
+  candidate and change rows, while `plan_runtime_change` requires a package id,
+  so without operator-supplied ids the only reachable plan was rollback. The
+  history now carries `compatible_installations` filtered to the node's client,
+  platform and supported network versions, with package id, label, version,
+  digest, size, signature state, install time and current-binding flag, and the
+  summary names them; no host path is returned.
+* **One web test pins it**: a Neo Rs node with two eligible packages and one
+  NeoGo package sees both eligible entries with digest and binding state,
+  excludes the other client, leaks no path, and can then pass the listed id to
+  `plan_runtime_change`. Dropping the list or the client filter, the assertion
+  fails.

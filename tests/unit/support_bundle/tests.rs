@@ -9,7 +9,36 @@ use crate::{
     types::{Network, NewNode, NodeType, StorageEngine},
 };
 
+use super::discovery::{inspection_error, SupportBundleArchiveError};
 use super::WorkspaceSupportBundleExporter;
+
+#[test]
+fn a_support_bundle_that_cannot_be_inspected_is_not_reported_as_missing() {
+    use std::io::{Error, ErrorKind};
+
+    let missing = inspection_error(
+        "neo-nexus-support-bundle-1.zip",
+        Error::from(ErrorKind::NotFound),
+    );
+    assert!(
+        matches!(missing, SupportBundleArchiveError::Refused(_)),
+        "a missing bundle is refused, not a read failure: {missing:?}"
+    );
+
+    let denied = inspection_error(
+        "neo-nexus-support-bundle-2.zip",
+        Error::new(ErrorKind::PermissionDenied, "access denied"),
+    );
+    assert!(
+        matches!(
+            &denied,
+            SupportBundleArchiveError::Unreadable(message)
+                if message.contains("could not be inspected")
+                    && message.contains("access denied")
+        ),
+        "a permission failure is a read failure, not a missing bundle: {denied:?}"
+    );
+}
 
 mod render_sources;
 

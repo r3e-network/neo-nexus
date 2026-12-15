@@ -13,7 +13,6 @@
 //! `--reconcile-node-config` mutated a workspace with no audit entry at all,
 //! which makes the operations most worth recording the ones that left no trace.
 
-use anyhow::Context;
 use axum::{
     extract::{Path, State},
     http::{header, HeaderValue, StatusCode},
@@ -53,15 +52,17 @@ pub async fn download_support_bundle(
 ) -> Response {
     let export_dir = state.workspace_child_dir("export").join("support");
     let download_name = file_name.clone();
-    let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
-        let path = crate::support_bundle::support_bundle_archive_path(&export_dir, &file_name)?;
-        std::fs::read(&path).with_context(|| {
-            format!(
-                "support bundle archive {} could not be read",
-                path.display()
-            )
-        })
-    })
+    let outcome = tokio::task::spawn_blocking(
+        move || -> Result<Vec<u8>, crate::support_bundle::SupportBundleArchiveError> {
+            let path = crate::support_bundle::support_bundle_archive_path(&export_dir, &file_name)?;
+            std::fs::read(&path).map_err(|error| {
+                crate::support_bundle::SupportBundleArchiveError::Unreadable(format!(
+                    "support bundle archive {} could not be read: {error}",
+                    path.display()
+                ))
+            })
+        },
+    )
     .await;
     match outcome {
         Ok(Ok(bytes)) => {
@@ -79,8 +80,17 @@ pub async fn download_support_bundle(
             response
         }
         Ok(Err(error)) => {
-            log::warn!("support bundle download refused: {error:#}");
-            (StatusCode::NOT_FOUND, "support bundle archive not found").into_response()
+            log::warn!("support bundle download failed: {}", error.detail());
+            match error {
+                crate::support_bundle::SupportBundleArchiveError::Refused(_) => {
+                    (StatusCode::NOT_FOUND, "support bundle archive not found").into_response()
+                }
+                crate::support_bundle::SupportBundleArchiveError::Unreadable(_) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "support bundle archive could not be read",
+                )
+                    .into_response(),
+            }
         }
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,

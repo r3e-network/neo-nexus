@@ -71,33 +71,75 @@ pub fn list_backup_archives(input_dir: impl AsRef<Path>) -> Result<Vec<BackupArc
     Ok(archives.into_iter().map(|(_, archive)| archive).collect())
 }
 
+/// Why a named workspace backup archive could not be opened for download.
+///
+/// A refused name and an archive that exists but cannot be read are different
+/// answers: reporting the second as "not found" tells an operator the backup is
+/// gone when the file is right there.
+#[derive(Debug)]
+pub enum BackupArchiveError {
+    /// The name is not a listed backup archive, or no such file exists.
+    Refused(String),
+    /// The file exists but its directory entry or bytes could not be read.
+    Unreadable(String),
+}
+
+impl BackupArchiveError {
+    pub fn detail(&self) -> &str {
+        match self {
+            Self::Refused(message) | Self::Unreadable(message) => message,
+        }
+    }
+}
+
+/// Classify a metadata failure while looking for one named archive. Only
+/// NotFound means the archive is absent; anything else is a read failure.
+fn inspection_error(file_name: &str, error: std::io::Error) -> BackupArchiveError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        BackupArchiveError::Refused(format!("backup archive {file_name} does not exist"))
+    } else {
+        BackupArchiveError::Unreadable(format!(
+            "backup archive {file_name} could not be inspected: {error}"
+        ))
+    }
+}
+
 /// Resolve one completed backup archive by its plain file name.
 ///
 /// Only names `list_backup_archives` would list are accepted: a path with
 /// components, another prefix, a temporary suffix, a directory or a symlink is
 /// refused, so a download cannot address a file outside the export directory.
-pub fn backup_archive_path(input_dir: impl AsRef<Path>, file_name: &str) -> Result<PathBuf> {
+/// A metadata failure other than NotFound is reported as unreadable rather
+/// than refused, so the caller can tell a missing archive from one it could
+/// not inspect.
+pub fn backup_archive_path(
+    input_dir: impl AsRef<Path>,
+    file_name: &str,
+) -> std::result::Result<PathBuf, BackupArchiveError> {
     let input_dir = input_dir.as_ref();
     let mut components = Path::new(file_name).components();
     let plain = matches!(
         (components.next(), components.next()),
         (Some(std::path::Component::Normal(_)), None)
     );
-    anyhow::ensure!(
-        plain,
-        "backup archive name {file_name:?} is not a plain file name"
-    );
+    if !plain {
+        return Err(BackupArchiveError::Refused(format!(
+            "backup archive name {file_name:?} is not a plain file name"
+        )));
+    }
     let candidate = input_dir.join(file_name);
-    anyhow::ensure!(
-        backup_order_key_from_path(&candidate).is_some(),
-        "file {file_name:?} is not a workspace backup archive"
-    );
-    let metadata = fs::symlink_metadata(&candidate)
-        .with_context(|| format!("backup archive {file_name} could not be inspected"))?;
-    anyhow::ensure!(
-        metadata.file_type().is_file(),
-        "backup archive {file_name} is not a regular file"
-    );
+    if backup_order_key_from_path(&candidate).is_none() {
+        return Err(BackupArchiveError::Refused(format!(
+            "file {file_name:?} is not a workspace backup archive"
+        )));
+    }
+    let metadata =
+        fs::symlink_metadata(&candidate).map_err(|error| inspection_error(file_name, error))?;
+    if !metadata.file_type().is_file() {
+        return Err(BackupArchiveError::Refused(format!(
+            "backup archive {file_name} is not a regular file"
+        )));
+    }
     Ok(candidate)
 }
 

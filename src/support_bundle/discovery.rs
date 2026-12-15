@@ -81,35 +81,79 @@ pub fn list_support_bundle_archives(
     Ok(archives.into_iter().map(|(_, archive)| archive).collect())
 }
 
+/// Why a named exported support bundle could not be opened for download.
+///
+/// A refused name and an archive that exists but cannot be read are different
+/// answers: reporting the second as "not found" tells an operator the bundle is
+/// gone when the file is right there.
+#[derive(Debug)]
+pub enum SupportBundleArchiveError {
+    /// The name is not a listed support bundle archive, or no such file exists.
+    Refused(String),
+    /// The file exists but its directory entry or bytes could not be read.
+    Unreadable(String),
+}
+
+impl SupportBundleArchiveError {
+    pub fn detail(&self) -> &str {
+        match self {
+            Self::Refused(message) | Self::Unreadable(message) => message,
+        }
+    }
+}
+
+/// Classify a metadata failure while looking for one named archive. Only
+/// NotFound means the archive is absent; anything else is a read failure.
+pub(super) fn inspection_error(
+    file_name: &str,
+    error: std::io::Error,
+) -> SupportBundleArchiveError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        SupportBundleArchiveError::Refused(format!(
+            "support bundle archive {file_name} does not exist"
+        ))
+    } else {
+        SupportBundleArchiveError::Unreadable(format!(
+            "support bundle archive {file_name} could not be inspected: {error}"
+        ))
+    }
+}
+
 /// Resolve one support bundle archive by its plain file name.
 ///
 /// Only names the exporter writes and the listing accepts are allowed; a path
 /// component, unrelated file, temporary suffix, directory or symlink is refused.
+/// A metadata failure other than NotFound is reported as unreadable rather
+/// than refused, so the caller can tell a missing archive from one it could
+/// not inspect.
 pub fn support_bundle_archive_path(
     output_dir: impl AsRef<Path>,
     file_name: &str,
-) -> Result<PathBuf> {
+) -> std::result::Result<PathBuf, SupportBundleArchiveError> {
     let output_dir = output_dir.as_ref();
     let mut components = Path::new(file_name).components();
     let plain = matches!(
         (components.next(), components.next()),
         (Some(Component::Normal(_)), None)
     );
-    anyhow::ensure!(
-        plain,
-        "support bundle name {file_name:?} is not a plain file name"
-    );
+    if !plain {
+        return Err(SupportBundleArchiveError::Refused(format!(
+            "support bundle name {file_name:?} is not a plain file name"
+        )));
+    }
     let candidate = output_dir.join(file_name);
-    anyhow::ensure!(
-        support_bundle_order_key(&candidate).is_some(),
-        "file {file_name:?} is not a support bundle archive"
-    );
-    let metadata = fs::symlink_metadata(&candidate)
-        .with_context(|| format!("support bundle archive {file_name} could not be inspected"))?;
-    anyhow::ensure!(
-        metadata.file_type().is_file(),
-        "support bundle archive {file_name} is not a regular file"
-    );
+    if support_bundle_order_key(&candidate).is_none() {
+        return Err(SupportBundleArchiveError::Refused(format!(
+            "file {file_name:?} is not a support bundle archive"
+        )));
+    }
+    let metadata =
+        fs::symlink_metadata(&candidate).map_err(|error| inspection_error(file_name, error))?;
+    if !metadata.file_type().is_file() {
+        return Err(SupportBundleArchiveError::Refused(format!(
+            "support bundle archive {file_name} is not a regular file"
+        )));
+    }
     Ok(candidate)
 }
 

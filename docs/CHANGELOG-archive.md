@@ -982,11 +982,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **The duty planner ignored an unknown duty filter.** A `?role=` value the
-  planner does not know fell through to "Choose a duty", the same prompt shown
-  when none was chosen, so a typo or stale bookmark looked like a request the
-  page never received. The page now warns naming the value and the duty keys
-  it accepts, and shows no plan.
+- **The signer audit panel ignored unknown filters.** An `outcome` the panel
+  does not know, or a `key` id no key or audit entry carries, filtered the table
+  down to nothing with no reason given. The panel now warns naming the value
+  and the accepted outcomes, lists no entry for it, and still filters history
+  for a key that was deleted.
 
 ## Released versions
 

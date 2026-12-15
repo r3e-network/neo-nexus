@@ -157,6 +157,15 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and forty-sixth round
+
+* **An unreadable backup or support bundle reported as not found.** Both
+  download routes answered 404 for every failure, so a permission error or a
+  failed read told an operator the archive was gone. Wrong names, directories
+  and symlinks still answer 404, while an existing archive that cannot be
+  inspected or read now answers 500.
+* **Two unit tests pin it**: a missing archive classifies as refused and a
+  permission failure as unreadable for both archive kinds.
 ### Closed in the three hundred and forty-fifth round
 
 * **The signer audit panel silently emptied on an unknown filter.** An outcome
@@ -974,18 +983,3 @@ Nothing in them is open work.
   completes the download; the Neo X test checks a wrong signing digest keeps
   the reviewed plan the same way. Validating after taking the flow, the
   assertions fail.
-### Closed in the two hundred and eighty-first round
-
-* **An agent could not list the installed runtime packages it was allowed to
-  switch to.** `get_runtime_history` returned the current registration, undo
-  candidate and change rows, while `plan_runtime_change` requires a package id,
-  so without operator-supplied ids the only reachable plan was rollback. The
-  history now carries `compatible_installations` filtered to the node's client,
-  platform and supported network versions, with package id, label, version,
-  digest, size, signature state, install time and current-binding flag, and the
-  summary names them; no host path is returned.
-* **One web test pins it**: a Neo Rs node with two eligible packages and one
-  NeoGo package sees both eligible entries with digest and binding state,
-  excludes the other client, leaks no path, and can then pass the listed id to
-  `plan_runtime_change`. Dropping the list or the client filter, the assertion
-  fails.

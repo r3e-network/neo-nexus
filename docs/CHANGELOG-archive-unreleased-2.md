@@ -833,3 +833,9 @@ source-quality gate enforces. Newer unreleased fixes stay in
   and refused to enable it — one stored row carrying two opposite verdicts
   about the one question `runnable` exists to answer. The answer is now
   judged against the instance credential, and the tool description says so.
+- **The duty planner ignored an unknown duty filter.** A `?role=` value the
+  planner does not know fell through to "Choose a duty", the same prompt shown
+  when none was chosen, so a typo or stale bookmark looked like a request the
+  page never received. The page now warns naming the value and the duty keys
+  it accepts, and shows no plan.
+
