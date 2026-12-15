@@ -982,10 +982,10 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **An unknown runtime catalog profile was reported as "no longer exists".**
-  `/runtimes?profile=` naming a profile this workspace does not register showed
-  that sentence without the value or any way to see which profiles exist. The
-  page now warns naming the profile and listing the registered profile ids.
+- **Comparing an unknown node replaced the whole page with one error.** A
+  `left` or `right` id naming a deleted instance now warns naming each missing
+  id and keeps the comparison form and progress tables, instead of returning a
+  bare "selected node no longer exists".
 
 ## Released versions
 

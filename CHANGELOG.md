@@ -957,10 +957,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Comparing an unknown node replaced the whole page with one error.** A
-  `left` or `right` id naming a deleted instance now warns naming each missing
-  id and keeps the comparison form and progress tables, instead of returning a
-  bare "selected node no longer exists".
+- **A compare switch naming a missing node only said "Node not found".** The
+  post handler behind the compare page now names the id it could not find, so a
+  stale form or deleted instance says which side no longer exists.
 
 ### Removed
 

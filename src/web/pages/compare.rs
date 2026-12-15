@@ -56,7 +56,7 @@ pub async fn switch(
             nodes
                 .iter()
                 .find(|n| n.id == id)
-                .ok_or_else(|| anyhow::anyhow!("Node not found"))
+                .ok_or_else(|| anyhow::anyhow!("node {id} was not found"))
         };
         let target = get(&req.right)?;
         let route = match req.action.as_str() {

@@ -157,6 +157,13 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fifty-third round
+
+* **Compare switches hid which node was missing.** The post handler answered
+  any missing member with "Node not found". It now names the missing node id,
+  so a stale form says which side no longer exists.
+* **One web test pins it**: a create-guarded request names the missing right
+  node, then the missing left node when the right is valid.
 ### Closed in the three hundred and fifty-second round
 
 * **Comparing a missing node wiped the comparison page.** A left or right id

@@ -22862,3 +22862,42 @@ fn comparing_unknown_nodes_states_them_on_the_page() {
         "the compare form stays available: {page}"
     );
 }
+#[test]
+fn a_compare_switch_with_an_unknown_node_names_it_in_the_flash() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let node_id = create_node(&server.db_path, "Compare Target Node", 33833);
+    let session = signed_in(&http, base);
+    let url = format!("{base}/compare");
+    let refused = post_form_as(
+        &http,
+        &session,
+        &url,
+        "action=create_guarded&name=r&left=ghost-left&right=ghost-right",
+    );
+    assert_eq!(refused.status(), 303);
+    let location = refused.header("location").expect("redirect").to_string();
+    let page = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("flash page");
+    assert!(
+        page.contains("node ghost-right was not found"),
+        "the missing right node must be named: {page}"
+    );
+    let refused = post_form_as(
+        &http,
+        &session,
+        &url,
+        &format!("action=create_guarded&name=r&left=ghost-left&right={node_id}"),
+    );
+    assert_eq!(refused.status(), 303);
+    let location = refused.header("location").expect("redirect").to_string();
+    let page = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("flash page");
+    assert!(
+        page.contains("node ghost-left was not found"),
+        "the missing left node must be named: {page}"
+    );
+}
