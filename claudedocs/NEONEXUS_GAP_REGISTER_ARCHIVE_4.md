@@ -927,3 +927,16 @@ Nothing in this archive is open work; earlier closures stay in
   comment survives, refuses the last and an unknown id; a web test follows the
   confirmation page, a bound-node refusal, a refused journal write, the last
   backend refusal, an unknown backend and a clean removal.
+
+### Closed in the two hundred and sixty-fourth round
+
+* **An agent could see a signer lease without knowing whether the backend
+  exists here.** `get_node_config` returned only the bound backend id and key
+  id, so a copilot could not tell a usable binding from one whose backend was
+  removed or superseded in the registry, nor what the backend may sign. The
+  lease now carries `backend_loaded`, its label, kind and the Neo N3/Neo X
+  signing capabilities, and tracks a live registry reload; the tool
+  description and the agent API reference name the fields.
+* **One web test pins it**: a bound local-signer lease reports loaded with its
+  kind and capabilities, then reports not loaded after the document reloads a
+  different backend. Hardcoding loaded true, the second assertion fails.

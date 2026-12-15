@@ -851,6 +851,13 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   every node's procedures with state, origin, runnable or blocked reason
   judged against the instance catalogue, self-reported use counts and a link
   to the instance tab, and the sidebar offers it.
+- **Agent skills could be reviewed only one instance at a time.** The
+  fleet-wide skills page linked to each node but offered no actions, so
+  clearing a backlog of proposals still meant opening every node. Every row
+  now carries the same Enable, Disable and Reject forms as the instance
+  card, posts to the existing review route with a return to `/skills`, and
+  the handler accepts only that return path or the node page, refusing any
+  other target.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -981,14 +988,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   it. A chain left with fewer than two fresh members reports no reference head
   rather than comparing a node against itself. When the monitor policy cannot
   be read, the default interval is used instead of a hardcoded 15s.
-- **The exposition now says when a health verdict was reached.** The `state`
-  label said what the workspace concluded and nothing said when, so a
-  supervision loop that had stopped left `neonexus_node_health{state="healthy"}`
-  published for as long as the database kept it and a scraper read a healthy
-  node. `neonexus_node_health_judged_at_unix` carries the evaluation timestamp
-  as an absolute value, so `time() - neonexus_node_health_judged_at_unix > 300`
-  catches the stale verdict; it is absent, like the state itself, for a node
-  nobody has judged.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

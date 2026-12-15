@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use anyhow::Context;
+
 use super::*;
 use crate::agents::HermesAgentAssociation;
 use crate::observe::NodeHealth;
@@ -16,6 +18,7 @@ use crate::signing::SignerKeyRef;
 use crate::types::{NodeConfig, NodeLabels};
 
 /// Every per-node fact the fleet API and the copilot node inventory publish.
+#[derive(Debug)]
 pub struct WorkspaceNodeInventory {
     pub nodes: Vec<NodeConfig>,
     pub roles: HashMap<String, NodeRole>,
@@ -32,36 +35,54 @@ pub struct WorkspaceNodeInventory {
 
 impl Repository {
     /// Read the whole per-node inventory on one connection.
+    ///
+    /// Each read names what failed, so a caller that renders a page can still
+    /// say which table was unreadable while paying one connection for all of
+    /// them.
     pub fn workspace_node_inventory(&self) -> Result<WorkspaceNodeInventory> {
         let connection = self.connection()?;
-        let node_wallets: BTreeMap<String, String> = Self::list_all_node_wallets_on(&connection)?
+        let nodes =
+            Self::query_nodes_on(&connection, None).context("the node list could not be read")?;
+        let roles = Self::list_node_roles_on(&connection)
+            .context("the instance duties could not be read")?;
+        let labels = Self::list_node_labels_on(&connection)
+            .context("the grouping labels could not be read")?;
+        let node_wallets: BTreeMap<String, String> = Self::list_all_node_wallets_on(&connection)
+            .context("the wallet leases could not be read")?
             .into_iter()
             .collect();
         let signer_bindings: BTreeMap<String, SignerKeyRef> =
-            Self::list_all_signer_bindings_on(&connection)?
+            Self::list_all_signer_bindings_on(&connection)
+                .context("the signer leases could not be read")?
                 .into_iter()
                 .collect();
         let hermes_agents: BTreeMap<String, HermesAgentAssociation> =
-            Self::list_hermes_agents_on(&connection)?
+            Self::list_hermes_agents_on(&connection)
+                .context("the guest agent associations could not be read")?
                 .into_iter()
                 .map(|agent| (agent.node_id.clone(), agent))
                 .collect();
-        let health: BTreeMap<String, NodeHealth> = Self::list_node_health_on(&connection)?
+        let health: BTreeMap<String, NodeHealth> = Self::list_node_health_on(&connection)
+            .context("the chain health verdicts could not be read")?
             .into_iter()
             .map(|row| (row.node_id.clone(), row))
             .collect();
         Ok(WorkspaceNodeInventory {
-            nodes: Self::query_nodes_on(&connection, None)?,
-            roles: Self::list_node_roles_on(&connection)?,
-            labels: Self::list_node_labels_on(&connection)?,
+            nodes,
+            roles,
+            labels,
             node_wallets,
             signer_bindings,
             hermes_agents,
             health,
-            restart_holds: Self::list_node_restart_holds_on(&connection)?,
-            runtime_pins: Self::list_runtime_pins_on(&connection)?,
-            lab_groups: Self::lab_groups_on(&connection)?,
-            latest_rpc_health: Self::list_latest_rpc_health_on(&connection)?,
+            restart_holds: Self::list_node_restart_holds_on(&connection)
+                .context("the restart holds could not be read")?,
+            runtime_pins: Self::list_runtime_pins_on(&connection)
+                .context("the runtime pins could not be read")?,
+            lab_groups: Self::lab_groups_on(&connection)
+                .context("the private lab membership could not be read")?,
+            latest_rpc_health: Self::list_latest_rpc_health_on(&connection)
+                .context("the RPC health probes could not be read")?,
         })
     }
 }

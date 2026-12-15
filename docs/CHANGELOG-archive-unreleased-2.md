@@ -695,3 +695,11 @@ source-quality gate enforces. Newer unreleased fixes stay in
   on immediately. The probes now fail with the shape they could not read, and an
   empty list is still a real zero. `--peer-health`, `--mempool-status`, the node
   page and the two agent tools report the failure instead of the number.
+- **The exposition now says when a health verdict was reached.** The `state`
+  label said what the workspace concluded and nothing said when, so a
+  supervision loop that had stopped left `neonexus_node_health{state="healthy"}`
+  published for as long as the database kept it and a scraper read a healthy
+  node. `neonexus_node_health_judged_at_unix` carries the evaluation timestamp
+  as an absolute value, so `time() - neonexus_node_health_judged_at_unix > 300`
+  catches the stale verdict; it is absent, like the state itself, for a node
+  nobody has judged.

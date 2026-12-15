@@ -155,6 +155,17 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and twenty-fourth round
+
+* **The instance list opened SQLite once per table.** Rendering the nodes
+  page read the fleet, duties, agents, signer leases, labels and restart
+  holds through separate connections, paying repeated setup on every refresh.
+  The page now uses the single-connection inventory snapshot with each table
+  read carrying its own name in the error, so a corrupt lease still says
+  which read failed; the restart holds come from the same snapshot.
+* **Two tests pin it**: the repository snapshot names a corrupt signer lease
+  in its error chain, and the existing corrupt-lease web test still finds
+  both the signer leases phrase and the invalid binding detail on the page.
 ### Closed in the three hundred and twenty-third round
 
 * **Agent skills could be reviewed only one instance at a time.** The fleet
@@ -977,15 +988,3 @@ Nothing in them is open work.
   trigger stands it stays pending with no entry, then dropping the trigger
   writes exactly one entry and further ticks add none. Dropping the pending
   entry on failure, the assertion fails.
-### Closed in the two hundred and sixty-fourth round
-
-* **An agent could see a signer lease without knowing whether the backend
-  exists here.** `get_node_config` returned only the bound backend id and key
-  id, so a copilot could not tell a usable binding from one whose backend was
-  removed or superseded in the registry, nor what the backend may sign. The
-  lease now carries `backend_loaded`, its label, kind and the Neo N3/Neo X
-  signing capabilities, and tracks a live registry reload; the tool
-  description and the agent API reference name the fields.
-* **One web test pins it**: a bound local-signer lease reports loaded with its
-  kind and capabilities, then reports not loaded after the document reloads a
-  different backend. Hardcoding loaded true, the second assertion fails.

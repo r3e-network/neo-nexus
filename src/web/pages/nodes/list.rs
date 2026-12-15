@@ -46,9 +46,9 @@ pub async fn node_list(
     Query(params): Query<NodeListQuery>,
 ) -> Response {
     let density = resolve_density(&state);
-    let body = match Fleet::load(&state.workspace) {
-        Ok(fleet) => list_body(&state, &fleet, &params, density),
-        Err(error) => html::note(&format!("failed to load nodes: {error}")),
+    let body = match state.workspace.workspace_node_inventory() {
+        Ok(inventory) => list_body(&state, &inventory, &params, density),
+        Err(error) => html::note(&format!("failed to load nodes: {error:#}")),
     };
     Html(html::layout_with_density(
         "Nodes",
@@ -74,10 +74,11 @@ pub fn resolve_density(state: &WebState) -> DensityMode {
 
 fn list_body(
     state: &WebState,
-    fleet: &Fleet,
+    inventory: &crate::repository::WorkspaceNodeInventory,
     params: &NodeListQuery,
     density: DensityMode,
 ) -> String {
+    let fleet = Fleet::from_parts(inventory.nodes.clone(), &inventory.latest_rpc_health);
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Nodes", "")]);
     let head = html::page_head(
         "Nodes",
@@ -95,11 +96,7 @@ fn list_body(
         );
     }
 
-    let all = fleet
-        .rows
-        .iter()
-        .map(|row| row.node.clone())
-        .collect::<Vec<_>>();
+    let all = inventory.nodes.clone();
     // A filter value this build cannot decode is not "every node". Leaving
     // it out filtered nothing while the URL claimed a filter, so the list
     // showed a full fleet under a filter it had silently ignored.
@@ -153,38 +150,16 @@ fn list_body(
         Vec::new()
     };
     // Every cell below states something about the fleet — "no duty",
-    // "Unbound", "0 consensus nodes" — so a read that failed cannot be
-    // rendered as an empty one. `/api/fleet` returns 500 for exactly these
-    // three reads for that reason; this page was the outlier.
-    let all_roles = match state.workspace.list_node_roles() {
-        Ok(roles) => roles,
-        Err(error) => {
-            return fleet_read_failed(&breadcrumb, &head, "instance duties", &error.to_string())
-        }
-    };
-    let all_hermes = match state.workspace.list_hermes_agents() {
-        Ok(agents) => agents,
-        Err(error) => {
-            return fleet_read_failed(
-                &breadcrumb,
-                &head,
-                "guest agent associations",
-                &error.to_string(),
-            )
-        }
-    };
-    let all_signers = match state.workspace.list_all_signer_bindings() {
-        Ok(bindings) => bindings,
-        Err(error) => {
-            return fleet_read_failed(&breadcrumb, &head, "signer leases", &error.to_string())
-        }
-    };
-    let all_labels = match state.workspace.list_node_labels() {
-        Ok(labels) => labels,
-        Err(error) => {
-            return fleet_read_failed(&breadcrumb, &head, "grouping labels", &error.to_string())
-        }
-    };
+    // "Unbound", "0 consensus nodes" — so the snapshot read above fails the
+    // page rather than rendering any of them as absent.
+    let all_roles = inventory.roles.clone();
+    let all_hermes: Vec<_> = inventory.hermes_agents.values().cloned().collect();
+    let all_signers: Vec<_> = inventory
+        .signer_bindings
+        .iter()
+        .map(|(node_id, key)| (node_id.clone(), key.clone()))
+        .collect();
+    let all_labels = inventory.labels.clone();
     let role_query = params.role.trim();
     let visible = if role_query.is_empty() {
         visible
@@ -346,7 +321,7 @@ fn list_body(
         )
     } else if density == DensityMode::Compact {
         manager_table_compact(
-            fleet,
+            &fleet,
             &visible,
             &all_roles,
             &all_signers,
@@ -354,15 +329,7 @@ fn list_body(
             &all_labels,
         )
     } else {
-        manager_table(
-            state,
-            fleet,
-            &visible,
-            &all_roles,
-            &all_signers,
-            &all_hermes,
-            &all_labels,
-        )
+        manager_table(state, &fleet, &visible, inventory)
     };
     let drawer = if visible.is_empty() {
         String::new()
@@ -376,7 +343,7 @@ fn list_body(
     };
     format!(
         "{breadcrumb}\n{head}\n{problems}{}\n{filters}\n{table}\n{drawer}",
-        status_tiles(fleet, &all_roles, &all_hermes),
+        status_tiles(&fleet, &all_roles, &all_hermes),
         table = table,
         drawer = drawer,
     )
@@ -456,25 +423,6 @@ fn master_detail_drawer(
     )
 }
 
-/// The page an operator gets when a read the list is built from failed.
-///
-/// Not the list with the failed read rendered as "none": every cell in it
-/// is a claim about the workspace, so a fleet page built from a read that
-/// failed would say the opposite of what is true — no duties, no signing
-/// keys, no agents — and send the operator looking for a problem that is
-/// not there.
-fn fleet_read_failed(breadcrumb: &str, head: &str, what: &str, error: &str) -> String {
-    format!(
-        "{breadcrumb}\n{head}\n{}",
-        html::notice(
-            "danger",
-            &format!(
-                "The {what} could not be read ({error}), so the instance list was not rendered. Rendering it anyway would state that every instance has no duty, no signing key and no guest agent, which is a claim this workspace cannot make right now. Reload to try again."
-            ),
-        )
-    )
-}
-
 fn status_tiles(
     fleet: &Fleet,
     roles: &std::collections::HashMap<String, crate::roles::NodeRole>,
@@ -539,10 +487,7 @@ fn manager_table(
     state: &WebState,
     fleet: &Fleet,
     visible: &[NodeConfig],
-    all_roles: &std::collections::HashMap<String, crate::roles::NodeRole>,
-    all_signers: &[(String, crate::signing::SignerKeyRef)],
-    all_hermes: &[crate::agents::HermesAgentAssociation],
-    all_labels: &std::collections::HashMap<String, NodeLabels>,
+    inventory: &crate::repository::WorkspaceNodeInventory,
 ) -> String {
     let now_unix = crate::web::time::now_unix();
     let now = now_unix as i64;
@@ -563,27 +508,16 @@ fn manager_table(
             );
         }
     };
-    let held_ids = match state.workspace.held_node_ids() {
-        Ok(ids) => ids,
-        Err(error) => {
-            return html::notice(
-                "danger",
-                &format!(
-                    "The restart holds could not be read ({error}), so the instance table was not rendered. Rendering it anyway would report that no instance is held, so the watchdog would appear free to restart each one."
-                ),
-            );
-        }
-    };
 
     let rows = visible
         .iter()
         .filter_map(|node| fleet.rows.iter().find(|row| row.node.id == node.id))
         .map(|row| {
             let id = html::urlencoding_lite(&row.node.id);
-            let role = all_roles.get(&row.node.id).copied();
-            let signer = all_signers.iter().find(|(nid, _)| nid == &row.node.id).map(|(_, k)| k);
-            let hermes = all_hermes.iter().find(|a| a.node_id == row.node.id);
-            let labels_cell = all_labels.get(&row.node.id).map_or_else(
+            let role = inventory.roles.get(&row.node.id).copied();
+            let signer = inventory.signer_bindings.get(&row.node.id);
+            let hermes = inventory.hermes_agents.get(&row.node.id);
+            let labels_cell = inventory.labels.get(&row.node.id).map_or_else(
                 || r#"<span class="muted">—</span>"#.to_string(),
                 |labels| {
                     if labels.is_empty() {
@@ -662,7 +596,7 @@ fn manager_table(
             );
 
             let select_cell = format!(r#"<input type="checkbox" name="node_ids" value="{}" form="fleet-batch-form" style="cursor: pointer;">"#, html::escape(&row.node.id));
-            let hold_badge = if held_ids.contains(&row.node.id) {
+            let hold_badge = if inventory.restart_holds.contains_key(&row.node.id) {
                 r#" <span class="badge stopped" title="Watchdog auto-restart held">Hold</span>"#
             } else {
                 ""

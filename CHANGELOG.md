@@ -957,13 +957,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Agent skills could be reviewed only one instance at a time.** The
-  fleet-wide skills page linked to each node but offered no actions, so
-  clearing a backlog of proposals still meant opening every node. Every row
-  now carries the same Enable, Disable and Reject forms as the instance
-  card, posts to the existing review route with a return to `/skills`, and
-  the handler accepts only that return path or the node page, refusing any
-  other target.
+- **The instance list opened SQLite once per table.** Rendering `/nodes`
+  read the fleet, duties, agents, signer leases, labels and restart holds
+  through separate connections, so a large fleet paid repeated setup on
+  every refresh. The page now uses the same single-connection inventory
+  snapshot as the fleet API and copilot node tool, with each table read
+  carrying its own name in the error so a corrupt lease still says which
+  read failed.
 
 ### Removed
 

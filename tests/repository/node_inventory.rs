@@ -79,3 +79,25 @@ fn workspace_node_inventory_returns_every_fact_for_the_fleet() {
     assert!(inventory.health.is_empty());
     assert!(inventory.lab_groups.is_empty());
 }
+#[test]
+fn workspace_node_inventory_names_an_unreadable_signer_lease() {
+    let home = tempfile::tempdir().expect("workspace");
+    let db = home.path().join("neonexus.db");
+    let repo = Repository::open(&db).expect("open workspace");
+    let node = repo
+        .create_node(node_input("corrupt", 32652))
+        .expect("node");
+    rusqlite::Connection::open(&db)
+        .expect("sqlite")
+        .execute(
+            "INSERT INTO node_signer_bindings (node_id, backend_id, key_id) VALUES (?1, '', '')",
+            rusqlite::params![node.id],
+        )
+        .expect("corrupt signer binding");
+    let error = repo
+        .workspace_node_inventory()
+        .expect_err("a corrupt binding must fail the snapshot");
+    let error = format!("{error:#}");
+    assert!(error.contains("signer leases could not be read"), "{error}");
+    assert!(error.contains("invalid signer binding"), "{error}");
+}
