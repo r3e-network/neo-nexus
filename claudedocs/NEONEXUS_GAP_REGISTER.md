@@ -155,6 +155,21 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and second round
+
+* **An agent could not read the workspace operational policies.** Watchdog
+  restart, RPC health monitor, observation budget and runtime upgrade
+  policies were visible only on Settings, so a copilot could not explain
+  restarts, probe cadence or upgrade windows. `get_workspace_policies` now
+  returns all four from stored state and fails when a policy cannot be read
+  instead of substituting defaults; a confined credential is neither offered
+  nor allowed to call it.
+* **One web test pins it**: custom watchdog, RPC monitor and observation
+  budget policies are saved and echoed exactly, the runtime upgrade section
+  is compared field by field with the stored policy, extra arguments are
+  refused with -32602, and a confined credential sees neither the tool nor a
+  permitted call. Dropping the fields, the error propagation or the
+  confinement guard, the assertions fail.
 ### Closed in the three hundred and first round
 
 * **An agent could not read workspace-level alert delivery.** Alert scope
@@ -973,26 +988,3 @@ Nothing in them is open work.
 * **One unit test pins it**: a collector reading counter shows the first store
   snapshot took two host readings rather than one. Reverted to a single
   refresh, the counter reads one and the test fails.
-### Closed in the two hundred and forty-first round
-
-* **Federation server changes swallowed a failed journal write.** Creating,
-  updating, toggling and deleting a federation server recorded their audit
-  event with `let _ =`, so a refused insert still showed a plain success flash
-  with nothing in the journal. Each now logs the error and appends the missing
-  entry to its flash while keeping the completed change.
-* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
-  create, toggle, update and delete all name the missing entry and each change
-  takes effect, leaving the list empty after the deletion. Reverted to
-  dropping the note, the create flash assertion fails.
-### Closed in the two hundred and fortieth round
-
-* **Wallet and config export actions swallowed a failed journal write.**
-  Importing a wallet profile, deleting one and exporting every node config
-  recorded their audit event with `let _ =`, so a refused insert still showed
-  a plain success flash with nothing in the journal. Each now logs the error
-  and appends the missing entry to its flash while keeping the completed
-  action.
-* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
-  the import, delete and config export flashes all name the missing entry and
-  the profile is still imported then deleted. Reverted to the discarded write,
-  the delete flash assertion fails.

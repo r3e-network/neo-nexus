@@ -588,3 +588,28 @@ Nothing in this archive is open work; earlier closures stay in
   hold state, and a stub node starts and stops with the warning beside its
   outcome. Reverted to the discarded write, the hold test fails on the missing
   warning.
+
+### Closed in the two hundred and fortieth round
+
+* **Wallet and config export actions swallowed a failed journal write.**
+  Importing a wallet profile, deleting one and exporting every node config
+  recorded their audit event with `let _ =`, so a refused insert still showed
+  a plain success flash with nothing in the journal. Each now logs the error
+  and appends the missing entry to its flash while keeping the completed
+  action.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  the import, delete and config export flashes all name the missing entry and
+  the profile is still imported then deleted. Reverted to the discarded write,
+  the delete flash assertion fails.
+
+### Closed in the two hundred and forty-first round
+
+* **Federation server changes swallowed a failed journal write.** Creating,
+  updating, toggling and deleting a federation server recorded their audit
+  event with `let _ =`, so a refused insert still showed a plain success flash
+  with nothing in the journal. Each now logs the error and appends the missing
+  entry to its flash while keeping the completed change.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  create, toggle, update and delete all name the missing entry and each change
+  takes effect, leaving the list empty after the deletion. Reverted to
+  dropping the note, the create flash assertion fails.

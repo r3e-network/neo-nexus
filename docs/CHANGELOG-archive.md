@@ -701,6 +701,14 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   node with digest, sizes, file count, install time and files state, with no
   host path; extra arguments are refused and a confined credential is neither
   offered nor allowed to call it.
+- **An agent could not read workspace-level alert delivery.** Alert scope
+  and retry evidence were available only for the selected node, so a copilot
+  could not tell whether workspace alerts were enabled, which key events
+  they covered or whether deliveries were queued, cooling down or failing.
+  The new `get_workspace_alert_status` tool returns that workspace report
+  without destinations, response bodies or raw messages; extra arguments
+  are refused and a confined credential is neither offered nor allowed to
+  call it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

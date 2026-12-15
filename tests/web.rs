@@ -20366,3 +20366,166 @@ fn an_agent_can_read_the_workspace_alert_status() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_workspace_policies() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let node_id = create_node(&server.db_path, "Policy Node", 20332);
+    server
+        .state
+        .commands
+        .save_watchdog_policy(RestartPolicy {
+            enabled: false,
+            max_restart_attempts: 2,
+            base_delay: std::time::Duration::from_secs(7),
+            max_delay: std::time::Duration::from_secs(70),
+            jitter_enabled: false,
+        })
+        .expect("watchdog policy");
+    server
+        .state
+        .commands
+        .save_rpc_health_monitor_policy(RpcHealthMonitorPolicy {
+            enabled: false,
+            interval_seconds: 55,
+        })
+        .expect("rpc policy");
+    server
+        .state
+        .commands
+        .save_observation_budget(neo_nexus::rpc_health::ObservationBudget {
+            max_nodes_per_tick: 5,
+            probe_timeout_seconds: 12,
+        })
+        .expect("observation budget");
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-policy-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-policy-reader",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_workspace_policies","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_workspace_policies"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(
+        answer["watchdog"],
+        serde_json::json!({
+            "enabled": false,
+            "max_restart_attempts": 2,
+            "base_delay_seconds": 7,
+            "max_delay_seconds": 70,
+            "jitter_enabled": false,
+        }),
+        "{answer}"
+    );
+    assert_eq!(
+        answer["rpc_health_monitor"],
+        serde_json::json!({"enabled": false, "interval_seconds": 55}),
+        "{answer}"
+    );
+    assert_eq!(
+        answer["observation_budget"],
+        serde_json::json!({"max_nodes_per_tick": 5, "probe_timeout_seconds": 12}),
+        "{answer}"
+    );
+    let upgrade = server
+        .state
+        .workspace
+        .load_runtime_upgrade_policy()
+        .expect("runtime upgrade policy");
+    let reported = &answer["runtime_upgrade"];
+    assert_eq!(reported["enabled"], upgrade.enabled, "{reported}");
+    assert_eq!(
+        reported["catalog_profile_id"],
+        serde_json::json!(upgrade.catalog_profile_id),
+        "{reported}"
+    );
+    assert_eq!(
+        reported["interval_minutes"], upgrade.interval_minutes,
+        "{reported}"
+    );
+    assert_eq!(
+        reported["require_signed_catalog"], upgrade.require_signed_catalog,
+        "{reported}"
+    );
+    assert_eq!(
+        reported["max_nodes_per_run"], upgrade.max_nodes_per_run,
+        "{reported}"
+    );
+    assert_eq!(
+        reported["maintenance_window_enabled"], upgrade.maintenance_window_enabled,
+        "{reported}"
+    );
+    assert_eq!(
+        reported["maintenance_window_start_minute_utc"],
+        upgrade.maintenance_window_start_minute_utc,
+        "{reported}"
+    );
+    assert_eq!(
+        reported["maintenance_window_end_minute_utc"], upgrade.maintenance_window_end_minute_utc,
+        "{reported}"
+    );
+    assert_eq!(
+        reported["wave_delay_minutes"], upgrade.wave_delay_minutes,
+        "{reported}"
+    );
+    assert_eq!(
+        reported["last_checked_at_unix"],
+        serde_json::json!(upgrade.last_checked_at_unix),
+        "{reported}"
+    );
+    assert_eq!(
+        reported["last_applied_at_unix"],
+        serde_json::json!(upgrade.last_applied_at_unix),
+        "{reported}"
+    );
+    let (status, refused_arguments) = call(&wide_secret, 3, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_workspace_policies"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 5, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("reads the workspace operational policies"),
+        "{confined_call}"
+    );
+}

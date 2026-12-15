@@ -350,6 +350,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_workspace_policies",
+            "description": "Read workspace operational policies: watchdog automatic restart (enabled, maximum attempts, base and maximum delay seconds, jitter), RPC health monitor (enabled, interval seconds), observation pass budget (maximum nodes per tick, probe timeout seconds) and runtime upgrade scheduling (enabled, catalog profile, interval minutes, signed catalog requirement, nodes per run, maintenance window, wave delay, last checked and applied times). A failed read is an error, not a default policy. No credential or host path is returned. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -2985,6 +2990,100 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_workspace_policies" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_workspace_policies").unwrap_or(
+                                    "reads the workspace operational policies"
+                                )
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let watchdog = workspace.load_watchdog_policy()?;
+                let rpc = workspace.load_rpc_health_monitor_policy()?;
+                let budget = workspace.load_observation_budget()?;
+                let upgrade = workspace.load_runtime_upgrade_policy()?;
+                Ok(json!({
+                    "watchdog": {
+                        "enabled": watchdog.enabled,
+                        "max_restart_attempts": watchdog.max_restart_attempts,
+                        "base_delay_seconds": watchdog.base_delay.as_secs(),
+                        "max_delay_seconds": watchdog.max_delay.as_secs(),
+                        "jitter_enabled": watchdog.jitter_enabled,
+                    },
+                    "rpc_health_monitor": {
+                        "enabled": rpc.enabled,
+                        "interval_seconds": rpc.interval_seconds,
+                    },
+                    "observation_budget": {
+                        "max_nodes_per_tick": budget.max_nodes_per_tick,
+                        "probe_timeout_seconds": budget.probe_timeout_seconds,
+                    },
+                    "runtime_upgrade": {
+                        "enabled": upgrade.enabled,
+                        "catalog_profile_id": upgrade.catalog_profile_id,
+                        "interval_minutes": upgrade.interval_minutes,
+                        "require_signed_catalog": upgrade.require_signed_catalog,
+                        "max_nodes_per_run": upgrade.max_nodes_per_run,
+                        "maintenance_window_enabled": upgrade.maintenance_window_enabled,
+                        "maintenance_window_start_minute_utc": upgrade.maintenance_window_start_minute_utc,
+                        "maintenance_window_end_minute_utc": upgrade.maintenance_window_end_minute_utc,
+                        "wave_delay_minutes": upgrade.wave_delay_minutes,
+                        "last_checked_at_unix": upgrade.last_checked_at_unix,
+                        "last_applied_at_unix": upgrade.last_applied_at_unix,
+                    },
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the workspace policies", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "workspace policy task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -3178,6 +3277,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
             "lists every node plugin state and installed package in the workspace"
         }
         "get_workspace_alert_status" => "reads alert delivery evidence across the workspace",
+        "get_workspace_policies" => "reads the workspace operational policies",
         _ => return None,
     })
 }
