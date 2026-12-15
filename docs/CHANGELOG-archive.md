@@ -858,6 +858,13 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   card, posts to the existing review route with a return to `/skills`, and
   the handler accepts only that return path or the node page, refusing any
   other target.
+- **The instance list opened SQLite once per table.** Rendering `/nodes`
+  read the fleet, duties, agents, signer leases, labels and restart holds
+  through separate connections, so a large fleet paid repeated setup on
+  every refresh. The page now uses the same single-connection inventory
+  snapshot as the fleet API and copilot node tool, with each table read
+  carrying its own name in the error so a corrupt lease still says which
+  read failed.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -977,17 +984,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   deletes, named `<file>.generate-bak.<timestamp>` — and both the text and JSON
   reports list what it saved. A first generation has nothing to lose and reports
   `backup: none` rather than littering a directory with empty copies.
-- **A reading too old to judge a node is no longer the reference head for its
-  chain.** `reference_heads` grouped every node whose history carried a
-  height, whatever its age, and elected the highest — so a node whose sampling
-  stopped while it was ahead stayed the yardstick for as long as its rows were
-  retained, and every healthy node on the chain was reported as behind a height
-  nobody was producing. The guard chain already refused to judge that node from
-  a reading this old; the election now refuses it too, on the same threshold
-  (`stale_sample_seconds`), and a reading dated in the future is refused with
-  it. A chain left with fewer than two fresh members reports no reference head
-  rather than comparing a node against itself. When the monitor policy cannot
-  be read, the default interval is used instead of a hardcoded 15s.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

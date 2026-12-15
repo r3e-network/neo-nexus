@@ -103,6 +103,14 @@ FleetNode:
       maximum: 65535
       example: 10332
 
+    ws_port:
+      type: integer
+      nullable: true
+      description: WebSocket listener port, or null when the node has no WebSocket listener
+      minimum: 0
+      maximum: 65535
+      example: 10334
+
     rpc_health:
       type: string
       description: Health check result from RPC endpoint
@@ -112,6 +120,20 @@ FleetNode:
         - unreachable
         - unknown
       example: healthy
+
+    health:
+      type: string
+      nullable: true
+      description: Stored observation health label, or null when no observation verdict has been stored
+      example: Healthy
+
+    lab_magic:
+      type: integer
+      nullable: true
+      description: Network magic of the managed private lab this node belongs to, or null when it is not a lab member
+      minimum: 0
+      maximum: 4294967295
+      example: 424242
 
     wallet_binding:
       type: string
@@ -266,7 +288,10 @@ FleetPayload:
           network: mainnet
           p2p_port: 10333
           rpc_port: 10332
+          ws_port: 10334
           rpc_health: healthy
+          health: Healthy
+          lab_magic: null
           signer_binding: local-wallet/wallet-N123
           signer_backend_loaded: true
           signer_backend_label: Local encrypted wallet

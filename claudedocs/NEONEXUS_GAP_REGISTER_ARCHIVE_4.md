@@ -940,3 +940,18 @@ Nothing in this archive is open work; earlier closures stay in
 * **One web test pins it**: a bound local-signer lease reports loaded with its
   kind and capabilities, then reports not loaded after the document reloads a
   different backend. Hardcoding loaded true, the second assertion fails.
+
+### Closed in the two hundred and sixty-fifth round
+
+* **A startup recovery whose summary could not be journalled lost the record.**
+  `reconcile_startup` settled stale runtime rows and then dropped the failed
+  `runtime-recovered` insert with `let _`, so a workspace whose journal was
+  briefly refusing writes showed no trace of the recovery. It now returns the
+  refused summary, the engine hands it to the supervision loop, and each tick
+  retries the entry until the journal accepts it, then stops without a
+  duplicate.
+* **One unit test pins it**: under a trigger refusing `runtime_events`, the
+  recovery settles the stale row and returns the pending summary; while the
+  trigger stands it stays pending with no entry, then dropping the trigger
+  writes exactly one entry and further ticks add none. Dropping the pending
+  entry on failure, the assertion fails.

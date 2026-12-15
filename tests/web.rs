@@ -22015,3 +22015,55 @@ fn the_agent_skills_page_lists_procedures_across_nodes() {
         "{off_location}"
     );
 }
+#[test]
+fn the_fleet_api_reports_websocket_lab_magic_and_stored_health() {
+    use neo_nexus::observe::{HealthState, NextStep, NodeHealth};
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let labelled = create_node(&server.db_path, "Fleet Extra", 32833);
+    let plain = create_node(&server.db_path, "Fleet Plain", 32843);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute_batch(&format!(
+            "UPDATE nodes SET ws_port = 32890 WHERE id = '{labelled}'; INSERT INTO lab_members (node_id, magic, position, profile) VALUES ('{labelled}', 424242, 0, '{{}}');"
+        ))
+        .expect("seed extra fleet fields");
+    repo.save_node_health(&NodeHealth {
+        node_id: labelled.clone(),
+        state: HealthState::Healthy,
+        since_unix: 1_800_000_000,
+        evaluated_at_unix: 1_800_000_100,
+        reason: "keeping up".to_string(),
+        scope: None,
+        cause: None,
+        next: NextStep::Here {
+            label: "View".to_string(),
+            href: format!("/nodes/{labelled}"),
+        },
+    })
+    .expect("save health");
+    let session = signed_in(&http, base);
+    let body = get_page(&http, &session, &format!("{base}/api/fleet"))
+        .into_string()
+        .expect("fleet answer");
+    let fleet: serde_json::Value = serde_json::from_str(&body).expect("fleet json");
+    let find = |id: &str| {
+        fleet["nodes"]
+            .as_array()
+            .expect("fleet nodes")
+            .iter()
+            .find(|row| row["id"] == id)
+            .cloned()
+            .expect("node row")
+    };
+    let enriched = find(&labelled);
+    assert_eq!(enriched["ws_port"], 32890, "{enriched}");
+    assert_eq!(enriched["lab_magic"], 424242, "{enriched}");
+    assert_eq!(enriched["health"], "Healthy", "{enriched}");
+    let empty = find(&plain);
+    assert!(empty["ws_port"].is_null(), "{empty}");
+    assert!(empty["lab_magic"].is_null(), "{empty}");
+    assert!(empty["health"].is_null(), "{empty}");
+}

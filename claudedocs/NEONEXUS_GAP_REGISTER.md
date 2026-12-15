@@ -155,6 +155,16 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and twenty-fifth round
+
+* **The fleet API omitted the WebSocket port, lab and stored health.** A script
+  polling the endpoint could not see the WebSocket listener, whether a node
+  belonged to a managed private lab, or the stored observation health label
+  the node page and copilot tool already showed. Each node now carries
+  ws_port, lab_magic and health (null when absent), taken from the same
+  inventory snapshot, with the OpenAPI schema documenting all three.
+* **One web test pins it**: a node with a WebSocket port, a lab membership and
+  a stored health verdict reports all three, while a plain node reports nulls.
 ### Closed in the three hundred and twenty-fourth round
 
 * **The instance list opened SQLite once per table.** Rendering the nodes
@@ -974,17 +984,3 @@ Nothing in them is open work.
   registry, status names it not loaded and diagnosis reports false with the next
   check; restoring the registry flips both to loaded and true. Hardcoding the
   diagnostic flag true, the assertion fails.
-### Closed in the two hundred and sixty-fifth round
-
-* **A startup recovery whose summary could not be journalled lost the record.**
-  `reconcile_startup` settled stale runtime rows and then dropped the failed
-  `runtime-recovered` insert with `let _`, so a workspace whose journal was
-  briefly refusing writes showed no trace of the recovery. It now returns the
-  refused summary, the engine hands it to the supervision loop, and each tick
-  retries the entry until the journal accepts it, then stops without a
-  duplicate.
-* **One unit test pins it**: under a trigger refusing `runtime_events`, the
-  recovery settles the stale row and returns the pending summary; while the
-  trigger stands it stays pending with no entry, then dropping the trigger
-  writes exactly one entry and further ticks add none. Dropping the pending
-  entry on failure, the assertion fails.

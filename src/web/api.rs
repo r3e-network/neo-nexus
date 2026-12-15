@@ -131,7 +131,10 @@ pub struct FleetNode {
     pub network: String,
     pub p2p_port: u16,
     pub rpc_port: u16,
+    pub ws_port: Option<u16>,
     pub rpc_health: String,
+    pub health: Option<String>,
+    pub lab_magic: Option<u32>,
     pub wallet_binding: Option<String>,
     pub signer_binding: Option<String>,
     pub signer_backend_loaded: Option<bool>,
@@ -224,6 +227,11 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                             reason: reason.clone(),
                             at_unix: *at_unix,
                         });
+                let health = inventory
+                    .health
+                    .get(&row.node.id)
+                    .map(|row| row.state.label().to_string());
+                let lab_magic = inventory.lab_groups.get(&row.node.id).copied();
                 FleetNode {
                     id: row.node.id.clone(),
                     name: row.node.name.clone(),
@@ -236,7 +244,10 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                     network: row.node.network.to_string(),
                     p2p_port: row.node.p2p_port,
                     rpc_port: row.node.rpc_port,
+                    ws_port: row.node.ws_port,
                     rpc_health: row.rpc_health.clone(),
+                    health,
+                    lab_magic,
                     wallet_binding,
                     signer_binding: signer,
                     signer_backend_loaded,
