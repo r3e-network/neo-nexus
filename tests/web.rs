@@ -19778,3 +19778,114 @@ fn an_agent_can_read_the_private_lab_overview() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_workspace_node_inventory() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let alpha = create_node(&server.db_path, "Fleet Alpha", 20332);
+    let beta = create_node(&server.db_path, "Fleet Beta", 20334);
+    server
+        .state
+        .commands
+        .set_node_role(&alpha, Some(NodeRole::Consensus))
+        .expect("role");
+    let labels =
+        neo_nexus::types::NodeLabels::parse("production", "ops", "alpha, primary").expect("labels");
+    server
+        .state
+        .commands
+        .save_node_labels(&alpha, &labels)
+        .expect("save labels");
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&alpha))
+        .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-node-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-node-inventory",
+            vec![TokenPermission::HermesAgent(alpha.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_workspace_nodes","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &alpha, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &alpha,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_workspace_nodes"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["node_count"], 2, "{answer}");
+    assert_eq!(answer["summary"]["running"], 0, "{answer}");
+    assert_eq!(answer["summary"]["stopped"], 2, "{answer}");
+    assert_eq!(answer["summary"]["starting"], 0, "{answer}");
+    assert_eq!(answer["summary"]["error"], 0, "{answer}");
+    let nodes = answer["nodes"].as_array().expect("node list");
+    let first = nodes
+        .iter()
+        .find(|node| node["id"] == alpha.as_str())
+        .expect("alpha missing");
+    assert_eq!(first["name"], "Fleet Alpha", "{first}");
+    assert_eq!(first["role"], "Consensus", "{first}");
+    assert_eq!(first["client"], "neo-rs", "{first}");
+    assert_eq!(first["version"], "v0.8.0", "{first}");
+    assert_eq!(first["status"], "Stopped", "{first}");
+    assert_eq!(first["network"], "testnet", "{first}");
+    assert_eq!(first["rpc_port"], 20332, "{first}");
+    assert_eq!(first["p2p_port"], 20333, "{first}");
+    assert!(first["ws_port"].is_null(), "{first}");
+    assert!(first["lab_magic"].is_null(), "{first}");
+    assert_eq!(first["labels"]["environment"], "production", "{first}");
+    assert_eq!(first["labels"]["owner"], "ops", "{first}");
+    assert_eq!(first["labels"]["tags"][0], "alpha", "{first}");
+    assert_eq!(first["labels"]["tags"][1], "primary", "{first}");
+    assert!(first["health"].is_null(), "{first}");
+    assert!(first["restart_hold"].is_null(), "{first}");
+    assert!(first["version_pin"].is_null(), "{first}");
+    let second = nodes
+        .iter()
+        .find(|node| node["id"] == beta.as_str())
+        .expect("beta missing");
+    assert_eq!(second["name"], "Fleet Beta", "{second}");
+    assert!(second["role"].is_null(), "{second}");
+    assert!(second["labels"]["environment"].is_null(), "{second}");
+    assert!(second["labels"]["owner"].is_null(), "{second}");
+    assert_eq!(second["labels"]["tags"], serde_json::json!([]), "{second}");
+    let (status, refused_arguments) = call(&wide_secret, 3, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &alpha,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_workspace_nodes"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 5, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("lists every node in the workspace"),
+        "{confined_call}"
+    );
+}

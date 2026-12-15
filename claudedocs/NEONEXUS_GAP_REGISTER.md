@@ -155,6 +155,23 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and ninety-seventh round
+
+* **An agent could not list the workspace nodes.** Hermes could inspect only
+  the selected node, so a copilot could not answer which instances exist,
+  what duties they carry or how the fleet is split by status. The new
+  `get_workspace_nodes` tool returns every node with its recorded duty (null
+  when none), client, version, process status, network, RPC, P2P and
+  WebSocket ports, lab magic, grouping labels, stored observation health
+  label (null when never observed), restart hold and runtime version pin,
+  with no host path; a confined credential is neither offered nor allowed to
+  call it.
+* **One web test pins it**: two created nodes are listed with a count and
+  status summary, one carries a duty, labels and ports while the other
+  reports a null duty and empty labels, extra arguments are refused with
+  -32602, and a confined credential sees neither the tool nor a permitted
+  call. Dropping the fields, the confinement guard or the argument check,
+  the assertions fail.
 ### Closed in the two hundred and ninety-sixth round
 
 * **An agent could not read the managed private labs or their quorum state.**
@@ -978,16 +995,3 @@ Nothing in them is open work.
 * **One web test pins it**: a stub node returns `getrawtransaction` with
   `vmstate` HALT and an error for `getapplicationlog`; the reply says the log
   could not be read and does not claim success, while the old fallback fails.
-### Closed in the two hundred and thirty-fourth round
-
-* **An empty workspace was scored 100/100 and called launch-ready.** With no
-  nodes registered `evaluate_fleet` returned score 100, `readiness_status`
-  returned `ready`, and the home readiness panel, operations page and text,
-  CLI readiness output and exported report all claimed every node passed.
-  An empty fleet now has `evaluated() == false`, score 0, CLI text/JSON and the
-  report text say not evaluated / `unrated`, and pages show no verdict; the
-  public `/ready` probe still answers `ready` because an empty workspace can serve.
-* **Two tests pin it**: a fresh workspace home and operations pages show not
-  evaluated without 100/100 or launch-ready claims, and CLI text/JSON report
-  `unrated` with `score: not evaluated`; treating an empty fleet as evaluated
-  with score 100 fails both.

@@ -957,15 +957,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent can read every managed private lab and its validator quorum.**
-  Private labs and their validator-process condition were visible on the labs
-  page but not to Hermes, so a copilot could not tell which network a lab
-  belongs to or how many validators run. The new `get_private_labs` tool
-  groups every managed lab by network magic with its member count, each
-  member id, name, client, version, process status, duty, RPC and P2P ports
-  and the quorum overview (configured, required, running, process margin,
-  condition, samples); no process is changed, extra arguments are refused,
-  and a confined credential is neither offered nor allowed to call it.
+- **An agent can read every node registered in the workspace.** Hermes could
+  inspect only the selected node, so a copilot could not answer which
+  instances exist, what duties they carry or how the fleet is split. The new
+  `get_workspace_nodes` tool lists every node with its recorded duty (null
+  when none), client, version, process status, network, RPC/P2P/WebSocket
+  ports, lab magic, grouping labels, stored health label (null when never
+  observed), restart hold and runtime version pin, with no host path; extra
+  arguments are refused and a confined credential is neither offered nor
+  allowed to call it.
 
 ### Removed
 

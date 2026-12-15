@@ -325,6 +325,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_workspace_nodes",
+            "description": "Read every node registered in this workspace with id, name, recorded duty label (null when none), client, version, process status, network, RPC, P2P and WebSocket ports, private lab magic when it belongs to a lab, grouping labels (environment, owner, tags), stored observation health label (null when never observed), restart hold and runtime version pin. Stored records do not prove a live process or listener. No host path is returned. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -2481,6 +2486,130 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_workspace_nodes" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_workspace_nodes")
+                                    .unwrap_or("lists every node in the workspace")
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let repository = state.engine_state().repository;
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let labs = repository.lab_groups()?;
+                let roles = workspace.list_node_roles()?;
+                let labels = workspace.list_node_labels()?;
+                let health = workspace
+                    .list_node_health()?
+                    .into_iter()
+                    .map(|row| (row.node_id.clone(), row))
+                    .collect::<std::collections::BTreeMap<_, _>>();
+                let holds = repository.list_node_restart_holds()?;
+                let pins = repository.list_runtime_pins()?;
+                let mut running = 0usize;
+                let mut starting = 0usize;
+                let mut stopped = 0usize;
+                let mut error = 0usize;
+                let mut rows = Vec::new();
+                for node in workspace.list_nodes()? {
+                    match node.status {
+                        crate::types::NodeStatus::Running => running += 1,
+                        crate::types::NodeStatus::Starting => starting += 1,
+                        crate::types::NodeStatus::Stopped => stopped += 1,
+                        crate::types::NodeStatus::Error => error += 1,
+                    }
+                    let node_labels = labels.get(&node.id).cloned().unwrap_or_default();
+                    let environment =
+                        (!node_labels.environment.is_empty()).then_some(node_labels.environment);
+                    let owner = (!node_labels.owner.is_empty()).then_some(node_labels.owner);
+                    let restart_hold = holds.get(&node.id).map(|(held_at_unix, reason)| {
+                        json!({"held_at_unix": held_at_unix, "reason": reason})
+                    });
+                    let version_pin = pins
+                        .get(&node.id)
+                        .map(|(reason, at_unix)| json!({"reason": reason, "at_unix": at_unix}));
+                    rows.push(json!({
+                        "id": node.id,
+                        "name": node.name,
+                        "role": roles.get(&node.id).map(|role| role.label()),
+                        "client": node.node_type.to_string(),
+                        "version": node.runtime_version,
+                        "status": node.status.label(),
+                        "network": node.network.to_string(),
+                        "rpc_port": node.rpc_port,
+                        "p2p_port": node.p2p_port,
+                        "ws_port": node.ws_port,
+                        "lab_magic": labs.get(&node.id),
+                        "labels": {
+                            "environment": environment,
+                            "owner": owner,
+                            "tags": node_labels.tags,
+                        },
+                        "health": health.get(&node.id).map(|row| row.state.label()),
+                        "restart_hold": restart_hold,
+                        "version_pin": version_pin,
+                    }));
+                }
+                Ok(json!({
+                    "node_count": rows.len(),
+                    "summary": {
+                        "running": running,
+                        "starting": starting,
+                        "stopped": stopped,
+                        "error": error,
+                    },
+                    "nodes": rows,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text = serde_json::to_string_pretty(&payload)
+                        .unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the workspace node inventory", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "workspace node inventory read task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -2667,6 +2796,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_neofs_status" => "samples every NeoFS monitor in the workspace",
         "get_runtime_inventory" => "lists every runtime installation in the workspace",
         "get_private_labs" => "reads every managed private lab in the workspace",
+        "get_workspace_nodes" => "lists every node in the workspace",
         _ => return None,
     })
 }

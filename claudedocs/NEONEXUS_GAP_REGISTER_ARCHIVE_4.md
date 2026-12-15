@@ -506,3 +506,17 @@ Nothing in this archive is open work; earlier closures stay in
 * **Two unit tests pin it**: malformed and overflowing components compare as
   text rather than shorter numbers, while normal dotted versions, leading `v`,
   prereleases and build metadata keep SemVer ordering.
+
+### Closed in the two hundred and thirty-fourth round
+
+* **An empty workspace was scored 100/100 and called launch-ready.** With no
+  nodes registered `evaluate_fleet` returned score 100, `readiness_status`
+  returned `ready`, and the home readiness panel, operations page and text,
+  CLI readiness output and exported report all claimed every node passed.
+  An empty fleet now has `evaluated() == false`, score 0, CLI text/JSON and the
+  report text say not evaluated / `unrated`, and pages show no verdict; the
+  public `/ready` probe still answers `ready` because an empty workspace can serve.
+* **Two tests pin it**: a fresh workspace home and operations pages show not
+  evaluated without 100/100 or launch-ready claims, and CLI text/JSON report
+  `unrated` with `score: not evaluated`; treating an empty fleet as evaluated
+  with score 100 fails both.
