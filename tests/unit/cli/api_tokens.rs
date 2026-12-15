@@ -156,3 +156,49 @@ fn api_token_cli_reports_a_missing_journal_entry() -> Result<()> {
     assert!(Repository::open(&db_path)?.list_api_tokens()?.is_empty());
     Ok(())
 }
+
+/// Rotating from the CLI replaces the stored secret, journals the rotation
+/// and refuses an unknown token id.
+#[test]
+fn rotate_api_token_cli_replaces_the_secret_and_journals() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let repository = Repository::open(&db_path)?;
+    let (token, old_secret) = repository.create_api_token(
+        "ci-rotating",
+        vec![crate::core::security::TokenPermission::ReadFleet],
+        None,
+    )?;
+    drop(repository);
+    let db_arg = db_path.display().to_string();
+    let rotate = action_from_args([
+        "neo-nexus",
+        "--rotate-api-token",
+        &db_arg,
+        &token.id.to_string(),
+    ])?;
+    let CliAction::PrintWithExitCode { text, exit_code } = rotate else {
+        anyhow::bail!("expected a token rotate answer");
+    };
+    assert_eq!(exit_code, 0, "{text}");
+    assert!(text.contains("Rotated API token 'ci-rotating'"), "{text}");
+    assert!(text.contains("Bearer Token"), "{text}");
+    let repository = Repository::open(&db_path)?;
+    let tokens = repository.list_api_tokens()?;
+    assert_eq!(tokens.len(), 1, "rotation keeps one key in place");
+    assert_eq!(tokens[0].id, token.id);
+    assert_ne!(tokens[0].secret_hash, token.secret_hash);
+    assert!(!tokens[0].verify(&old_secret));
+    assert!(repository
+        .list_recent_events(20)?
+        .iter()
+        .any(|event| event.kind == EventKind::ApiTokenRotated));
+    let missing = action_from_args([
+        "neo-nexus",
+        "--rotate-api-token",
+        &db_arg,
+        "00000000-0000-0000-0000-000000000000",
+    ]);
+    assert!(missing.is_err(), "an unknown token id must be refused");
+    Ok(())
+}

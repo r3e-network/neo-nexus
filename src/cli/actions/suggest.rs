@@ -134,6 +134,7 @@ pub(super) const KNOWN_OPTIONS: &[&str] = &[
     "--list-api-tokens",
     "--list-api-tokens-json",
     "--create-api-token",
+    "--rotate-api-token",
     "--revoke-api-token",
 ];
 

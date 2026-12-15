@@ -957,11 +957,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Hermes agent tokens could only be issued without an expiry.** The node
-  security panel's Provision or Rotate button now takes an optional lifetime in
-  days (1 to 3650, blank stays permanent); an invalid value refuses before the
-  agent is enabled or any credential is revoked, and valid values store the
-  expiry on the new instance-scoped token.
+- **The CLI could create and revoke API tokens but not rotate one.** Automation
+  had to revoke a key and rebuild its grants to replace a leaked secret. The
+  new `--rotate-api-token <db> <token-id>` replaces the secret in place, prints
+  it once and journals `api-token-rotated`.
 
 ### Removed
 

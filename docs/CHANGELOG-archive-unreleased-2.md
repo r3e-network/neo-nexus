@@ -953,3 +953,7 @@ source-quality gate enforces. Newer unreleased fixes stay in
   `/nodes/{id}?tab=` with a value this build does not know now warns naming the
   requested tab and the accepted labels while still showing Details.
 
+- **An unknown tab on the signing keys page silently showed Overview.** Opening
+  `/signer?tab=` with a value this build does not know now warns naming the
+  requested tab and the four accepted labels while still showing Overview.
+

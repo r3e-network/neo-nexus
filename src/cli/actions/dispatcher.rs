@@ -153,6 +153,7 @@ pub(in crate::cli) fn action_from_args_vec(args: &[String]) -> Result<CliAction>
         "--list-api-tokens" => list_api_tokens_action(args),
         "--list-api-tokens-json" => list_api_tokens_json_action(args),
         "--create-api-token" => create_api_token_action(args),
+        "--rotate-api-token" => rotate_api_token_action(args),
         "--revoke-api-token" => revoke_api_token_action(args),
         option => match suggest::suggest_option(option) {
             Some(suggestion) => {

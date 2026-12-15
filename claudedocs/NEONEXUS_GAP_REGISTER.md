@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and sixty-eighth round
+
+* **The CLI could not rotate an API token secret.** The console gained in-place
+  rotation but the CLI only offered create and revoke. --rotate-api-token now
+  replaces the secret, prints the new bearer token once and journals
+  api-token-rotated; unknown or expired token ids are refused.
+* **One unit test pins it**: rotation keeps the id and grants, changes the
+  hash, rejects the old secret, journals the event and refuses an unknown id.
 ### Closed in the three hundred and sixty-seventh round
 
 * **Node agent tokens could not be given an expiry.** The Hermes security panel

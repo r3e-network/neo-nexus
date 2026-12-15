@@ -145,6 +145,7 @@ const USAGE_LINES: &[&str] = &[
     "  neo-nexus --list-api-tokens <neonexus.db>",
     "  neo-nexus --list-api-tokens-json <neonexus.db>",
     "  neo-nexus --create-api-token <neonexus.db> <name> [permission]",
+    "  neo-nexus --rotate-api-token <neonexus.db> <token-id>",
     "  neo-nexus --revoke-api-token <neonexus.db> <token-id>",
 ];
 
@@ -294,6 +295,7 @@ const OPTION_LINES: &[&str] = &[
     "  --list-api-tokens            List all API authentication tokens in a workspace",
     "  --list-api-tokens-json       List all API authentication tokens as JSON",
     "  --create-api-token           Create and store a new API authentication token",
+    "  --rotate-api-token           Replace one API authentication token secret in place",
     "  --revoke-api-token           Revoke an existing API authentication token by ID",
     "  -h, --help                   Print this help and exit",
 ];

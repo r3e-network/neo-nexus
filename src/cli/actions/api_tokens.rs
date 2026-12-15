@@ -136,6 +136,44 @@ pub(in crate::cli::actions) fn create_api_token_action(args: &[String]) -> Resul
     Ok(CliAction::PrintWithExitCode { exit_code: 0, text })
 }
 
+/// `--rotate-api-token <db> <token-id>`: replace one token's secret in place.
+pub(in crate::cli::actions) fn rotate_api_token_action(args: &[String]) -> Result<CliAction> {
+    require_arg_count(args, 4, "--rotate-api-token")?;
+    let db_path = PathBuf::from(&args[2]);
+    ensure_workspace_database(&db_path)?;
+    let repository = Repository::open(db_path)
+        .with_context(|| format!("failed to open workspace database {}", args[2]))?;
+
+    let token_id = &args[3];
+    let (token, secret) = repository.rotate_api_token(token_id)?;
+    let mut text = format!(
+        "Rotated API token '{}' (ID: {})\nPermissions: {}\n\nBearer Token (save now - plaintext secret cannot be recovered):\n{}",
+        token.name,
+        token.id,
+        token
+            .permissions
+            .iter()
+            .map(|p| p.to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
+        secret
+    );
+    if let Some(note) = super::journal_cli_event(
+        &repository,
+        NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::ApiTokenRotated,
+            severity: EventSeverity::Info,
+            message: format!("rotated API token '{}' ({})", token.name, token.id),
+        },
+    ) {
+        text.push('\n');
+        text.push_str(&note);
+    }
+    Ok(CliAction::PrintWithExitCode { exit_code: 0, text })
+}
+
 /// `--revoke-api-token <db> <token-id>`: revoke an existing API token by UUID.
 pub(in crate::cli::actions) fn revoke_api_token_action(args: &[String]) -> Result<CliAction> {
     require_arg_count(args, 4, "--revoke-api-token")?;

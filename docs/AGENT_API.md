@@ -152,6 +152,12 @@ cargo run -- --list-api-tokens-json /path/to/neonexus.db
 ]
 ```
 
+#### Rotate Token
+
+```bash
+cargo run -- --rotate-api-token /path/to/neonexus.db "019553f2-89ab-7000-8000-000000000001"
+```
+
 #### Revoke Token
 
 ```bash
