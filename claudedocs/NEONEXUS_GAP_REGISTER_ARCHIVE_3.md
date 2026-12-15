@@ -9,6 +9,18 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and seventieth round
+
+* **The NeoFS assistant tests no longer fail at random under parallel load.**
+  Their fixture took an operating-system ephemeral metrics port, released it
+  before the service started, and another parallel test could claim it first;
+  the resulting refusal failed unrelated start and auto-recovery assertions.
+  The fixture now allocates from a process-private port range below the dynamic
+  range, and the auto-recovery test asserts the initial start explicitly.
+* **Verified by two consecutive full web runs** (278 passed each) after three
+  full runs had each failed a different NeoFS timing test; a guard test keeps
+  the fixture listeners distinct and inside the private range.
+
 ### Closed in the hundred and sixty-ninth round
 
 * **The headless signed transaction now has a one-shot submit command.**

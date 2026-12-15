@@ -133,6 +133,14 @@ limit; the newest unreleased entries stay in that file.
   updates, writes or clears them after all nodes exist, and validation refuses
   unknown, self-referencing, shared or chain-mismatched sources; the summaries
   and confirmation page count both.
+- **Workspace backups dropped every automatic cache source.** The per-network
+  N3 block-cache source and size limit live in `n3_cache_sources`, so an
+  archive restored a workspace whose automatic caching had silently stopped.
+  The archive now carries a defaulted `n3_cache_sources` list (legacy archives
+  still load); export reads the policies, validation refuses malformed,
+  duplicate or non-N3 sources, restore replaces the named networks in the same
+  transaction while other networks keep theirs and a node a kept network
+  depends on is refused, and the summaries and confirmation page count them.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

@@ -75,5 +75,10 @@ pub(super) fn backup_export_summary(
             .iter()
             .filter(|node| node.identity_witness.is_some())
             .count(),
+        identity_watch_count: backup
+            .nodes
+            .iter()
+            .map(|node| node.identity_watches.len())
+            .sum(),
     }
 }

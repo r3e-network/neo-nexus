@@ -75,6 +75,15 @@ pub struct NodeBackup {
     /// pass, if one was selected.
     #[serde(default)]
     pub identity_witness: Option<NodeIdentitySourceBackup>,
+    /// Identities this node watches for membership changes.
+    #[serde(default)]
+    pub identity_watches: Vec<NodeIdentityWatchBackup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeIdentityWatchBackup {
+    pub duty: String,
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

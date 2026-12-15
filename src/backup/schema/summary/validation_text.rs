@@ -13,6 +13,7 @@ impl WorkspaceBackupValidation {
             format!("pinned-versions: {}", self.runtime_pin_count),
             format!("inspection-sources: {}", self.inspection_source_count),
             format!("identity-witnesses: {}", self.identity_witness_count),
+            format!("identity-watches: {}", self.identity_watch_count),
             format!("plugin-states: {}", self.plugin_state_count),
             format!("plugin-installations: {}", self.plugin_installation_count),
             format!("signer-bindings: {}", self.signer_binding_count),

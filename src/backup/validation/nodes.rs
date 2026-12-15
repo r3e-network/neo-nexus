@@ -156,6 +156,22 @@ fn validate_backup_node(
         validate_identity_source_reference(&node, binding, known_node_ids, "identity witness")?;
         counts.identity_witness_count += 1;
     }
+    anyhow::ensure!(
+        bindings.identity_watches.len() <= 32,
+        "backup node {} has more than 32 identity watches",
+        node.name
+    );
+    let mut watches = BTreeSet::new();
+    for watch in &bindings.identity_watches {
+        anyhow::ensure!(
+            watches.insert((watch.duty.clone(), watch.fingerprint.clone())),
+            "backup node {} has a duplicate identity watch {}/{}",
+            node.name,
+            watch.duty,
+            watch.fingerprint
+        );
+    }
+    counts.identity_watch_count += bindings.identity_watches.len();
     if let (Some(inspection), Some(witness)) =
         (&bindings.inspection_source, &bindings.identity_witness)
     {

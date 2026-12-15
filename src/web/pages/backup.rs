@@ -225,6 +225,7 @@ pub(crate) fn import_confirmation_page(
         ("Version pins", validation.runtime_pin_count),
         ("Inspection sources", validation.inspection_source_count),
         ("Identity witnesses", validation.identity_witness_count),
+        ("Identity watches", validation.identity_watch_count),
         ("Plugin states", validation.plugin_state_count),
         (
             "Installed plugin packages",
@@ -276,7 +277,7 @@ pub(crate) fn import_confirmation_page(
 {table}
 <ul class="muted" style="font-size: 13px;">
   <li>Every node in the archive is created or overwritten: binary path, arguments, ports, storage engine and runtime version.</li>
-  <li>Plugin states and installed packages for those nodes are replaced, and each node's duty, wallet binding, signer-key binding, grouping labels, restart hold, version pin, inspection source and identity witness are released and assigned again from the archive. A node this archive does not name keeps its own.</li>
+  <li>Plugin states and installed packages for those nodes are replaced, and each node's duty, wallet binding, signer-key binding, grouping labels, restart hold, version pin, inspection source, identity witness and identity watches are released and assigned again from the archive. A node this archive does not name keeps its own.</li>
   <li>Workspace settings, federation servers, runtime catalog and signer profiles, wallet profiles and fast-sync snapshot records are overwritten where the archive has one. Registered NeoFS monitors are added or replaced by name, while monitors this archive does not name keep theirs; a port held by a kept monitor is refused. Automatic cache sources replace the networks the archive names and leave other networks alone, refusing a source node a kept network already uses. A snapshot record loses the cached file and verification it has here, and a wallet profile a node outside the archive still holds keeps its current identity.</li>
   <li>Journal entries already here are not duplicated; the rest are appended as history and are never delivered as live alerts.</li>
   <li>Each node's agent registration and the procedures stored for it are replaced by the archive's, with the review state they were stored with. A procedure the archive holds switched on that names a tool this build does not offer is restored proposed instead, so nothing an agent cannot run is ever switched on here. A node this archive does not name keeps its own. An autonomous-healing grant recorded in the archive is not restored: the agent comes back without the authority to restart or stop a node until an operator grants it again here. Nor are the heartbeat and agent version the archive recorded — the restored workspace has heard from no agent, so it reports none.</li>

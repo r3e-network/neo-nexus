@@ -9,9 +9,9 @@ use crate::{
 };
 
 use super::super::schema::{
-    HermesAgentBackup, HermesSkillBackup, NodeBackup, NodeIdentitySourceBackup, NodeLabelsBackup,
-    NodeRestartHoldBackup, NodeRuntimePinBackup, NodeSignerKeyBackup, PluginBackup,
-    PluginInstallationBackup,
+    HermesAgentBackup, HermesSkillBackup, NodeBackup, NodeIdentitySourceBackup,
+    NodeIdentityWatchBackup, NodeLabelsBackup, NodeRestartHoldBackup, NodeRuntimePinBackup,
+    NodeSignerKeyBackup, PluginBackup, PluginInstallationBackup,
 };
 
 pub(in crate::backup) fn node_backup(
@@ -79,6 +79,14 @@ pub(in crate::backup) fn node_backup(
     let identity_witness = repository
         .identity_witness(&node.id)?
         .map(identity_source_backup);
+    let identity_watches = repository
+        .identity_watches(&node.id)?
+        .into_iter()
+        .map(|watch| NodeIdentityWatchBackup {
+            duty: watch.duty.slug().to_string(),
+            fingerprint: watch.fingerprint,
+        })
+        .collect();
 
     let (binary_path, args) = retained_runtime
         .map(|runtime| (runtime.binary_path, runtime.args))
@@ -114,6 +122,7 @@ pub(in crate::backup) fn node_backup(
         runtime_pin,
         inspection_source,
         identity_witness,
+        identity_watches,
     })
 }
 

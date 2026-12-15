@@ -6,7 +6,9 @@ use crate::{
     agents::hermes_skill::{HermesSkill, HermesSkillOrigin, HermesSkillState, HermesSkillStep},
     catalog::{PluginId, PluginState},
     plugins::PluginInstallation,
-    repository::{validate_node_config, RestoredHermesAgent, RestoredIdentityBinding},
+    repository::{
+        validate_node_config, RestoredHermesAgent, RestoredIdentityBinding, RestoredIdentityWatch,
+    },
     roles::NodeRole,
     signing::SignerKeyRef,
     types::{
@@ -36,6 +38,7 @@ pub(in crate::backup) struct RestoredNodeBindings {
     pub(in crate::backup) signer_key: Option<SignerKeyRef>,
     pub(in crate::backup) inspection_source: Option<RestoredIdentityBinding>,
     pub(in crate::backup) identity_witness: Option<RestoredIdentityBinding>,
+    pub(in crate::backup) identity_watches: Vec<RestoredIdentityWatch>,
 }
 
 /// Everything one archive node restores into: the node itself, its plugin
@@ -116,6 +119,11 @@ pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNo
             backup.inspection_source.as_ref(),
         )?,
         identity_witness: restored_identity_binding(&backup.id, backup.identity_witness.as_ref())?,
+        identity_watches: backup
+            .identity_watches
+            .iter()
+            .map(|watch| restored_identity_watch(&backup.id, watch))
+            .collect::<Result<Vec<_>>>()?,
     };
 
     // Labels are stored as values an operator can also type in the form, so an
@@ -145,6 +153,30 @@ pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNo
         labels,
         restart_hold,
         runtime_pin,
+    })
+}
+
+fn restored_identity_watch(
+    node_id: &str,
+    watch: &super::super::schema::NodeIdentityWatchBackup,
+) -> Result<RestoredIdentityWatch> {
+    let duty = crate::core::identity::Duty::parse(&watch.duty).with_context(|| {
+        format!(
+            "backup node {node_id} has an invalid identity watch duty {}",
+            watch.duty
+        )
+    })?;
+    anyhow::ensure!(
+        watch.fingerprint.len() == 32
+            && watch
+                .fingerprint
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit()),
+        "backup node {node_id} has an invalid identity watch fingerprint"
+    );
+    Ok(RestoredIdentityWatch {
+        duty: duty.slug().to_string(),
+        fingerprint: watch.fingerprint.clone(),
     })
 }
 

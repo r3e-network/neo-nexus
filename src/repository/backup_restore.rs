@@ -31,6 +31,13 @@ pub struct RestoredIdentityBinding {
     pub generation: String,
 }
 
+/// One identity watch entry restored with its node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoredIdentityWatch {
+    pub duty: String,
+    pub fingerprint: String,
+}
+
 /// One network's automatic N3 block-cache source restored from an archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoredN3CacheSource {
@@ -74,6 +81,9 @@ pub struct RestoredNodeBundle {
     /// The second independent node required to agree on identity; a missing
     /// binding clears the one the overwritten node carried.
     pub identity_witness: Option<RestoredIdentityBinding>,
+    /// Identities this node watches; an empty list clears the watches the
+    /// overwritten node carried.
+    pub identity_watches: Vec<RestoredIdentityWatch>,
 }
 
 pub struct WorkspaceBackupRestore {
@@ -128,6 +138,8 @@ pub struct WorkspaceBackupRestoreCounts {
     pub inspection_source_count: usize,
     /// Nodes restored with an identity witness.
     pub identity_witness_count: usize,
+    /// Identity watch entries restored across all nodes.
+    pub identity_watch_count: usize,
 }
 
 impl Repository {
@@ -211,6 +223,7 @@ impl Repository {
         let mut runtime_pin_count = 0;
         let mut inspection_source_count = 0;
         let mut identity_witness_count = 0;
+        let mut identity_watch_count = 0;
 
         for bundle in &data.nodes {
             plugin_state_count += bundle.plugins.len();
@@ -292,6 +305,12 @@ impl Repository {
                 bundle.inspection_source.as_ref(),
                 bundle.identity_witness.as_ref(),
             )?;
+            Self::replace_node_identity_watches_tx(
+                &transaction,
+                &bundle.node.id,
+                &bundle.identity_watches,
+            )?;
+            identity_watch_count += bundle.identity_watches.len();
             if bundle.inspection_source.is_some() {
                 inspection_source_count += 1;
             }
@@ -332,6 +351,7 @@ impl Repository {
             runtime_pin_count,
             inspection_source_count,
             identity_witness_count,
+            identity_watch_count,
         })
     }
 

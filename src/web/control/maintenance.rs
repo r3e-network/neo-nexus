@@ -144,13 +144,14 @@ pub async fn handle_backup_export(State(state): State<WebState>) -> Response {
                 + export.neo_wallet_profile_count;
 
             let message = format!(
-                "workspace backup exported — {} nodes ({} labelled, {} restart holds, {} version pins, {} inspection sources, {} identity witnesses), {} profiles, {} snapshots, {} NeoFS monitors, {} automatic cache sources, {} events, {} agent registrations, {} agent procedures → {}",
+                "workspace backup exported — {} nodes ({} labelled, {} restart holds, {} version pins, {} inspection sources, {} identity witnesses, {} identity watches), {} profiles, {} snapshots, {} NeoFS monitors, {} automatic cache sources, {} events, {} agent registrations, {} agent procedures → {}",
                 export.node_count,
                 export.label_count,
                 export.restart_hold_count,
                 export.runtime_pin_count,
                 export.inspection_source_count,
                 export.identity_witness_count,
+                export.identity_watch_count,
                 total_profiles,
                 export.fast_sync_snapshot_count,
                 export.neofs_monitor_count,
@@ -394,7 +395,7 @@ pub async fn handle_backup_import(
             }
             let imported = state_for_task.commands.import_backup(&path)?;
             let message = format!(
-                "workspace backup imported — {} nodes created, {} updated, {} duties, {} labelled nodes, {} restart holds, {} version pins, {} inspection sources, {} identity witnesses, {} signer bindings, {} NeoFS monitors, {} automatic cache sources, {} events, {} agent registrations, {} agent procedures ({} healing grants not restored, {} procedures restored proposed because this build cannot run them)",
+                "workspace backup imported — {} nodes created, {} updated, {} duties, {} labelled nodes, {} restart holds, {} version pins, {} inspection sources, {} identity witnesses, {} identity watches, {} signer bindings, {} NeoFS monitors, {} automatic cache sources, {} events, {} agent registrations, {} agent procedures ({} healing grants not restored, {} procedures restored proposed because this build cannot run them)",
                 imported.created_nodes,
                 imported.updated_nodes,
                 imported.role_count,
@@ -403,6 +404,7 @@ pub async fn handle_backup_import(
                 imported.runtime_pin_count,
                 imported.inspection_source_count,
                 imported.identity_witness_count,
+                imported.identity_watch_count,
                 imported.signer_binding_count,
                 imported.neofs_monitor_count,
                 imported.n3_cache_source_count,

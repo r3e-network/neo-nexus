@@ -37,6 +37,7 @@ pub struct WorkspaceBackupExport {
     pub runtime_pin_count: usize,
     pub inspection_source_count: usize,
     pub identity_witness_count: usize,
+    pub identity_watch_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -80,6 +81,7 @@ pub struct WorkspaceBackupImport {
     pub runtime_pin_count: usize,
     pub inspection_source_count: usize,
     pub identity_witness_count: usize,
+    pub identity_watch_count: usize,
     pub schema_version: u16,
     pub exported_at_unix: u64,
 }
@@ -121,4 +123,5 @@ pub struct WorkspaceBackupValidation {
     pub runtime_pin_count: usize,
     pub inspection_source_count: usize,
     pub identity_witness_count: usize,
+    pub identity_watch_count: usize,
 }

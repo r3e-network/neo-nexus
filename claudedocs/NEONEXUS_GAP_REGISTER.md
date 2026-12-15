@@ -671,6 +671,20 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and ninety-fifth round
+
+* **Workspace backups dropped every node's identity watches.** Watch entries
+  live in `identity_watches`, so an archive restored a workspace whose identity
+  monitoring had silently stopped watching every selected identity. `NodeBackup`
+  now carries a defaulted `identity_watches` list (legacy archives still load),
+  export reads the stored watches, restore validates duties and fingerprints
+  and replaces the overwritten node's list in the same transaction, and the
+  summaries and confirmation page count the entries.
+* **Three domain tests pin it**: watches survive a snapshot and import round
+  trip and are counted; a legacy archive without the field validates and clears
+  the overwritten watches; and an unknown duty, duplicate watch or list above
+  32 entries is refused. Reverted to skipping the restore write, two tests fail.
+
 ### Closed in the hundred and ninety-fourth round
 
 * **Workspace backups dropped every automatic cache source.** The per-network
@@ -984,14 +998,3 @@ Nothing in them is open work.
 * **One unit test pins it**: a working directory with an invalid path reports
   the resolution failure and does not contain the hard-coded mismatch advice.
   Reverted to the old fallback, the test fails.
-### Closed in the hundred and seventieth round
-
-* **The NeoFS assistant tests no longer fail at random under parallel load.**
-  Their fixture took an operating-system ephemeral metrics port, released it
-  before the service started, and another parallel test could claim it first;
-  the resulting refusal failed unrelated start and auto-recovery assertions.
-  The fixture now allocates from a process-private port range below the dynamic
-  range, and the auto-recovery test asserts the initial start explicitly.
-* **Verified by two consecutive full web runs** (278 passed each) after three
-  full runs had each failed a different NeoFS timing test; a guard test keeps
-  the fixture listeners distinct and inside the private range.

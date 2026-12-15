@@ -90,6 +90,29 @@ impl Repository {
     pub(crate) fn identity_watches(&self, id: &str) -> Result<Vec<Watch>> {
         watches(&self.connection()?, id)
     }
+    /// Replace a restored node's identity watches inside the workspace-restore
+    /// transaction. An empty list clears the watches the overwritten node had.
+    pub(in crate::repository) fn replace_node_identity_watches_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        node_id: &str,
+        watches: &[RestoredIdentityWatch],
+    ) -> Result<()> {
+        transaction.execute(
+            "DELETE FROM identity_watches WHERE node_id = ?1",
+            params![node_id],
+        )?;
+        for watch in watches {
+            transaction
+                .execute(
+                    "INSERT INTO identity_watches(node_id,duty,fingerprint) VALUES(?1,?2,?3)",
+                    params![node_id, &watch.duty, &watch.fingerprint],
+                )
+                .with_context(|| {
+                    format!("failed to restore an identity watch for node {node_id}")
+                })?;
+        }
+        Ok(())
+    }
     pub(crate) fn change_watch(
         &self,
         node: &NodeConfig,

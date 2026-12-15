@@ -64,6 +64,7 @@ fn bind(
             runtime_pin: None,
             inspection_source,
             identity_witness,
+            identity_watches: Vec::new(),
         }],
         events: Vec::new(),
     };

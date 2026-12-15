@@ -139,6 +139,7 @@ fn a_restore_applies_a_wallet_identity_when_the_archive_replaces_the_node_holdin
                 runtime_pin: None,
                 inspection_source: None,
                 identity_witness: None,
+                identity_watches: Vec::new(),
             }],
         ))
         .expect("the archive replaces the only node holding the profile");

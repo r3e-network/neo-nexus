@@ -42,5 +42,6 @@ pub(in crate::backup) fn validate_backup_summary(
         runtime_pin_count: counts.runtime_pin_count,
         inspection_source_count: counts.inspection_source_count,
         identity_witness_count: counts.identity_witness_count,
+        identity_watch_count: counts.identity_watch_count,
     })
 }

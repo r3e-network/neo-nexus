@@ -50,6 +50,7 @@ fn pin(repo: &Repository, node: &NodeConfig, reason: &str, at_unix: u64) {
             runtime_pin: Some((reason.to_string(), at_unix)),
             inspection_source: None,
             identity_witness: None,
+            identity_watches: Vec::new(),
         }],
         events: Vec::new(),
     };
