@@ -155,6 +155,21 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and eightieth round
+
+* **An agent could not see the loaded signer profiles or routes.** It knew only
+  whether its own node binding resolved, so it could not explain which backend
+  serves the console or public relay route, what a backend can sign, or whether
+  the registry document can be edited from the console. `get_signer_profiles`
+  answers loaded profiles with roles, sole key id and capabilities, plus route
+  ids and whether the document is managed; no path, endpoint or credential is
+  returned, and a confined credential is neither offered it nor allowed to call
+  it. A wide agent sees it in `tools/list` and reads its structured answer.
+* **One web test pins it**: a wide agent lists and reads two profiles with
+  console and relay roles, checks no file path or credential leaks, has extra
+  arguments refused with -32602, and a confined credential sees neither the
+  tool nor a permitted call. Hiding the tool from wide credentials or dropping
+  the confinement guard, the assertion fails.
 ### Closed in the two hundred and seventy-ninth round
 
 * **Console registry edits could delete comments they promised to keep.**
@@ -974,25 +989,3 @@ Nothing in them is open work.
 * **Two web tests pin it**: an older exhausted kind survives 501 newer events
   in the filter, and a corrupt stored kind still fails the filter instead of
   showing an empty list. Reverted to the 500-row query, the first test fails.
-
-### Closed in the two hundred and thirteenth round
-
-* **The watchdog tile reported old retries as still exhausted.** The lookup
-  read the newest 200 `watchdog-exhausted` events, so a busier journal could
-  push a node out, and a marker never cleared after the node was started or
-  stopped. A SQL query now returns node ids whose exhaustion has no later
-  start, restart or stop event, and only nodes still in Error are reported.
-* **One repository test pins it**: a later start clears the marker, a new
-  exhaustion reports it again, a manual stop drops it, and a later stop event
-  clears it; breaking the clearing clause makes the test fail.
-
-### Closed in the two hundred and twelfth round
-
-* **Agent action budgets counted by reading thousands of rows.** The lifecycle
-  breaker and workspace export budget pulled up to 2,000 full event rows per
-  kind and filtered the last hour in memory. A SQLite count over the kind and
-  node indexes now returns the exact hourly total in one query without the row
-  cap, exposed through the workspace query wrapper.
-* **One repository test pins it**: kind, node and cutoff scoping match the
-  replaced in-memory filter, including an exclusive cutoff and workspace-wide
-  counting. Existing web budget tests cover the callers.

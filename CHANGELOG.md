@@ -957,12 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Console registry edits keep the comments they leave behind.** Removing a
-  signer backend cut from its `[[backends]]` header to the next table, so a
-  trailing note at the end of the document or a comment between tables was
-  deleted with it, and changing a route dropped the inline comment on the route
-  line. Removal now stops at the last key of the table and route replacement
-  keeps its inline comment.
+- **An agent can read the loaded signer backends and routes.** A copilot could
+  see only the backend bound to its own node, so it could not say which backends
+  are loaded, which serves the console or public relay route, or what a backend
+  can sign. `get_signer_profiles` now lists each profile's id, label, kind,
+  route roles, single key id and signing capabilities, with no path, endpoint
+  or credential; a confined credential is refused.
 
 ### Removed
 

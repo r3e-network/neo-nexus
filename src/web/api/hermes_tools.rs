@@ -300,6 +300,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             }, "additionalProperties": false }
         }));
         tools.push(json!({
+            "name": "get_signer_profiles",
+            "description": "Read the signer backends loaded in this workbench, which one serves the console or public relay route, and each backend's id, label, kind, roles, single key id when known and signing capabilities. No file path, endpoint or credential is returned. A node bound to a backend that is not loaded in this workbench cannot sign.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -2017,6 +2022,93 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_signer_profiles" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_signer_profiles")
+                                    .unwrap_or("lists every signer backend in the workspace")
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let registry = state.custody().registry();
+            let console_backend = registry.console_backend_id().map(str::to_string);
+            let relay_backend = registry.relay_backend_id().map(str::to_string);
+            let profiles = registry
+                .profiles()
+                .map(|profile| {
+                    let mut roles = Vec::new();
+                    if console_backend.as_deref() == Some(profile.id.as_str()) {
+                        roles.push("console");
+                    }
+                    if relay_backend.as_deref() == Some(profile.id.as_str()) {
+                        roles.push("public_relay");
+                    }
+                    let backend = registry.backend(&profile.id).ok();
+                    let sole_key_id = backend.and_then(|backend| backend.sole_key_id());
+                    let capabilities = backend.map(|backend| backend.capabilities());
+                    json!({
+                        "id": profile.id,
+                        "label": profile.label,
+                        "kind": profile.kind.slug(),
+                        "roles": roles,
+                        "sole_key_id": sole_key_id,
+                        "capabilities": capabilities.map(|capabilities| json!({
+                            "neo_n3_transaction": capabilities.neo_n3_transaction,
+                            "neo_n3_consensus": capabilities.neo_n3_consensus,
+                            "neo_n3_raw": capabilities.neo_n3_raw,
+                            "neox_transaction": capabilities.neox_transaction,
+                            "neox_eip191": capabilities.neox_eip191,
+                            "key_administration": capabilities.key_administration,
+                            "policy_administration": capabilities.policy_administration,
+                            "caller_administration": capabilities.caller_administration,
+                            "durable_audit": capabilities.durable_audit,
+                            "public_relay": capabilities.public_relay,
+                        })),
+                    })
+                })
+                .collect::<Vec<_>>();
+            let payload = json!({
+                "profile_count": profiles.len(),
+                "profiles": profiles,
+                "console_backend": console_backend,
+                "relay_backend": relay_backend,
+                "document_managed": state.custody().profiles_file().is_some(),
+            });
+            let text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+            Json(json!({
+                "jsonrpc": "2.0",
+                "id": req.id,
+                "result": {
+                    "content": [{ "type": "text", "text": text }],
+                    "structuredContent": payload
+                }
+            }))
+            .into_response()
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -2198,6 +2290,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         }
         "plan_route_handoff" => "previews switching a workspace route to another node",
         "get_route_incidents" => "reads response differences recorded for a workspace route",
+        "get_signer_profiles" => "lists every signer backend in the workspace",
         _ => return None,
     })
 }

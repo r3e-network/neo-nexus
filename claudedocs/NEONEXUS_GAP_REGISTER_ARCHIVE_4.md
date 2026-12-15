@@ -253,3 +253,25 @@ Nothing in this archive is open work; earlier closures stay in
   mappings, and a web test fills 64 sessions and requires the 503 full-table
   sentence instead of busy. Reverted to the conflict-only mapping, the web
   test fails.
+
+### Closed in the two hundred and twelfth round
+
+* **Agent action budgets counted by reading thousands of rows.** The lifecycle
+  breaker and workspace export budget pulled up to 2,000 full event rows per
+  kind and filtered the last hour in memory. A SQLite count over the kind and
+  node indexes now returns the exact hourly total in one query without the row
+  cap, exposed through the workspace query wrapper.
+* **One repository test pins it**: kind, node and cutoff scoping match the
+  replaced in-memory filter, including an exclusive cutoff and workspace-wide
+  counting. Existing web budget tests cover the callers.
+
+### Closed in the two hundred and thirteenth round
+
+* **The watchdog tile reported old retries as still exhausted.** The lookup
+  read the newest 200 `watchdog-exhausted` events, so a busier journal could
+  push a node out, and a marker never cleared after the node was started or
+  stopped. A SQL query now returns node ids whose exhaustion has no later
+  start, restart or stop event, and only nodes still in Error are reported.
+* **One repository test pins it**: a later start clears the marker, a new
+  exhaustion reports it again, a manual stop drops it, and a later stop event
+  clears it; breaking the clearing clause makes the test fail.

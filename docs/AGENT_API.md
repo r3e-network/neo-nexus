@@ -611,6 +611,7 @@ Nous Hermes AI Copilot Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for au
   - `get_mempool_status`: Probe live mempool depth and congestion classification over local RPC
   - `query_node_rpc`: Run one curated read-only JSON-RPC method against this node, from the same allowlist the node page console uses. Journalled as an agent console command, clipped to 16 KiB
   - `get_monitoring_health`: Which of this workspace's monitoring reads work right now, and the newest journal entry saying each one failed. A later entry saying the read works again is not a failure and is not shown here. An entry records a moment, not a state, and a readable row says the read works rather than that a monitor is switched on
+  - `get_signer_profiles`: The signer backends loaded in this workbench, which one serves the console or public relay route, and each backend's id, label, kind, roles, single key id when known and signing capabilities. No file path, endpoint or credential is returned. A confined credential is not offered it and is refused (`403` / `-32003`)
 - **Failure semantics**: a lifecycle action that did not happen comes back as a
   result carrying `isError: true`, so a model does not read a failed restart as
   a completed one. A workspace read that failed is a JSON-RPC error rather than

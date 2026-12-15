@@ -19101,3 +19101,144 @@ fn console_sets_and_clears_signer_routes_from_the_backends_page() {
         "the three accepted route changes are journalled; the refused one is not"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_loaded_signer_profiles_and_routes() {
+    let registry_dir = tempfile::tempdir().expect("registry dir");
+    let token = registry_dir.path().join("admin.token");
+    std::fs::write(&token, format!("{}\n", "c".repeat(48))).expect("token file");
+    wallet_fixture::protect_password(&token);
+    let registry_path = registry_dir.path().join("signers.toml");
+    let key = "031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e";
+    std::fs::write(
+        &registry_path,
+        format!("version = 1\nconsole_backend = \"custody\"\nrelay_backend = \"custody\"\n[[backends]]\nid = \"local-a\"\nlabel = \"Local A\"\nkind = \"local-signer\"\nendpoint = \"http://127.0.0.1:9991\"\npublic_key = \"{key}\"\nnetwork_magic = 860833102\n[[backends]]\nid = \"custody\"\nlabel = \"Custody\"\nkind = \"neo-os-service\"\nurl = \"https://signer.example\"\nadmin_token_file = \"admin.token\"\n"),
+    )
+    .expect("registry");
+    let server = spawn_server_custody(
+        Custody::from_profiles_file(registry_path.clone()).expect("registry loads"),
+    );
+    let http = agent();
+    let base = &server.base_url;
+    let node_id = create_node(&server.db_path, "signer-profiles-agent", 21434);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-signer-profiles",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_signer_profiles"), "{listed}");
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_signer_profiles"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["profile_count"], 2, "{answer}");
+    assert_eq!(answer["console_backend"], "custody", "{answer}");
+    assert_eq!(answer["relay_backend"], "custody", "{answer}");
+    assert_eq!(answer["document_managed"], true, "{answer}");
+    let profiles = answer["profiles"].as_array().expect("profiles");
+    let local = profiles
+        .iter()
+        .find(|profile| profile["id"] == "local-a")
+        .expect("local profile");
+    assert_eq!(local["kind"], "local-signer", "{local}");
+    assert_eq!(local["sole_key_id"], key, "{local}");
+    assert_eq!(
+        local["roles"].as_array().expect("roles").len(),
+        0,
+        "{local}"
+    );
+    assert_eq!(local["capabilities"]["neo_n3_consensus"], true, "{local}");
+    assert_eq!(
+        local["capabilities"]["neo_n3_transaction"], false,
+        "{local}"
+    );
+    let custody_profile = profiles
+        .iter()
+        .find(|profile| profile["id"] == "custody")
+        .expect("custody profile");
+    assert_eq!(
+        custody_profile["roles"],
+        serde_json::json!(["console", "public_relay"]),
+        "{custody_profile}"
+    );
+    assert_eq!(
+        custody_profile["sole_key_id"],
+        serde_json::Value::Null,
+        "{custody_profile}"
+    );
+    assert_eq!(
+        custody_profile["capabilities"]["key_administration"], true,
+        "{custody_profile}"
+    );
+    for leaked in [
+        registry_path.to_string_lossy().to_string(),
+        "admin.token".to_string(),
+        "https://signer.example".to_string(),
+        "c".repeat(48),
+    ] {
+        assert!(
+            !body.contains(&leaked),
+            "the profile answer leaked {leaked}: {body}"
+        );
+    }
+    let (status, refused_arguments) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_signer_profiles","arguments":{"x":1}}}"#,
+    );
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_signer_profiles"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_signer_profiles"}}"#,
+    );
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("lists every signer backend in the workspace"),
+        "{confined_call}"
+    );
+}

@@ -556,6 +556,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   edit, so two simultaneous changes could both start from the same text and the
   second silently overwrite the first. Each edit now holds the write lock from
   the read through the swap, so concurrent changes queue instead of racing.
+- **Console registry edits keep the comments they leave behind.** Removing a
+  signer backend cut from its `[[backends]]` header to the next table, so a
+  trailing note at the end of the document or a comment between tables was
+  deleted with it, and changing a route dropped the inline comment on the route
+  line. Removal now stops at the last key of the table and route replacement
+  keeps its inline comment.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
