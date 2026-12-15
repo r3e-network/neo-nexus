@@ -1,14 +1,32 @@
 # NeoNexus Gap Register — archive, second volume
 
 The round-by-round closure entries from the seventy-seventh through one
-hundred and thirteenth rounds, moved here verbatim from
+hundred and fourteenth rounds, moved here verbatim from
 [`NEONEXUS_GAP_REGISTER.md`](NEONEXUS_GAP_REGISTER.md) so that file stays inside
 the maintenance-file line limit the source-quality gate enforces. Nothing in
 this archive is open work: the live register keeps the status table, the
-entries that are still open, and the closures from the hundred and fourteenth
+entries that are still open, and the closures from the hundred and fifteenth
 round onwards. The earlier closures from the thirty-second through seventy-sixth
 rounds are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md).
+
+### Closed in the hundred and fourteenth round
+
+* **The observation pass's batch size and probe timeout were not editable.**
+  `ObservationPolicy` took `max_nodes_per_tick` and `probe_timeout` from
+  hard-coded defaults, so an operator with an unreachable fleet could not
+  shorten the worst pass. Both now live in an `ObservationBudget` stored as
+  workspace settings (`observation.max_nodes_per_tick` 1 to 32, default 4;
+  `observation.probe_timeout_seconds` 1 to 30, default 3), edited in the RPC
+  health monitor panel of the Settings page, saved and journaled beside the
+  monitor policy, carried in workspace backups, exposed to the hermes
+  chain-progress tool, and read by the observation loop on every pass. A
+  failed read skips the pass with the journaled unreadable policy instead of
+  sampling with defaults; a blank form field keeps the stored value.
+* **Two tests pin it**: the repository round trip with clamping, and the
+  Settings page form saving, keeping blanks, and refusing a non-numeric batch
+  size in its own panel. Reverted, both fail to compile without the new model
+  and repository methods.
 
 ### Closed in the hundred and thirteenth round
 

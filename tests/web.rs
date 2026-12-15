@@ -10990,6 +10990,67 @@ fn a_runtime_catalog_change_is_journalled_under_its_own_kind() {
     );
 }
 
+/// The data directory decides where snapshots are applied and where backups
+/// look for chain data. A custom --datadir must be shown as resolved, and an
+/// external config file must be named as unresolvable rather than guessed.
+#[test]
+fn instance_details_show_the_resolved_chain_data_directory_or_its_unknown_config() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let neox = repo
+        .create_node(NewNode {
+            name: "neox-datadir".to_string(),
+            node_type: NodeType::NeoXGeth,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./geth"),
+            args: vec!["--datadir".to_string(), "custom-chain".to_string()],
+            runtime_version: "1.0.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 31132,
+            p2p_port: 31133,
+            ws_port: None,
+        })
+        .expect("neox node");
+    let expected =
+        neo_nexus::types::node_workspace_path(server.state.workspace_child_dir("nodes"), &neox.id)
+            .expect("workspace")
+            .join("custom-chain")
+            .display()
+            .to_string();
+    let page = get_page(&http, &session, &format!("{base}/nodes/{}", neox.id))
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("Chain Data Directory") && page.contains(&expected),
+        "the details must name the resolved custom data directory {expected}: {page}"
+    );
+    let neo_go = repo
+        .create_node(NewNode {
+            name: "neo-go-external-config".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-go"),
+            args: vec!["--config-file".to_string(), "custom.yml".to_string()],
+            runtime_version: "0.122.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 31232,
+            p2p_port: 31233,
+            ws_port: None,
+        })
+        .expect("neo-go node");
+    let page = get_page(&http, &session, &format!("{base}/nodes/{}", neo_go.id))
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("Chain Data Directory")
+            && page.contains("Defined by an external config file; NeoNexus cannot resolve it"),
+        "an external config file must be named as unresolvable: {page}"
+    );
+}
+
 /// The headless panel says how a signed transaction can be submitted.
 ///
 /// Signing prints the transaction without sending it, and the submit command

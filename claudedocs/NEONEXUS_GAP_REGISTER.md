@@ -663,6 +663,16 @@ Nothing in them is open work.
   managed config and requires `ApplicationConfiguration.Consensus.Enabled`
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
+### Closed in the hundred and seventy-sixth round
+
+* **The instance details did not show which chain data directory a node uses.**
+  The resolved directory from `resolve_node_data_dir` (including a Neo X
+  `--datadir`) now appears in the summary attributes, and a node whose path is
+  decided by an external config file says NeoNexus cannot resolve it instead of
+  showing a guessed managed path.
+* **One web test pins it**: a Neo X Geth node with `--datadir custom-chain`
+  shows that resolved path, and a neo-go node with `--config-file custom.yml`
+  shows the unresolved-config notice. Reverted, the test fails.
 ### Closed in the hundred and seventy-fifth round
 
 * **A backup import target was called a new database without inspecting it.**
@@ -969,21 +979,3 @@ Nothing in them is open work.
 * **One test pins it**: a validator lab member whose stored profile is
   rewritten to invalid JSON. Reverted, the page still answers 200 with the
   ordinary posture and the test fails.
-
-### Closed in the hundred and fourteenth round
-
-* **The observation pass's batch size and probe timeout were not editable.**
-  `ObservationPolicy` took `max_nodes_per_tick` and `probe_timeout` from
-  hard-coded defaults, so an operator with an unreachable fleet could not
-  shorten the worst pass. Both now live in an `ObservationBudget` stored as
-  workspace settings (`observation.max_nodes_per_tick` 1 to 32, default 4;
-  `observation.probe_timeout_seconds` 1 to 30, default 3), edited in the RPC
-  health monitor panel of the Settings page, saved and journaled beside the
-  monitor policy, carried in workspace backups, exposed to the hermes
-  chain-progress tool, and read by the observation loop on every pass. A
-  failed read skips the pass with the journaled unreadable policy instead of
-  sampling with defaults; a blank form field keeps the stored value.
-* **Two tests pin it**: the repository round trip with clamping, and the
-  Settings page form saving, keeping blanks, and refusing a non-numeric batch
-  size in its own panel. Reverted, both fail to compile without the new model
-  and repository methods.

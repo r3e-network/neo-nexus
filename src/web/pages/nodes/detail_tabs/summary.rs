@@ -150,12 +150,27 @@ pub fn render_tab_details(state: &WebState, node: &NodeConfig, role: Option<Node
         &node.binary_path,
         &crate::redaction::redact_sensitive_args(&node.args),
     );
+    // A custom --datadir or an operator-supplied config file decides where the
+    // chain lives; showing the path this workspace resolves makes a misdirected
+    // snapshot or backup visible before it happens, and says plainly when the
+    // path belongs to a file NeoNexus does not read.
+    let data_directory =
+        match crate::types::node_workspace_path(state.workspace_child_dir("nodes"), &node.id) {
+            Ok(workspace) if crate::snapshots::node_data_dir_is_known(node) => {
+                crate::snapshots::resolve_node_data_dir(node, &workspace)
+                    .display()
+                    .to_string()
+            }
+            Ok(_) => "Defined by an external config file; NeoNexus cannot resolve it".to_string(),
+            Err(error) => format!("could not be resolved ({error})"),
+        };
 
     let facts = [
         ("Instance Identifier", node.id.clone()),
         ("Instance Name", node.name.clone()),
         ("Client Engine", node.node_type.to_string()),
         ("Network Topology", node.network.to_string()),
+        ("Chain Data Directory", data_directory),
         ("Storage Engine Driver", node.storage_engine.to_string()),
         ("Binary Image Path", node.binary_path.display().to_string()),
         (

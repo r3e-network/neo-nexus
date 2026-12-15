@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The instance details now show the chain data directory a node will use.**
+  The details tab listed ports, binary and storage driver but never the resolved
+  data directory, so a Neo X node with `--datadir` or a neo-go node with an
+  external `--config-file` gave no hint where snapshots and backups would read
+  or write. The resolved path is shown from the same helper snapshot apply uses;
+  when an external config file decides the path and NeoNexus cannot read it, the
+  row says so instead of guessing.
 - **A backup import target that is not a regular file says so before opening.**
   `--import-backup` decided whether it was creating a database with
   `!db_path.is_file()`, so a directory or an uninspectable path was treated as a
@@ -947,20 +954,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and refused to enable it — one stored row carrying two opposite verdicts
   about the one question `runnable` exists to answer. The answer is now
   judged against the instance credential, and the tool description says so.
-- **A failed safety snapshot no longer reads as a snapshot that exists,
-  and the export budget is the workspace own.** `take_snapshot` returned a
-  failed export as an ordinary tool result, so a model reading the text as
-  success went on to the irreversible step the snapshot was taken for; every
-  sibling tool already set `isError`. The budget was counted from one node
-  journal while the tool description promised an operator own exports
-  counted too — the console journals its `/backup` export with no node at
-  all, so it never appeared, and a fleet of N instances could take 3N
-  plaintext archives of every node configuration, API-token digests and
-  signer bindings in an hour. The count is now workspace-wide, read by kind
-  so a busy journal cannot push the exports out of the window, and the
-  export takes the workspace lock rather than one node, so two instances
-  cannot each read a count under the limit and both act.
-
 ### Removed
 
 - **Code nothing reaches.** The generic form `Draft` and its builder, the NeoGo
