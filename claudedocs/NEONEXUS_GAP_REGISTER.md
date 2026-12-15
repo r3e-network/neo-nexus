@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fifty-fifth round
+
+* **The console could not issue an API token with an expiry.** The token
+  record and verifier already supported expiration, but the create form always
+  passed no expiry. The form now accepts an optional lifetime in days (1 to
+  3650; blank stays permanent), and invalid values come back with a reason.
+* **One web test pins it**: the form rejects abc and 99999, stores an expiry
+  about 30 days out for 30, and keeps a blank request permanent.
 ### Closed in the three hundred and fifty-fourth round
 
 * **A failed read of the previous plugin record was ignored.** The install

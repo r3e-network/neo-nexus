@@ -71,8 +71,15 @@ pub async fn create_token(
         );
     }
 
-    // Create the token (no expiration for now)
-    match state.commands.create_api_token(name, permissions, None) {
+    let expires_at_unix = match parse_token_expiry(&form_data.expires_days) {
+        Ok(expires) => expires,
+        Err(problem) => return render_form(&state, &form_data, &problem),
+    };
+
+    match state
+        .commands
+        .create_api_token(name, permissions, expires_at_unix)
+    {
         Ok((token, secret)) => {
             let journal_warning = state
                 .commands
@@ -283,6 +290,32 @@ pub struct TokenCreateForm {
     read_readiness: Option<String>,
     #[serde(default)]
     admin_all: Option<String>,
+    #[serde(default)]
+    expires_days: String,
+}
+
+/// How long the access key lives, in days from now. Blank means it never
+/// expires; anything else must be a whole number between 1 and 3650.
+fn parse_token_expiry(raw: &str) -> Result<Option<i64>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    const MAX_DAYS: u64 = 3_650;
+    let days = trimmed.parse::<u64>().map_err(|_| {
+        "Enter the expiry as a whole number of days (1 to 3650), or leave it blank to never expire."
+            .to_string()
+    })?;
+    if !(1..=MAX_DAYS).contains(&days) {
+        return Err(
+            "Enter the expiry as a whole number of days (1 to 3650), or leave it blank to never expire."
+                .to_string(),
+        );
+    }
+    let now = i64::try_from(crate::web::time::now_unix()).unwrap_or(i64::MAX);
+    Ok(Some(
+        now.saturating_add((days as i64).saturating_mul(86_400)),
+    ))
 }
 
 fn render_body(
@@ -304,11 +337,12 @@ fn render_body_with_form(state: &WebState, form: &TokenCreateForm) -> anyhow::Re
             is_checked(form.read_fleet.as_deref()),
             is_checked(form.read_readiness.as_deref()),
             is_checked(form.admin_all.as_deref()),
+            form.expires_days.trim().to_string(),
         )),
     )
 }
 
-type FormValues = (String, bool, bool, bool);
+type FormValues = (String, bool, bool, bool, String);
 
 fn render_body_with_form_values(
     workspace: &crate::core::workspace_queries::WorkspaceQueries,
@@ -462,8 +496,8 @@ fn render_token_details(token: &crate::wallet::ApiToken) -> String {
 }
 
 fn create_token_form(values: Option<FormValues>) -> String {
-    let (name, read_fleet, read_readiness, admin_all) =
-        values.unwrap_or_else(|| (String::new(), false, false, false));
+    let (name, read_fleet, read_readiness, admin_all, expires_days) =
+        values.unwrap_or_else(|| (String::new(), false, false, false, String::new()));
     let checked = |value: bool| if value { " checked" } else { "" };
     format!(
         r#"<form method="post" action="/settings/api-tokens/create" class="filters" style="display: flex; flex-direction: column; gap: 14px;">
@@ -471,6 +505,12 @@ fn create_token_form(values: Option<FormValues>) -> String {
         <label for="token-name" style="font-weight: 600; font-size: 13px; display: block; margin-bottom: 4px;">Access Key Name</label>
         <input type="text" id="token-name" name="name" value="{name}" placeholder="e.g. CI-CD-Deployer or Hermes-Autonomic" required style="width: 100%;">
         <div class="muted" style="font-size: 11px; margin-top: 4px;">Descriptive identifier for IAM audit tracking in CloudTrail.</div>
+    </div>
+
+    <div class="form-group">
+        <label for="token-expires-days" style="font-weight: 600; font-size: 13px; display: block; margin-bottom: 4px;">Expires in days</label>
+        <input type="number" id="token-expires-days" name="expires_days" min="1" max="3650" value="{expires_days}" placeholder="Blank = never expires" style="width: 100%;">
+        <div class="muted" style="font-size: 11px; margin-top: 4px;">Leave blank for a key that never expires; otherwise 1 to 3650 days from now.</div>
     </div>
 
     <div class="form-group">
@@ -494,6 +534,7 @@ fn create_token_form(values: Option<FormValues>) -> String {
     <button type="submit" class="btn primary" style="align-self: flex-start; margin-top: 4px;">+ Create Access Key</button>
 </form>"#,
         name = html::escape(&name),
+        expires_days = html::escape(&expires_days),
         read_fleet = checked(read_fleet),
         read_readiness = checked(read_readiness),
         admin_all = checked(admin_all),

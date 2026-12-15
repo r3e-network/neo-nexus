@@ -957,10 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A failed read of the previous plugin installation was ignored.** The plugin
-  install commit treated an unreadable installation record as "no previous
-  package", which could leave the old uploaded archive behind. The read now
-  fails the commit and restores the previous package, naming the read error.
+- **New API tokens could only be issued without an expiry.** The token record,
+  listing and verifier already understood an expiration time, but the console
+  form always created permanent keys. The create form now takes an optional
+  lifetime in days (1 to 3650, blank still means never); invalid values return
+  to the form with the reason.
 
 ### Removed
 

@@ -884,3 +884,7 @@ source-quality gate enforces. Newer unreleased fixes stay in
   id and keeps the comparison form and progress tables, instead of returning a
   bare "selected node no longer exists".
 
+- **A compare switch naming a missing node only said "Node not found".** The
+  post handler behind the compare page now names the id it could not find, so a
+  stale form or deleted instance says which side no longer exists.
+

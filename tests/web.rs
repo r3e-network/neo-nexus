@@ -22901,3 +22901,77 @@ fn a_compare_switch_with_an_unknown_node_names_it_in_the_flash() {
         "the missing left node must be named: {page}"
     );
 }
+#[test]
+fn an_api_token_can_be_created_with_an_expiry() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let url = format!("{base}/settings/api-tokens/create");
+    let page = get_page(&http, &session, &format!("{base}/settings/api-tokens"))
+        .into_string()
+        .expect("tokens page");
+    assert!(page.contains("name=\"expires_days\""), "{page}");
+    let rejected = post_form_as(
+        &http,
+        &session,
+        &url,
+        "name=bad-expiry&read_fleet=true&expires_days=abc",
+    )
+    .into_string()
+    .expect("rejected form");
+    assert!(
+        rejected.contains("Enter the expiry as a whole number of days (1 to 3650)"),
+        "{rejected}"
+    );
+    let too_long = post_form_as(
+        &http,
+        &session,
+        &url,
+        "name=long-expiry&read_fleet=true&expires_days=99999",
+    )
+    .into_string()
+    .expect("rejected form");
+    assert!(
+        too_long.contains("Enter the expiry as a whole number of days (1 to 3650)"),
+        "{too_long}"
+    );
+    let created = post_form_as(
+        &http,
+        &session,
+        &url,
+        "name=timed-key&read_fleet=true&expires_days=30",
+    )
+    .into_string()
+    .expect("created page");
+    assert!(
+        created.contains("Access Key Created Successfully"),
+        "{created}"
+    );
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let token = repo
+        .list_api_tokens()
+        .expect("tokens")
+        .into_iter()
+        .find(|token| token.name == "timed-key")
+        .expect("timed token");
+    let expires = token.expires_at_unix.expect("expiry recorded");
+    let expected = token.created_at_unix + 30 * 86_400;
+    assert!(
+        (expires - expected).abs() <= 5,
+        "expiry {expires} should be about 30 days after creation {}",
+        token.created_at_unix
+    );
+    let never = post_form_as(&http, &session, &url, "name=permanent-key&read_fleet=true")
+        .into_string()
+        .expect("created page");
+    assert!(never.contains("Access Key Created Successfully"), "{never}");
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let permanent = repo
+        .list_api_tokens()
+        .expect("tokens")
+        .into_iter()
+        .find(|token| token.name == "permanent-key")
+        .expect("permanent token");
+    assert_eq!(permanent.expires_at_unix, None);
+}
