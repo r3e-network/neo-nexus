@@ -923,3 +923,8 @@ source-quality gate enforces. Newer unreleased fixes stay in
   the same two facts the inventory can read once. The page now loads both maps
   at the start of the pass and passes each node's values into the expectation.
 
+- **Readiness reports re-read duties and lab membership for every node.** The
+  console export, support bundle and CLI workspace diagnostics already loaded
+  the duty map but resolved each node's configuration with two extra queries.
+  All three now also load lab membership once and reuse both maps.
+

@@ -22700,6 +22700,13 @@ fn unknown_node_filters_name_the_instance_on_alerts_logs_and_health() {
         monitor.contains("No matching processes"),
         "an unknown node must not list the host's processes: {monitor}"
     );
+    let alerts = get_page(&http, &session, &format!("{base}/alerts?node=ghost-node"))
+        .into_string()
+        .expect("alerts page");
+    assert!(
+        alerts.contains("Alert routing") && alerts.contains("Event journal"),
+        "the alerts page keeps its header when the node filter is unknown: {alerts}"
+    );
 }
 #[test]
 fn an_invalid_log_lines_filter_is_reported_and_refused_on_download() {

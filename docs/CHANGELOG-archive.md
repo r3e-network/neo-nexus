@@ -982,10 +982,10 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **Readiness reports re-read duties and lab membership for every node.** The
-  console export, support bundle and CLI workspace diagnostics already loaded
-  the duty map but resolved each node's configuration with two extra queries.
-  All three now also load lab membership once and reuse both maps.
+- **Plugin state was still read once per node in three fleet passes.** Support
+  bundle export, CLI workspace diagnostics and CLI configuration export queried
+  each node's plugin state in its own connection. All three now read every
+  node's plugin state in one query and look each node up from that map.
 
 ## Released versions
 

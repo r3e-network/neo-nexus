@@ -53,13 +53,22 @@ pub async fn alerts(
 fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Result<String> {
     let nodes = workspace.list_nodes()?;
     let focused_node = find_node(&nodes, &params.node);
+    let breadcrumb = html::breadcrumb(&[("Operations", "/operations"), ("Alerts", "")]);
+    let head = html::page_head(
+        "Alert routing",
+        "Where journal events are sent, and whether they arrived.",
+        r#"<a class="btn" href="/events">Event journal</a>"#,
+    );
     if !params.node.trim().is_empty() && focused_node.is_none() {
-        return Ok(html::notice(
-            "warn",
-            &format!(
-                "No instance named {} is registered in this workspace. It may have been deleted, or the link may be out of date, so no delivery is listed.",
-                params.node.trim()
-            ),
+        return Ok(format!(
+            "{breadcrumb}\n{head}\n{}",
+            html::notice(
+                "warn",
+                &format!(
+                    "No instance named {} is registered in this workspace. It may have been deleted, or the link may be out of date, so no delivery is listed.",
+                    params.node.trim()
+                ),
+            )
         ));
     }
     let id = focused_node.map(|n| n.id.as_str());
@@ -137,12 +146,6 @@ fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Res
             ),
         ),
     };
-    let breadcrumb = html::breadcrumb(&[("Operations", "/operations"), ("Alerts", "")]);
-    let head = html::page_head(
-        "Alert routing",
-        "Where journal events are sent, and whether they arrived.",
-        r#"<a class="btn" href="/events">Event journal</a>"#,
-    );
     Ok(format!(
         r#"{breadcrumb}
 {head}

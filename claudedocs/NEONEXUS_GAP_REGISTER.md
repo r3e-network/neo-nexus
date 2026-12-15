@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and sixty-second round
+
+* **Alert routing dropped its page frame on an unknown node.** An unregistered
+  node filter answered with only a warning, losing the breadcrumb, page title
+  and Event journal link. The page now keeps the full header around the same
+  warning, matching logs and configuration.
+* **One web test pins it**: the existing unknown-node alerts test now also
+  asserts the page header and Event journal link are present.
 ### Closed in the three hundred and sixty-first round
 
 * **Plugin state reads were still per node in three fleet passes.** Support
