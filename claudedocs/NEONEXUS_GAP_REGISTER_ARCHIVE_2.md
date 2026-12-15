@@ -1,14 +1,27 @@
 # NeoNexus Gap Register — archive, second volume
 
 The round-by-round closure entries from the seventy-seventh through one
-hundred and fourteenth rounds, moved here verbatim from
+hundred and fifteenth rounds, moved here verbatim from
 [`NEONEXUS_GAP_REGISTER.md`](NEONEXUS_GAP_REGISTER.md) so that file stays inside
 the maintenance-file line limit the source-quality gate enforces. Nothing in
 this archive is open work: the live register keeps the status table, the
-entries that are still open, and the closures from the hundred and fifteenth
+entries that are still open, and the closures from the hundred and sixteenth
 round onwards. The earlier closures from the thirty-second through seventy-sixth
 rounds are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md).
+
+### Closed in the hundred and fifteenth round
+
+* **The security tab rendered an unreadable lab profile as an ordinary node.**
+  `render_tab_security` matched the stored record with `if let Ok(Some(..))`:
+  a lab membership whose JSON no longer parses fell through to the public
+  posture, which reads as "No duty assigned", "no NEP-6 wallet bound" and
+  offers signer and wallet binding controls — the opposite of a lab member,
+  where external wallets and signer bindings are disabled. The failure now
+  renders the tab's "could not be read" panel naming the private lab profile.
+* **One test pins it**: a validator lab member whose stored profile is
+  rewritten to invalid JSON. Reverted, the page still answers 200 with the
+  ordinary posture and the test fails.
 
 ### Closed in the hundred and fourteenth round
 

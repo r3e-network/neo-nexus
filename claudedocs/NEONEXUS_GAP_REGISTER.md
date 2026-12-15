@@ -663,6 +663,17 @@ Nothing in them is open work.
   managed config and requires `ApplicationConfiguration.Consensus.Enabled`
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
+### Closed in the hundred and seventy-eighth round
+
+* **The agent configuration tool did not say where a node's chain data lives.**
+  `get_node_config` now returns `data_directory` and `data_directory_known`
+  using the same resolver as snapshot apply, including a Neo X `--datadir` and
+  an external config file's unknown path. A credential confined to one instance
+  receives the known flag and a null path, never a host directory.
+* **The existing confined-token web test pins it**: the confined answer carries
+  `data_directory: null` and `data_directory_known: true` with no
+  `Data_LevelDB_` path, while the operator answer carries the resolved path.
+  Reverted, the test fails.
 ### Closed in the hundred and seventy-seventh round
 
 * **A historical backfill diagnostic hid why its snapshot was unavailable.**
@@ -976,16 +987,3 @@ Nothing in them is open work.
 * **One test pins it**: a running validator node bound to a backend this
   registry does not contain, probed against a stub JSON-RPC server. Reverted,
   the page answers "No node key" and the test fails.
-
-### Closed in the hundred and fifteenth round
-
-* **The security tab rendered an unreadable lab profile as an ordinary node.**
-  `render_tab_security` matched the stored record with `if let Ok(Some(..))`:
-  a lab membership whose JSON no longer parses fell through to the public
-  posture, which reads as "No duty assigned", "no NEP-6 wallet bound" and
-  offers signer and wallet binding controls — the opposite of a lab member,
-  where external wallets and signer bindings are disabled. The failure now
-  renders the tab's "could not be read" panel naming the private lab profile.
-* **One test pins it**: a validator lab member whose stored profile is
-  rewritten to invalid JSON. Reverted, the page still answers 200 with the
-  ordinary posture and the test fails.

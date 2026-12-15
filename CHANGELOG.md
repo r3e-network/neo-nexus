@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An agent reading a node configuration is told where its chain lives.**
+  `get_node_config` listed ports, storage engine and binary path but not the
+  chain data directory, so a copilot planning a snapshot or backup had no way
+  to know whether a Neo X `--datadir` or an external config file moved the data.
+  The answer now carries `data_directory` and `data_directory_known`; a confined
+  credential learns whether the path is known without receiving any host path.
 - **A historical backfill diagnostic now names why its snapshot could not be
   read.** The diagnostic folded `snapshot` into `None`, so a shared cache path
   that was not a regular file, an unreadable cache or a mismatched target all
@@ -951,15 +957,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   restarts are off. A read that starts failing later keeps the last policy it
   read, because cancelling a scheduled retry would leave a node down, and says
   in the journal that a change saved now does not take effect.
-- **A stored procedure is judged runnable by one catalogue, whichever
-  credential asks.** `list_skills` validated against the caller own
-  catalogue while the instance panel, the review that switches a procedure
-  on and a restore all validate against the instance credential the console
-  issues. A workspace-wide caller was therefore told a procedure naming
-  `take_snapshot` was runnable while the page said this build cannot run it
-  and refused to enable it — one stored row carrying two opposite verdicts
-  about the one question `runnable` exists to answer. The answer is now
-  judged against the instance credential, and the tool description says so.
+
 ### Removed
 
 - **Code nothing reaches.** The generic form `Draft` and its builder, the NeoGo

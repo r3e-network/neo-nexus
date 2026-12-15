@@ -70,7 +70,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name": "get_node_config",
-            "description": "Inspect declarative configuration, role, ports, network, storage engine, and signer lease for this node, with the copilot enrolment, the last heartbeat this console recorded and whether the agent still counts as alive. A credential confined to one instance receives the binary's file name, not its host path.",
+            "description": "Inspect declarative configuration, role, ports, network, storage engine, chain data directory when resolvable, and signer lease for this node, with the copilot enrolment, the last heartbeat this console recorded and whether the agent still counts as alive. A credential confined to one instance receives the binary's file name and no host paths.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -732,6 +732,21 @@ pub(super) async fn call(
                 Ok(assoc) => assoc,
                 Err(err) => return read_failed(req.id.as_ref(), "the agent enrolment", &err),
             };
+            let (data_directory_known, data_directory_path) =
+                match crate::types::node_workspace_path(
+                    state.workspace_child_dir("nodes"),
+                    &node.id,
+                ) {
+                    Ok(workspace) if crate::snapshots::node_data_dir_is_known(node) => (
+                        true,
+                        Some(
+                            crate::snapshots::resolve_node_data_dir(node, &workspace)
+                                .display()
+                                .to_string(),
+                        ),
+                    ),
+                    _ => (false, None),
+                };
             let config_json = serde_json::json!({
                 "id": node.id,
                 "name": node.name,
@@ -745,6 +760,11 @@ pub(super) async fn call(
                 "role_label": role.map(|role| role.label().to_string()),
                 "runtime_version": node.runtime_version,
                 "storage_engine": node.storage_engine.to_string(),
+                // Where the chain actually lives matters before a snapshot or
+                // backup action. A confined credential learns whether the path
+                // is resolvable without receiving a host path.
+                "data_directory": if confined { None } else { data_directory_path },
+                "data_directory_known": data_directory_known,
                 "ports": {
                     "p2p": node.p2p_port,
                     "rpc": if node.rpc_port == 0 { None } else { Some(node.rpc_port) },

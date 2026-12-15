@@ -11889,6 +11889,21 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
         !body.contains("hunter2"),
         "the command-line secret reached the agent: {body}"
     );
+    let confined_config = config_of(&body);
+    assert_eq!(
+        confined_config["data_directory"],
+        serde_json::Value::Null,
+        "a confined credential must not receive a host data path: {body}"
+    );
+    assert_eq!(
+        confined_config["data_directory_known"],
+        serde_json::Value::Bool(true),
+        "a confined credential must learn the data directory is known: {body}"
+    );
+    assert!(
+        !body.contains("Data_LevelDB_"),
+        "a confined credential was told the host data directory: {body}"
+    );
 
     // An operator session still sees where the file is.
     let session = signed_in(&http, base);
@@ -11907,6 +11922,27 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
         operator_body.contains("operator-home"),
         "the operator lost the path they need to troubleshoot: {operator_body}"
     );
+    let operator_config = config_of(&operator_body);
+    assert_eq!(
+        operator_config["data_directory_known"],
+        serde_json::Value::Bool(true),
+        "an operator must learn the data directory is known: {operator_body}"
+    );
+    assert!(
+        operator_config["data_directory"]
+            .as_str()
+            .is_some_and(|path| path.contains("Data_LevelDB_")),
+        "an operator must see the resolved chain data directory: {operator_body}"
+    );
+}
+
+/// The configuration object a `get_node_config` answer carries.
+fn config_of(body: &str) -> serde_json::Value {
+    let envelope: serde_json::Value = serde_json::from_str(body).expect("json-rpc envelope");
+    let text = envelope["result"]["content"][0]["text"]
+        .as_str()
+        .expect("tool text");
+    serde_json::from_str(text).expect("config json")
 }
 
 /// The `hermes_copilot` object a `get_node_config` answer carries.
