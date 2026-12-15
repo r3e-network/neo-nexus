@@ -658,6 +658,71 @@ pub async fn prepare_node_runtime_root(
     .await
 }
 
+/// What the grouping labels form on the node Tags tab posts.
+#[derive(Default, serde::Deserialize)]
+pub struct NodeLabelsForm {
+    #[serde(default)]
+    pub environment: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub tags: String,
+}
+
+/// Save environment, owner and tags on the node Tags tab.
+pub async fn update_node_labels(
+    State(state): State<WebState>,
+    Path(node_id): Path<String>,
+    axum::extract::Form(input): axum::extract::Form<NodeLabelsForm>,
+) -> Response {
+    blocking(move || {
+        let outcome = (|| -> anyhow::Result<String> {
+            let node = load_node(&state.workspace, &node_id)?;
+            let labels =
+                crate::types::NodeLabels::parse(&input.environment, &input.owner, &input.tags)?;
+            state.commands.save_node_labels(&node.id, &labels)?;
+            let message = if labels.is_empty() {
+                format!("Cleared grouping labels for {}.", node.name)
+            } else {
+                format!(
+                    "Saved grouping labels for {} (environment: {}; owner: {}; tags: {}).",
+                    node.name,
+                    if labels.environment.is_empty() {
+                        "not set"
+                    } else {
+                        &labels.environment
+                    },
+                    if labels.owner.is_empty() {
+                        "not set"
+                    } else {
+                        &labels.owner
+                    },
+                    if labels.tags.is_empty() {
+                        "none".to_string()
+                    } else {
+                        labels.tags_text()
+                    }
+                )
+            };
+            let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
+                node_id: Some(node.id.clone()),
+                node_name: Some(node.name.clone()),
+                kind: crate::events::EventKind::NodeUpdated,
+                severity: crate::events::EventSeverity::Info,
+                message: message.clone(),
+            });
+            Ok(message)
+        })();
+        let target = format!("/nodes/{}?tab=tab-tags", html::urlencoding_lite(&node_id));
+        let flash = match outcome {
+            Ok(message) => html::Flash::ok(message),
+            Err(error) => html::Flash::danger(format!("grouping labels not saved: {error:#}")),
+        };
+        axum::response::Redirect::to(&flash.redirect(&target)).into_response()
+    })
+    .await
+}
+
 #[derive(Default, serde::Deserialize)]
 pub struct NodeNetworkForm {
     #[serde(default)]

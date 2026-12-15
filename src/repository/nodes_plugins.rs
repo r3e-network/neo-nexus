@@ -2,6 +2,7 @@ use super::*;
 
 mod hermes_agents;
 mod hermes_skills;
+mod node_labels;
 mod node_restart_holds;
 mod node_roles;
 mod node_signers;

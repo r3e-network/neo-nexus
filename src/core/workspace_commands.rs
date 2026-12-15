@@ -12,7 +12,7 @@ use anyhow::Result;
 use crate::{
     events::NewRuntimeEvent,
     repository::Repository,
-    types::{NewNode, NodeConfig},
+    types::{NewNode, NodeConfig, NodeLabels},
 };
 
 /// Write-side workspace service shared by the web and CLI adapters.
@@ -183,6 +183,10 @@ impl WorkspaceCommands {
 
     pub fn update_node_network(&self, node: &NodeConfig, input: &NewNode) -> Result<()> {
         self.repository.update_node_network(node, input)
+    }
+
+    pub fn save_node_labels(&self, node_id: &str, labels: &NodeLabels) -> Result<()> {
+        self.repository.save_node_labels(node_id, labels)
     }
 
     pub fn rebind_node_runtime(

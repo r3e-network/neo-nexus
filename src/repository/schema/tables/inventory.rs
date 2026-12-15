@@ -118,6 +118,12 @@ pub(super) fn create_inventory_tables(connection: &Connection) -> Result<()> {
             reason TEXT NOT NULL DEFAULT '',
             FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
         );
+        CREATE TABLE IF NOT EXISTS node_labels (
+            node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+            environment TEXT NOT NULL DEFAULT '',
+            owner TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT ''
+        );
         CREATE TABLE IF NOT EXISTS node_roles (
             node_id TEXT PRIMARY KEY,
             role TEXT NOT NULL,

@@ -13,7 +13,7 @@ mod tables;
 /// `create_indexes`, or `apply_migrations` changes.** It is the only thing that
 /// makes `initialize` skip the bootstrap on an existing workspace, so forgetting
 /// to bump it ships a schema change that never reaches an existing database.
-pub(in crate::repository) const SCHEMA_VERSION: u32 = 23;
+pub(in crate::repository) const SCHEMA_VERSION: u32 = 24;
 
 /// Journal mode for every workspace.
 ///

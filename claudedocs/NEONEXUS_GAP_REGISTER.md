@@ -8,7 +8,7 @@ The entries below are kept as written, as the record of what was found. **Status
 
 ## Status
 
-**Closed — 41 of 47.** The six still open are listed below with what
+**Closed — 42 of 47.** The five still open are listed below with what
 remains; most of them are partly closed, and the register used to describe them
 as if nothing had moved.
 
@@ -18,7 +18,7 @@ as if nothing had moved.
 | 2 — No chain observation | G11, G12, G13, G14, G15, G16, G17 | — |
 | 3 — Unusable configs | G18, G19, G21, G22, G24 | G20, G23 (each partly) |
 | 4 — Unreachable capability | G25, G26, G27, G29, G30, G31, G32, G33 | G28 (partly) |
-| 5 — Data model | G35, G36, G37, G38, G41 | G34, G39, G40 |
+| 5 — Data model | G35, G36, G37, G38, G39, G41 | G34, G40 |
 | 6 — IA and terminology | G42, G43, G44, G45, G46, G47 | — |
 
 G12, G13, G30 and G46 closed since the last revision; G29 was already closed. The
@@ -75,9 +75,14 @@ is the fourth: *core capability ⇒ declared surfaces*.
   this — the node's signer binding and `/signer` itself — now say that the
   console cannot add a backend and name `NEONEXUS_SIGNER_PROFILES_FILE` as the
   setting that declares one.
-* **G34, G39, G40** — a node cannot express where it runs, how it is grouped, or
-  where its data lives. These are schema changes with a form and a migration
-  each.
+* **G39** — closed in the hundred and seventy-ninth round: each node now stores
+  optional environment, owner and tags in a new `node_labels` table (schema
+  version 24, migrated on open), edited on the Tags tab through
+  `POST /nodes/{id}/labels` and shown and filterable on the instance list by
+  environment, owner and tag. The Tags tab no longer claims a production
+  environment or a cloud control plane for every node.
+* **G34, G40** — a node cannot express where it runs or where its data lives.
+  These are schema changes with a form and a migration each.
 
 ### Deferred from the twenty-seventh round
 
@@ -663,6 +668,24 @@ Nothing in them is open work.
   managed config and requires `ApplicationConfiguration.Consensus.Enabled`
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
+
+### Closed in the hundred and seventy-ninth round
+
+* **A node could not express how it is grouped.** The Tags tab showed
+  "Environment: Production" for every node and named a cloud control plane
+  that does not exist, while the workspace had no environment, owner or tag
+  storage and the instance list had no grouping columns. Each node now carries
+  optional environment, owner and comma-separated tags, validated and stored in
+  a new `node_labels` table (schema version 24, created for existing workspaces
+  on open and removed with the node). The Tags tab edits them through
+  `POST /nodes/{id}/labels` under `node-updated`; the instance list shows a
+  Labels column and filters by environment, owner and tag using stored values.
+* **Two tests pin it**: repository tests cover round-trip, case-insensitive
+  matching, refused invalid tags leaving stored labels untouched, clearing,
+  node deletion and schema upgrade from version 23; a web test edits the Tags
+  tab, verifies the saved labels, filters the instance list and requires an
+  invalid tag to be refused. Reverted to a no-op write, both fail.
+
 ### Closed in the hundred and seventy-eighth round
 
 * **The agent configuration tool did not say where a node's chain data lives.**
@@ -973,17 +996,3 @@ Nothing in them is open work.
   path, on both the inventory and the apply confirmation page, plus unit tests
   for an unreadable stat and a directory. Reverted, the page says "no longer
   on disk", offers no Cache control, and the test fails.
-
-### Closed in the hundred and sixteenth round
-
-* **The live chain probe rendered an unreadable signing key as an absent one.**
-  `maybe_probe_live_chain` folded the signer binding read, the private lab
-  validator key read and `registry.key_info` into `Option<String>`, so a
-  missing backend or malformed lab profile produced the "No node key" badge
-  and the summary "this node has no key to compare". The probe now carries
-  why the key is unknown: governance standing warns that the key could not be
-  read, the designation badge reads "Key not read", and the summary says the
-  comparison was skipped. A local signer's configured key still resolves.
-* **One test pins it**: a running validator node bound to a backend this
-  registry does not contain, probed against a stub JSON-RPC server. Reverted,
-  the page answers "No node key" and the test fails.

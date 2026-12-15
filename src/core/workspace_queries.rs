@@ -6,8 +6,11 @@
 use anyhow::Result;
 
 use crate::{
-    events::RuntimeEvent, repository::Repository, rpc_health::RpcHealthRecord,
-    snapshots::FastSyncSnapshot, types::NodeConfig,
+    events::RuntimeEvent,
+    repository::Repository,
+    rpc_health::RpcHealthRecord,
+    snapshots::FastSyncSnapshot,
+    types::{NodeConfig, NodeLabels},
 };
 
 use super::operations::RuntimeEventFilter;
@@ -50,6 +53,14 @@ impl WorkspaceQueries {
 
     pub fn load_node_role(&self, node_id: &str) -> Result<Option<crate::roles::NodeRole>> {
         self.repository.load_node_role(node_id)
+    }
+
+    pub fn load_node_labels(&self, node_id: &str) -> Result<NodeLabels> {
+        self.repository.load_node_labels(node_id)
+    }
+
+    pub fn list_node_labels(&self) -> Result<std::collections::HashMap<String, NodeLabels>> {
+        self.repository.list_node_labels()
     }
 
     /// Every recorded duty in one read, for callers that need one per row.

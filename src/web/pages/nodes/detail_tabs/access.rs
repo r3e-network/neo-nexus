@@ -9,7 +9,7 @@ use crate::{
     core::node::NodeConfig,
     roles::NodeRole,
     signing::{SignerBackendKind, SignerKeyRef},
-    types::{node_workspace_path, NodeType},
+    types::{node_workspace_path, NodeLabels, NodeType},
     web::{html, WebState},
 };
 
@@ -225,14 +225,39 @@ fn unreadable(
     )
 }
 
-/// Tab 7: AWS Resource Tags
-pub fn render_tab_tags(node: &NodeConfig, role: Option<NodeRole>) -> String {
+/// Tab 7: grouping labels stored in the workspace.
+///
+/// Environment, owner and tags are real operator-supplied metadata now. The
+/// tab used to show a hardcoded "Production" environment and a borrowed
+/// cloud control-plane name for every node, neither of which existed.
+pub fn render_tab_tags(node: &NodeConfig, role: Option<NodeRole>, labels: &NodeLabels) -> String {
+    let environment = if labels.environment.is_empty() {
+        "<span class=\"muted\">Not set</span>".to_string()
+    } else {
+        html::escape(&labels.environment)
+    };
+    let owner = if labels.owner.is_empty() {
+        "<span class=\"muted\">Not set</span>".to_string()
+    } else {
+        html::escape(&labels.owner)
+    };
+    let tags = if labels.tags.is_empty() {
+        "<span class=\"muted\">None</span>".to_string()
+    } else {
+        labels
+            .tags
+            .iter()
+            .map(|tag| {
+                format!(
+                    r#"<span class="badge" style="background: rgba(255,255,255,0.06);">#{}</span>"#,
+                    html::escape(tag)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     let rows = vec![
         html::row(&[html::cell("Name"), html::cell(&node.name)]),
-        // "Environment: Production" was hardcoded for every node, testnet
-        // included, under a claim that these drive cost allocation and access
-        // control. There is no environment concept in the workspace and no way
-        // to set one, so the row asserted something false about every node.
         html::row(&[html::cell("Network"), html::cell(&node.network.to_string())]),
         html::row(&[
             html::cell("Role"),
@@ -242,10 +267,9 @@ pub fn render_tab_tags(node: &NodeConfig, role: Option<NodeRole>) -> String {
             html::cell("ClientEngine"),
             html::cell(&node.node_type.to_string()),
         ]),
-        html::row(&[
-            html::cell("ManagedBy"),
-            html::cell("NeoNexus-CloudControlPlane"),
-        ]),
+        html::row(&[html::cell("Environment"), html::raw_cell(&environment)]),
+        html::row(&[html::cell("Owner"), html::raw_cell(&owner)]),
+        html::row(&[html::cell("Tags"), html::raw_cell(&tags)]),
         html::row(&[
             html::cell("InstanceId"),
             html::raw_cell(&format!(
@@ -255,18 +279,34 @@ pub fn render_tab_tags(node: &NodeConfig, role: Option<NodeRole>) -> String {
         ]),
     ];
     let tag_table = html::table(&["Key", "Value"], &rows);
+    let encoded = html::urlencoding_lite(&node.id);
 
     format!(
         r#"<div style="margin-top: 12px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
                 <div>
-                    <h3 style="margin: 0 0 2px 0;">Resource Tags (Metadata Taxonomy)</h3>
-                    <div class="muted" style="font-size: 12px;">Key-value pairs assigned to this instance for enterprise governance, cost allocation, and access control.</div>
+                    <h3 style="margin: 0 0 2px 0;">Grouping Labels</h3>
+                    <div class="muted" style="font-size: 12px;">Stored in this workspace and shown on the instance list. Labels group and filter instances; they do not change runtime flags, permissions or budgets.</div>
                 </div>
             </div>
+            <form method="post" action="/nodes/{encoded}/labels" style="display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
+                <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px;">Environment
+                    <input name="environment" maxlength="64" value="{environment_value}" placeholder="production" style="min-width: 160px;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px;">Owner
+                    <input name="owner" maxlength="64" value="{owner_value}" placeholder="team-name" style="min-width: 160px;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px;">Tags
+                    <input name="tags" maxlength="600" value="{tags_value}" placeholder="validator, eu-west" style="min-width: 220px;">
+                </label>
+                <button class="btn primary" type="submit">Save labels</button>
+            </form>
             {tag_table}
         </div>"#,
         tag_table = tag_table,
+        environment_value = html::escape(&labels.environment),
+        owner_value = html::escape(&labels.owner),
+        tags_value = html::escape(&labels.tags_text()),
     )
 }
 

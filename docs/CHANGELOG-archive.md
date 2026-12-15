@@ -10,6 +10,12 @@ These entries were written for the unreleased line and moved here verbatim
 so [CHANGELOG.md](../CHANGELOG.md) stays within the maintenance-file size
 limit; the newest unreleased entries stay in that file.
 
+- **`get_plugin_state` lets an agent read the plugin catalogue that applies to
+  its node.** The console showed which plugins apply to a node and the tool
+  surface did not, so a copilot asked to explain a launch configuration had no
+  way to read it. The answer is the catalogue for the node's runtime, each entry
+  saying whether this node's launch configuration decides it or the runtime
+  does, and it reads the workspace record rather than the running process.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

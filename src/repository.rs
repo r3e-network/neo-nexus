@@ -32,7 +32,7 @@ use crate::{
         normalize_sha256, validate_snapshot_input, FastSyncSnapshot, NewFastSyncSnapshot,
         SnapshotCache, SnapshotVerification,
     },
-    types::{Network, NewNode, NodeConfig, NodeStatus, NodeType, StorageEngine},
+    types::{Network, NewNode, NodeConfig, NodeLabels, NodeStatus, NodeType, StorageEngine},
     wallet::{validate_neo_wallet_profile, NeoWalletProfile},
     watchdog::{default_restart_policy, RestartPolicy},
 };

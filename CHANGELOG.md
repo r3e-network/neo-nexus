@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A node can be grouped by environment, owner and tags.** The Tags tab said
+  "Environment: Production" for every node, testnet included, and named a cloud
+  control plane that does not exist; nobody could set either value and the
+  instance list had no grouping column. Each node now carries optional
+  environment, owner and comma-separated tags (64 characters each for the first
+  two, up to 16 tags of 32 characters) stored in a new `node_labels` table
+  (schema version 24, created for existing workspaces on open and removed with
+  the node). The Tags tab edits them through `POST /nodes/{id}/labels` and
+  journals `node-updated`; the instance list shows a Labels column, builds
+  environment and owner selects from stored values, and filters by tag. An
+  invalid tag is refused without replacing stored labels, and matching ignores
+  ASCII case.
 - **The observation pass's size and timeout are now settings.** The sampling
   loop contacted at most four nodes per pass and waited three seconds per call,
   with no way to change either: on a fleet whose nodes were unreachable the
@@ -154,13 +166,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-32600`, where the extractor answered an HTTP 422 no JSON-RPC client can
   read. An absent `jsonrpc` is still read as 2.0; another declared revision is
   refused rather than answered in another dialect.
-
-- **`get_plugin_state` lets an agent read the plugin catalogue that applies to
-  its node.** The console showed which plugins apply to a node and the tool
-  surface did not, so a copilot asked to explain a launch configuration had no
-  way to read it. The answer is the catalogue for the node's runtime, each entry
-  saying whether this node's launch configuration decides it or the runtime
-  does, and it reads the workspace record rather than the running process.
 
 ### Changed
 

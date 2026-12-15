@@ -740,7 +740,8 @@ fn render_detail(
     // describe a node whose plugins are all off. Fail like the reads above.
     let plugins = state.workspace.list_plugin_states(&node.id)?;
     let tab6 = super::detail_tabs::render_tab_config(state, node, &plugins);
-    let tab7 = super::detail_tabs::render_tab_tags(node, role);
+    let labels = state.workspace.load_node_labels(&node.id)?;
+    let tab7 = super::detail_tabs::render_tab_tags(node, role, &labels);
     let tab8 = super::detail_tabs::render_tab_iac(node, role, signer.as_ref(), &assoc);
     let activity = super::activity::instance_activity_card(state, node);
 

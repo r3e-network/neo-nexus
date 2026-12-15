@@ -7,6 +7,7 @@ use axum::{
 
 use crate::{
     core::node::{filter_nodes, NodeConfig, NodeInventoryFilter, NodeStatus},
+    types::NodeLabels,
     web::{assets::DensityMode, chain_state_view as chain_view, fleet::Fleet, html, WebState},
 };
 
@@ -29,6 +30,12 @@ pub struct NodeListQuery {
     pub node_type: String,
     #[serde(default)]
     pub network: String,
+    #[serde(default)]
+    pub environment: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub tag: String,
     #[serde(default)]
     pub q: String,
 }
@@ -135,6 +142,12 @@ fn list_body(
             return fleet_read_failed(&breadcrumb, &head, "signer leases", &error.to_string())
         }
     };
+    let all_labels = match state.workspace.list_node_labels() {
+        Ok(labels) => labels,
+        Err(error) => {
+            return fleet_read_failed(&breadcrumb, &head, "grouping labels", &error.to_string())
+        }
+    };
     let role_query = params.role.trim();
     let visible = if role_query.is_empty() {
         visible
@@ -148,6 +161,63 @@ fn list_body(
             })
             .collect::<Vec<_>>()
     };
+    let environment_query = params.environment.trim();
+    let owner_query = params.owner.trim();
+    let tag_query = params.tag.trim();
+    let visible = if environment_query.is_empty() && owner_query.is_empty() && tag_query.is_empty()
+    {
+        visible
+    } else {
+        visible
+            .into_iter()
+            .filter(|node| {
+                all_labels.get(&node.id).map_or_else(
+                    || NodeLabels::default().matches(environment_query, owner_query, tag_query),
+                    |labels| labels.matches(environment_query, owner_query, tag_query),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut environment_choices: Vec<String> = all_labels
+        .values()
+        .map(|labels| labels.environment.clone())
+        .filter(|value| !value.is_empty())
+        .collect();
+    environment_choices.sort_by_key(|value| value.to_lowercase());
+    environment_choices.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
+    if !environment_query.is_empty()
+        && !environment_choices
+            .iter()
+            .any(|value| value.eq_ignore_ascii_case(environment_query))
+    {
+        environment_choices.push(environment_query.to_string());
+    }
+    let mut environment_options = vec![("", "All environments")];
+    environment_options.extend(
+        environment_choices
+            .iter()
+            .map(|value| (value.as_str(), value.as_str())),
+    );
+    let mut owner_choices: Vec<String> = all_labels
+        .values()
+        .map(|labels| labels.owner.clone())
+        .filter(|value| !value.is_empty())
+        .collect();
+    owner_choices.sort_by_key(|value| value.to_lowercase());
+    owner_choices.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
+    if !owner_query.is_empty()
+        && !owner_choices
+            .iter()
+            .any(|value| value.eq_ignore_ascii_case(owner_query))
+    {
+        owner_choices.push(owner_query.to_string());
+    }
+    let mut owner_options = vec![("", "All owners")];
+    owner_options.extend(
+        owner_choices
+            .iter()
+            .map(|value| (value.as_str(), value.as_str())),
+    );
     let filters = html::typed_filter_form(
         "/nodes",
         &[],
@@ -205,6 +275,24 @@ fn list_body(
                     ("observer", "👁️ Observer"),
                 ],
             },
+            html::FilterControl::Select {
+                label: "Environment",
+                name: "environment",
+                selected: &params.environment,
+                options: &environment_options,
+            },
+            html::FilterControl::Select {
+                label: "Owner",
+                name: "owner",
+                selected: &params.owner,
+                options: &owner_options,
+            },
+            html::FilterControl::Search {
+                label: "Tag",
+                name: "tag",
+                value: &params.tag,
+                placeholder: "Tag without #",
+            },
             html::FilterControl::Search {
                 label: "Search",
                 name: "q",
@@ -220,7 +308,14 @@ fn list_body(
             r#"<a class="btn" href="/nodes">Clear the filters</a>"#,
         )
     } else if density == DensityMode::Compact {
-        manager_table_compact(fleet, &visible, &all_roles, &all_signers, &all_hermes)
+        manager_table_compact(
+            fleet,
+            &visible,
+            &all_roles,
+            &all_signers,
+            &all_hermes,
+            &all_labels,
+        )
     } else {
         manager_table(
             state,
@@ -229,6 +324,7 @@ fn list_body(
             &all_roles,
             &all_signers,
             &all_hermes,
+            &all_labels,
         )
     };
     let drawer = if visible.is_empty() {
@@ -373,6 +469,30 @@ fn status_filter(raw: &str) -> Option<NodeStatus> {
     }
 }
 
+/// Render grouping labels as compact badges for the instance list.
+fn labels_badges(labels: &NodeLabels) -> String {
+    let mut parts = Vec::new();
+    if !labels.environment.is_empty() {
+        parts.push(format!(
+            r#"<span class="badge" title="Environment">{}</span>"#,
+            html::escape(&labels.environment)
+        ));
+    }
+    if !labels.owner.is_empty() {
+        parts.push(format!(
+            r#"<span class="muted" style="font-size: 12px;">owner: {}</span>"#,
+            html::escape(&labels.owner)
+        ));
+    }
+    for tag in &labels.tags {
+        parts.push(format!(
+            r#"<span class="badge" style="background: rgba(255,255,255,0.06);">#{}</span>"#,
+            html::escape(tag)
+        ));
+    }
+    parts.join(" ")
+}
+
 fn manager_table(
     state: &WebState,
     fleet: &Fleet,
@@ -380,6 +500,7 @@ fn manager_table(
     all_roles: &std::collections::HashMap<String, crate::roles::NodeRole>,
     all_signers: &[(String, crate::signing::SignerKeyRef)],
     all_hermes: &[crate::agents::HermesAgentAssociation],
+    all_labels: &std::collections::HashMap<String, NodeLabels>,
 ) -> String {
     let now_unix = crate::web::time::now_unix();
     let now = now_unix as i64;
@@ -420,6 +541,16 @@ fn manager_table(
             let role = all_roles.get(&row.node.id).copied();
             let signer = all_signers.iter().find(|(nid, _)| nid == &row.node.id).map(|(_, k)| k);
             let hermes = all_hermes.iter().find(|a| a.node_id == row.node.id);
+            let labels_cell = all_labels.get(&row.node.id).map_or_else(
+                || r#"<span class="muted">—</span>"#.to_string(),
+                |labels| {
+                    if labels.is_empty() {
+                        r#"<span class="muted">—</span>"#.to_string()
+                    } else {
+                        labels_badges(labels)
+                    }
+                },
+            );
 
             // What the chain says, kept on its own axis. A process can be up
             // while the node it runs has not produced a block in an hour, and
@@ -507,6 +638,7 @@ fn manager_table(
                 html::raw_cell(&health_cell),
                 html::raw_cell(&chain_cell),
                 html::raw_cell(&role_badge),
+                html::raw_cell(&labels_cell),
                 html::raw_cell(&format!(r#"<span class="badge">{}</span> <span class="badge">{}</span>"#, html::escape(&row.node.node_type.to_string()), html::escape(&row.node.network.to_string()))),
                 html::raw_cell(&ports_cell),
                 html::raw_cell(&signer_badge),
@@ -560,6 +692,7 @@ fn manager_table(
             "Chain health",
             "Height",
             "Role",
+            "Labels",
             "Client / Net",
             "Ports (P2P/RPC)",
             "Signing Key",
@@ -580,6 +713,7 @@ fn manager_table_compact(
     all_roles: &std::collections::HashMap<String, crate::roles::NodeRole>,
     all_signers: &[(String, crate::signing::SignerKeyRef)],
     all_hermes: &[crate::agents::HermesAgentAssociation],
+    all_labels: &std::collections::HashMap<String, NodeLabels>,
 ) -> String {
     let now = crate::web::time::now_unix() as i64;
 
@@ -590,6 +724,11 @@ fn manager_table_compact(
             let id = html::urlencoding_lite(&row.node.id);
             let role = all_roles.get(&row.node.id).copied();
             let hermes = all_hermes.iter().find(|a| a.node_id == row.node.id);
+            let labels = all_labels
+                .get(&row.node.id)
+                .filter(|labels| !labels.is_empty())
+                .map(|labels| format!(r#"<span class="node-labels">{}</span>"#, labels_badges(labels)))
+                .unwrap_or_default();
             let hermes_badge = if hermes.is_some_and(|h| h.is_alive(now)) {
                 r#"<span class="badge running">🤖 Active</span>"#
             } else {
@@ -614,11 +753,12 @@ fn manager_table_compact(
                 format!("RPC {}", row.node.rpc_port)
             };
             let line = format!(
-                r#"<div class="node-line">{dot}<a class="node-name" href="/nodes/{id}">{name}</a><span class="badge">{node_type}</span><span class="badge">{network}</span><span class="num node-port">{rpc}</span>{hermes}{pill}</div>"#,
+                r#"<div class="node-line">{dot}<a class="node-name" href="/nodes/{id}">{name}</a><span class="badge">{node_type}</span><span class="badge">{network}</span>{labels}<span class="num node-port">{rpc}</span>{hermes}{pill}</div>"#,
                 dot = html::status_dot(row.node.status.label()),
                 name = html::escape(&row.node.name),
                 node_type = html::escape(&row.node.node_type.to_string()),
                 network = html::escape(&row.node.network.to_string()),
+                labels = labels,
                 rpc = html::escape(&rpc_text),
                 hermes = hermes_badge,
                 pill = html::status_badge(row.node.status.label()),

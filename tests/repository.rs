@@ -28,6 +28,8 @@ mod backup_restore;
 mod basics_settings;
 #[path = "repository/hermes_skills.rs"]
 mod hermes_skills;
+#[path = "repository/node_labels.rs"]
+mod node_labels;
 #[path = "repository/nodes_health_plugins.rs"]
 mod nodes_health_plugins;
 #[path = "repository/runtime_events.rs"]

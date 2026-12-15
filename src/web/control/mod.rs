@@ -24,8 +24,8 @@ pub use maintenance::{
 };
 pub use node::{
     batch_node_action, node_restart, node_start, node_stop, prepare_node_runtime_root,
-    rebind_node_runtime, smoke_test_node, toggle_restart_hold, update_node_network,
-    NodeNetworkForm, RebindRuntimeForm,
+    rebind_node_runtime, smoke_test_node, toggle_restart_hold, update_node_labels,
+    update_node_network, NodeLabelsForm, NodeNetworkForm, RebindRuntimeForm,
 };
 pub use release::{verify_release_package, ReleaseVerifyForm};
 pub use settings::{

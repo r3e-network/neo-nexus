@@ -16191,3 +16191,136 @@ fn preparing_a_per_node_runtime_refuses_a_running_node_and_a_conflicting_file() 
         b"conflicting plugin build"
     );
 }
+
+/// Grouping labels are operator-supplied workspace metadata: the Tags tab must
+/// let them be saved and cleared, and the instance list must show and filter
+/// by them instead of claiming every node is a production cloud instance.
+#[test]
+fn grouping_labels_are_edited_on_the_tags_tab_and_filter_the_instance_list() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let first = create_node(&server.db_path, "labels-prod", 31632);
+    let second = create_node(&server.db_path, "labels-staging", 31642);
+
+    let before = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{first}?tab=tab-tags"),
+    )
+    .into_string()
+    .expect("tags tab");
+    assert!(
+        before.contains("Grouping Labels")
+            && before.contains("Not set")
+            && before.contains(&format!("action=\"/nodes/{first}/labels\"")),
+        "the tags tab must render the grouping label form: {before}"
+    );
+    assert!(
+        !before.contains("NeoNexus-CloudControlPlane"),
+        "the tags tab still names a control plane that does not exist"
+    );
+
+    let saved = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{first}/labels"),
+        "environment=Production&owner=alice&tags=validator%2C+eu-west%2C+validator",
+    );
+    assert_eq!(saved.status(), 303);
+    let location = saved.header("location").unwrap_or_default();
+    assert!(
+        location.contains("/nodes/") && location.contains("tab=tab-tags"),
+        "saving labels should return to the tags tab: {location}"
+    );
+    let repository = Repository::open(&server.db_path).expect("reopen workspace");
+    let labels = repository.load_node_labels(&first).expect("stored labels");
+    assert_eq!(labels.environment, "Production");
+    assert_eq!(labels.owner, "alice");
+    assert_eq!(labels.tags, vec!["validator", "eu-west"]);
+    assert_eq!(
+        repository.load_node_labels(&second).expect("unlabelled"),
+        neo_nexus::types::NodeLabels::default()
+    );
+
+    let detail = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{first}?tab=tab-tags"),
+    )
+    .into_string()
+    .expect("tags tab after save");
+    assert!(
+        detail.contains("Production")
+            && detail.contains("alice")
+            && detail.contains("#validator")
+            && detail.contains("#eu-west"),
+        "the tags tab must show the saved labels: {detail}"
+    );
+
+    let all = get_page(&http, &session, &format!("{base}/nodes"))
+        .into_string()
+        .expect("instance list");
+    assert!(
+        all.contains("labels-prod") && all.contains("labels-staging") && all.contains("#eu-west"),
+        "the list must render both nodes and the grouping labels: {all}"
+    );
+    let by_environment = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes?environment=production"),
+    )
+    .into_string()
+    .expect("environment filter");
+    assert!(
+        by_environment.contains("labels-prod") && !by_environment.contains("labels-staging"),
+        "the environment filter must select only the labelled node: {by_environment}"
+    );
+    let by_label = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes?owner=ALICE&tag=%23eu-west"),
+    )
+    .into_string()
+    .expect("owner and tag filter");
+    assert!(
+        by_label.contains("labels-prod") && !by_label.contains("labels-staging"),
+        "owner and tag filters must select only the matching node: {by_label}"
+    );
+
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{first}/labels"),
+        "environment=Production&owner=alice&tags=bad+tag",
+    );
+    assert_eq!(refused.status(), 303);
+    let refusal = refused.header("location").unwrap_or_default();
+    assert!(
+        refusal.contains("flash_kind=danger"),
+        "an invalid tag must be reported as a failure: {refusal}"
+    );
+    assert_eq!(
+        repository
+            .load_node_labels(&first)
+            .expect("unchanged labels"),
+        labels,
+        "a refused label edit must not replace stored labels"
+    );
+
+    let cleared = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{first}/labels"),
+        "environment=&owner=&tags=",
+    );
+    assert_eq!(cleared.status(), 303);
+    assert!(
+        repository
+            .load_node_labels(&first)
+            .expect("cleared")
+            .is_empty(),
+        "submitting empty fields must clear the labels"
+    );
+}

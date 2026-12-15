@@ -191,6 +191,7 @@ pub fn build_router(state: WebState) -> Router {
             get(pages::nodes::prepare_runtime_root).post(control::prepare_node_runtime_root),
         )
         .route("/nodes/{id}/network", post(control::update_node_network))
+        .route("/nodes/{id}/labels", post(control::update_node_labels))
         .route("/nodes/{id}/rpc", post(pages::nodes::execute_node_rpc))
         .route(
             "/nodes/{id}/wallet",
