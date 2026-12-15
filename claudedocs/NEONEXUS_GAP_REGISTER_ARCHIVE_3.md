@@ -9,6 +9,18 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and eighty-second round
+
+* **Rotating a token permission could revoke a token carrying an unknown
+  grant.** The rotation parsed stored permissions into the variants this build
+  knows; a token holding `hermes_agent:<node>` plus a permission added by a
+  newer build parsed as the single grant and was deleted instead of retained.
+  Rotation now compares the raw stored grants, so an unrecognised grant keeps
+  the token out of the revoked set.
+* **One repository test pins it**: a token whose stored permissions gain an
+  unknown grant is retained and still verifies after rotation. Reverted to the
+  parsed comparison, rotation reports one revoked token and the test fails.
+
 ### Closed in the hundred and eighty-first round
 
 * **A corrupt signer binding was listed as no binding.**

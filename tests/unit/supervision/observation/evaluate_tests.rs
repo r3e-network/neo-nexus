@@ -727,3 +727,119 @@ fn a_transition_that_cannot_be_timelined_is_named_on_the_change() {
         stalled.message
     );
 }
+
+/// The fleet snapshot read failed and one node's individual history refused
+/// to load too. Judging that node from an empty history would replace its
+/// stored verdict with one derived from missing rows, while the other node
+/// can still be judged. It is skipped, reported once, and re-judged when the
+/// history reads again.
+#[test]
+fn an_unreadable_sample_history_skips_the_node_instead_of_judging_it_from_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let first = node(&state, "rpc-1", 30332, NodeStatus::Running);
+    let second = node(&state, "rpc-2", 30432, NodeStatus::Running);
+    let nodes = vec![first.clone(), second.clone()];
+    let mut tracker = HealthTracker::default();
+    let scheduler = Scheduler::default();
+    const PRIVATE: u64 = 1_230_000;
+
+    for item in [&first, &second] {
+        state
+            .repository
+            .record_node_sample(&answered(item, 8_421, NOW, PRIVATE))
+            .unwrap();
+    }
+    settle(&state, &nodes, &mut tracker, NOW);
+
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+    db.execute(
+        "UPDATE node_samples SET block_height = 'not-a-number' WHERE node_id = ?1",
+        rusqlite::params![first.id],
+    )
+    .unwrap();
+    state
+        .repository
+        .record_node_sample(&answered(&second, 8_422, NOW + 60, PRIVATE))
+        .unwrap();
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 60);
+
+    let first_health = state
+        .repository
+        .load_node_health(&first.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first_health.state, HealthState::Healthy);
+    assert_eq!(
+        first_health.evaluated_at_unix, NOW,
+        "the unreadable node must not be re-judged from an empty history"
+    );
+    let second_health = state
+        .repository
+        .load_node_health(&second.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(second_health.state, HealthState::Healthy);
+    assert_eq!(
+        second_health.evaluated_at_unix,
+        NOW + 60,
+        "the node whose history loaded is still judged"
+    );
+
+    let unreadable = state
+        .repository
+        .list_events(RuntimeEventFilter::default())
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::NodeHistoryUnreadable)
+        .collect::<Vec<_>>();
+    assert_eq!(unreadable.len(), 1);
+    assert!(
+        unreadable[0]
+            .message
+            .contains("sample history for rpc-1 could not be read"),
+        "the entry names the node and the read: {}",
+        unreadable[0].message
+    );
+    assert!(
+        unreadable[0]
+            .message
+            .contains("left its stored verdict unchanged"),
+        "and says the stored verdict was not replaced: {}",
+        unreadable[0].message
+    );
+
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 75);
+    assert_eq!(
+        state
+            .repository
+            .list_events(RuntimeEventFilter::default())
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::NodeHistoryUnreadable)
+            .count(),
+        1,
+        "one outage is reported once, not on every round"
+    );
+
+    db.execute(
+        "UPDATE node_samples SET block_height = 8421 WHERE node_id = ?1",
+        rusqlite::params![first.id],
+    )
+    .unwrap();
+    state
+        .repository
+        .record_node_sample(&answered(&first, 8_423, NOW + 90, PRIVATE))
+        .unwrap();
+    state
+        .repository
+        .record_node_sample(&answered(&second, 8_423, NOW + 90, PRIVATE))
+        .unwrap();
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 90);
+    let recovered = state
+        .repository
+        .load_node_health(&first.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(recovered.evaluated_at_unix, NOW + 90);
+}

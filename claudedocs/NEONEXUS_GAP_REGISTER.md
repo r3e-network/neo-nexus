@@ -671,6 +671,20 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and sixth round
+
+* **An unreadable sample history was judged as a node with no samples.** When
+  the fleet history snapshot failed, the per-node fallback filtered failed
+  reads out with `.ok()` and then judged those nodes from an empty window,
+  replacing their stored verdict with one derived from missing rows. A node
+  whose history cannot be read is now skipped for that round, its stored
+  verdict is left alone, and the failure is journalled once per node as
+  `node-history-unreadable` with its cause; it is judged again once readable.
+* **One unit test pins it**: a corrupt sample row on one node while another
+  node still loads leaves the first node's verdict and judgement time
+  unchanged, the second judged, and one entry recorded. Reverted to the empty
+  window, the test fails.
+
 ### Closed in the two hundred and fifth round
 
 * **A fleet health verdict that could not be stored vanished silently.** The
@@ -984,15 +998,3 @@ Nothing in them is open work.
 * **One web test pins it**: an agent `smoke_test_node` call against a node
   whose binary is missing reports `BLOCKED` and requires its journal entry at
   Critical. Reverted to the agent's own Info/Warning branch, the test fails.
-
-### Closed in the hundred and eighty-second round
-
-* **Rotating a token permission could revoke a token carrying an unknown
-  grant.** The rotation parsed stored permissions into the variants this build
-  knows; a token holding `hermes_agent:<node>` plus a permission added by a
-  newer build parsed as the single grant and was deleted instead of retained.
-  Rotation now compares the raw stored grants, so an unrecognised grant keeps
-  the token out of the revoked set.
-* **One repository test pins it**: a token whose stored permissions gain an
-  unknown grant is retained and still verifies after rotation. Reverted to the
-  parsed comparison, rotation reports one revoked token and the test fails.

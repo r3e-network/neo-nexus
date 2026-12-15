@@ -54,6 +54,9 @@ pub(super) struct HealthTracker {
     /// Nodes whose last verdict write failed. One failure is reported once,
     /// not on every monitoring interval, until the storage answers again.
     unrecorded: BTreeSet<String>,
+    /// Nodes whose sample history could not be read in the per-node fallback.
+    /// They are skipped and reported once, never judged from an empty history.
+    unreadable_history: BTreeSet<String>,
 }
 
 impl HealthTracker {
@@ -63,6 +66,48 @@ impl HealthTracker {
             .retain(|id, _| nodes.iter().any(|node| &node.id == id));
         self.unrecorded
             .retain(|id| nodes.iter().any(|node| &node.id == id));
+        self.unreadable_history
+            .retain(|id| nodes.iter().any(|node| &node.id == id));
+    }
+
+    /// Skip a node whose sample history could not be read, naming the failure
+    /// once and saying that its stored verdict was left as it was.
+    fn note_history_unreadable(
+        &mut self,
+        state: &EngineState,
+        node: &NodeConfig,
+        error: &anyhow::Error,
+    ) {
+        log::warn!(
+            "neo-nexus: could not read the sample history for {}: {error:#}",
+            node.id
+        );
+        if !self.unreadable_history.insert(node.id.clone()) {
+            return;
+        }
+        let message = crate::redaction::redact_multiline(&format!(
+            "The sample history for {} could not be read ({error:#}), so this round left its stored verdict unchanged; the console keeps showing the previous verdict, which is no longer current",
+            node.name
+        ));
+        state.journal_checked(
+            node,
+            EventKind::NodeHistoryUnreadable,
+            EventSeverity::Warning,
+            message,
+        );
+    }
+
+    fn note_history_readable(&mut self, node: &NodeConfig) {
+        if self.unreadable_history.remove(&node.id) {
+            log::info!(
+                "neo-nexus: the sample history for {} can be read again",
+                node.id
+            );
+        }
+    }
+
+    fn history_unreadable(&self, node_id: &str) -> bool {
+        self.unreadable_history.contains(node_id)
     }
 
     /// Say once, in the log and the journal, that a verdict could not be
@@ -115,25 +160,38 @@ pub(super) fn evaluate_fleet(
         .map(|health| (health.node_id.clone(), health))
         .collect();
 
-    let histories = state
+    let histories = match state
         .repository
         .fleet_sample_histories(nodes, DERIVE_WINDOW)
-        .unwrap_or_else(|error| {
-            // Keep judging unaffected nodes if a single history is unreadable.
+    {
+        Ok(histories) => {
+            for node in nodes {
+                tracker.note_history_readable(node);
+            }
+            histories
+        }
+        Err(error) => {
+            // Keep judging unaffected nodes if a single history is unreadable,
+            // but never judge the node whose read failed from an empty history.
             log::warn!(
                 "Cannot read fleet history in one snapshot: {error}. Reading individual nodes."
             );
-            nodes
-                .iter()
-                .filter_map(|node| {
-                    state
-                        .repository
-                        .recent_node_samples(&node.id, DERIVE_WINDOW)
-                        .ok()
-                        .map(|history| (node.id.clone(), history))
-                })
-                .collect()
-        });
+            let mut histories = BTreeMap::new();
+            for node in nodes {
+                match state
+                    .repository
+                    .recent_node_samples(&node.id, DERIVE_WINDOW)
+                {
+                    Ok(history) => {
+                        tracker.note_history_readable(node);
+                        histories.insert(node.id.clone(), history);
+                    }
+                    Err(error) => tracker.note_history_unreadable(state, node, &error),
+                }
+            }
+            histories
+        }
+    };
     // A lab whose membership could not be read is not a fleet with no labs.
     // `None` tells the classifier the expected peer count is unknown, and a
     // solitary lab node (expected 0) is then judged as one that should have
@@ -160,6 +218,9 @@ pub(super) fn evaluate_fleet(
 
     let mut changed = false;
     for node in nodes {
+        if tracker.history_unreadable(&node.id) {
+            continue;
+        }
         let history = histories.get(&node.id).map(Vec::as_slice).unwrap_or(&[]);
         let reference = references.get(&node.id).unwrap_or(&ReferenceHead::SelfOnly);
         let derived = derive(history, reference, now_unix);

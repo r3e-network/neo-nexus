@@ -201,6 +201,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   read rendered the "not enough sampled history yet" message as though no
   rounds existed. The panel now shows a warning naming the read failure and
   stating that it does not mean no samples were recorded.
+- **A fleet verdict that could not be stored was lost without a word.** The
+  observation loop discarded failed writes of a health verdict and its
+  timeline entry, so pages kept showing the previous verdict as current. A
+  write failure is now journalled once per node as `node-health-unrecorded`
+  with its cause; a refused timeline entry is named on the change itself.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

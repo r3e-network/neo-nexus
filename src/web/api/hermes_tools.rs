@@ -1974,6 +1974,14 @@ pub(super) async fn call(
                         workspace.list_node_health().is_ok(),
                     ),
                     (
+                        "the sample history of each node",
+                        EventKind::NodeHistoryUnreadable,
+                        workspace
+                            .list_nodes()
+                            .and_then(|nodes| repository.fleet_sample_histories(&nodes, 1))
+                            .is_ok(),
+                    ),
+                    (
                         "the recorded node duties",
                         EventKind::NodeRolesUnreadable,
                         workspace.list_node_roles().is_ok(),

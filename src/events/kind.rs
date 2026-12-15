@@ -175,6 +175,11 @@ define_event_kinds! {
     // in the journal distinguishes a verdict that held from one that could
     // not be written down.
     NodeHealthUnrecorded => "node-health-unrecorded",
+    // One node's sample history could not be read while the fleet snapshot
+    // path was being worked around, so this round left its stored verdict
+    // unchanged. A kind of its own because judging it from an empty history
+    // would replace a real verdict with one derived from missing samples.
+    NodeHistoryUnreadable => "node-history-unreadable",
     AlertRoutingPolicyUpdated => "alert-routing-policy-updated",
     RemoteServerCreated => "remote-server-created",
     RemoteServerUpdated => "remote-server-updated",
