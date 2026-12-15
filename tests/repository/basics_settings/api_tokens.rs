@@ -242,3 +242,43 @@ fn corrupted_token_records_fail_explicitly() {
         "malformed UUID must return explicit error, not default"
     );
 }
+
+/// Rotation must not treat a token that also carries a grant this build does
+/// not recognise as if that unknown grant did not exist: doing so would delete
+/// a credential that was issued for something else.
+#[test]
+fn rotation_retains_a_token_that_carries_an_unknown_grant() {
+    let home = tempfile::tempdir().expect("temporary workspace");
+    let database = home.path().join("neonexus.db");
+    let repo = Repository::open(&database).expect("workspace opens");
+    let (_token, secret) = repo
+        .create_api_token(
+            "future-hermes-token",
+            vec![TokenPermission::HermesAgent("node-1".to_string())],
+            None,
+        )
+        .expect("token created");
+    rusqlite::Connection::open(&database)
+        .expect("sqlite opens")
+        .execute(
+            "UPDATE api_tokens SET permissions = permissions || ',future_permission' WHERE name = 'future-hermes-token'",
+            [],
+        )
+        .expect("append an unknown grant");
+
+    let rotation = repo
+        .rotate_api_token_for_permission(
+            &TokenPermission::HermesAgent("node-1".to_string()),
+            "future-hermes-token",
+            None,
+        )
+        .expect("rotation succeeds");
+    assert_eq!(rotation.revoked, 0, "the token carries another grant");
+    assert_eq!(rotation.retained, 1);
+    assert!(
+        repo.verify_token_secret(&secret)
+            .expect("verify runs")
+            .is_some(),
+        "a token with an unknown extra grant must not be revoked"
+    );
+}

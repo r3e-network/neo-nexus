@@ -669,6 +669,18 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and eighty-second round
+
+* **Rotating a token permission could revoke a token carrying an unknown
+  grant.** The rotation parsed stored permissions into the variants this build
+  knows; a token holding `hermes_agent:<node>` plus a permission added by a
+  newer build parsed as the single grant and was deleted instead of retained.
+  Rotation now compares the raw stored grants, so an unrecognised grant keeps
+  the token out of the revoked set.
+* **One repository test pins it**: a token whose stored permissions gain an
+  unknown grant is retained and still verifies after rotation. Reverted to the
+  parsed comparison, rotation reports one revoked token and the test fails.
+
 ### Closed in the hundred and eighty-first round
 
 * **A corrupt signer binding was listed as no binding.**
@@ -983,17 +995,3 @@ Nothing in them is open work.
 * **One test pins it**: four refused proposals followed by a valid one, plus a
   stored row with a refused step that must list as not runnable and refuse to
   be enabled. Reverted, the unknown-kind proposal is stored and the test fails.
-
-### Closed in the hundred and nineteenth round
-
-* **A stored skill that breaks the shape rules read as runnable and could be
-  enabled.** `validate_steps` only checked steps against the tool catalogue;
-  the shape rules (at least one step, at most eight, bounded notes) were only
-  checked on write. A row written by an older build or injected into the
-  database with no steps or nine steps was returned by `list_skills` with
-  `runnable: true`, rendered without a warning and accepted by the review
-  endpoint. `blocked_reason` now runs the shape check before the step check,
-  and the enable gate uses the same verdict.
-* **One test pins it**: rows with zero and nine steps inserted directly into
-  `hermes_skills`, checked through `list_skills` and the enable endpoint.
-  Reverted, the empty procedure reads as runnable and the test fails.

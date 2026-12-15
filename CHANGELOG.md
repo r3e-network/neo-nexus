@@ -947,17 +947,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a quiet node. Both now record the refused tool and the reason under the kind
   the breaker already uses, with the hold reason redacted exactly as the
   answer redacts it.
-- **A corrupt signer binding was reported as an unbound node.** The fleet list,
-  `/api/fleet`, the signer binding page and the node editor read leases through
-  `list_all_signer_bindings`, which silently skipped any row it could not turn
-  into a `SignerKeyRef`. A stored binding broken by an older build or a manual
-  edit therefore disappeared from the inventory while the node still held a
-  key — the double-signing hazard the lease table exists to stop — and the
-  editor rendered a form with no lease until a second read happened to catch
-  it. Listing now fails with the node id and `invalid signer binding`; the
-  list page names the unreadable leases, `/api/fleet` answers 500, and editor
-  failures keep the cause chain in the notice. A workspace with a healthy
-  lease list is unchanged.
+- **Rotating one API token permission could delete a token that also held an
+  unknown grant.** `rotate_api_token_for_permission` parsed stored permissions
+  into the variants this build knows and then treated a token whose parsed set
+  matched only the rotated permission as carrying that permission alone, so a
+  token issued with a newer build's permission beside `hermes_agent:<node>`
+  was revoked instead of reported as retained. Rotation now compares the raw
+  stored grants and counts any unrecognised grant as broader; reading and
+  authentication still ignore unknown variants rather than failing the token.
 
 ### Removed
 

@@ -133,12 +133,17 @@ impl Repository {
         };
         let mut revoked = 0usize;
         let mut retained = 0usize;
+        let wanted = permission.to_string();
         for (id, permissions_csv) in existing {
-            let grants = parse_permissions(permissions_csv);
-            if !grants.iter().any(|held| held == permission) {
+            // Compare the raw stored grants, not only those this build can
+            // parse: a token carrying a permission added by a newer build must
+            // count as broader and be retained, or rotating one grant would
+            // delete a credential that also holds another.
+            let grants = stored_grants(&permissions_csv);
+            if !grants.iter().any(|held| *held == wanted) {
                 continue;
             }
-            if grants.iter().all(|held| held == permission) {
+            if grants.iter().all(|held| *held == wanted) {
                 revoked +=
                     transaction.execute("DELETE FROM api_tokens WHERE id = ?1", params![id])?;
             } else {
@@ -259,5 +264,15 @@ fn parse_permissions(permissions_csv: String) -> Vec<TokenPermission> {
     permissions_csv
         .split(',')
         .filter_map(|perm| perm.trim().parse::<TokenPermission>().ok())
+        .collect()
+}
+
+/// Every non-empty grant string as stored, including ones this build does not
+/// recognise, for decisions that must not narrow a token.
+fn stored_grants(permissions_csv: &str) -> Vec<&str> {
+    permissions_csv
+        .split(',')
+        .map(str::trim)
+        .filter(|grant| !grant.is_empty())
         .collect()
 }

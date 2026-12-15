@@ -38,6 +38,17 @@ limit; the newest unreleased entries stay in that file.
   restarts are off. A read that starts failing later keeps the last policy it
   read, because cancelling a scheduled retry would leave a node down, and says
   in the journal that a change saved now does not take effect.
+- **A corrupt signer binding was reported as an unbound node.** The fleet list,
+  `/api/fleet`, the signer binding page and the node editor read leases through
+  `list_all_signer_bindings`, which silently skipped any row it could not turn
+  into a `SignerKeyRef`. A stored binding broken by an older build or a manual
+  edit therefore disappeared from the inventory while the node still held a
+  key — the double-signing hazard the lease table exists to stop — and the
+  editor rendered a form with no lease until a second read happened to catch
+  it. Listing now fails with the node id and `invalid signer binding`; the
+  list page names the unreadable leases, `/api/fleet` answers 500, and editor
+  failures keep the cause chain in the notice. A workspace with a healthy
+  lease list is unchanged.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
