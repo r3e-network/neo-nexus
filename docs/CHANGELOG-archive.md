@@ -276,6 +276,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   configuration without proving it still unlocked the pinned account, so a
   changed file was written and only failed when the node started. The password
   must now decrypt the pinned account and match the key held since startup.
+- **A Neo X mempool count the node answered without a number now asks
+  txpool_status.** A null or unreadable pending-block count failed the whole
+  probe even though the fallback method was supported; the Neo N3 path already
+  fell back. The probe now falls back for an unreadable reply as well as a
+  failed call, so a pool that is readable through txpool_status is reported.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

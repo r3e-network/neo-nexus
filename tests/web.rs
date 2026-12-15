@@ -10468,6 +10468,86 @@ fn wallet_validate_bind_verify_and_security_posture_work() {
     assert!(!sec_page.contains("/signer/keys/import"));
 }
 
+#[test]
+fn verifying_a_wallet_with_warnings_reports_them_and_refreshes_the_verified_time() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let root = server.db_path.parent().expect("data dir");
+    let wallet_path = root.join("warned.nep6.json");
+    // Version 2.0 is readable but not a common NEP-6 version, so validation
+    // succeeds with a warning instead of failing.
+    let wallet_json = serde_json::json!({
+        "name": "Warned wallet",
+        "version": "2.0",
+        "scrypt": { "n": 16384, "r": 8, "p": 8 },
+        "accounts": [{
+            "address": "Nemocn5HwBYXiDarSFQ2nJnUC8gHTR2vC3",
+            "label": "validator-1",
+            "isDefault": true,
+            "lock": false,
+            "key": "6PYWB8m1bCnu5bQkRUKAwbZp2BHNvQ3BQRLbpLdTuizpyLkQPSZbtZfoxx",
+            "contract": {
+                "script": "0c21036dc4bf8f0405dcf5d12a38487b359cb4bd693357a387d74fc438ffc7757948b04156e7b327",
+                "parameters": [],
+                "deployed": false
+            }
+        }]
+    });
+    std::fs::write(
+        &wallet_path,
+        serde_json::to_string_pretty(&wallet_json).expect("json"),
+    )
+    .expect("write wallet");
+    let encoded_path = html::urlencoding_lite(&wallet_path.to_string_lossy());
+    let imported = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/wallets/import"),
+        &format!("file_path={encoded_path}&id=warn-w1&label=Warned+Wallet"),
+    );
+    assert_eq!(imported.status(), 303);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let mut stored = repo
+        .list_neo_wallet_profiles()
+        .expect("profiles")
+        .into_iter()
+        .find(|profile| profile.id == "warn-w1")
+        .expect("imported profile");
+    stored.validated_at_unix = 1;
+    stored.last_used_at_unix = Some(100);
+    repo.upsert_neo_wallet_profile(&stored)
+        .expect("pin old timestamps");
+
+    let verified = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/wallets/warn-w1/verify"),
+        "",
+    );
+    assert_eq!(verified.status(), 303);
+    let location = verified.header("location").unwrap_or("");
+    assert!(location.contains("verified"), "{location}");
+    assert!(location.contains("warning"), "{location}");
+    assert!(
+        !location.contains("all+checks+passed") && !location.contains("all%20checks%20passed"),
+        "a warning was reported as every check passing: {location}"
+    );
+    let repo = Repository::open(&server.db_path).expect("reopen workspace");
+    let stored = repo
+        .list_neo_wallet_profiles()
+        .expect("profiles")
+        .into_iter()
+        .find(|profile| profile.id == "warn-w1")
+        .expect("profile");
+    assert!(
+        stored.validated_at_unix > 1,
+        "verified time was not refreshed"
+    );
+    assert_eq!(stored.last_used_at_unix, Some(100));
+}
+
 /// A node launched with `-c` or `--config-path` gets no managed config, so the
 /// page must not claim NeoNexus is asking for those binds. The tab carried its
 /// own narrower rule than the launcher and missed both spellings.

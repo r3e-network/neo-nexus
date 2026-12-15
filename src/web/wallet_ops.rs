@@ -343,6 +343,8 @@ pub async fn verify_wallet_profile(
     let expected_sha = profile.wallet_sha256.clone();
     let pid = profile.id.clone();
     let label = profile.label.clone();
+    let last_used = profile.last_used_at_unix;
+    let state_for_task = state.clone();
     let flash = spawn_blocking(move || {
         let canonical = match canonicalize_under_data_dir(&data_dir, &source) {
             Ok(path) => path,
@@ -370,9 +372,42 @@ pub async fn verify_wallet_profile(
                         report.failed_count
                     ))
                 } else {
-                    html::Flash::ok(format!(
-                        "verified wallet '{label}': SHA-256 matches and all checks passed"
-                    ))
+                    // A successful verify is evidence from now, not from the
+                    // import. Storing the fresh profile keeps the verification
+                    // time current while preserving when the wallet was last
+                    // held by a node.
+                    let updated = crate::wallet::NeoWalletProfile {
+                        validated_at_unix: now,
+                        last_used_at_unix: last_used,
+                        ..fresh
+                    };
+                    if let Err(error) = state_for_task
+                        .commands
+                        .upsert_neo_wallet_profile(&updated)
+                    {
+                        return html::Flash::danger(format!(
+                            "wallet '{label}' matches the disk but its verification time could not be saved: {error}"
+                        ));
+                    }
+                    let warnings: Vec<String> = report
+                        .checks
+                        .iter()
+                        .filter(|check| {
+                            check.status == crate::wallet::NeoWalletValidationStatus::Warn
+                        })
+                        .map(|check| format!("{}: {}", check.label, check.message))
+                        .collect();
+                    if warnings.is_empty() {
+                        html::Flash::ok(format!(
+                            "verified wallet '{label}': SHA-256 matches and all checks passed"
+                        ))
+                    } else {
+                        html::Flash::ok(format!(
+                            "verified wallet '{label}': SHA-256 matches with {} warning(s): {}",
+                            report.warning_count,
+                            warnings.join("; ")
+                        ))
+                    }
                 }
             }
             Err(error) => html::Flash::danger(format!("verify failed for '{label}': {error}")),

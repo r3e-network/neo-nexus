@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A Neo X mempool count the node answered without a number now asks
-  txpool_status.** A null or unreadable pending-block count failed the whole
-  probe even though the fallback method was supported; the Neo N3 path already
-  fell back. The probe now falls back for an unreadable reply as well as a
-  failed call, so a pool that is readable through txpool_status is reported.
+- **Verifying a wallet now says when it passed with warnings and records
+  when it was checked.** A stored profile's Verified column kept showing the
+  import time, and a file that validated with warnings was answered as all
+  checks passed. The POST now stores the fresh verification time, keeps the
+  last-used time, and names the warnings; a failed save is reported as such.
 
 ### Removed
 
