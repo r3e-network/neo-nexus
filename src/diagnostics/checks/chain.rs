@@ -18,7 +18,10 @@
 //! supply their own spec, so that is a launch blocker rather than a note.
 
 use crate::{
-    config::{neox_block_period_secs, neox_chain_id, neox_genesis_hash, neox_validator_count},
+    config::{
+        neox_block_period_secs, neox_chain_id, neox_genesis_hash, neox_network_id_argument,
+        neox_validator_count,
+    },
     diagnostics::{CheckSeverity, DiagnosticCheck, DiagnosticResolution},
     types::{ChainFamily, Network, NodeConfig, NodeType},
 };
@@ -57,14 +60,12 @@ fn chain_identity_check(node: &NodeConfig) -> DiagnosticCheck {
         );
     }
     let stated = match node.node_type {
-        NodeType::NeoXGeth => extract_flag_value(&node.args, "--networkid")
-            .and_then(|value| value.parse::<u64>().ok())
-            .map(|id| {
-                format!(
-                    "This node's --networkid argument states chain id {id}, which overrides \
-                     the id NeoNexus writes into the managed config."
-                )
-            }),
+        NodeType::NeoXGeth => neox_network_id_argument(&node.args).map(|id| {
+            format!(
+                "This node's --networkid argument states chain id {id}; the managed config \
+                 and its validation use that id."
+            )
+        }),
         _ => extract_flag_value(&node.args, "--chain")
             .map(|spec| format!("This node's --chain argument names chain spec {spec}.")),
     };
@@ -122,9 +123,9 @@ fn private_chain_spec_check(node: &NodeConfig) -> Option<DiagnosticCheck> {
 fn has_valid_private_chain_argument(node_type: NodeType, args: &[String]) -> bool {
     const MAINNET_CHAIN_ID: u64 = 47_763;
     match node_type {
-        NodeType::NeoXGeth => extract_flag_value(args, "--networkid")
-            .and_then(|val| val.parse::<u64>().ok())
-            .is_some_and(|id| id != 0 && id != MAINNET_CHAIN_ID),
+        NodeType::NeoXGeth => {
+            neox_network_id_argument(args).is_some_and(|id| id != MAINNET_CHAIN_ID)
+        }
         NodeType::NeoXReth => extract_flag_value(args, "--chain").is_some_and(|val| {
             let norm = val.trim().to_ascii_lowercase();
             !norm.is_empty()

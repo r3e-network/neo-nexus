@@ -8,7 +8,7 @@ The entries below are kept as written, as the record of what was found. **Status
 
 ## Status
 
-**Closed — 37 of 47.** The ten still open are listed below with what
+**Closed — 40 of 47.** The seven still open are listed below with what
 remains; most of them are partly closed, and the register used to describe them
 as if nothing had moved.
 
@@ -16,7 +16,7 @@ as if nothing had moved.
 |---|---|---|
 | 1 — Fabricated state | G1–G10 | — |
 | 2 — No chain observation | G11, G12, G13, G14, G15, G17 | G16 |
-| 3 — Unusable configs | G18, G21 | G19, G20, G22, G23, G24 (each partly) |
+| 3 — Unusable configs | G18, G19, G21, G22, G24 | G20, G23 (each partly) |
 | 4 — Unreachable capability | G25, G26, G27, G29, G30, G31, G32, G33 | G28 (partly) |
 | 5 — Data model | G35, G36, G37, G38, G41 | G34, G39, G40 |
 | 6 — IA and terminology | G42, G43, G44, G45, G46, G47 | — |
@@ -54,14 +54,12 @@ is the fourth: *core capability ⇒ declared surfaces*.
 * **G20** — partly. Auto-verify and auto-start are derived from duty and signing
   material instead of hardcoded. The oracle still emits `"Nodes": []`, and no
   peers can be handed to a child process at all.
-* **G22** — partly. The chain spec is read instead of ignored, and the private
-  "Chain identity" readout no longer passes on numbers nothing computed: it now
-  repeats only what the node's own arguments name and says that block period and
-  validator count belong to a chain spec NeoNexus neither generates nor reads.
-  What remains is that the generator, the validator and the readiness readout all
-  call `neox_chain_id` with no profile when the node is not part of a private
-  lab, so a standalone private Neo X node gets the same `1230000` default in all
-  three — consistent, but an arbitrary number that is persisted nowhere.
+* **G22** — closed for Neo X Geth in the hundred and sixty-sixth round: a
+  standalone private node's persisted `--networkid` argument now drives the
+  generated `NetworkId`, the validator's expectation and the chain identity
+  readout. Without that argument the private chain spec gate still blocks
+  launch; the neox-rs `--chain` spec file remains opaque, so its chain id is not
+  read.
 * **G23** — partly. WebSocket is now actually requested for Neo X geth. Peer
   lists are still empty, `NodeConfig` still has no peer field, and reth gets no
   WebSocket or API flags.
@@ -660,6 +658,20 @@ Nothing in them is open work.
   managed config and requires `ApplicationConfiguration.Consensus.Enabled`
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
+### Closed in the hundred and sixty-sixth round
+
+* **A standalone private Neo X Geth node's chain id disagreed with its own
+  launch argument.** The readiness gate required `--networkid`, the client
+  honored it, yet the generator and validator still used the hard-coded
+  `1230000` fallback and the chain identity readout said NeoNexus wrote a
+  different id into the managed config. `neox_node_chain_id` now reads the
+  persisted `--networkid` value for a private Geth node in the generator and
+  validator, and the readout repeats that same statement.
+* **Three unit tests pin it**: the format helper reads both flag forms and
+  ignores empty, zero and non-numeric values; the generator writes
+  `NetworkId = 99999` for a node with `--networkid 99999`; the validator passes
+  that config and a public node still writes its published id. Reverted, all
+  three fail.
 ### Closed in the hundred and sixty-fifth round
 
 * **The neo-cli signing runtime-root refusal had no in-console remedy.** A

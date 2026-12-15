@@ -119,3 +119,81 @@ fn profile_defaults() -> RuntimeConfigProfile {
         consensus_enabled: false,
     }
 }
+
+fn neox_node(
+    node_type: crate::types::NodeType,
+    network: Network,
+    args: &[&str],
+) -> crate::types::NodeConfig {
+    crate::types::NodeConfig {
+        id: "neox-node".to_string(),
+        name: "neox-node".to_string(),
+        node_type,
+        network,
+        binary_path: std::path::PathBuf::from("/opt/neox/bin"),
+        args: args.iter().map(|arg| (*arg).to_string()).collect(),
+        runtime_version: "1.0.0".to_string(),
+        storage_engine: crate::types::StorageEngine::LevelDb,
+        rpc_port: 8545,
+        p2p_port: 30303,
+        ws_port: None,
+        status: crate::types::NodeStatus::Stopped,
+        pid: None,
+    }
+}
+
+#[test]
+fn a_private_geth_chain_id_follows_the_persisted_network_argument() {
+    let profile = RuntimeConfigProfile {
+        network_magic: 776_655,
+        ..profile_defaults()
+    };
+    let geth = neox_node(
+        crate::types::NodeType::NeoXGeth,
+        Network::Private,
+        &["--networkid", "99999"],
+    );
+    assert_eq!(neox_node_chain_id(&geth, None), 99_999);
+    assert_eq!(
+        neox_node_chain_id(&geth, Some(&profile)),
+        99_999,
+        "the operator argument is the id the client honors over the config file"
+    );
+    let equals = neox_node(
+        crate::types::NodeType::NeoXGeth,
+        Network::Private,
+        &["--networkid=54321"],
+    );
+    assert_eq!(neox_node_chain_id(&equals, None), 54_321);
+    let fallback = neox_node(crate::types::NodeType::NeoXGeth, Network::Private, &[]);
+    assert_eq!(neox_node_chain_id(&fallback, None), 1_230_000);
+    assert_eq!(neox_node_chain_id(&fallback, Some(&profile)), 776_655);
+    let reth = neox_node(
+        crate::types::NodeType::NeoXReth,
+        Network::Private,
+        &["--networkid", "99999", "--chain", "/etc/neox/genesis.json"],
+    );
+    assert_eq!(neox_node_chain_id(&reth, None), 1_230_000);
+    let mainnet = neox_node(
+        crate::types::NodeType::NeoXGeth,
+        Network::Mainnet,
+        &["--networkid", "99999"],
+    );
+    assert_eq!(neox_node_chain_id(&mainnet, None), 47_763);
+}
+
+#[test]
+fn a_network_argument_parser_ignores_bad_values_and_reads_both_forms() {
+    let parse = |args: &[&str]| {
+        let owned: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+        neox_network_id_argument(&owned)
+    };
+    assert_eq!(parse(&["--networkid", " 77 "]), Some(77));
+    assert_eq!(parse(&["--networkid=88"]), Some(88));
+    assert_eq!(parse(&["--networkid= 89 "]), Some(89));
+    assert_eq!(parse(&["--networkid="]), None);
+    assert_eq!(parse(&["--networkid", "mainnet"]), None);
+    assert_eq!(parse(&["--networkid", "0"]), None);
+    assert_eq!(parse(&["--networkid"]), None);
+    assert_eq!(parse(&["--chain", "private.json"]), None);
+}

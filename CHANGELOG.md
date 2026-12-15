@@ -234,6 +234,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A standalone private Neo X Geth node's chain id now comes from its own
+  `--networkid` argument everywhere.** The readiness gate already required that
+  flag on a private node, but the config generator and validator both still used
+  a hard-coded `1230000` fallback and the chain identity readout said NeoNexus
+  wrote a different id into the managed config — so the file, its validation
+  and the client's launch argument disagreed. The generator, the validator and
+  the readout now read the same trimmed `--networkid value` or
+  `--networkid=value` argument, falling back to the profile or default only when
+  no valid argument is present; public networks and neox-rs keep their existing
+  ids.
 - **A neo-cli signing node can place its per-node runtime tree from the console.**
   The readiness check refused a neo-cli consensus, oracle or state-validator node
   whose binary sat in a shared runtime directory, and told the operator to

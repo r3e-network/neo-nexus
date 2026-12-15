@@ -9,7 +9,7 @@
 //! Every value here is transcribed from `crates/neox/chainspec/src/lib.rs` in
 //! r3e-network/neox-rs, which is also what the Neo X Geth genesis files encode.
 
-use crate::types::Network;
+use crate::types::{Network, NodeConfig, NodeType};
 
 use super::RuntimeConfigProfile;
 
@@ -24,6 +24,49 @@ pub fn neox_chain_id(network: Network, profile: Option<&RuntimeConfigProfile>) -
         // whichever family its nodes belong to.
         Network::Private => profile.map_or(1_230_000, |profile| u64::from(profile.network_magic)),
     }
+}
+
+/// The chain id stated by a node's own `--networkid` launch argument.
+///
+/// Both `--networkid value` and `--networkid=value` are accepted; whitespace is
+/// trimmed and empty, non-numeric and zero values are ignored. The token after a
+/// separate `--networkid` is the value, matching the client flag.
+pub fn neox_network_id_argument(args: &[String]) -> Option<u64> {
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        let value = if argument == "--networkid" {
+            index += 1;
+            args.get(index).map(String::as_str)
+        } else {
+            argument.strip_prefix("--networkid=")
+        };
+        if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
+            if let Ok(id) = value.parse::<u64>() {
+                if id != 0 {
+                    return Some(id);
+                }
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+/// The EIP-155 chain id a Neo X node's managed config and its checks use.
+///
+/// A standalone private Neo X Geth node carries its own chain id in the
+/// persisted `--networkid` launch argument, which the client honors over the
+/// config file. The generator and validator use that same value so the file
+/// they render and check cannot contradict the client. A lab profile or a
+/// public network still follows [`neox_chain_id`].
+pub fn neox_node_chain_id(node: &NodeConfig, profile: Option<&RuntimeConfigProfile>) -> u64 {
+    if node.node_type == NodeType::NeoXGeth && node.network == Network::Private {
+        if let Some(id) = neox_network_id_argument(&node.args) {
+            return id;
+        }
+    }
+    neox_chain_id(node.network, profile)
 }
 
 /// The discovery bootnodes a Neo X node dials to find the network.

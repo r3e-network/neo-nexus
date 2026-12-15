@@ -116,6 +116,13 @@ fn a_private_network_reports_the_chain_its_own_arguments_name() {
         geth_identity.detail
     );
     assert!(
+        geth_identity
+            .detail
+            .contains("managed config and its validation use that id"),
+        "{}",
+        geth_identity.detail
+    );
+    assert!(
         !geth_identity.detail.contains("dBFT"),
         "{}",
         geth_identity.detail

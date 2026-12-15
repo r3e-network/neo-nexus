@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 
 use crate::types::{Network, NodeConfig};
 
-use super::super::super::format::{neox_bootnodes, neox_chain_id, RuntimeConfigProfile};
+use super::super::super::format::{neox_bootnodes, neox_node_chain_id, RuntimeConfigProfile};
 use super::header;
 
 use self::model::{GethConfig, GethEth, GethNode, GethP2p};
@@ -27,7 +27,7 @@ pub(super) fn geth_toml(
 
     let config = GethConfig {
         eth: GethEth {
-            network_id: neox_chain_id(node.network, profile),
+            network_id: neox_node_chain_id(node, profile),
             sync_mode: "snap".to_string(),
             state_scheme: "path".to_string(),
         },

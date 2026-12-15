@@ -1,7 +1,7 @@
 use crate::types::{Network, NodeConfig};
 
 use super::super::super::{
-    super::format::{neox_bootnodes, neox_chain_id, RuntimeConfigProfile},
+    super::format::{neox_bootnodes, neox_node_chain_id, RuntimeConfigProfile},
     checks::*,
     model::ConfigValidationReport,
 };
@@ -12,7 +12,7 @@ pub(super) fn check(
     report: &mut ConfigValidationReport,
     value: &toml::Value,
 ) {
-    let chain_id = neox_chain_id(node.network, profile);
+    let chain_id = neox_node_chain_id(node, profile);
     check_toml_u64_eq(report, value, &["Eth", "NetworkId"], chain_id, "Chain id");
     check_toml_string(report, value, &["Eth", "SyncMode"], "snap", "Sync mode");
 

@@ -176,3 +176,12 @@ fn neox_geth_omits_http_fields_when_rpc_port_is_zero() -> Result<(), Box<dyn std
     assert!(!rendered.text.contains("HTTPModules"));
     Ok(())
 }
+
+#[test]
+fn a_private_geth_node_writes_the_operator_network_id_into_its_config() {
+    let mut private = node(Network::Private);
+    private.args = vec!["--networkid".to_string(), "99999".to_string()];
+    let text = geth_toml(&private, None).expect("geth config renders");
+    let value: toml::Value = toml::from_str(&text).expect("geth config is valid TOML");
+    assert_eq!(value["Eth"]["NetworkId"].as_integer(), Some(99_999));
+}

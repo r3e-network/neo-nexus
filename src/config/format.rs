@@ -14,8 +14,8 @@ pub(super) use filenames::{config_filename, config_format};
 /// surfaces need the same facts the generators do, and a second copy of a
 /// chain id is how two parts of one app end up on two different chains.
 pub use neox::{
-    neox_block_period_secs, neox_bootnodes, neox_chain_id, neox_genesis_hash, neox_reth_chain,
-    neox_validator_count,
+    neox_block_period_secs, neox_bootnodes, neox_chain_id, neox_genesis_hash,
+    neox_network_id_argument, neox_node_chain_id, neox_reth_chain, neox_validator_count,
 };
 pub(in crate::config) use network::effective_network_magic;
 pub(super) use network::{

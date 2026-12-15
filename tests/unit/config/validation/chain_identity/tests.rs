@@ -292,3 +292,38 @@ fn only_a_single_validator_consensus_node_produces_its_own_blocks() {
     two.validators_count = 2;
     assert!(!produces_own_blocks(Some(&two), &consensus));
 }
+
+/// A standalone private Neo X Geth node must name its chain id with the
+/// persisted `--networkid` argument. The generated config, the validator and
+/// the launch arguments have to agree on that number, not on a default.
+#[test]
+fn a_private_geth_chain_id_from_the_node_arguments_validates_against_its_config() {
+    let mut private = node(NodeType::NeoXGeth, Network::Private);
+    private.args = vec!["--networkid".to_string(), "99999".to_string()];
+    let rendered = ConfigGenerator::render_for_node(&private, &[]).expect("the config renders");
+    assert!(
+        rendered.text.contains("NetworkId = 99999"),
+        "the managed config must carry the persisted chain id: {}",
+        rendered.text
+    );
+    let report = ConfigValidator::validate_rendered(&private, &rendered);
+    let chain = report
+        .checks
+        .into_iter()
+        .find(|check| check.title == "Chain id")
+        .expect("the chain id check runs for Neo X Geth");
+    assert_eq!(
+        chain.severity,
+        ConfigValidationSeverity::Pass,
+        "{}",
+        chain.detail
+    );
+    let mut mainnet = node(NodeType::NeoXGeth, Network::Mainnet);
+    mainnet.args = vec!["--networkid".to_string(), "99999".to_string()];
+    let rendered = ConfigGenerator::render_for_node(&mainnet, &[]).expect("the config renders");
+    assert!(
+        rendered.text.contains("NetworkId = 47763"),
+        "a public node keeps its published chain id: {}",
+        rendered.text
+    );
+}
