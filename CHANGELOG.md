@@ -957,12 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent can read the workspace wallet profiles.** A copilot could see
-  only the wallet profile id a node referenced, not whether the profile exists,
-  how many accounts are encrypted, or which node leases it. `get_wallet_profiles`
-  now lists every registered profile with its address, account counts, version,
-  digest, validation and last-use times and current lease, with no source path
-  or secret; a confined credential is refused.
+- **An agent can sample the workspace's NeoFS monitors.** NeoFS services were
+  visible to the operator and chat but not to Hermes, so a copilot could not
+  tell a storage node that was ready from one whose metrics failed. The new
+  `get_neofs_status` tool reports each registered endpoint's kind, port,
+  lifecycle state, reachability, health, epoch and placement flags, naming a
+  failed sample as unreachable with its error; a confined credential is refused.
 
 ### Removed
 

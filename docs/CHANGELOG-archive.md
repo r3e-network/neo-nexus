@@ -635,6 +635,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   sample look like a transition and write an automatic RPC health entry. The
   read error now logs, the new sample is still recorded, and the transition
   check is skipped for that round.
+- **An agent can read the workspace wallet profiles.** A copilot could see
+  only the wallet profile id a node referenced, not whether the profile exists,
+  how many accounts are encrypted, or which node leases it. `get_wallet_profiles`
+  now lists every registered profile with its address, account counts, version,
+  digest, validation and last-use times and current lease, with no source path
+  or secret; a confined credential is refused.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

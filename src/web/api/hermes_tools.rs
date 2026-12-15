@@ -310,6 +310,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_neofs_status",
+            "description": "Sample the workspace's registered NeoFS metrics endpoints and report each service's name, kind, port, supervised lifecycle state, reachability, health, epoch and placement flags. A failed sample is reported unreachable with its error, not as a healthy value. No process is changed. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -2218,6 +2223,64 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_neofs_status" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_neofs_status")
+                                    .unwrap_or("samples every NeoFS monitor in the workspace")
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let engine = state.engine_state();
+            let outcome =
+                tokio::task::spawn_blocking(move || crate::neofs::status_report(&engine)).await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the NeoFS monitor list", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "NeoFS status task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -2401,6 +2464,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_route_incidents" => "reads response differences recorded for a workspace route",
         "get_signer_profiles" => "lists every signer backend in the workspace",
         "get_wallet_profiles" => "lists every wallet profile in the workspace",
+        "get_neofs_status" => "samples every NeoFS monitor in the workspace",
         _ => return None,
     })
 }

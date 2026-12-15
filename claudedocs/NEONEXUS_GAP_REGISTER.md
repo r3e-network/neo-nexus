@@ -155,6 +155,20 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and ninety-third round
+
+* **An agent could not sample the workspace NeoFS monitors.** NeoFS services
+  were visible on the console and to chat, but Hermes had no tool for them, so
+  a copilot could not tell a ready storage node from one whose metrics failed.
+  `get_neofs_status` now samples each registered endpoint and returns name,
+  kind, port, lifecycle state, reachability, health, epoch and placement flags,
+  with a failed sample reported unreachable plus its error; a confined
+  credential is neither offered nor allowed to call it.
+* **One web test pins it**: a wide agent lists and calls the tool against a
+  fixture metrics endpoint, reads ready health, epoch and placement flags,
+  rejects extra arguments with -32602, and a confined credential sees neither
+  the tool nor a permitted call. Hiding the tool or dropping the sample fields,
+  the assertions fail.
 ### Closed in the two hundred and ninety-second round
 
 * **An agent could not see the workspace wallet profiles.** `get_node_config`
@@ -976,14 +990,3 @@ Nothing in them is open work.
 * **One unit test pins it**: dropping `active_upgrade_by_network` and recreating
   it without `WHERE pending=1` makes the integrity check report the index
   missing; comparing only the first two fields still reports it present.
-### Closed in the two hundred and twenty-ninth round
-
-* **Duplicate events inside one archive restored only once.** The event restore
-  checked whether any matching row existed before each insert, so the first
-  occurrence inserted during the same restore made the second look already
-  present; the second was skipped and the restored count was short. The restore
-  now counts pre-existing matches before inserting and consumes one match per
-  archived occurrence, so archive duplicates restore and a re-import adds none.
-* **One repository test pins it**: restoring two identical events inserts both
-  and a second restore of the same pair adds nothing; checking existence per
-  insert restores only one.

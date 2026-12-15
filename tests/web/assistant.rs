@@ -155,6 +155,109 @@ fn chat_signers_name_route_roles_and_a_missing_signing_identity() {
     );
 }
 
+#[test]
+fn an_agent_can_read_sampled_neofs_endpoint_status() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let metrics_port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut buffer = [0u8; 512];
+            let _ = std::io::Read::read(&mut stream, &mut buffer);
+            let body = "neofs_node_state_epoch 12\nneofs_node_state_health 2\nneofs_node_state_policer_consistency_state 1\nneofs_node_state_policer_optimal_placement 1\n";
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = std::io::Write::write_all(&mut stream, reply.as_bytes());
+        }
+    });
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path).unwrap();
+    let node_id = node(&repo, NodeType::NeoCli);
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .unwrap();
+    let chat = Chat::new(&server, "");
+    let add = chat.propose(&format!("添加 NeoFS 监控 metrics-1 storage {metrics_port}"));
+    chat.confirm(&add);
+    assert!(chat.ask("NeoFS 状态").contains("metrics-1"));
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-neofs", vec![TokenPermission::AdminAll], None)
+        .unwrap();
+    let confined = repo
+        .create_api_token(
+            "confined-neofs",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .unwrap()
+        .1;
+    let http = agent();
+    let base = &server.base_url;
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_neofs_status"), "{listed}");
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_neofs_status"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["endpoint_count"], 1, "{answer}");
+    let endpoint = &answer["endpoints"][0];
+    assert_eq!(endpoint["name"], "metrics-1", "{endpoint}");
+    assert_eq!(endpoint["service"], "storage", "{endpoint}");
+    assert_eq!(endpoint["port"], metrics_port, "{endpoint}");
+    assert_eq!(endpoint["reachable"], true, "{endpoint}");
+    assert_eq!(endpoint["health"], "ready", "{endpoint}");
+    assert_eq!(endpoint["epoch"], 12, "{endpoint}");
+    assert_eq!(endpoint["consistent"], true, "{endpoint}");
+    assert_eq!(endpoint["optimal"], true, "{endpoint}");
+    assert_eq!(endpoint["error"], serde_json::Value::Null, "{endpoint}");
+    let (status, refused) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_neofs_status","arguments":{"x":1}}}"#,
+    );
+    assert_eq!(status, 200, "{refused}");
+    assert!(refused.contains("-32602"), "{refused}");
+    let (status, hidden) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &confined,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{hidden}");
+    assert!(!hidden.contains("get_neofs_status"), "{hidden}");
+    let (status, denied) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &confined,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_neofs_status"}}"#,
+    );
+    assert_eq!(status, 403, "{denied}");
+    assert!(
+        denied.contains("samples every NeoFS monitor in the workspace"),
+        "{denied}"
+    );
+}
+
 /// A confirmed change whose audit event cannot be written must say so while
 /// still reflecting that the change took effect.
 #[test]

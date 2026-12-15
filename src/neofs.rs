@@ -202,6 +202,47 @@ pub(crate) fn report(state: &crate::supervision::EngineState) -> Result<String> 
     Ok(rows.join("\n"))
 }
 
+pub(crate) fn status_report(state: &crate::supervision::EngineState) -> Result<serde_json::Value> {
+    let endpoints = state.repository.neofs_monitors()?;
+    let rows = sample_all(endpoints)
+        .into_iter()
+        .map(|(endpoint, result)| {
+            let lifecycle = lifecycle::status(state, &endpoint);
+            match result {
+                Ok(sample) => serde_json::json!({
+                    "name": endpoint.name,
+                    "service": endpoint.service,
+                    "port": endpoint.port,
+                    "lifecycle": lifecycle,
+                    "reachable": true,
+                    "health": sample.health,
+                    "epoch": sample.epoch,
+                    "consistent": sample.consistent,
+                    "optimal": sample.optimal,
+                    "error": serde_json::Value::Null,
+                }),
+                Err(error) => serde_json::json!({
+                    "name": endpoint.name,
+                    "service": endpoint.service,
+                    "port": endpoint.port,
+                    "lifecycle": lifecycle,
+                    "reachable": false,
+                    "health": "unavailable",
+                    "epoch": serde_json::Value::Null,
+                    "consistent": serde_json::Value::Null,
+                    "optimal": serde_json::Value::Null,
+                    "error": format!("{error}"),
+                }),
+            }
+        })
+        .collect::<Vec<_>>();
+    Ok(serde_json::json!({
+        "endpoint_count": rows.len(),
+        "endpoints": rows,
+        "note": "A ready value comes from the local service metrics. It does not prove network membership or object placement."
+    }))
+}
+
 pub(crate) fn diagnose(state: &crate::supervision::EngineState, name: &str) -> Result<String> {
     let ep = lifecycle::endpoint(state, name)?;
     let mut rows = vec![format!(

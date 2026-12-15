@@ -448,3 +448,15 @@ Nothing in this archive is open work; earlier closures stay in
 * **Two tests pin it**: with a trigger refusing journal writes, a web test
   covers backup export, snapshot save and removal and log clearing, and a CLI
   test covers both text and JSON import output.
+
+### Closed in the two hundred and twenty-ninth round
+
+* **Duplicate events inside one archive restored only once.** The event restore
+  checked whether any matching row existed before each insert, so the first
+  occurrence inserted during the same restore made the second look already
+  present; the second was skipped and the restored count was short. The restore
+  now counts pre-existing matches before inserting and consumes one match per
+  archived occurrence, so archive duplicates restore and a re-import adds none.
+* **One repository test pins it**: restoring two identical events inserts both
+  and a second restore of the same pair adds nothing; checking existence per
+  insert restores only one.
