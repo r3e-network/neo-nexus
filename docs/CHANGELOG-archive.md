@@ -336,6 +336,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   ends inside one long line all answered "0 lines matched". Each now has its
   own sentence, a read failure keeps its cause, and a truncated file says only
   its last 64 KiB was searched.
+- **Confirmed assistant changes now report a journal entry they could not
+  write.** Node creation, a NeoFS monitor change and node-scoped changes
+  applied with the event result discarded, so a failed insert looked like
+  ordinary success. Each now logs the failure and appends a note that the
+  change took effect but the audit event could not be recorded.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

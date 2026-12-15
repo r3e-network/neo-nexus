@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Confirmed assistant changes now report a journal entry they could not
-  write.** Node creation, a NeoFS monitor change and node-scoped changes
-  applied with the event result discarded, so a failed insert looked like
-  ordinary success. Each now logs the failure and appends a note that the
-  change took effect but the audit event could not be recorded.
+- **Version comparison no longer drops a malformed component.** The numeric
+  core was split on non-digits and unparseable or overflowing segments were
+  discarded, so `1.x.3` compared as `1.3` and an overflowing component as
+  zero, reversing upgrade decisions. Cores are now parsed as dotted numeric
+  parts and fall back to text comparison when any part is not a number.
 
 ### Removed
 

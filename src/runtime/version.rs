@@ -4,11 +4,15 @@ pub(crate) fn compare_versions(left: &str, right: &str) -> Ordering {
     let (left_core, left_pre) = split_semver(left);
     let (right_core, right_pre) = split_semver(right);
 
-    let left_numbers = core_numbers(left_core);
-    let right_numbers = core_numbers(right_core);
-    if left_numbers.is_empty() || right_numbers.is_empty() {
+    let (Some(left_numbers), Some(right_numbers)) =
+        (core_numbers(left_core), core_numbers(right_core))
+    else {
+        // A version that is not a dotted numeric core is compared as text
+        // rather than dropping its bad segments and pretending the remainder
+        // is the whole number: 1.x.3 is not 1.3, and an overflowing component
+        // is not zero.
         return left.trim().cmp(right.trim());
-    }
+    };
 
     let length = left_numbers.len().max(right_numbers.len());
     for index in 0..length {
@@ -41,11 +45,16 @@ fn split_semver(raw: &str) -> (&str, Option<&str>) {
     }
 }
 
-fn core_numbers(core: &str) -> Vec<u64> {
-    core.split(|character: char| !character.is_ascii_digit())
-        .filter(|part| !part.is_empty())
-        .filter_map(|part| part.parse::<u64>().ok())
-        .collect()
+fn core_numbers(core: &str) -> Option<Vec<u64>> {
+    let mut numbers = Vec::new();
+    for part in core.split('.') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() || !trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        numbers.push(trimmed.parse::<u64>().ok()?);
+    }
+    (!numbers.is_empty()).then_some(numbers)
 }
 
 fn compare_prerelease(left: &str, right: &str) -> Ordering {
@@ -70,3 +79,7 @@ fn compare_prerelease(left: &str, right: &str) -> Ordering {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/runtime/version_tests.rs"]
+mod tests;
