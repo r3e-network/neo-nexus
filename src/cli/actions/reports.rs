@@ -70,12 +70,19 @@ pub(in crate::cli::actions) fn export_event_journal_text(args: &[String]) -> Res
 }
 
 pub(in crate::cli::actions) fn export_support_bundle_text(args: &[String]) -> Result<String> {
-    let export = export_support_bundle(args, "--export-support-bundle")?;
-    Ok(export.to_cli_text())
+    let (export, note) = export_support_bundle(args, "--export-support-bundle")?;
+    let mut text = export.to_cli_text();
+    if let Some(note) = note {
+        text.push_str(&format!("{note}\n"));
+    }
+    Ok(text)
 }
 
 pub(in crate::cli::actions) fn export_support_bundle_json_text(args: &[String]) -> Result<String> {
-    let export = export_support_bundle(args, "--export-support-bundle-json")?;
+    let (export, note) = export_support_bundle(args, "--export-support-bundle-json")?;
+    if let Some(note) = note {
+        eprintln!("{note}");
+    }
     export.to_json_text()
 }
 
@@ -91,8 +98,36 @@ pub(in crate::cli::actions) fn workspace_readiness_report_action(
         &diagnostics,
         env!("CARGO_PKG_VERSION"),
     )?;
+    let note = match Repository::open(&db_path) {
+        Ok(repository) => super::journal_cli_event(
+            &repository,
+            NewRuntimeEvent {
+                node_id: None,
+                node_name: None,
+                kind: EventKind::WorkspaceReadinessReportExported,
+                severity: EventSeverity::Info,
+                message: format!(
+                    "readiness report written to {} — score {}/100, {} of {} node(s) ready",
+                    export.text_path.display(),
+                    diagnostics.score,
+                    diagnostics.ready_nodes,
+                    diagnostics.nodes.len(),
+                ),
+            },
+        ),
+        Err(error) => {
+            log::warn!("readiness report export was not journalled: {error}");
+            Some(format!(
+                "warning: the journal entry could not be recorded: {error}"
+            ))
+        }
+    };
+    let mut text = export.to_cli_text();
+    if let Some(note) = note {
+        text.push_str(&format!("{note}\n"));
+    }
     Ok(CliAction::PrintWithExitCode {
-        text: export.to_cli_text(),
+        text,
         exit_code: export.report.exit_code(),
     })
 }
@@ -127,16 +162,35 @@ fn parse_event_export_limit(value: &str) -> Result<usize> {
     Ok(limit)
 }
 
-fn export_support_bundle(args: &[String], option: &str) -> Result<WorkspaceSupportBundleExport> {
+fn export_support_bundle(
+    args: &[String],
+    option: &str,
+) -> Result<(WorkspaceSupportBundleExport, Option<String>)> {
     require_arg_count(args, 4, option)?;
     let db_path = PathBuf::from(&args[2]);
     ensure_workspace_database(&db_path)?;
     let repository = Repository::open(&db_path)
         .with_context(|| format!("failed to open workspace database {}", db_path.display()))?;
-    WorkspaceSupportBundleExporter::write(
+    let export = WorkspaceSupportBundleExporter::write(
         &repository,
         &db_path,
         PathBuf::from(&args[3]),
         env!("CARGO_PKG_VERSION"),
-    )
+    )?;
+    let note = super::journal_cli_event(
+        &repository,
+        NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::SupportBundleExported,
+            severity: EventSeverity::Info,
+            message: format!(
+                "support bundle written to {} ({} bytes, sha256 {})",
+                export.archive_path.display(),
+                export.archive_bytes,
+                export.archive_sha256,
+            ),
+        },
+    );
+    Ok((export, note))
 }

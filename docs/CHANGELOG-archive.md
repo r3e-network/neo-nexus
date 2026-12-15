@@ -441,6 +441,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   it, while the Web export already recorded `event-journal-exported`. The CLI
   now records the export (success or failure) and names a failed journal write
   in its output or error without losing the report files.
+- **Node start, stop and failed start now name a missed journal write.** The
+  supervision launch and stop paths and the operator failure trail discarded
+  the result of their audit write, so a node page flash could report a
+  launched, stopped or failed node with no journal entry and no hint that it
+  was missing. Each answer now keeps the outcome and appends the missing entry.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

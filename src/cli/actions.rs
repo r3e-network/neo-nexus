@@ -14,9 +14,9 @@ use crate::core::{
     operations::{
         evaluate_fleet_with_roles, event_export_filter, preview_alert_route, probe_rpc_endpoint,
         AlertPreviewReport, AlertProvider, ConfigContextSource, EventJournalReporter, EventKind,
-        EventSeverity, FleetDiagnostics, MetricsCollector, MetricsSnapshot, RpcHealthReport,
-        RpcHealthStatus, RuntimeEvent, RuntimeEventFilter, DEFAULT_EVENT_EXPORT_LIMIT,
-        MAX_EVENT_EXPORT_LIMIT,
+        EventSeverity, FleetDiagnostics, MetricsCollector, MetricsSnapshot, NewRuntimeEvent,
+        RpcHealthReport, RpcHealthStatus, RuntimeEvent, RuntimeEventFilter,
+        DEFAULT_EVENT_EXPORT_LIMIT, MAX_EVENT_EXPORT_LIMIT,
     },
     quality::{CiPolicyChecker, SourcePurityChecker, SourceQualityChecker},
     runtime::{smoke_runtime_command, RuntimeSmokeReport},
@@ -64,6 +64,22 @@ fn current_unix_time() -> Result<u64> {
         .duration_since(SystemTime::UNIX_EPOCH)
         .context("system clock is before Unix epoch")?
         .as_secs())
+}
+
+/// Record an audit event for a one-shot CLI action, answering the warning to
+/// append to its text output when the write failed. The action has already
+/// produced its result; the answer names the missing entry instead of dropping
+/// it.
+pub(super) fn journal_cli_event(repository: &Repository, event: NewRuntimeEvent) -> Option<String> {
+    match repository.record_event(event) {
+        Ok(_) => None,
+        Err(error) => {
+            log::warn!("CLI action was not journalled: {error}");
+            Some(format!(
+                "warning: the journal entry could not be recorded: {error}"
+            ))
+        }
+    }
 }
 
 fn require_arg_count(args: &[String], expected: usize, option: &str) -> Result<()> {

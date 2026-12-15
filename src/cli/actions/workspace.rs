@@ -55,10 +55,15 @@ pub(in crate::cli::actions) fn workspace_metrics_prometheus_action(
 
 pub(in crate::cli::actions) fn workspace_integrity_action(args: &[String]) -> Result<CliAction> {
     require_arg_count(args, 3, "--workspace-integrity")?;
-    let report = workspace_integrity_report(PathBuf::from(&args[2]))?;
+    let db_path = PathBuf::from(&args[2]);
+    let report = workspace_integrity_report(db_path.clone())?;
+    let mut text = report.to_cli_text();
+    if let Some(note) = journal_integrity_check(&db_path, &report) {
+        text.push_str(&format!("{note}\n"));
+    }
     Ok(CliAction::PrintWithExitCode {
         exit_code: report.exit_code(),
-        text: report.to_cli_text(),
+        text,
     })
 }
 
@@ -66,11 +71,52 @@ pub(in crate::cli::actions) fn workspace_integrity_json_action(
     args: &[String],
 ) -> Result<CliAction> {
     require_arg_count(args, 3, "--workspace-integrity-json")?;
-    let report = workspace_integrity_report(PathBuf::from(&args[2]))?;
+    let db_path = PathBuf::from(&args[2]);
+    let report = workspace_integrity_report(db_path.clone())?;
+    if let Some(note) = journal_integrity_check(&db_path, &report) {
+        eprintln!("{note}");
+    }
     Ok(CliAction::PrintWithExitCode {
         exit_code: report.exit_code(),
         text: report.to_json_text()?,
     })
+}
+
+fn journal_integrity_check(db_path: &Path, report: &WorkspaceIntegrityReport) -> Option<String> {
+    let repository = match Repository::open(db_path) {
+        Ok(repository) => repository,
+        Err(error) => {
+            log::warn!("workspace integrity check was not journalled: {error}");
+            return Some(format!(
+                "warning: the journal entry could not be recorded: {error}"
+            ));
+        }
+    };
+    let summary = format!(
+        "workspace integrity: {} — {} table(s) and {} index(es) checked, {} foreign-key violation(s)",
+        report.status_label(),
+        report.required_tables.len(),
+        report.required_indexes.len(),
+        report.foreign_key_violations.len(),
+    );
+    let (severity, message) = if report.is_success() {
+        (EventSeverity::Info, summary)
+    } else {
+        (
+            EventSeverity::Critical,
+            format!("{summary} — {}", report.to_failure_text()),
+        )
+    };
+    super::journal_cli_event(
+        &repository,
+        NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::WorkspaceIntegrityChecked,
+            severity,
+            message,
+        },
+    )
 }
 
 pub(in crate::cli::actions) fn workspace_diagnostics(db_path: &Path) -> Result<FleetDiagnostics> {

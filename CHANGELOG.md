@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Node start, stop and failed start now name a missed journal write.** The
-  supervision launch and stop paths and the operator failure trail discarded
-  the result of their audit write, so a node page flash could report a
-  launched, stopped or failed node with no journal entry and no hint that it
-  was missing. Each answer now keeps the outcome and appends the missing entry.
+- **CLI workspace reports now journal their own runs.** The integrity check,
+  support bundle and readiness report commands wrote their files and returned
+  without the audit entry the Web operations page records. Each now records
+  its event on success and names a failed journal write in its output (or on
+  stderr for JSON) while keeping the report files.
 
 ### Removed
 
