@@ -668,6 +668,15 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   and the quorum overview (configured, required, running, process margin,
   condition, samples); no process is changed, extra arguments are refused,
   and a confined credential is neither offered nor allowed to call it.
+- **An agent can read every node registered in the workspace.** Hermes could
+  inspect only the selected node, so a copilot could not answer which
+  instances exist, what duties they carry or how the fleet is split. The new
+  `get_workspace_nodes` tool lists every node with its recorded duty (null
+  when none), client, version, process status, network, RPC/P2P/WebSocket
+  ports, lab magic, grouping labels, stored health label (null when never
+  observed), restart hold and runtime version pin, with no host path; extra
+  arguments are refused and a confined credential is neither offered nor
+  allowed to call it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

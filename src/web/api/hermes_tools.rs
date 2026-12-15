@@ -330,6 +330,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_read_routes",
+            "description": "Read every read route configured in this workspace with its name, current target node id and name, network id, genesis, saved checkpoint (height, block hash, state root), optional guard witness and standby node ids and names, and unresolved query incident count. This does not verify the route live: use verify_route_view or query_read_route. No process or route is changed. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -2610,6 +2615,110 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_read_routes" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_read_routes")
+                                    .unwrap_or("lists every read route in the workspace")
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let repository = state.engine_state().repository;
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let nodes = workspace.list_nodes()?;
+                let routes = repository.read_routes()?;
+                let incidents = repository.route_incident_counts()?;
+                let name_of = |id: &str| {
+                    nodes
+                        .iter()
+                        .find(|node| node.id == id)
+                        .map(|node| node.name.clone())
+                };
+                let rows = routes
+                    .iter()
+                    .map(|route| {
+                        let guard = route.guard.as_ref().map(|guard| {
+                            let witness = json!({
+                                "id": guard.witness_id.clone(),
+                                "name": name_of(&guard.witness_id),
+                            });
+                            let standby = guard.standby_id.as_ref().map(|id| {
+                                json!({"id": id.clone(), "name": name_of(id)})
+                            });
+                            json!({"witness": witness, "standby": standby})
+                        });
+                        json!({
+                            "name": route.name.clone(),
+                            "target": {
+                                "id": route.node_id.clone(),
+                                "name": name_of(&route.node_id),
+                            },
+                            "network_id": route.network_id,
+                            "genesis": route.genesis.clone(),
+                            "checkpoint": {
+                                "height": route.height,
+                                "block_hash": route.block_hash.clone(),
+                                "state_root": route.state_root.clone(),
+                            },
+                            "guard": guard,
+                            "incident_count": incidents.get(&route.name).copied().unwrap_or_default(),
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                Ok(json!({
+                    "route_count": rows.len(),
+                    "routes": rows,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the workspace read routes", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "workspace read route task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -2797,6 +2906,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_runtime_inventory" => "lists every runtime installation in the workspace",
         "get_private_labs" => "reads every managed private lab in the workspace",
         "get_workspace_nodes" => "lists every node in the workspace",
+        "get_read_routes" => "lists every read route in the workspace",
         _ => return None,
     })
 }

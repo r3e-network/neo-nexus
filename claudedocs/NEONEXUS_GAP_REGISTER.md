@@ -155,6 +155,21 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and ninety-eighth round
+
+* **An agent could query a read route but not discover one.** `query_read_route`,
+  `verify_route_view` and `plan_route_handoff` all required a route name that
+  no tool returned, so a copilot could not list configured routes, their
+  targets or their guards. `get_read_routes` now returns every route with
+  target and guard node ids and names, network id, genesis, checkpoint height,
+  block hash and state root, and unresolved incident count; a confined
+  credential is neither offered nor allowed to call it.
+* **One web test pins it**: a route with a guard and one recorded incident is
+  stored in a workspace fixture and read by a wide agent, checking target and
+  witness names, network id, genesis, checkpoint fields, null standby and the
+  incident count, has extra arguments refused with -32602, and a confined
+  credential sees neither the tool nor a permitted call. Dropping the fields,
+  the guard or the confinement guard, the assertions fail.
 ### Closed in the two hundred and ninety-seventh round
 
 * **An agent could not list the workspace nodes.** Hermes could inspect only
@@ -973,25 +988,3 @@ Nothing in them is open work.
 * **One domain test pins it**: installing the two case-different versions from
   different sources keeps both binaries with their own bytes; the old path
   collides and overwrites the first.
-### Closed in the two hundred and thirty-sixth round
-
-* **Plugin and runtime actions swallowed a failed journal write.** Plugin
-  toggle, package removal and install, runtime catalogue save/delete and
-  installation removal wrote their audit event with `let _ =`, so a failed
-  insert still answered with plain success. Each now logs the error and appends
-  the missing entry to its flash or answer; a failed catalog load-time mark now
-  logs a warning, and runtime installation appends the note to its answer.
-* **One web test pins it**: with a trigger refusing journal writes, a plugin
-  toggle and a runtime catalogue save and delete still take effect and their
-  flashes name the missing journal entry; ignoring the errors fails the test.
-### Closed in the two hundred and thirty-fifth round
-
-* **An N3 receipt turned a failed application-log read into success.**
-  `getapplicationlog` errors were discarded with `.ok()`; the receipt then fell
-  back to the transaction's own `vmstate` without the log consistency checks
-  (reporting execution success), or showed a generic missing-result line. The
-  read failure is now named in the receipt and no result is inferred from
-  unverified data; a present log keeps its consistency checks.
-* **One web test pins it**: a stub node returns `getrawtransaction` with
-  `vmstate` HALT and an error for `getapplicationlog`; the reply says the log
-  could not be read and does not claim success, while the old fallback fails.

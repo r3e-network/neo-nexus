@@ -19889,3 +19889,106 @@ fn an_agent_can_read_the_workspace_node_inventory() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_workspace_read_routes() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let target = create_node(&server.db_path, "Route Target", 20332);
+    let witness = create_node(&server.db_path, "Route Witness", 20334);
+    let checkpoint = serde_json::json!({
+        "name": "main-rpc",
+        "node_id": target.clone(),
+        "network_id": 12_345u64,
+        "genesis": "0xgenesis",
+        "height": 42u64,
+        "block_hash": "0xblock",
+        "state_root": "0xroot",
+        "guard": {"witness_id": witness.clone(), "standby_id": null},
+    });
+    let db = rusqlite::Connection::open(&server.db_path).expect("workspace database");
+    db.execute(
+        "INSERT INTO read_routes(name,node_id,checkpoint) VALUES(?1,?2,?3)",
+        rusqlite::params!["main-rpc", &target, checkpoint.to_string()],
+    )
+    .expect("route row");
+    db.execute(
+        "INSERT INTO route_incidents(route,request_id,target,witness,method,height,field,observed) VALUES('main-rpc',X'01',?1,?2,'getblockcount',42,'height',1770000000)",
+        rusqlite::params![&target, &witness],
+    )
+    .expect("route incident");
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &target,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-route-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-route-inventory",
+            vec![TokenPermission::HermesAgent(target.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_read_routes","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &target, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &target,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_read_routes"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["route_count"], 1, "{answer}");
+    let route = &answer["routes"][0];
+    assert_eq!(route["name"], "main-rpc", "{route}");
+    assert_eq!(route["target"]["id"], target.as_str(), "{route}");
+    assert_eq!(route["target"]["name"], "Route Target", "{route}");
+    assert_eq!(route["network_id"], 12_345, "{route}");
+    assert_eq!(route["genesis"], "0xgenesis", "{route}");
+    assert_eq!(route["checkpoint"]["height"], 42, "{route}");
+    assert_eq!(route["checkpoint"]["block_hash"], "0xblock", "{route}");
+    assert_eq!(route["checkpoint"]["state_root"], "0xroot", "{route}");
+    assert_eq!(route["guard"]["witness"]["id"], witness.as_str(), "{route}");
+    assert_eq!(
+        route["guard"]["witness"]["name"], "Route Witness",
+        "{route}"
+    );
+    assert!(route["guard"]["standby"].is_null(), "{route}");
+    assert_eq!(route["incident_count"], 1, "{route}");
+    let (status, refused_arguments) = call(&wide_secret, 3, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &target,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_read_routes"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 5, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("lists every read route in the workspace"),
+        "{confined_call}"
+    );
+}

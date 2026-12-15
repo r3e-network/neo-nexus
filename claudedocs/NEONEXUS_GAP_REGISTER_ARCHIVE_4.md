@@ -520,3 +520,27 @@ Nothing in this archive is open work; earlier closures stay in
   evaluated without 100/100 or launch-ready claims, and CLI text/JSON report
   `unrated` with `score: not evaluated`; treating an empty fleet as evaluated
   with score 100 fails both.
+
+### Closed in the two hundred and thirty-fifth round
+
+* **An N3 receipt turned a failed application-log read into success.**
+  `getapplicationlog` errors were discarded with `.ok()`; the receipt then fell
+  back to the transaction's own `vmstate` without the log consistency checks
+  (reporting execution success), or showed a generic missing-result line. The
+  read failure is now named in the receipt and no result is inferred from
+  unverified data; a present log keeps its consistency checks.
+* **One web test pins it**: a stub node returns `getrawtransaction` with
+  `vmstate` HALT and an error for `getapplicationlog`; the reply says the log
+  could not be read and does not claim success, while the old fallback fails.
+
+### Closed in the two hundred and thirty-sixth round
+
+* **Plugin and runtime actions swallowed a failed journal write.** Plugin
+  toggle, package removal and install, runtime catalogue save/delete and
+  installation removal wrote their audit event with `let _ =`, so a failed
+  insert still answered with plain success. Each now logs the error and appends
+  the missing entry to its flash or answer; a failed catalog load-time mark now
+  logs a warning, and runtime installation appends the note to its answer.
+* **One web test pins it**: with a trigger refusing journal writes, a plugin
+  toggle and a runtime catalogue save and delete still take effect and their
+  flashes name the missing journal entry; ignoring the errors fails the test.
