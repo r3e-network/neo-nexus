@@ -10,6 +10,7 @@ use axum::{
 use crate::{
     core::{
         lifecycle::LaunchAction,
+        node_signer::{check_neo_cli_signing_runtime_root, NeoCliRuntimeRootPlan},
         operations::{EventKind, EventSeverity, NewRuntimeEvent},
     },
     runtime_smoke::{self, RuntimeSmokeStatus},
@@ -565,6 +566,94 @@ pub async fn rebind_node_runtime(
             Err(error) => html::Flash::danger(format!("runtime not rebound: {error:#}")),
         };
         back_to_node(&node_id, &flash)
+    })
+    .await
+}
+
+/// Copy the neo-cli runtime tree beside a signing node's current binary into
+/// the node's own working directory, then point the node at that copy.
+pub async fn prepare_node_runtime_root(
+    State(state): State<WebState>,
+    Path(node_id): Path<String>,
+) -> Response {
+    blocking(move || {
+        let outcome = (|| -> anyhow::Result<String> {
+            let node = load_node(&state.workspace, &node_id)?;
+            if node.status.is_active() || node.pid.is_some() {
+                anyhow::bail!("stop {} before preparing its per-node runtime", node.name);
+            }
+            let role = state.workspace.load_node_role(&node.id)?;
+            let repository = state.engine_state().repository;
+            let managed_history = repository.runtime_changes(&node.id)?;
+            anyhow::ensure!(
+                !managed_history.first().is_some_and(|entry| entry.current),
+                "{} has a managed runtime change on record; its binary is checked against the registered package at launch, so a per-node copy would make the next start fail",
+                node.name
+            );
+            let working_dir = crate::types::node_workspace_path(
+                state.workspace_child_dir("nodes"),
+                &node.id,
+            )?;
+            let plan = NeoCliRuntimeRootPlan::inspect(&node, role, &working_dir)?;
+            let receipt = plan.apply()?;
+            let updated = match repository.rebind_node_runtime(
+                &node.id,
+                receipt.target_binary.clone(),
+                node.args.clone(),
+            ) {
+                Ok(updated) => updated,
+                Err(error) => {
+                    receipt.rollback();
+                    return Err(error.context("the prepared runtime copy was removed"));
+                }
+            };
+            if let Some(problem) =
+                check_neo_cli_signing_runtime_root(&updated, role, &working_dir)
+            {
+                let restored = repository.rebind_node_runtime(
+                    &node.id,
+                    node.binary_path.clone(),
+                    node.args.clone(),
+                );
+                receipt.rollback();
+                if let Err(error) = restored {
+                    anyhow::bail!(
+                        "the per-node runtime did not clear the readiness check ({problem}), and the node binary path could not be restored: {error}"
+                    );
+                }
+                anyhow::bail!(
+                    "the per-node runtime did not clear the readiness check ({problem}); the copy was removed and the node still uses {}",
+                    node.binary_path.display()
+                );
+            }
+            let message = format!(
+                "{} now uses a per-node neo-cli runtime at {} ({} files copied, {} bytes; {} existing files reused, {} kept untouched)",
+                node.name,
+                updated.binary_path.display(),
+                receipt.copied_files,
+                receipt.copied_bytes,
+                receipt.reused_files,
+                receipt.preserved_files
+            );
+            let _ = state.commands.record_event(NewRuntimeEvent {
+                node_id: Some(node.id.clone()),
+                node_name: Some(node.name.clone()),
+                kind: EventKind::NodeUpdated,
+                severity: EventSeverity::Info,
+                message: message.clone(),
+            });
+            Ok(message)
+        })();
+        let flash = match outcome {
+            Ok(message) => html::Flash::ok(message),
+            Err(error) => html::Flash::danger(format!("per-node runtime not prepared: {error:#}")),
+        };
+        let target = format!(
+            "/nodes/{}?tab=tab-security&{}",
+            html::urlencoding_lite(&node_id),
+            flash.query()
+        );
+        Redirect::to(&target).into_response()
     })
     .await
 }

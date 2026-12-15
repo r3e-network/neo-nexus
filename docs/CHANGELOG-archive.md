@@ -10,6 +10,28 @@ These entries were written for the unreleased line and moved here verbatim
 so [CHANGELOG.md](../CHANGELOG.md) stays within the maintenance-file size
 limit; the newest unreleased entries stay in that file.
 
+- **A plugin package record whose files are gone no longer reads as
+  installed.** The record is written once, at install time, and nothing
+  re-checked it, so a directory removed by hand left a row saying `installed`
+  over files this host no longer has — the same gap the runtime table closed
+  with its own on-disk column. The Plugins page and the node's configuration
+  tab now check the files the record names and say `record only — files
+  missing` when they are not there.
+- **`--import-backup` records the import in the workspace journal.** The
+  console has written a `BackupImported` entry since the import was first
+  wired there; the CLI mutated a workspace with no audit entry at all, so an
+  operator asking what replaced their fleet got an answer only if the restore
+  had been done from a browser. Both `--import-backup` and
+  `--import-backup-json` now record the same entry, carrying the counts the
+  import reported.
+- **A read-only node with a dormant signer binding starts again from the
+  browser and the watchdog.** `launch_node` resolved the signer
+  unconditionally, so a node that merely carried a binding demanded a
+  registered backend even when its duty never signs — and the browser and the
+  watchdog refused to start a node the CLI had always started. The launch now
+  resolves only for a signing duty, exactly as the CLI does and as
+  `prepare_node_signer_launch` and `expected_config_context` already assumed;
+  a signing duty with no key bound is still refused.
 - **`--generate-node-config` no longer destroys the file it writes over.** The
   path is one the operator names, and it may already hold a config somebody
   edited: a rerun with different ports overwrote those edits, and the write

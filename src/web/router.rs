@@ -186,6 +186,10 @@ pub fn build_router(state: WebState) -> Router {
             "/nodes/{id}/rebind-runtime",
             post(control::rebind_node_runtime),
         )
+        .route(
+            "/nodes/{id}/runtime-root",
+            get(pages::nodes::prepare_runtime_root).post(control::prepare_node_runtime_root),
+        )
         .route("/nodes/{id}/network", post(control::update_node_network))
         .route("/nodes/{id}/rpc", post(pages::nodes::execute_node_rpc))
         .route(

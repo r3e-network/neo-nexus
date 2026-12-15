@@ -301,3 +301,197 @@ fn a_plugin_assembly_stat_failure_is_not_called_missing() {
     assert!(problem.contains("is not installed"), "{problem}");
     assert!(!problem.contains("could not be inspected"), "{problem}");
 }
+
+fn neo_cli_runtime_fixture(
+    directory: &std::path::Path,
+    source_files: &[(&str, &[u8])],
+) -> (NodeConfig, PathBuf, PathBuf) {
+    let source = directory.join("shared-neo-cli");
+    for (relative, bytes) in source_files {
+        let path = source.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&path, bytes).unwrap();
+    }
+    let repository = Repository::open(directory.join("runtime-workspace.db")).unwrap();
+    let node = repository
+        .create_node(NewNode {
+            name: "neo-cli signer".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: source.join("neo-cli.dll"),
+            args: Vec::new(),
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 21332,
+            p2p_port: 21333,
+            ws_port: None,
+        })
+        .unwrap();
+    let working_dir = directory.join("nodes").join(&node.id);
+    (node, source, working_dir)
+}
+
+#[test]
+fn a_per_node_runtime_plan_copies_the_tree_beside_the_binary() {
+    let directory = tempfile::tempdir().unwrap();
+    let (node, source, working_dir) = neo_cli_runtime_fixture(
+        directory.path(),
+        &[
+            ("neo-cli.dll", b"runtime binary"),
+            ("neo.dll", b"runtime library"),
+            ("Plugins/DBFTPlugin/DBFTPlugin.dll", b"dbft plugin"),
+        ],
+    );
+    let plan =
+        NeoCliRuntimeRootPlan::inspect(&node, Some(NodeRole::Consensus), &working_dir).unwrap();
+    assert_eq!(plan.source_root(), std::fs::canonicalize(&source).unwrap());
+    let expected_binary = working_dir.join("neo-cli.dll");
+    assert_eq!(plan.target_binary(), expected_binary);
+    assert_eq!(plan.copies, 3);
+    assert_eq!(plan.identical, 0);
+    assert_eq!(plan.preserved, 0);
+    let expected_bytes =
+        (b"runtime binary".len() + b"runtime library".len() + b"dbft plugin".len()) as u64;
+    assert_eq!(plan.copy_bytes, expected_bytes);
+
+    let receipt = plan.apply().unwrap();
+    assert_eq!(receipt.copied_files, 3);
+    assert_eq!(receipt.copied_bytes, expected_bytes);
+    assert_eq!(
+        std::fs::read(working_dir.join("neo-cli.dll")).unwrap(),
+        b"runtime binary"
+    );
+    assert_eq!(
+        std::fs::read(working_dir.join("neo.dll")).unwrap(),
+        b"runtime library"
+    );
+    assert_eq!(
+        std::fs::read(working_dir.join("Plugins/DBFTPlugin/DBFTPlugin.dll")).unwrap(),
+        b"dbft plugin"
+    );
+    assert_eq!(
+        std::fs::read(source.join("neo-cli.dll")).unwrap(),
+        b"runtime binary"
+    );
+    let mut updated = node.clone();
+    updated.binary_path = receipt.target_binary.clone();
+    assert_eq!(
+        check_neo_cli_signing_runtime_root(&updated, Some(NodeRole::Consensus), &working_dir),
+        None
+    );
+    let error = NeoCliRuntimeRootPlan::inspect(&updated, Some(NodeRole::Consensus), &working_dir)
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(error.contains("no per-node copy is needed"), "{error}");
+}
+
+#[test]
+fn a_per_node_runtime_plan_keeps_existing_configuration_and_identical_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let (node, _source, working_dir) = neo_cli_runtime_fixture(
+        directory.path(),
+        &[
+            ("neo-cli.dll", b"runtime binary"),
+            ("Plugins/DBFTPlugin/DBFTPlugin.dll", b"dbft plugin"),
+            ("config.json", b"runtime default config"),
+        ],
+    );
+    std::fs::create_dir_all(&working_dir).unwrap();
+    std::fs::write(working_dir.join("config.json"), b"operator config").unwrap();
+    std::fs::write(working_dir.join("neo-cli.dll"), b"runtime binary").unwrap();
+
+    let plan =
+        NeoCliRuntimeRootPlan::inspect(&node, Some(NodeRole::Consensus), &working_dir).unwrap();
+    assert_eq!(plan.copies, 1);
+    assert_eq!(plan.identical, 1);
+    assert_eq!(plan.preserved, 1);
+    let receipt = plan.apply().unwrap();
+    assert_eq!(receipt.copied_files, 1);
+    assert_eq!(receipt.reused_files, 1);
+    assert_eq!(receipt.preserved_files, 1);
+    assert_eq!(
+        std::fs::read(working_dir.join("config.json")).unwrap(),
+        b"operator config"
+    );
+    assert_eq!(
+        std::fs::read(working_dir.join("Plugins/DBFTPlugin/DBFTPlugin.dll")).unwrap(),
+        b"dbft plugin"
+    );
+}
+
+#[test]
+fn a_per_node_runtime_plan_refuses_conflicts_and_missing_plugins() {
+    let directory = tempfile::tempdir().unwrap();
+    let (node, _source, working_dir) = neo_cli_runtime_fixture(
+        directory.path(),
+        &[
+            ("neo-cli.dll", b"runtime binary"),
+            ("Plugins/DBFTPlugin/DBFTPlugin.dll", b"dbft plugin"),
+        ],
+    );
+    std::fs::create_dir_all(working_dir.join("Plugins/DBFTPlugin")).unwrap();
+    std::fs::write(
+        working_dir.join("Plugins/DBFTPlugin/DBFTPlugin.dll"),
+        b"other plugin build",
+    )
+    .unwrap();
+    let error = NeoCliRuntimeRootPlan::inspect(&node, Some(NodeRole::Consensus), &working_dir)
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(
+        error.contains("already exists with different contents"),
+        "{error}"
+    );
+    assert_eq!(
+        std::fs::read(working_dir.join("Plugins/DBFTPlugin/DBFTPlugin.dll")).unwrap(),
+        b"other plugin build"
+    );
+    let error = NeoCliRuntimeRootPlan::inspect(&node, Some(NodeRole::Observer), &working_dir)
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(error.contains("no signing duty"), "{error}");
+
+    let bare = tempfile::tempdir().unwrap();
+    let (bare_node, _bare_source, bare_working) =
+        neo_cli_runtime_fixture(bare.path(), &[("neo-cli.dll", b"runtime binary")]);
+    let error =
+        NeoCliRuntimeRootPlan::inspect(&bare_node, Some(NodeRole::Consensus), &bare_working)
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+    assert!(error.contains("no DBFTPlugin plugin assembly"), "{error}");
+}
+
+#[test]
+fn a_per_node_runtime_receipt_rollback_removes_only_what_it_created() {
+    let directory = tempfile::tempdir().unwrap();
+    let (node, source, working_dir) = neo_cli_runtime_fixture(
+        directory.path(),
+        &[
+            ("neo-cli.dll", b"runtime binary"),
+            ("Plugins/DBFTPlugin/DBFTPlugin.dll", b"dbft plugin"),
+        ],
+    );
+    std::fs::create_dir_all(&working_dir).unwrap();
+    std::fs::write(working_dir.join("config.json"), b"operator config").unwrap();
+    let plan =
+        NeoCliRuntimeRootPlan::inspect(&node, Some(NodeRole::Consensus), &working_dir).unwrap();
+    let receipt = plan.apply().unwrap();
+    assert!(working_dir.join("neo-cli.dll").is_file());
+    receipt.rollback();
+    assert!(!working_dir.join("neo-cli.dll").exists());
+    assert!(!working_dir.join("Plugins").exists());
+    assert_eq!(
+        std::fs::read(working_dir.join("config.json")).unwrap(),
+        b"operator config"
+    );
+    assert_eq!(
+        std::fs::read(source.join("neo-cli.dll")).unwrap(),
+        b"runtime binary"
+    );
+}

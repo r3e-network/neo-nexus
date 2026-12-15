@@ -65,9 +65,10 @@ is the fourth: *core capability ⇒ declared surfaces*.
 * **G23** — partly. WebSocket is now actually requested for Neo X geth. Peer
   lists are still empty, `NodeConfig` still has no peer field, and reth gets no
   WebSocket or API flags.
-* **G24** — partly. The neo-cli runtime-root gate runs in readiness. Nothing in
-  the console places a per-node neo-cli runtime tree, so the refusal still has no
-  in-console remedy.
+* **G24** — closed in the hundred and sixty-fifth round: the node security tab
+  links a confirmation page and POST that copy the runtime tree beside the
+  binary into the node's working directory, refuse links, missing plugin
+  assemblies and conflicting runtime files, and repoint the node at its copy.
 * **G28** — partly. Backends load from a registry document, key ids are shown,
   and single-key backends fill themselves in. What remains is registering a
   backend from the console: no route creates a `SignerBackendProfile`, and the
@@ -659,6 +660,25 @@ Nothing in them is open work.
   managed config and requires `ApplicationConfiguration.Consensus.Enabled`
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
+### Closed in the hundred and sixty-fifth round
+
+* **The neo-cli signing runtime-root refusal had no in-console remedy.** A
+  neo-cli node with a signing duty refused to launch when its binary lived in a
+  shared runtime directory, because plugins load beside the binary while
+  NeoNexus writes isolated plugin config under the node working directory. The
+  node security tab now links to a confirmation page that previews the copy, and
+  the POST copies the runtime tree beside the binary into the node directory,
+  refusing symbolic links, missing role plugin assemblies and conflicting
+  runtime files while leaving existing non-runtime files untouched, then points
+  the node at the copy and journals `node-updated`. A running node or a node
+  with a managed runtime change on record is refused. The shared runtime stays
+  intact.
+* **One core test and two web tests pin it**: the plan copies nested files,
+  reuses identical files, preserves operator config, refuses conflicting
+  plugins and missing assemblies, and rolls back only what it created; the web
+  flow checks the security link, the confirmation, the copied tree, the updated
+  binary path, the cleared finding, and the running-node and conflict refusals.
+  Reverted, the conflict test and the security link fail.
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

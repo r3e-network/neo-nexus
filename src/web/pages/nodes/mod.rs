@@ -13,6 +13,7 @@ mod detail_tabs;
 mod hermes_skills;
 mod iac_spec;
 mod list;
+mod runtime_root;
 
 pub use activity::instance_activity_card;
 pub(crate) use binding::{plan_signer_binding, plan_wallet_binding};
@@ -28,6 +29,7 @@ pub use iac_spec::{
     iac_spec_card, IacFormat,
 };
 pub use list::{node_list, resolve_density, NodeListQuery};
+pub use runtime_root::prepare_runtime_root;
 
 use crate::types::NodeConfig;
 

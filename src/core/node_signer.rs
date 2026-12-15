@@ -8,7 +8,7 @@
 
 mod neo_rs;
 pub use neo_rs::NeoRsUnlock;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
@@ -742,6 +742,514 @@ fn ensure_neo_cli_runtime_root(
         }
     }
     Ok(())
+}
+
+/// Whether a node duty has a neo-cli signer plugin that can live in a
+/// per-node runtime tree.
+pub fn supports_per_node_runtime(role: Option<NodeRole>) -> bool {
+    role.filter(|role| role.requires_signer())
+        .and_then(|role| role_plugin_name(role).ok())
+        .is_some()
+}
+
+/// A per-node neo-cli runtime tree, inspected before anything is copied.
+///
+/// A neo-cli signing node loads its plugin assemblies from beside its binary,
+/// while NeoNexus writes that node's isolated plugin configuration under the
+/// node working directory. Copying the runtime tree into that directory is the
+/// console's answer to the refusal; this plan names every file it would create
+/// and refuses conflicts instead of overwriting a node's own files.
+#[derive(Debug, Clone)]
+pub struct NeoCliRuntimeRootPlan {
+    source_root: PathBuf,
+    working_dir: PathBuf,
+    target_binary: PathBuf,
+    plugin: &'static str,
+    files: Vec<PlannedRuntimeFile>,
+    directories_to_create: Vec<PathBuf>,
+    pub copies: usize,
+    pub identical: usize,
+    pub preserved: usize,
+    pub copy_bytes: u64,
+}
+
+#[derive(Debug, Clone)]
+struct PlannedRuntimeFile {
+    relative: PathBuf,
+    source: PathBuf,
+    destination: PathBuf,
+    bytes: u64,
+    action: RuntimeFileAction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RuntimeFileAction {
+    Copy,
+    Identical,
+    Preserve,
+}
+
+/// The files and directories a prepared runtime tree created.
+#[derive(Debug, Clone)]
+pub struct NeoCliRuntimeRootReceipt {
+    pub target_binary: PathBuf,
+    pub copied_files: usize,
+    pub copied_bytes: u64,
+    pub reused_files: usize,
+    pub preserved_files: usize,
+    created_files: Vec<PathBuf>,
+    created_dirs: Vec<PathBuf>,
+}
+
+impl NeoCliRuntimeRootReceipt {
+    /// Remove only what this preparation created. Existing files and
+    /// directories in the node working directory are left alone.
+    pub fn rollback(&self) {
+        for file in self.created_files.iter().rev() {
+            let _ = std::fs::remove_file(file);
+        }
+        for directory in self.created_dirs.iter().rev() {
+            let _ = std::fs::remove_dir(directory);
+        }
+    }
+}
+
+impl NeoCliRuntimeRootPlan {
+    pub fn source_root(&self) -> &Path {
+        &self.source_root
+    }
+
+    pub fn working_dir(&self) -> &Path {
+        &self.working_dir
+    }
+
+    pub fn target_binary(&self) -> &Path {
+        &self.target_binary
+    }
+
+    pub fn plugin(&self) -> &'static str {
+        self.plugin
+    }
+
+    /// Inspect the runtime beside this node's binary and the destination
+    /// directory without changing either.
+    pub fn inspect(node: &NodeConfig, role: Option<NodeRole>, working_dir: &Path) -> Result<Self> {
+        anyhow::ensure!(
+            node.node_type == NodeType::NeoCli,
+            "only a neo-cli node can use a per-node runtime tree"
+        );
+        let role = role.filter(|role| role.requires_signer()).context(
+            "this node has no signing duty that loads neo-cli plugins beside its binary",
+        )?;
+        let plugin = role_plugin_name(role)?;
+        let resolved = resolve_command_path(&node.binary_path).with_context(|| {
+            format!(
+                "neo-cli runtime {} could not be resolved",
+                node.binary_path.display()
+            )
+        })?;
+        let binary = std::fs::canonicalize(&resolved)
+            .with_context(|| format!("failed to resolve neo-cli runtime {}", resolved.display()))?;
+        let binary_name = binary
+            .file_name()
+            .context("neo-cli runtime has no file name")?;
+        let source_root = binary
+            .parent()
+            .context("neo-cli runtime has no parent directory")?;
+        match std::fs::symlink_metadata(working_dir) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                anyhow::bail!(
+                    "node working directory {} is a symbolic link; refusing to copy a runtime through it",
+                    working_dir.display()
+                );
+            }
+            Ok(meta) if !meta.is_dir() => {
+                anyhow::bail!(
+                    "node working directory {} exists and is not a directory",
+                    working_dir.display()
+                );
+            }
+            Ok(_) => {
+                let resolved_working_dir =
+                    std::fs::canonicalize(working_dir).with_context(|| {
+                        format!(
+                            "failed to resolve node working directory {}",
+                            working_dir.display()
+                        )
+                    })?;
+                if same_path(source_root, &resolved_working_dir) {
+                    anyhow::bail!(
+                        "node {} already loads plugins beside its binary in {}; no per-node copy is needed",
+                        node.name,
+                        working_dir.display()
+                    );
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                anyhow::bail!(
+                    "node working directory {} could not be inspected ({error})",
+                    working_dir.display()
+                );
+            }
+        }
+        let mut files = Vec::new();
+        let mut directories = Vec::new();
+        collect_runtime_tree(source_root, Path::new(""), &mut files, &mut directories)?;
+        let required = PathBuf::from("Plugins")
+            .join(plugin)
+            .join(format!("{plugin}.dll"));
+        anyhow::ensure!(
+            files
+                .iter()
+                .any(|file| file.relative.as_path() == required.as_path()),
+            "the runtime root {} has no {plugin} plugin assembly at {}; place a complete neo-cli runtime there before preparing the per-node copy",
+            source_root.display(),
+            required.display()
+        );
+        let mut directories_to_create = Vec::new();
+        for relative in &directories {
+            let destination = working_dir.join(relative);
+            match std::fs::symlink_metadata(&destination) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    anyhow::bail!(
+                        "destination {} is a symbolic link; refusing to copy through it",
+                        destination.display()
+                    );
+                }
+                Ok(meta) if !meta.is_dir() => {
+                    anyhow::bail!(
+                        "destination {} exists and is not a directory; the runtime tree needs a directory there",
+                        destination.display()
+                    );
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    directories_to_create.push(destination);
+                }
+                Err(error) => {
+                    anyhow::bail!(
+                        "destination {} could not be inspected ({error})",
+                        destination.display()
+                    );
+                }
+            }
+        }
+        let binary_name_path = Path::new(binary_name);
+        let mut copies = 0usize;
+        let mut identical = 0usize;
+        let mut preserved = 0usize;
+        let mut copy_bytes = 0u64;
+        for file in &mut files {
+            let destination = working_dir.join(&file.relative);
+            match std::fs::symlink_metadata(&destination) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    anyhow::bail!(
+                        "destination {} is a symbolic link; refusing to copy through it",
+                        destination.display()
+                    );
+                }
+                Ok(meta) if meta.is_dir() => {
+                    anyhow::bail!(
+                        "destination {} is a directory where the runtime tree needs the file {}",
+                        destination.display(),
+                        file.relative.display()
+                    );
+                }
+                Ok(meta) if meta.is_file() => {
+                    if meta.len() == file.bytes && files_identical(&file.source, &destination)? {
+                        file.action = RuntimeFileAction::Identical;
+                        identical += 1;
+                    } else if runtime_artifact(&file.relative, binary_name_path) {
+                        anyhow::bail!(
+                            "destination {} already exists with different contents; move it aside before preparing the per-node runtime so two runtime versions are not mixed",
+                            destination.display()
+                        );
+                    } else {
+                        file.action = RuntimeFileAction::Preserve;
+                        preserved += 1;
+                    }
+                }
+                Ok(_) => {
+                    anyhow::bail!(
+                        "destination {} is not a regular file",
+                        destination.display()
+                    );
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    file.action = RuntimeFileAction::Copy;
+                    copies += 1;
+                    copy_bytes = copy_bytes
+                        .checked_add(file.bytes)
+                        .context("runtime copy size overflowed")?;
+                }
+                Err(error) => {
+                    anyhow::bail!(
+                        "destination {} could not be inspected ({error})",
+                        destination.display()
+                    );
+                }
+            }
+            file.destination = destination;
+        }
+        Ok(Self {
+            source_root: source_root.to_path_buf(),
+            working_dir: working_dir.to_path_buf(),
+            target_binary: working_dir.join(binary_name),
+            plugin,
+            files,
+            directories_to_create,
+            copies,
+            identical,
+            preserved,
+            copy_bytes,
+        })
+    }
+
+    /// Copy the files this plan marked for copying, creating the destination
+    /// tree. On failure everything this call created is removed again.
+    pub fn apply(&self) -> Result<NeoCliRuntimeRootReceipt> {
+        let mut created_files: Vec<PathBuf> = Vec::new();
+        let mut created_dirs: Vec<PathBuf> = Vec::new();
+        let outcome = (|| -> Result<(usize, u64)> {
+            match std::fs::symlink_metadata(&self.working_dir) {
+                Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                    anyhow::bail!(
+                        "node working directory {} changed while the runtime was being prepared",
+                        self.working_dir.display()
+                    );
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    std::fs::create_dir_all(&self.working_dir).with_context(|| {
+                        format!(
+                            "failed to create node working directory {}",
+                            self.working_dir.display()
+                        )
+                    })?;
+                }
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "node working directory {} could not be inspected",
+                            self.working_dir.display()
+                        )
+                    });
+                }
+            }
+            for directory in &self.directories_to_create {
+                match std::fs::create_dir(directory) {
+                    Ok(()) => created_dirs.push(directory.clone()),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let metadata = std::fs::symlink_metadata(directory).with_context(|| {
+                            format!("destination {} could not be inspected", directory.display())
+                        })?;
+                        anyhow::ensure!(
+                            metadata.is_dir() && !metadata.file_type().is_symlink(),
+                            "destination {} changed while the runtime was being prepared",
+                            directory.display()
+                        );
+                    }
+                    Err(error) => {
+                        return Err(error).with_context(|| {
+                            format!("failed to create runtime directory {}", directory.display())
+                        });
+                    }
+                }
+            }
+            let mut copied = 0usize;
+            let mut copied_bytes = 0u64;
+            for file in &self.files {
+                if file.action != RuntimeFileAction::Copy {
+                    continue;
+                }
+                let mut source = std::fs::File::open(&file.source).with_context(|| {
+                    format!("failed to open runtime file {}", file.source.display())
+                })?;
+                let mut target = match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&file.destination)
+                {
+                    Ok(target) => target,
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        anyhow::bail!(
+                            "destination {} appeared while the runtime was being copied; move it aside and try again",
+                            file.destination.display()
+                        );
+                    }
+                    Err(error) => {
+                        return Err(error).with_context(|| {
+                            format!("failed to create {}", file.destination.display())
+                        });
+                    }
+                };
+                created_files.push(file.destination.clone());
+                let written = std::io::copy(&mut source, &mut target).with_context(|| {
+                    format!(
+                        "failed to copy {} to {}",
+                        file.source.display(),
+                        file.destination.display()
+                    )
+                })?;
+                anyhow::ensure!(
+                    written == file.bytes,
+                    "runtime file {} changed while it was being copied",
+                    file.source.display()
+                );
+                drop(target);
+                let permissions = std::fs::metadata(&file.source)
+                    .with_context(|| format!("failed to inspect {}", file.source.display()))?
+                    .permissions();
+                std::fs::set_permissions(&file.destination, permissions).with_context(|| {
+                    format!(
+                        "failed to preserve permissions on {}",
+                        file.destination.display()
+                    )
+                })?;
+                copied += 1;
+                copied_bytes = copied_bytes
+                    .checked_add(written)
+                    .context("runtime copy size overflowed")?;
+            }
+            Ok((copied, copied_bytes))
+        })();
+        match outcome {
+            Ok((copied_files, copied_bytes)) => Ok(NeoCliRuntimeRootReceipt {
+                target_binary: self.target_binary.clone(),
+                copied_files,
+                copied_bytes,
+                reused_files: self.identical,
+                preserved_files: self.preserved,
+                created_files,
+                created_dirs,
+            }),
+            Err(error) => {
+                for file in created_files.iter().rev() {
+                    let _ = std::fs::remove_file(file);
+                }
+                for directory in created_dirs.iter().rev() {
+                    let _ = std::fs::remove_dir(directory);
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
+fn collect_runtime_tree(
+    root: &Path,
+    relative: &Path,
+    files: &mut Vec<PlannedRuntimeFile>,
+    directories: &mut Vec<PathBuf>,
+) -> Result<()> {
+    let directory = root.join(relative);
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&directory)
+        .with_context(|| format!("failed to read runtime directory {}", directory.display()))?
+    {
+        entries.push(entry.with_context(|| {
+            format!(
+                "failed to read a runtime entry under {}",
+                directory.display()
+            )
+        })?);
+    }
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let child_relative = relative.join(entry.file_name());
+        let source = root.join(&child_relative);
+        let metadata = std::fs::symlink_metadata(&source).with_context(|| {
+            format!("runtime entry {} could not be inspected", source.display())
+        })?;
+        let kind = metadata.file_type();
+        if kind.is_symlink() {
+            anyhow::bail!(
+                "the runtime tree contains a symbolic link at {}; refusing to copy a linked runtime tree",
+                source.display()
+            );
+        }
+        if kind.is_dir() {
+            directories.push(child_relative.clone());
+            collect_runtime_tree(root, &child_relative, files, directories)?;
+        } else if kind.is_file() {
+            files.push(PlannedRuntimeFile {
+                relative: child_relative,
+                source,
+                destination: PathBuf::new(),
+                bytes: metadata.len(),
+                action: RuntimeFileAction::Copy,
+            });
+        } else {
+            anyhow::bail!(
+                "the runtime tree contains a non-file entry at {}",
+                source.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn runtime_artifact(relative: &Path, binary_name: &Path) -> bool {
+    if relative == binary_name {
+        return true;
+    }
+    let name = relative
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if name.ends_with(".deps.json") || name.ends_with(".runtimeconfig.json") {
+        return true;
+    }
+    relative
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "dll" | "exe" | "so" | "dylib"
+            )
+        })
+}
+
+fn files_identical(left: &Path, right: &Path) -> Result<bool> {
+    let left_meta =
+        std::fs::metadata(left).with_context(|| format!("failed to inspect {}", left.display()))?;
+    let right_meta = std::fs::metadata(right)
+        .with_context(|| format!("failed to inspect {}", right.display()))?;
+    if left_meta.len() != right_meta.len() {
+        return Ok(false);
+    }
+    let mut left_file =
+        std::fs::File::open(left).with_context(|| format!("failed to open {}", left.display()))?;
+    let mut right_file = std::fs::File::open(right)
+        .with_context(|| format!("failed to open {}", right.display()))?;
+    let mut left_buffer = [0u8; 64 * 1024];
+    let mut right_buffer = [0u8; 64 * 1024];
+    loop {
+        let read = read_up_to(&mut left_file, &mut left_buffer)?;
+        if read == 0 {
+            return Ok(read_up_to(&mut right_file, &mut right_buffer)? == 0);
+        }
+        let other = read_up_to(&mut right_file, &mut right_buffer)?;
+        if other != read || left_buffer[..read] != right_buffer[..other] {
+            return Ok(false);
+        }
+    }
+}
+
+fn read_up_to(file: &mut std::fs::File, buffer: &mut [u8]) -> Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match std::io::Read::read(file, &mut buffer[filled..]) {
+            Ok(0) => break,
+            Ok(count) => filled += count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error).context("failed to compare runtime files"),
+        }
+    }
+    Ok(filled)
 }
 
 #[cfg(windows)]

@@ -23,8 +23,9 @@ pub use maintenance::{
     BackupImportForm, ClearLogsForm,
 };
 pub use node::{
-    batch_node_action, node_restart, node_start, node_stop, rebind_node_runtime, smoke_test_node,
-    toggle_restart_hold, update_node_network, NodeNetworkForm, RebindRuntimeForm,
+    batch_node_action, node_restart, node_start, node_stop, prepare_node_runtime_root,
+    rebind_node_runtime, smoke_test_node, toggle_restart_hold, update_node_network,
+    NodeNetworkForm, RebindRuntimeForm,
 };
 pub use release::{verify_release_package, ReleaseVerifyForm};
 pub use settings::{

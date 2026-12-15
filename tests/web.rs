@@ -15758,3 +15758,256 @@ fn a_failed_workspace_integrity_check_says_what_is_missing() {
         "the failure must name the missing table: {page}"
     );
 }
+
+/// A neo-cli signing node loads plugins beside its binary, but NeoNexus writes
+/// its isolated plugin configuration under the node working directory. The
+/// readiness check refused such a node with no in-console remedy: this copies
+/// the runtime tree beside the binary into the node directory and points the
+/// node at that copy, then the finding clears and the shared root is intact.
+#[test]
+fn a_neo_cli_signing_node_prepares_its_per_node_runtime_from_the_console() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let shared = server.state.data_dir.join("shared-neo-cli");
+    std::fs::create_dir_all(shared.join("Plugins").join("DBFTPlugin")).expect("runtime tree");
+    std::fs::write(shared.join("neo-cli.dll"), b"shared runtime binary").expect("write binary");
+    std::fs::write(
+        shared.join("Plugins/DBFTPlugin/DBFTPlugin.dll"),
+        b"dbft plugin",
+    )
+    .expect("write plugin");
+
+    let repository = Repository::open(&server.db_path).expect("reopen workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "neo-cli signer".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: shared.join("neo-cli.dll"),
+            args: Vec::new(),
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32832,
+            p2p_port: 32833,
+            ws_port: None,
+        })
+        .expect("create node");
+    repository
+        .set_node_role(&node.id, Some(NodeRole::Consensus))
+        .expect("assign consensus duty");
+    repository
+        .set_plugin_enabled(&node.id, neo_nexus::catalog::PluginId::DBFTPlugin, true)
+        .expect("enable the dbft plugin");
+    drop(repository);
+
+    let security = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}?tab=tab-security", node.id),
+    )
+    .into_string()
+    .expect("security tab");
+    assert!(
+        security.contains("place a per-node neo-cli runtime"),
+        "the security tab must still state the runtime root finding: {security}"
+    );
+    let remedy = format!("/nodes/{}/runtime-root", node.id);
+    assert!(
+        security.contains(&format!("href='{remedy}'"))
+            || security.contains(&format!("href=\"{remedy}\"")),
+        "the security tab must link to the per-node runtime remedy: {security}"
+    );
+
+    let confirm = get_page(&http, &session, &format!("{base}{remedy}"))
+        .into_string()
+        .expect("confirmation page");
+    assert!(
+        confirm.contains("shared-neo-cli"),
+        "the confirmation must name the source runtime root: {confirm}"
+    );
+    assert!(
+        confirm.contains("Plugins/DBFTPlugin/DBFTPlugin.dll is present"),
+        "the confirmation must name the required plugin assembly: {confirm}"
+    );
+    assert!(
+        confirm.contains(&format!("action=\"{remedy}\"")),
+        "the confirmation must offer the prepare form: {confirm}"
+    );
+
+    let response = post_form_as(&http, &session, &format!("{base}{remedy}"), "");
+    assert_eq!(
+        response.status(),
+        303,
+        "the prepare answers with its outcome"
+    );
+    let location = response
+        .header("location")
+        .expect("redirect target")
+        .to_string();
+    assert!(
+        location.contains("tab=tab-security"),
+        "the outcome returns to the security tab: {location}"
+    );
+
+    let working_dir =
+        neo_nexus::types::node_workspace_path(server.state.data_dir.join("nodes"), &node.id)
+            .expect("node working directory");
+    let copied_binary = working_dir.join("neo-cli.dll");
+    assert_eq!(
+        std::fs::read(&copied_binary).expect("copied binary"),
+        b"shared runtime binary"
+    );
+    assert_eq!(
+        std::fs::read(working_dir.join("Plugins/DBFTPlugin/DBFTPlugin.dll"))
+            .expect("copied plugin"),
+        b"dbft plugin"
+    );
+    assert!(
+        shared.join("neo-cli.dll").is_file(),
+        "the shared runtime binary must stay where it was"
+    );
+    let repository = Repository::open(&server.db_path).expect("reopen workspace");
+    let updated = repository
+        .list_nodes()
+        .expect("nodes")
+        .into_iter()
+        .find(|candidate| candidate.id == node.id)
+        .expect("the node is still there");
+    assert_eq!(updated.binary_path, copied_binary);
+
+    let after = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}?tab=tab-security", node.id),
+    )
+    .into_string()
+    .expect("security tab");
+    assert!(
+        after.contains("Neo-CLI signing runtime root: matches isolated node working directory."),
+        "the finding must clear after the runtime tree is placed: {after}"
+    );
+    assert!(
+        !after.contains("place a per-node neo-cli runtime"),
+        "the refusal must be gone once the node has its per-node runtime: {after}"
+    );
+}
+
+/// The prepare flow refuses a running node and a conflicting runtime file, and
+/// leaves both the node's binary path and the conflicting file untouched.
+#[test]
+fn preparing_a_per_node_runtime_refuses_a_running_node_and_a_conflicting_file() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let shared = server.state.data_dir.join("shared-neo-cli");
+    std::fs::create_dir_all(shared.join("Plugins").join("DBFTPlugin")).expect("runtime tree");
+    std::fs::write(shared.join("neo-cli.dll"), b"shared runtime binary").expect("write binary");
+    std::fs::write(
+        shared.join("Plugins/DBFTPlugin/DBFTPlugin.dll"),
+        b"dbft plugin",
+    )
+    .expect("write plugin");
+
+    let repository = Repository::open(&server.db_path).expect("reopen workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "neo-cli signer".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: shared.join("neo-cli.dll"),
+            args: Vec::new(),
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32932,
+            p2p_port: 32933,
+            ws_port: None,
+        })
+        .expect("create node");
+    repository
+        .set_node_role(&node.id, Some(NodeRole::Consensus))
+        .expect("assign consensus duty");
+    repository
+        .set_plugin_enabled(&node.id, neo_nexus::catalog::PluginId::DBFTPlugin, true)
+        .expect("enable the dbft plugin");
+    repository
+        .update_node_status(&node.id, NodeStatus::Running, Some(43435))
+        .expect("mark running");
+    drop(repository);
+
+    let remedy = format!("/nodes/{}/runtime-root", node.id);
+    let form_action = format!("action=\"{remedy}\"");
+    let confirm = get_page(&http, &session, &format!("{base}{remedy}"))
+        .into_string()
+        .expect("confirmation page");
+    assert!(
+        confirm.contains("Stop the node before preparing its per-node runtime"),
+        "a running node must be told to stop first: {confirm}"
+    );
+    assert!(
+        !confirm.contains(&form_action),
+        "a running node must not be offered the prepare form: {confirm}"
+    );
+    let refused = post_form_as(&http, &session, &format!("{base}{remedy}"), "");
+    assert_eq!(
+        refused.status(),
+        303,
+        "the refusal answers with its outcome"
+    );
+
+    let working_dir =
+        neo_nexus::types::node_workspace_path(server.state.data_dir.join("nodes"), &node.id)
+            .expect("node working directory");
+    let repository = Repository::open(&server.db_path).expect("reopen workspace");
+    let unchanged = repository
+        .list_nodes()
+        .expect("nodes")
+        .into_iter()
+        .find(|candidate| candidate.id == node.id)
+        .expect("the node is still there");
+    assert_eq!(unchanged.binary_path, shared.join("neo-cli.dll"));
+    assert!(!working_dir.join("neo-cli.dll").exists());
+    repository
+        .update_node_status(&node.id, NodeStatus::Stopped, None)
+        .expect("mark stopped");
+    drop(repository);
+
+    std::fs::create_dir_all(working_dir.join("Plugins/DBFTPlugin")).expect("existing plugin dir");
+    std::fs::write(
+        working_dir.join("Plugins/DBFTPlugin/DBFTPlugin.dll"),
+        b"conflicting plugin build",
+    )
+    .expect("write conflicting plugin");
+    let conflict = get_page(&http, &session, &format!("{base}{remedy}"))
+        .into_string()
+        .expect("confirmation page");
+    assert!(
+        conflict.contains("already exists with different contents"),
+        "a conflicting runtime file must be named: {conflict}"
+    );
+    assert!(
+        !conflict.contains(&form_action),
+        "a conflicting runtime tree must not be offered the form: {conflict}"
+    );
+    let refused = post_form_as(&http, &session, &format!("{base}{remedy}"), "");
+    assert_eq!(
+        refused.status(),
+        303,
+        "the refusal answers with its outcome"
+    );
+    let repository = Repository::open(&server.db_path).expect("reopen workspace");
+    let unchanged = repository
+        .list_nodes()
+        .expect("nodes")
+        .into_iter()
+        .find(|candidate| candidate.id == node.id)
+        .expect("the node is still there");
+    assert_eq!(unchanged.binary_path, shared.join("neo-cli.dll"));
+    assert_eq!(
+        std::fs::read(working_dir.join("Plugins/DBFTPlugin/DBFTPlugin.dll"))
+            .expect("conflicting file"),
+        b"conflicting plugin build"
+    );
+}

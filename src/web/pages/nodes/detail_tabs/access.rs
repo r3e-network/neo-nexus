@@ -140,10 +140,20 @@ fn render_key_protection_posture(
             Some(dir) => match crate::core::node_signer::check_neo_cli_signing_runtime_root(
                 node, role, dir,
             ) {
-                Some(warning) => format!(
-                    r#"<div style="margin-top:8px;">{}</div>"#,
-                    html::notice("warn", &warning)
-                ),
+                Some(warning) => {
+                    let remedy = if crate::core::node_signer::supports_per_node_runtime(role) {
+                        format!(
+                            r#"<div style="margin-top:8px;"><a class="btn small" href="/nodes/{}/runtime-root">Prepare per-node runtime</a></div>"#,
+                            html::urlencoding_lite(&node.id)
+                        )
+                    } else {
+                        String::new()
+                    };
+                    format!(
+                        r#"<div style="margin-top:8px;">{}{remedy}</div>"#,
+                        html::notice("warn", &warning)
+                    )
+                }
                 None => r#"<div class="muted" style="font-size:12px; margin-top:6px;">Neo-CLI signing runtime root: matches isolated node working directory.</div>"#.to_string(),
             },
             None => String::new(),
