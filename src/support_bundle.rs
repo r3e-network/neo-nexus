@@ -1,4 +1,5 @@
 mod context;
+mod discovery;
 mod exporter;
 mod files;
 mod io;
@@ -10,6 +11,9 @@ mod render;
 #[path = "../tests/unit/support_bundle/tests.rs"]
 mod tests;
 
+pub use discovery::{
+    list_support_bundle_archives, support_bundle_archive_path, SupportBundleArchiveListing,
+};
 pub use exporter::WorkspaceSupportBundleExporter;
 pub use model::{
     SupportBundleFile, SupportBundleLogDiagnosis, SupportBundleLogDiagnosisReport,

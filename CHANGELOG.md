@@ -957,11 +957,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An unknown log level filter was silently ignored.** The Logs page and its
-  download endpoint matched any level other than warn or error as every line,
-  so a mistyped `?level=` showed or downloaded the whole window. Unknown
-  levels now render a warning naming the value and accepted choices on the
-  page, show no line there, and answer a web download with `400`.
+- **An exported support bundle could not be downloaded from the console.**
+  The Operations page wrote support bundles to the export directory but only
+  returned the host path in a flash, so an operator without a shell still
+  could not attach the archive to a ticket. The page now lists exported
+  support bundle archives newest first with a download endpoint that serves
+  only regular bundle archives from that directory and refuses other names,
+  temporary files, directories, symlinks and path traversal.
 
 ### Removed
 

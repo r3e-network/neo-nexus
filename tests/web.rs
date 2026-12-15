@@ -22446,3 +22446,99 @@ fn an_unknown_log_level_filter_is_reported() {
         "an unknown level filter is refused on download"
     );
 }
+#[test]
+fn operators_can_download_an_exported_support_bundle_archive() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let export_dir = server.state.workspace_child_dir("export").join("support");
+    std::fs::create_dir_all(&export_dir).expect("support dir");
+    std::fs::write(
+        export_dir.join("neo-nexus-support-bundle-100.zip"),
+        b"bundle-bytes",
+    )
+    .expect("older bundle");
+    std::fs::write(
+        export_dir.join("neo-nexus-support-bundle-200-1.zip"),
+        b"newer",
+    )
+    .expect("newer bundle");
+    std::fs::write(export_dir.join("notes.zip"), b"notes").expect("unrelated");
+    std::fs::write(
+        export_dir.join("neo-nexus-support-bundle-300.zip.tmp"),
+        b"tmp",
+    )
+    .expect("temp");
+    std::fs::create_dir_all(export_dir.join("neo-nexus-support-bundle-400.zip"))
+        .expect("directory");
+    let page = get_page(&http, &session, &format!("{base}/operations"))
+        .into_string()
+        .expect("operations page");
+    assert!(page.contains("Support bundles"), "{page}");
+    assert!(
+        page.contains(r#"href="/operations/support-bundles/neo-nexus-support-bundle-200-1.zip""#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"href="/operations/support-bundles/neo-nexus-support-bundle-100.zip""#),
+        "{page}"
+    );
+    assert!(!page.contains("notes.zip"), "{page}");
+    assert!(!page.contains("neo-nexus-support-bundle-300"), "{page}");
+    assert!(!page.contains("neo-nexus-support-bundle-400"), "{page}");
+    let newer = page
+        .find("neo-nexus-support-bundle-200-1.zip")
+        .expect("newer");
+    let older = page
+        .find("neo-nexus-support-bundle-100.zip")
+        .expect("older");
+    assert!(newer < older, "newest bundle must be listed first: {page}");
+    let download = into_response(
+        http.get(&format!(
+            "{base}/operations/support-bundles/neo-nexus-support-bundle-100.zip"
+        ))
+        .set("cookie", &session)
+        .call(),
+    );
+    assert_eq!(download.status(), 200);
+    assert_eq!(
+        download.header("content-type").unwrap_or_default(),
+        "application/zip"
+    );
+    assert!(
+        download
+            .header("content-disposition")
+            .unwrap_or_default()
+            .contains("neo-nexus-support-bundle-100.zip"),
+        "the download names the archive"
+    );
+    assert_eq!(
+        download.into_string().expect("archive body"),
+        "bundle-bytes"
+    );
+    let anonymous = into_response(
+        http.get(&format!(
+            "{base}/operations/support-bundles/neo-nexus-support-bundle-100.zip"
+        ))
+        .call(),
+    );
+    assert_ne!(
+        anonymous.status(),
+        200,
+        "an anonymous caller cannot download"
+    );
+    for name in [
+        "notes.zip",
+        "neo-nexus-support-bundle-300.zip.tmp",
+        "neo-nexus-support-bundle-400.zip",
+        "..%2Fneonexus.db",
+    ] {
+        let refused = into_response(
+            http.get(&format!("{base}/operations/support-bundles/{name}"))
+                .set("cookie", &session)
+                .call(),
+        );
+        assert_eq!(refused.status(), 404, "refused {name}");
+    }
+}

@@ -15,8 +15,8 @@ mod release;
 use axum::response::{IntoResponse, Response};
 
 pub use artifacts::{
-    check_workspace_integrity, export_readiness_report, export_support_bundle,
-    reconcile_all_configs, reconcile_node_config,
+    check_workspace_integrity, download_support_bundle, export_readiness_report,
+    export_support_bundle, reconcile_all_configs, reconcile_node_config,
 };
 pub use maintenance::{
     apply_snapshot, clear_logs, clear_node_logs, handle_backup_export, handle_backup_import,

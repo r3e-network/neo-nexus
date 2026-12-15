@@ -13,8 +13,10 @@
 //! `--reconcile-node-config` mutated a workspace with no audit entry at all,
 //! which makes the operations most worth recording the ones that left no trace.
 
+use anyhow::Context;
 use axum::{
     extract::{Path, State},
+    http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
 
@@ -42,6 +44,50 @@ pub async fn export_support_bundle(State(state): State<WebState>) -> Response {
         journal_and_return(&state_for_task, EventKind::SupportBundleExported, outcome)
     })
     .await
+}
+
+/// Download one exported support bundle archive from the support export directory.
+pub async fn download_support_bundle(
+    State(state): State<WebState>,
+    Path(file_name): Path<String>,
+) -> Response {
+    let export_dir = state.workspace_child_dir("export").join("support");
+    let download_name = file_name.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+        let path = crate::support_bundle::support_bundle_archive_path(&export_dir, &file_name)?;
+        std::fs::read(&path).with_context(|| {
+            format!(
+                "support bundle archive {} could not be read",
+                path.display()
+            )
+        })
+    })
+    .await;
+    match outcome {
+        Ok(Ok(bytes)) => {
+            let mut response = bytes.into_response();
+            let headers = response.headers_mut();
+            headers.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/zip"),
+            );
+            if let Ok(disposition) =
+                HeaderValue::from_str(&format!("attachment; filename=\"{download_name}\""))
+            {
+                headers.insert(header::CONTENT_DISPOSITION, disposition);
+            }
+            response
+        }
+        Ok(Err(error)) => {
+            log::warn!("support bundle download refused: {error:#}");
+            (StatusCode::NOT_FOUND, "support bundle archive not found").into_response()
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "support bundle download task unavailable",
+        )
+            .into_response(),
+    }
 }
 
 /// Write the readiness report the CLI has always been able to produce.

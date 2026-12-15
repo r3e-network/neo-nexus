@@ -947,6 +947,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   whole inventory under a filter the form could not display. Each unknown
   filter now renders a warning naming the value and the accepted forms and
   lists no snapshot.
+- **An unknown log level filter was silently ignored.** The Logs page and its
+  download endpoint matched any level other than warn or error as every line,
+  so a mistyped `?level=` showed or downloaded the whole window. Unknown
+  levels now render a warning naming the value and accepted choices on the
+  page, show no line there, and answer a web download with `400`.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

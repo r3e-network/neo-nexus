@@ -129,6 +129,11 @@ pub(crate) fn render(
     let opsitems_table = render_opsitems_table(&diagnostics);
     let upgrade_reviews =
         crate::core::chain_comparison::upgrade::workspace_reviews(&engine.repository, &nodes)?;
+    let bundle_dir = state.workspace_child_dir("export").join("support");
+    let bundle_panel = support_bundle_panel(
+        &bundle_dir,
+        crate::support_bundle::list_support_bundle_archives(&bundle_dir),
+    );
     let release_panel = release_panel(draft, outcome);
 
     Ok(format!(
@@ -137,6 +142,7 @@ pub(crate) fn render(
 {stats}
 {ssm_bar}
 {upgrade_panel}
+{bundle_panel}
 {release_panel}
 <section class="surface">
     <div class="section-head">
@@ -166,10 +172,54 @@ pub(crate) fn render(
         ]),
         ssm_bar = ssm_bar,
         upgrade_panel = upgrade_reviews_panel(&upgrade_reviews),
+        bundle_panel = bundle_panel,
         release_panel = release_panel,
         opsitems_table = opsitems_table,
         readiness = html::escape(readiness.trim_end()),
     ))
+}
+
+fn support_bundle_panel(
+    export_dir: &std::path::Path,
+    archives: anyhow::Result<Vec<crate::support_bundle::SupportBundleArchiveListing>>,
+) -> String {
+    let archives = match archives {
+        Err(error) => {
+            return html::notice(
+                "danger",
+                &format!(
+                    "The support bundle archives in {} could not be read: {error}",
+                    export_dir.display()
+                ),
+            );
+        }
+        Ok(archives) if archives.is_empty() => return String::new(),
+        Ok(archives) => archives,
+    };
+    let rows = archives
+        .iter()
+        .map(|archive| {
+            let link = format!(
+                r#"<a class="btn small" href="/operations/support-bundles/{}">Download</a>"#,
+                html::urlencoding_lite(&archive.file_name)
+            );
+            html::row(&[
+                html::cell(&archive.file_name),
+                html::cell(&crate::core::operations::format_bytes(archive.bytes)),
+                html::raw_cell(&crate::web::time::time_cell(archive.modified_at_unix)),
+                html::raw_cell(&link),
+            ])
+        })
+        .collect::<Vec<_>>();
+    format!(
+        r#"<section class="surface" style="margin-top: 16px;">
+    <div class="section-head">
+        <h2>Support bundles</h2>
+    </div>
+    {}
+</section>"#,
+        html::table(&["Archive", "Size", "Modified", "Actions"], &rows)
+    )
 }
 
 fn upgrade_reviews_panel(reviews: &serde_json::Value) -> String {

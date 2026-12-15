@@ -450,3 +450,22 @@ Nothing in this archive is open work; earlier closures stay in
   states the confirmation remains valid and never calls it expired, and the
   assistant page still offers the same nonce and approval. Rendering the kept
   refusal as spent, the assertion fails.
+
+### Closed in the two hundred and seventy-sixth round
+
+* **The console could add and remove signer backends but not choose the
+  console or relay route.** `/signer/backends` now shows Use as console, Use as
+  relay and Clear buttons for eligible profiles, edits only the top-level
+  `console_backend` / `relay_backend` key in the registry preamble while
+  keeping comments, validates and opens the staged document before replacing
+  it, rejects a local signer as console or a non-service as relay, swaps the
+  reloaded registry in without a restart, and journals
+  `signer-route-changed` or names a failed journal write in the flash.
+* **A refused document edit now names why it did not validate.** The shared
+  commit context used to say only that the edit did not validate; it now
+  carries the underlying parser or profile error so the flash is actionable.
+* **Two tests pin it**: a unit test sets, clears and refuses routes (unknown
+  backend, unknown key, local signer as console) while checking the file stays
+  unchanged on refusal; a web test clicks through the page buttons, the
+  refused relay, the clear action and the journal count. Skipping the key
+  insertion, the route assertion fails.

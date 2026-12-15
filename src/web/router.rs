@@ -163,6 +163,10 @@ pub fn build_router(state: WebState) -> Router {
             post(control::export_support_bundle),
         )
         .route(
+            "/operations/support-bundles/{file_name}",
+            get(control::download_support_bundle),
+        )
+        .route(
             "/operations/readiness-report",
             post(control::export_readiness_report),
         )
