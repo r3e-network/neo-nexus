@@ -4,7 +4,7 @@
 use anyhow::Result;
 
 use crate::core::workspace_queries::WorkspaceQueries;
-use crate::rpc_health::RpcHealthStatus;
+use crate::rpc_health::{RpcHealthRecord, RpcHealthStatus};
 use crate::types::NodeConfig;
 
 pub struct FleetRow {
@@ -35,13 +35,17 @@ pub struct Fleet {
 impl Fleet {
     pub fn load(workspace: &WorkspaceQueries) -> Result<Self> {
         let nodes = workspace.list_nodes()?;
+        let latest = workspace.latest_node_rpc_health_by_node()?;
         let rows = nodes
             .into_iter()
             .map(|node| {
                 let rpc_health = if node.rpc_port == 0 {
                     "disabled".to_string()
                 } else {
-                    latest_health_label(workspace, &node.id)
+                    latest
+                        .get(&node.id)
+                        .map(rpc_health_label)
+                        .unwrap_or_else(|| "no probe yet".to_string())
                 };
                 FleetRow { node, rpc_health }
             })
@@ -73,22 +77,18 @@ pub struct FleetCounts {
     pub error: usize,
 }
 
-fn latest_health_label(workspace: &WorkspaceQueries, node_id: &str) -> String {
-    match workspace.latest_node_rpc_health(node_id) {
-        Ok(Some(record)) => match record.status {
-            RpcHealthStatus::Healthy => {
-                format!(
-                    "healthy{}",
-                    record
-                        .block_count
-                        .map(|block| format!(" · block {block}"))
-                        .unwrap_or_default()
-                )
-            }
-            RpcHealthStatus::Degraded => "degraded".to_string(),
-            RpcHealthStatus::Unreachable => "unreachable".to_string(),
-        },
-        Ok(None) => "no probe yet".to_string(),
-        Err(_) => "probe read failed".to_string(),
+fn rpc_health_label(record: &RpcHealthRecord) -> String {
+    match record.status {
+        RpcHealthStatus::Healthy => {
+            format!(
+                "healthy{}",
+                record
+                    .block_count
+                    .map(|block| format!(" · block {block}"))
+                    .unwrap_or_default()
+            )
+        }
+        RpcHealthStatus::Degraded => "degraded".to_string(),
+        RpcHealthStatus::Unreachable => "unreachable".to_string(),
     }
 }

@@ -54,6 +54,36 @@ impl Repository {
             .context("failed to load latest RPC health record")
     }
 
+    /// The most recent RPC health probe for every node, keyed by node id.
+    ///
+    /// Fleet listings asked for this one connection per node; this reads the
+    /// per-node index once. The correlated subquery orders by the same keys as
+    /// the single-node query, so a tie on checked time still picks the newer row.
+    pub fn list_latest_rpc_health(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, RpcHealthRecord>> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            "SELECT current.id, current.checked_at_unix, current.node_id,
+                    current.node_name, current.endpoint, current.status,
+                    current.version, current.block_count, current.message
+             FROM rpc_health_checks current
+             WHERE current.id = (
+                 SELECT latest.id FROM rpc_health_checks latest
+                 WHERE latest.node_id = current.node_id
+                 ORDER BY latest.checked_at_unix DESC, latest.id DESC
+                 LIMIT 1
+             )",
+        )?;
+        let rows = statement.query_map([], rpc_health_record_from_row)?;
+        let mut latest = std::collections::BTreeMap::new();
+        for row in rows {
+            let record = row?;
+            latest.insert(record.node_id.clone(), record);
+        }
+        Ok(latest)
+    }
+
     pub fn list_rpc_health(&self, node_id: &str, limit: usize) -> Result<Vec<RpcHealthRecord>> {
         let connection = self.connection()?;
         let limit = limit.clamp(1, 100) as i64;

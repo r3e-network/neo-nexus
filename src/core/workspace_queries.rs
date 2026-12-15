@@ -130,6 +130,13 @@ impl WorkspaceQueries {
         crate::core::node_health::latest_node_rpc_health(&self.repository, node_id)
     }
 
+    /// Every node's most recent RPC health probe, keyed by node id, in one read.
+    pub fn latest_node_rpc_health_by_node(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, RpcHealthRecord>> {
+        self.repository.list_latest_rpc_health()
+    }
+
     /// Every node's chain state: the stored verdict plus the numbers behind it.
     ///
     /// Fleet-wide because a node's lag is measured against the highest height

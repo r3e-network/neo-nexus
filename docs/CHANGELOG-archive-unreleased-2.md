@@ -659,3 +659,12 @@ source-quality gate enforces. Newer unreleased fixes stay in
   judged a second ago hid a node nobody had judged for hours — on the one
   screen whose whole job is to say that nothing needs doing. It now names the
   oldest verdict.
+- **A database that cannot be read no longer looks like an empty fleet.** The
+  supervision loop turned a failed node-list read into "there are no nodes"
+  and every caller then acted on it: finished processes were reaped and
+  dropped without a journal entry, scheduled restarts were cancelled with
+  nothing recorded, the observation loop forgot what it knew about every node,
+  and a restart hold that could not be read counted as no hold at all — so a
+  node an operator had parked while editing it could be relaunched. The read
+  now fails loudly: exits stay for the next tick, schedules stay pending, the
+  observation pass is skipped, and an unreadable hold is treated as a hold.

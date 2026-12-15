@@ -155,6 +155,18 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and nineteenth round
+
+* **Fleet listings read the latest RPC health once per node.** Every instance
+  list and the fleet API fetched each node newest RPC probe with its own
+  database connection, so N nodes cost N extra reads for one listing, and a
+  failed per-node read was folded into a probe read failed label. One
+  indexed query now returns the newest probe per node keyed by node id,
+  ordered by checked time and row id, and a read failure fails the listing
+  rather than printing a label for every node.
+* **One repository test pins it**: two nodes keep their own newest probe
+  (including a timestamp tie broken by row id) while a node with no probe is
+  absent. Dropping the per-node grouping or tie-breaker fails the assertions.
 ### Closed in the three hundred and eighteenth round
 
 * **The fleet API reported only whether an agent was alive.** The fleet
@@ -980,17 +992,3 @@ Nothing in them is open work.
   journal failure and the trigger message; after dropping the trigger the
   same call returns the baseline error and records `replica-rejected`.
   Dropping the write again, the naming assertion fails.
-### Closed in the two hundred and fifty-ninth round
-
-* **A refused journal write silenced the watchdog policy outage notice.** The
-  supervision loop marked the read failure as reported before writing the
-  `watchdog-policy-unreadable` entry, so when the insert itself failed the
-  warning was never retried during the whole outage and the journal held no
-  trace of it. The loop now keeps a separate recorded flag, logs the failed
-  write, and retries the entry on later ticks until it succeeds, still writing
-  only one entry per outage and resetting on recovery.
-* **One unit test pins it**: a loop state under a trigger refusing
-  `runtime_events` inserts records nothing, then after dropping the trigger a
-  second call writes exactly one outage entry and a third write no duplicate.
-  Marking the failure as recorded on the failed insert, the retry assertion
-  fails.

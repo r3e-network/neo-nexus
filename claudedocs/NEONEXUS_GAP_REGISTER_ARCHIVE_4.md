@@ -852,3 +852,18 @@ Nothing in this archive is open work; earlier closures stay in
   entries to exist, and a new test under a trigger refusing `runtime_events`
   inserts requires the token to be created and revoked with the warning line.
   Reverted to dropping the write, the create warning assertion fails.
+
+### Closed in the two hundred and fifty-ninth round
+
+* **A refused journal write silenced the watchdog policy outage notice.** The
+  supervision loop marked the read failure as reported before writing the
+  `watchdog-policy-unreadable` entry, so when the insert itself failed the
+  warning was never retried during the whole outage and the journal held no
+  trace of it. The loop now keeps a separate recorded flag, logs the failed
+  write, and retries the entry on later ticks until it succeeds, still writing
+  only one entry per outage and resetting on recovery.
+* **One unit test pins it**: a loop state under a trigger refusing
+  `runtime_events` inserts records nothing, then after dropping the trigger a
+  second call writes exactly one outage entry and a third write no duplicate.
+  Marking the failure as recorded on the failed insert, the retry assertion
+  fails.

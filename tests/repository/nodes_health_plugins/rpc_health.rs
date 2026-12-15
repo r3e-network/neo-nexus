@@ -131,3 +131,97 @@ fn prunes_rpc_health_history_per_node() {
     assert_eq!(second_history[0].checked_at_unix, 1_800_000_202);
     assert_eq!(second_history[1].checked_at_unix, 1_800_000_201);
 }
+
+#[test]
+fn lists_the_latest_rpc_probe_for_each_node_in_one_read() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let repository = Repository::open(temp_dir.path().join("neonexus.db")).unwrap();
+    let report = |status, block_count| RpcHealthReport {
+        endpoint: "http://127.0.0.1:10332".to_string(),
+        status,
+        version: Some("neo-rs-test".to_string()),
+        block_count,
+        methods: Vec::new(),
+    };
+    let first = repository
+        .create_node(NewNode {
+            name: "rpc first".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: "/usr/local/bin/neo-node".into(),
+            args: Vec::new(),
+            runtime_version: "v0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 10332,
+            p2p_port: 10333,
+            ws_port: None,
+        })
+        .unwrap();
+    let second = repository
+        .create_node(NewNode {
+            name: "rpc second".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: "/usr/local/bin/neo-node".into(),
+            args: Vec::new(),
+            runtime_version: "v0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 10342,
+            p2p_port: 10343,
+            ws_port: None,
+        })
+        .unwrap();
+    let idle = repository
+        .create_node(NewNode {
+            name: "rpc idle".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: "/usr/local/bin/neo-node".into(),
+            args: Vec::new(),
+            runtime_version: "v0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 10352,
+            p2p_port: 10353,
+            ws_port: None,
+        })
+        .unwrap();
+    repository
+        .record_rpc_health_at(
+            &first,
+            &report(RpcHealthStatus::Unreachable, None),
+            1_800_000_001,
+        )
+        .unwrap();
+    repository
+        .record_rpc_health_at(
+            &first,
+            &report(RpcHealthStatus::Unreachable, None),
+            1_800_000_003,
+        )
+        .unwrap();
+    let newest = repository
+        .record_rpc_health_at(
+            &first,
+            &report(RpcHealthStatus::Healthy, Some(7)),
+            1_800_000_003,
+        )
+        .unwrap();
+    repository
+        .record_rpc_health_at(
+            &second,
+            &report(RpcHealthStatus::Degraded, None),
+            1_800_000_002,
+        )
+        .unwrap();
+
+    let latest = repository.list_latest_rpc_health().unwrap();
+    assert_eq!(latest.len(), 2);
+    let first_latest = latest.get(&first.id).unwrap();
+    assert_eq!(first_latest.id, newest.id);
+    assert_eq!(first_latest.status, RpcHealthStatus::Healthy);
+    assert_eq!(
+        latest.get(&second.id).unwrap().status,
+        RpcHealthStatus::Degraded
+    );
+    assert!(!latest.contains_key(&idle.id));
+}

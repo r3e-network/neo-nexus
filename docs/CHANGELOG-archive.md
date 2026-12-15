@@ -815,6 +815,14 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   live heartbeat. Each node row now carries hermes_agent with enabled,
   autonomous_healing, last_heartbeat_unix, agent_version when reported and
   is_alive, or null when unenrolled.
+- **The fleet API reported only whether an agent was alive.** `/api/fleet`
+  exposed `hermes_connected` but not whether a node had an agent enrolled,
+  whether autonomous healing was granted, when it last reported or which
+  version it runs, so a monitor could not tell an agent that lost its healing
+  grant from one running normally. Each node now carries `hermes_agent` with
+  enabled, autonomous_healing, last_heartbeat_unix, agent_version when
+  reported and is_alive, or null when unenrolled; the fleet API and the
+  workspace node tool build it from one shared summary.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -980,15 +988,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   version history points at it. The install is now refused before anything is
   downloaded, and the refusal names the record in the way and how to replace it.
   The scheduled upgrade path already refused this.
-- **A database that cannot be read no longer looks like an empty fleet.** The
-  supervision loop turned a failed node-list read into "there are no nodes"
-  and every caller then acted on it: finished processes were reaped and
-  dropped without a journal entry, scheduled restarts were cancelled with
-  nothing recorded, the observation loop forgot what it knew about every node,
-  and a restart hold that could not be read counted as no hold at all — so a
-  node an operator had parked while editing it could be relaunched. The read
-  now fails loudly: exits stay for the next tick, schedules stay pending, the
-  observation pass is skipped, and an unreadable hold is treated as a hold.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to
