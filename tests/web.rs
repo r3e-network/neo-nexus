@@ -12316,6 +12316,37 @@ fn an_import_is_reviewed_before_it_writes() {
             .any(|event| event.kind == neo_nexus::events::EventKind::BackupImported),
         "an unreviewed import must not write"
     );
+    assert!(
+        page.contains("package files on disk are not carried"),
+        "the review must not promise package files travel with the archive: {page}"
+    );
+    assert!(
+        page.contains("webhook URL"),
+        "the review must say the webhook URL is not exported: {page}"
+    );
+    assert!(
+        !page.contains("Alert routing is not carried by an archive"),
+        "the review must not claim alert routing settings never travel: {page}"
+    );
+    assert!(
+        page.contains("private lab memberships and their wallets")
+            && page.contains("read routes and route incidents"),
+        "the review must list what an archive does not carry: {page}"
+    );
+
+    let backup_response = get_page(&http, &session, &format!("{base}/backup"));
+    assert_eq!(backup_response.status(), 200, "backup page renders");
+    let backup_page = backup_response.into_string().expect("utf-8 body");
+    assert!(
+        backup_page.contains("database records and policies")
+            && backup_page.contains("Not carried by an archive")
+            && backup_page.contains("chain data, logs"),
+        "the backup page must say records travel instead of every file: {backup_page}"
+    );
+    assert!(
+        !backup_page.contains("captures every artifact"),
+        "the backup page must not claim every artifact is captured: {backup_page}"
+    );
 
     let applied = post_form_as(
         &http,

@@ -671,6 +671,21 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and ninety-seventh round
+
+* **The backup page claimed every artifact was captured and the review page
+  said alert routing never travels.** The page promised the archive captured
+  every file and the review said alert routing was not carried, although
+  non-secret routing settings have travelled since the hundred and sixty-second
+  round and only the webhook URL is withheld. Both pages now say the archive
+  carries database records and policies, list what is not carried — chain data
+  and logs, files named by records, private lab memberships and wallets, read
+  routes, and observation history — note that package files are not copied, and
+  explain the blank webhook URL restored with routing settings.
+* **One web test pins it**: the backup page and import review are checked for
+  the records-not-files wording, the exclusion list and the restored webhook
+  note, and the review must no longer claim alert routing never travels.
+
 ### Closed in the hundred and ninety-sixth round
 
 * **Workspace backups dropped the installed runtime registry.** Runtime package
@@ -981,12 +996,3 @@ Nothing in them is open work.
 * **Two unit tests pin it**: a permission-denied classification reports the
   inspection failure with its path, while directories, files and missing paths
   keep their existing categories. Reverted to the old folding, both fail.
-### Closed in the hundred and seventy-third round
-
-* **A config output path that cannot be inspected was treated as a file.**
-  `--generate-node-config` used `Path::is_dir()`, which returns false on a
-  metadata error, so a malformed path reached the writer and failed generically.
-  The generator now reports "node config output ... could not be inspected"
-  with the OS error; missing paths and directories behave as before.
-* **One CLI unit test pins it**: an invalid output path names the inspection
-  failure before any write is attempted. Reverted to `is_dir()`, the test fails.

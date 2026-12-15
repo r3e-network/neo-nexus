@@ -953,15 +953,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `ws_port` independently of HTTP RPC. The row now reports the configured
   port (or `Not configured` when none), so an operator can see the listener a
   node will open.
-- **Workspace backups dropped the installed runtime registry.** Runtime package
-  records live in `runtime_installations`, so an archive restored a workspace
-  whose runtime list was empty and whose upgrade planning and rollback baseline
-  had no registered packages. The archive now carries a defaulted
-  `runtime_installations` list (legacy archives still load), export records
-  each package path, checksum and signature evidence, validation refuses
-  malformed or duplicate records, restore upserts the records it names in the
-  same transaction while other records stay, and the summaries and confirmation
-  page count them and say the files themselves are not carried.
+- **The backup page claimed every artifact was captured and the review page
+  said alert routing never travels.** The page promised the archive captured
+  every file and the review said alert routing was not carried, although
+  non-secret routing settings have travelled since the hundred and sixty-second
+  round and only the webhook URL is withheld. Both pages now say the archive
+  carries database records and policies, list what is not carried — chain data
+  and logs, files named by records, private lab memberships and wallets, read
+  routes, and observation history — note that package files are not copied, and
+  explain the blank webhook URL restored with routing settings.
 
 ### Removed
 

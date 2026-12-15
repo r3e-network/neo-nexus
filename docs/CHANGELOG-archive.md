@@ -148,6 +148,15 @@ limit; the newest unreleased entries stay in that file.
   export reads the stored watches, restore validates duties and fingerprints
   and replaces the overwritten node's list in the same transaction, and the
   summaries and confirmation page count the entries.
+- **Workspace backups dropped the installed runtime registry.** Runtime package
+  records live in `runtime_installations`, so an archive restored a workspace
+  whose runtime list was empty and whose upgrade planning and rollback baseline
+  had no registered packages. The archive now carries a defaulted
+  `runtime_installations` list (legacy archives still load), export records
+  each package path, checksum and signature evidence, validation refuses
+  malformed or duplicate records, restore upserts the records it names in the
+  same transaction while other records stay, and the summaries and confirmation
+  page count them and say the files themselves are not carried.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

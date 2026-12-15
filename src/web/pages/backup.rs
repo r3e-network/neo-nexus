@@ -72,6 +72,7 @@ fn render_body(state: &WebState, restore: Option<(&str, &FieldErrors)>) -> anyho
         r#"<h1>Workspace backup</h1>
 {tiles}
 {description}
+{limits}
 {export_status}
 {actions}"#,
         tiles = html::cards(&[
@@ -82,12 +83,22 @@ fn render_body(state: &WebState, restore: Option<(&str, &FieldErrors)>) -> anyho
         ]),
         description = html::notice(
             "info",
-            "A workspace backup captures every artifact your NeoNexus instance manages \
-             — signer profiles, wallet profiles, node configurations, fast-sync snapshots, \
-             operational policies, audit events, and each node's agent registration with the \
-             procedures stored for it. Export archives can be imported into another workspace \
-             to clone the entire setup. An autonomous-healing grant is the one thing an \
-             archive records and never restores: grant it again on the restored workspace.",
+            "A workspace backup captures this workspace's database records and policies \
+             — signer profiles, wallet profiles, node configurations, installed runtime \
+             records, fast-sync snapshot records, registry and identity settings, operational \
+             policies, audit events, and each node's agent registration with the procedures \
+             stored for it. Export archives can be imported into another workspace to restore \
+             those records. An autonomous-healing grant is recorded and never restored: grant \
+             it again on the restored workspace.",
+        ),
+        limits = html::notice(
+            "warn",
+            "Not carried by an archive: chain data, logs, managed node configuration files, \
+             wallet files, plugin package files and runtime binaries (records keep their host \
+             paths); private lab memberships and their wallets; read routes and route incidents; \
+             and runtime observation history such as health samples, chain audits, consensus \
+             samples, identity reports and alert delivery records. Alert routing settings travel \
+             except the webhook URL, which is a credential and is not exported.",
         ),
         // The export button moves into the empty state when there is nothing
         // to show: an empty state whose only way forward lives somewhere else
@@ -177,9 +188,10 @@ fn restore_panel(restore: Option<(&str, &FieldErrors)>) -> String {
   <p class="muted" style="font-size: 12px;">
     Give the path to an archive <strong>on this host</strong>. An archive carries signer
     bindings, wallet profiles and the whole journal, so it is read from disk rather than
-    pushed through the browser. Check it first if you are not sure what is in it — the check
-    reads the archive and changes nothing. Reviewing an import shows what the archive holds and
-    what it would overwrite here; nothing is written until that page is confirmed.
+    pushed through the browser. It carries records and policies, not the files on disk those
+    records name. Check it first if you are not sure what is in it — the check reads the archive
+    and changes nothing. Reviewing an import shows what the archive holds and what it would
+    overwrite here; nothing is written until that page is confirmed.
   </p>
   {summary}
   <form method="post" action="/backup/import" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end;">
@@ -281,11 +293,12 @@ pub(crate) fn import_confirmation_page(
 {table}
 <ul class="muted" style="font-size: 13px;">
   <li>Every node in the archive is created or overwritten: binary path, arguments, ports, storage engine and runtime version.</li>
-  <li>Plugin states and installed packages for those nodes are replaced, and each node's duty, wallet binding, signer-key binding, grouping labels, restart hold, version pin, inspection source, identity witness and identity watches are released and assigned again from the archive. A node this archive does not name keeps its own.</li>
+  <li>Plugin states and plugin installation records for those nodes are replaced (the package files on disk are not carried; each record keeps its host path), and each node's duty, wallet binding, signer-key binding, grouping labels, restart hold, version pin, inspection source, identity witness and identity watches are released and assigned again from the archive. A node this archive does not name keeps its own.</li>
   <li>Workspace settings, federation servers, runtime catalog, installed runtime records and signer profiles, wallet profiles and fast-sync snapshot records are overwritten where the archive has one; installed runtime records name binaries on disk and the files themselves are not carried. Registered NeoFS monitors are added or replaced by name, while monitors this archive does not name keep theirs; a port held by a kept monitor is refused. Automatic cache sources replace the networks the archive names and leave other networks alone, refusing a source node a kept network already uses. A snapshot record loses the cached file and verification it has here, and a wallet profile a node outside the archive still holds keeps its current identity.</li>
   <li>Journal entries already here are not duplicated; the rest are appended as history and are never delivered as live alerts.</li>
   <li>Each node's agent registration and the procedures stored for it are replaced by the archive's, with the review state they were stored with. A procedure the archive holds switched on that names a tool this build does not offer is restored proposed instead, so nothing an agent cannot run is ever switched on here. A node this archive does not name keeps its own. An autonomous-healing grant recorded in the archive is not restored: the agent comes back without the authority to restart or stop a node until an operator grants it again here. Nor are the heartbeat and agent version the archive recorded — the restored workspace has heard from no agent, so it reports none.</li>
-  <li>Alert routing is not carried by an archive, so this workspace keeps the routing it has.</li>
+  <li>Alert routing settings travel in the archive except the webhook URL, which is a credential and is never exported: restoring writes a blank URL here, so an enabled route needs its URL entered again before it can deliver.</li>
+  <li>Not carried by an archive: chain data, logs, managed node configuration files, wallet files, plugin package files and runtime binaries; private lab memberships and their wallets; read routes and route incidents; and runtime observation history such as health samples, chain audits, consensus samples, identity reports and alert delivery records. These stay as this workspace has them.</li>
   <li>No copy of this workspace is taken first, and none of this can be undone.</li>
 </ul>
 <form method="post" action="/backup/import">

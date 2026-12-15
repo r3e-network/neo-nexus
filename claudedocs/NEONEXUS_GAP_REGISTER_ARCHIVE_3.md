@@ -9,6 +9,16 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and seventy-third round
+
+* **A config output path that cannot be inspected was treated as a file.**
+  `--generate-node-config` used `Path::is_dir()`, which returns false on a
+  metadata error, so a malformed path reached the writer and failed generically.
+  The generator now reports "node config output ... could not be inspected"
+  with the OS error; missing paths and directories behave as before.
+* **One CLI unit test pins it**: an invalid output path names the inspection
+  failure before any write is attempted. Reverted to `is_dir()`, the test fails.
+
 ### Closed in the hundred and seventy-second round
 
 * **A plugin package removal ran before its installation record could be read.**
