@@ -359,14 +359,18 @@ fn install_plugin_job(
                 // the previous one is put back instead of leaving files no
                 // record names.
                 reporter.stage("recording the installation");
+                // A failed read here is not "no previous package": ignoring it
+                // would leave the old uploaded archive on disk with nothing
+                // naming the package it belonged to, so the install stops and
+                // the previous tree is restored.
                 let previous_source = state
                     .workspace
                     .list_plugin_installations(&node.id)
-                    .ok()
-                    .and_then(|rows| {
-                        rows.into_iter()
-                            .find(|row| row.plugin_id == installation.plugin_id)
-                    })
+                    .map_err(|error| {
+                        anyhow::anyhow!("the existing installation record could not be read: {error}")
+                    })?
+                    .into_iter()
+                    .find(|row| row.plugin_id == installation.plugin_id)
                     .map(|row| row.source_path);
                 state
                     .commands

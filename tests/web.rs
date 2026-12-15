@@ -6604,7 +6604,7 @@ fn a_node_started_while_a_plugin_package_unpacks_gets_no_published_package() {
 /// previous directory until the row lands; a failed commit removes the new
 /// tree and restores what was there.
 #[test]
-fn a_plugin_install_whose_record_cannot_be_saved_puts_the_previous_package_back() {
+fn a_plugin_install_whose_record_cannot_be_read_puts_the_previous_package_back() {
     use neo_nexus::catalog::PluginId;
 
     let server = spawn_server();
@@ -6731,9 +6731,9 @@ fn a_plugin_install_whose_record_cannot_be_saved_puts_the_previous_package_back(
         "the second install job should fail when its record cannot be saved"
     );
     assert!(
-        detail.contains("the installation record could not be saved")
+        detail.contains("the existing installation record could not be read")
             && detail.contains("the previous package was put back"),
-        "the job should report the failed record and the restored package: {detail}"
+        "the job should report the failed record read and the restored package: {detail}"
     );
     assert_eq!(
         std::fs::read_to_string(plugins_root.join("RpcServer/RpcServer.dll"))

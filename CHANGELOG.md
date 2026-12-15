@@ -957,9 +957,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A compare switch naming a missing node only said "Node not found".** The
-  post handler behind the compare page now names the id it could not find, so a
-  stale form or deleted instance says which side no longer exists.
+- **A failed read of the previous plugin installation was ignored.** The plugin
+  install commit treated an unreadable installation record as "no previous
+  package", which could leave the old uploaded archive behind. The read now
+  fails the commit and restores the previous package, naming the read error.
 
 ### Removed
 

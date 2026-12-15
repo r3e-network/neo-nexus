@@ -982,10 +982,9 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **Comparing an unknown node replaced the whole page with one error.** A
-  `left` or `right` id naming a deleted instance now warns naming each missing
-  id and keeps the comparison form and progress tables, instead of returning a
-  bare "selected node no longer exists".
+- **A compare switch naming a missing node only said "Node not found".** The
+  post handler behind the compare page now names the id it could not find, so a
+  stale form or deleted instance says which side no longer exists.
 
 ## Released versions
 

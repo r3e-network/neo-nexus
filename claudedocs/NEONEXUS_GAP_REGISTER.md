@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fifty-fourth round
+
+* **A failed read of the previous plugin record was ignored.** The install
+  commit treated an unreadable installation row as no previous package, so the
+  old uploaded archive could be left behind. The read now fails the commit,
+  restores the previous package and reports the read error.
+* **One web test pins it**: with the installation table gone, the job reports
+  the read error and puts version one back.
 ### Closed in the three hundred and fifty-third round
 
 * **Compare switches hid which node was missing.** The post handler answered
@@ -980,16 +988,3 @@ Nothing in them is open work.
   identity, the security tab shows signing identity missing for the bound
   backend, and the new-node form marks the option. Dropping the warning or the
   option marker fails the assertions.
-### Closed in the two hundred and eighty-fifth round
-
-* **The fleet API and signer pages did not show signing readiness.** A bound
-  backend that was loaded but missing its restricted signing identity still
-  read as usable in `/api/fleet`, on `/signer` and on `/signer/backends`. Fleet
-  nodes now carry `signer_backend_ready` (null unbound, false when unloaded or
-  not ready), the profiles table has a Ready column and a warning notice, and
-  the signer overview marks unready profiles; OpenAPI and the agent API example
-  name the new field.
-* **Two web tests pin it**: the fleet row reports ready true for a loaded local
-  signer and false once its backend is gone, and a service without a signing
-  identity reads false in the fleet API while both signer pages name the missing
-  identity. Dropping the field or the page warning fails the assertions.

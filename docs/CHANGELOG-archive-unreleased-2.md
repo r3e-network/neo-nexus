@@ -879,3 +879,8 @@ source-quality gate enforces. Newer unreleased fixes stay in
   that sentence without the value or any way to see which profiles exist. The
   page now warns naming the profile and listing the registered profile ids.
 
+- **Comparing an unknown node replaced the whole page with one error.** A
+  `left` or `right` id naming a deleted instance now warns naming each missing
+  id and keeps the comparison form and progress tables, instead of returning a
+  bare "selected node no longer exists".
+

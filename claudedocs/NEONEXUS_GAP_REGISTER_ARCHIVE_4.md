@@ -582,3 +582,16 @@ Nothing in this archive is open work; earlier closures stay in
   not ready in status, config, diagnosis and signer profiles while a local
   signer stays ready, and the chat signer answer names role and not-ready;
   dropping the readiness field or its check fails the assertions.
+### Closed in the two hundred and eighty-fifth round
+
+* **The fleet API and signer pages did not show signing readiness.** A bound
+  backend that was loaded but missing its restricted signing identity still
+  read as usable in `/api/fleet`, on `/signer` and on `/signer/backends`. Fleet
+  nodes now carry `signer_backend_ready` (null unbound, false when unloaded or
+  not ready), the profiles table has a Ready column and a warning notice, and
+  the signer overview marks unready profiles; OpenAPI and the agent API example
+  name the new field.
+* **Two web tests pin it**: the fleet row reports ready true for a loaded local
+  signer and false once its backend is gone, and a service without a signing
+  identity reads false in the fleet API while both signer pages name the missing
+  identity. Dropping the field or the page warning fails the assertions.
