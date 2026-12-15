@@ -633,3 +633,16 @@ Nothing in this archive is open work; earlier closures stay in
   without a signing identity shows the missing restricted signing identity and
   that the node cannot sign in the proposal. Dropping the warning, the assertion
   fails.
+### Closed in the two hundred and eighty-ninth round
+
+* **A signed transaction whose usage event could not be written did not say so.**
+  `NodeSignerRoute::record_signing_usage` dropped a failed
+  `neo-wallet-profile-used` write, so a signed transaction or a refusal could
+  reach the caller with nothing in the journal and no note. The route now
+  returns the missing-entry note: signed reports carry `signing_usage_recorded`
+  and `signing_usage_error`, refusals name it in their error, and a submitted
+  transaction appends it to its answer while the warning is still logged.
+* **One web test pins it**: with a trigger refusing journal inserts, signing a
+  reviewed transfer still succeeds and the downloaded report says the usage
+  entry was not recorded with the trigger error; dropping the note, the
+  assertion fails.

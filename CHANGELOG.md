@@ -957,10 +957,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The configuration page read each node's duty and lab membership twice.**
-  Checking drift for every row opened two extra connections per node to load
-  the same two facts the inventory can read once. The page now loads both maps
-  at the start of the pass and passes each node's values into the expectation.
+- **Readiness reports re-read duties and lab membership for every node.** The
+  console export, support bundle and CLI workspace diagnostics already loaded
+  the duty map but resolved each node's configuration with two extra queries.
+  All three now also load lab membership once and reuse both maps.
 
 ### Removed
 

@@ -157,6 +157,15 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and sixtieth round
+
+* **Readiness exports re-queried duties and lab membership per node.** The web
+  export, support bundle context and CLI workspace diagnostics loaded duties
+  for evaluate_fleet_with_roles but still built each node expected
+  configuration from per-node reads. All three now read lab membership once
+  and use the preloaded fleet context.
+* **Existing tests pin it**: the exported readiness report keeps the signing
+  runtime root finding and the support bundle suite stays green.
 ### Closed in the three hundred and fifty-ninth round
 
 * **Configuration drift reads repeated two queries per node.** Every row
@@ -981,16 +990,3 @@ Nothing in them is open work.
   and then enabling it both answer success and name the unrecorded entry and
   trigger error while the stored procedure reaches enabled. Dropping either
   note, the assertions fail.
-### Closed in the two hundred and eighty-ninth round
-
-* **A signed transaction whose usage event could not be written did not say so.**
-  `NodeSignerRoute::record_signing_usage` dropped a failed
-  `neo-wallet-profile-used` write, so a signed transaction or a refusal could
-  reach the caller with nothing in the journal and no note. The route now
-  returns the missing-entry note: signed reports carry `signing_usage_recorded`
-  and `signing_usage_error`, refusals name it in their error, and a submitted
-  transaction appends it to its answer while the warning is still logged.
-* **One web test pins it**: with a trigger refusing journal inserts, signing a
-  reviewed transfer still succeeds and the downloaded report says the usage
-  entry was not recorded with the trigger error; dropping the note, the
-  assertion fails.

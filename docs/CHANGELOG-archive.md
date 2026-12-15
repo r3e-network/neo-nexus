@@ -982,10 +982,10 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **Cleanup of a replaced plugin upload was silently ignored.** When a new
-  package replaced an earlier one, or a package was removed, failure to delete
-  the previous uploaded archive was dropped. The install and removal results
-  now say the previous uploaded package archive could not be removed and why.
+- **The configuration page read each node's duty and lab membership twice.**
+  Checking drift for every row opened two extra connections per node to load
+  the same two facts the inventory can read once. The page now loads both maps
+  at the start of the pass and passes each node's values into the expectation.
 
 ## Released versions
 

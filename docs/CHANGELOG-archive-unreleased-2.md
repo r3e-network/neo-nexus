@@ -913,3 +913,8 @@ source-quality gate enforces. Newer unreleased fixes stay in
   times and expiry state without any secret hash or plaintext; confined
   credentials are neither offered nor allowed to call it.
 
+- **Cleanup of a replaced plugin upload was silently ignored.** When a new
+  package replaced an earlier one, or a package was removed, failure to delete
+  the previous uploaded archive was dropped. The install and removal results
+  now say the previous uploaded package archive could not be removed and why.
+

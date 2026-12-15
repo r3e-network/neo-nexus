@@ -50,16 +50,24 @@ impl SupportBundleContext {
         // launch writes, or the person reading it debugs a node that does not
         // exist.
         let registry = crate::core::node_signer::signer_registry_for_any(repository, &nodes)?;
-        let contexts = ConfigContextSource::new(repository, registry.as_ref());
         // The readiness section of a bundle is what an operator hands to
         // someone else, so it has to carry the same findings the console
         // shows: a neo-cli node holding a signing duty whose plugins load
-        // beside a shared binary is blocked, not ready.
+        // beside a shared binary is blocked, not ready. Duties and lab
+        // membership are read once for the whole fleet pass.
         let roles: BTreeMap<_, _> = repository
             .list_node_roles()
             .with_context(|| format!("failed to load node duties from {}", database.display()))?
             .into_iter()
             .collect();
+        let labs = repository.lab_groups().with_context(|| {
+            format!(
+                "failed to load private lab membership from {}",
+                database.display()
+            )
+        })?;
+        let contexts =
+            ConfigContextSource::with_fleet_context(repository, registry.as_ref(), &roles, &labs);
         let nodes_root = database
             .parent()
             .map_or_else(|| PathBuf::from("nodes"), |parent| parent.join("nodes"));

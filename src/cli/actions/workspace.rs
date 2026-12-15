@@ -138,17 +138,25 @@ pub(in crate::cli::actions) fn workspace_diagnostics(db_path: &Path) -> Result<F
     // the signer route a signing node would resolve - and none at all when no
     // node in the workspace signs.
     let registry = crate::core::node_signer::signer_registry_for_any(&repository, &nodes)?;
-    let contexts = ConfigContextSource::new(&repository, registry.as_ref());
     // The console and the API evaluate the fleet with the recorded duties and
     // the nodes root. Without either, a neo-cli node holding a signing duty
     // whose plugins load beside a shared binary read as ready here and as
     // blocked there - two answers to one question, from the two surfaces an
-    // operator is most likely to compare.
+    // operator is most likely to compare. Both maps are read once instead of
+    // once per node while resolving the expected configuration.
     let roles: BTreeMap<_, _> = repository
         .list_node_roles()
         .with_context(|| format!("failed to load node duties from {}", db_path.display()))?
         .into_iter()
         .collect();
+    let labs = repository.lab_groups().with_context(|| {
+        format!(
+            "failed to load private lab membership from {}",
+            db_path.display()
+        )
+    })?;
+    let contexts =
+        ConfigContextSource::with_fleet_context(&repository, registry.as_ref(), &roles, &labs);
     let nodes_root = db_path
         .parent()
         .map_or_else(|| PathBuf::from("nodes"), |parent| parent.join("nodes"));

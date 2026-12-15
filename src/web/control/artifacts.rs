@@ -113,18 +113,22 @@ pub async fn export_readiness_report(State(state): State<WebState>) -> Response 
                 .collect();
             let engine = state_for_task.engine_state();
             let signer_registry = engine.signer_registry();
-            let contexts = crate::core::operations::ConfigContextSource::new(
-                &engine.repository,
-                Some(&signer_registry),
-            );
             // Same answer as the console: an exported report that omits the
             // duty-driven signing checks disagrees with the page the operator
-            // just read.
+            // just read. Both maps are loaded once so the fleet pass does not
+            // re-query duties and lab membership for every node.
             let roles: std::collections::BTreeMap<_, _> = state_for_task
                 .workspace
                 .list_node_roles()?
                 .into_iter()
                 .collect();
+            let labs = engine.repository.lab_groups()?;
+            let contexts = crate::core::operations::ConfigContextSource::with_fleet_context(
+                &engine.repository,
+                Some(&signer_registry),
+                &roles,
+                &labs,
+            );
             let diagnostics = crate::core::operations::evaluate_fleet_with_roles(
                 &nodes,
                 &plugin_states,
