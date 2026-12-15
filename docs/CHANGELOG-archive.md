@@ -785,6 +785,15 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   signer requirement, client support and launchability with reasons, plus
   the node current duty; no duty is changed and extra arguments are
   refused.
+- **An agent could not read the runtime catalog profiles.** Registered
+  runtime catalogs, whether signed and when last loaded were visible only on
+  the Runtimes page, so a copilot could not explain where runtime packages
+  come from or why an install had no catalogue. The new
+  `get_runtime_catalog_profiles` tool lists each profile with id, label,
+  enabled state, source kind and remote URL or local file name, signature
+  state, public key, size limit and last load result, with no full local
+  path; extra arguments are refused and a confined credential is neither
+  offered nor allowed to call it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -981,10 +990,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   deadline for the whole run let the first member consume the entire timeout and
   failed every later one at its first check. Each wait now starts its own budget,
   and the failure message is true.
-- **A signer sidecar command may no longer carry a secret.** The command is copied
-  into four pack files that claim to hold references only, and an inline
-  `--password` or `--token` was flagged only after the fact. Such a command is now
-  refused when the roster is built and when a plan is read back from a manifest.
 
 ## Released versions
 

@@ -346,6 +346,12 @@ impl WorkspaceQueries {
         self.repository.list_plugin_installations(node_id)
     }
 
+    pub fn list_all_plugin_installations(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, Vec<crate::plugins::PluginInstallation>>> {
+        self.repository.list_all_plugin_installations()
+    }
+
     pub fn load_node_wallet(&self, node_id: &str) -> Result<Option<String>> {
         self.repository.load_node_wallet(node_id)
     }

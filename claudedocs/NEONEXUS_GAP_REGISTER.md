@@ -155,6 +155,17 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fourteenth round
+
+* **The workspace plugin inventory read the database twice per node.** The
+  agent tool fetched each node plugin states and installation records with
+  separate connections, so a fleet of N nodes cost 2N+2 reads for one
+  answer. A grouped bulk installation query and the existing all-states
+  read now serve every node from one map each, keeping the same output.
+* **One repository test pins it**: installations for two nodes and three
+  plugins come back grouped by node and ordered by plugin id within a node,
+  with nodes that have no records absent. Dropping grouping or ordering
+  fails the assertions.
 ### Closed in the three hundred and thirteenth round
 
 * **An agent could not read the runtime catalog profiles.** Registered
@@ -979,18 +990,3 @@ Nothing in them is open work.
   refusing `runtime_events` inserts requires both commands to keep their files
   and name the missing entry. Reverted to dropping the write, the export
   journal assertion fails.
-### Closed in the two hundred and fifty-fourth round
-
-* **CLI workspace report commands left no audit entry.**
-  `--workspace-integrity` (text and JSON), `--export-support-bundle` (text and
-  JSON) and `--export-readiness-report` produced the same artifacts as the Web
-  operations buttons but never recorded `workspace-integrity-checked`,
-  `support-bundle-exported` or `workspace-readiness-report-exported`. Each now
-  records its event once the artifact exists, and a failed journal write is
-  named as a warning line in text output or on stderr for JSON output while
-  the report files remain. A shared `journal_cli_event` helper keeps the
-  wording consistent with the event journal export.
-* **One unit test pins it**: a fresh workspace journals the three success runs,
-  then a trigger refusing `runtime_events` inserts requires each command to
-  keep its report files and name the missing entry. Reverted to dropping the
-  write, the integrity journal assertion fails.

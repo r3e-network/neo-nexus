@@ -49,6 +49,32 @@ impl Repository {
             .context("failed to load plugin installations")
     }
 
+    /// Every plugin installation record, grouped by node id and ordered by
+    /// plugin id within a node. One read serves a whole inventory instead of
+    /// two connections per node.
+    pub fn list_all_plugin_installations(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, Vec<PluginInstallation>>> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            "SELECT node_id, plugin_id, installed_path, manifest_path, source_path,
+                    sha256, package_bytes, installed_files, expanded_bytes, installed_at_unix
+             FROM plugin_installations
+             ORDER BY node_id ASC, plugin_id ASC",
+        )?;
+        let rows = statement.query_map([], plugin_installation_from_row)?;
+        let mut grouped: std::collections::BTreeMap<String, Vec<PluginInstallation>> =
+            std::collections::BTreeMap::new();
+        for row in rows {
+            let installation = row?;
+            grouped
+                .entry(installation.node_id.clone())
+                .or_default()
+                .push(installation);
+        }
+        Ok(grouped)
+    }
+
     /// Forget one installation record. The files it names are not touched: the
     /// caller decides what it says about them, and nothing here deletes a
     /// directory a running client may still hold.

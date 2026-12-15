@@ -957,15 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent could not read the runtime catalog profiles.** Registered
-  runtime catalogs, whether signed and when last loaded were visible only on
-  the Runtimes page, so a copilot could not explain where runtime packages
-  come from or why an install had no catalogue. The new
-  `get_runtime_catalog_profiles` tool lists each profile with id, label,
-  enabled state, source kind and remote URL or local file name, signature
-  state, public key, size limit and last load result, with no full local
-  path; extra arguments are refused and a confined credential is neither
-  offered nor allowed to call it.
+- **The workspace plugin inventory read the database twice per node.** Each
+  node plugin states and installation records were fetched with their own
+  connections, so a fleet of N nodes cost 2N+2 reads for one answer. Both
+  tables are now read once as grouped maps and the tool answers from those,
+  keeping the same output.
 
 ### Removed
 

@@ -780,3 +780,19 @@ Nothing in this archive is open work; earlier closures stay in
   starting and stopping a stub node and a refused start with a missing binary
   all behave the same and their flashes name the missing entry. Reverted to
   returning nothing from the helper, the start flash assertion fails.
+
+### Closed in the two hundred and fifty-fourth round
+
+* **CLI workspace report commands left no audit entry.**
+  `--workspace-integrity` (text and JSON), `--export-support-bundle` (text and
+  JSON) and `--export-readiness-report` produced the same artifacts as the Web
+  operations buttons but never recorded `workspace-integrity-checked`,
+  `support-bundle-exported` or `workspace-readiness-report-exported`. Each now
+  records its event once the artifact exists, and a failed journal write is
+  named as a warning line in text output or on stderr for JSON output while
+  the report files remain. A shared `journal_cli_event` helper keeps the
+  wording consistent with the event journal export.
+* **One unit test pins it**: a fresh workspace journals the three success runs,
+  then a trigger refusing `runtime_events` inserts requires each command to
+  keep its report files and name the missing entry. Reverted to dropping the
+  write, the integrity journal assertion fails.

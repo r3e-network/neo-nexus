@@ -633,3 +633,7 @@ source-quality gate enforces. Newer unreleased fixes stay in
   references" on its FAIL line, so the common mismatch — the same number of
   entries, a different number of wallet references — looked like a pass. Both
   checks now state what differs.
+- **A signer sidecar command may no longer carry a secret.** The command is copied
+  into four pack files that claim to hold references only, and an inline
+  `--password` or `--token` was flagged only after the fact. Such a command is now
+  refused when the roster is built and when a plan is read back from a manifest.

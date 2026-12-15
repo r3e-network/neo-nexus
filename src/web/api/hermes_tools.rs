@@ -2946,9 +2946,12 @@ pub(super) async fn call(
             }
             let workspace = state.workspace.clone();
             let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
-                let mut rows = Vec::new();
-                for node in workspace.list_nodes()? {
-                    let states = workspace.list_plugin_states(&node.id)?;
+                let nodes = workspace.list_nodes()?;
+                let states_by_node = workspace.list_all_plugin_states()?;
+                let installations_by_node = workspace.list_all_plugin_installations()?;
+                let mut rows = Vec::with_capacity(nodes.len());
+                for node in nodes {
+                    let states = states_by_node.get(&node.id).map_or(&[][..], Vec::as_slice);
                     let plugins = crate::catalog::PluginCatalog
                         .for_node_type(node.node_type)
                         .into_iter()
@@ -2979,8 +2982,9 @@ pub(super) async fn call(
                             })
                         })
                         .collect::<Vec<_>>();
-                    let packages = workspace
-                        .list_plugin_installations(&node.id)?
+                    let packages = installations_by_node
+                        .get(&node.id)
+                        .map_or(&[][..], Vec::as_slice)
                         .iter()
                         .map(|installation| {
                             let files = installation.files_state();
