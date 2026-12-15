@@ -331,6 +331,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   `WHERE` predicate from `active_upgrade_by_network` or rewriting an expression
   still satisfied the reference. The stored creation SQL is normalized and
   compared too, so a rewritten partial or expression index is reported missing.
+- **The chat log command separates a missing, empty or windowless log from
+  zero matches.** A missing log file, an empty file and a 64 KiB window that
+  ends inside one long line all answered "0 lines matched". Each now has its
+  own sentence, a read failure keeps its cause, and a truncated file says only
+  its last 64 KiB was searched.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

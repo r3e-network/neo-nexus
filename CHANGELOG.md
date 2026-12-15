@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The chat log command separates a missing, empty or windowless log from
-  zero matches.** A missing log file, an empty file and a 64 KiB window that
-  ends inside one long line all answered "0 lines matched". Each now has its
-  own sentence, a read failure keeps its cause, and a truncated file says only
-  its last 64 KiB was searched.
+- **Confirmed assistant changes now report a journal entry they could not
+  write.** Node creation, a NeoFS monitor change and node-scoped changes
+  applied with the event result discarded, so a failed insert looked like
+  ordinary success. Each now logs the failure and appends a note that the
+  change took effect but the audit event could not be recorded.
 
 ### Removed
 

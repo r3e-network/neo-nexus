@@ -609,21 +609,16 @@ Nothing in them is open work.
 * **One test pins it**: a unit test checks a missing binary, a directory, a
   path with an embedded NUL and a real binary and requires four distinct
   answers. Reverted to the is_file fold, the directory says not installed.
-### Closed in the hundred and sixty-first round
+### Closed in the two hundred and thirty-second round
 
-* **A console-installed plugin recorded a `source_path` that was deleted as
-  soon as the job finished.** The upload job always removed its temporary
-  archive, while the installation record and installed manifest stored that
-  path, so every record pointed at a file that no longer existed. A successful
-  install now keeps the archive in `plugin-uploads`; failures still clean it
-  up, a replacement removes the previous managed archive, and removing a
-  package removes the archive its record named. Only files directly inside the
-  current workspace upload directory are removed, so CLI paths and records
-  restored from another host are left untouched.
-* **Two tests pin it**: web integration tests require a successful install's
-  recorded `source_path` to hold the uploaded bytes inside the upload
-  directory, and require removing the package to delete that managed archive.
-  Reverted, both fail.
+* **Confirmed assistant changes swallowed a failed journal write.** Creating a
+  node, toggling a NeoFS monitor and applying a node-scoped change wrote their
+  audit event with the result discarded, so a failed insert still read as an
+  ordinary confirmed change. Each now logs the error and appends a note that
+  the change took effect but the audit event could not be recorded.
+* **One web test pins it**: with a trigger refusing journal writes, confirming
+  a plugin change still applies the plugin state and the reply names the
+  missing audit event; returning the bare message fails the test.
 ### Closed in the two hundred and thirty-first round
 
 * **The chat log command reported missing, empty and windowless logs as zero

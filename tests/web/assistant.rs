@@ -127,6 +127,38 @@ fn chat_confirms_plugin_changes_once_per_session_and_rejects_stale_plans() {
     assert!(!chat.submit("clear=1").contains("已应用经用户确认的变更"));
 }
 
+/// A confirmed change whose audit event cannot be written must say so while
+/// still reflecting that the change took effect.
+#[test]
+fn a_confirmed_change_names_a_missing_journal_entry() {
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path).unwrap();
+    let id = node(&repo, NodeType::NeoCli);
+    let chat = Chat::new(&server, &id);
+    let key = chat.propose("启用插件 ApplicationLogs");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+    let reply = chat.confirm(&key);
+    assert!(
+        reply.contains("已应用经用户确认的变更"),
+        "the change itself still applied: {reply}"
+    );
+    assert!(reply.contains("审计事件未能记录"), "{reply}");
+    assert!(repo
+        .list_plugin_states(&id)
+        .unwrap()
+        .iter()
+        .any(
+            |state| state.plugin_id == neo_nexus::catalog::PluginId::ApplicationLogs
+                && state.enabled
+        ));
+}
+
 #[test]
 fn plugin_zip_in_chat_requires_current_matching_approval_and_records_digest() {
     let server = spawn_server();

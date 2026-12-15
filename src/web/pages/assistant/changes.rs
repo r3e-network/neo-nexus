@@ -709,13 +709,16 @@ impl Plan {
             engine.repository.set_neofs_monitor(&ep, enabled)?;
             drop(guard);
             let message = format!("已确认 · {}", self.summary);
-            let _ = state.commands.record_event(NewRuntimeEvent {
-                node_id: None,
-                node_name: None,
-                kind: EventKind::NeoFsHealthChanged,
-                severity: EventSeverity::Info,
-                message: message.clone(),
-            });
+            let message = note_journal_failure(
+                &message,
+                state.commands.record_event(NewRuntimeEvent {
+                    node_id: None,
+                    node_name: None,
+                    kind: EventKind::NeoFsHealthChanged,
+                    severity: EventSeverity::Info,
+                    message: message.clone(),
+                }),
+            );
             return Ok(message);
         }
         if let Operation::CreateNode(plan) = self.operation {
@@ -725,13 +728,16 @@ impl Plan {
                 "已创建 {}（{}）。节点处于停止状态。请选择新节点后发送「启动」。",
                 node.name, node.id
             );
-            let _ = state.commands.record_event(NewRuntimeEvent {
-                node_id: Some(node.id),
-                node_name: Some(node.name),
-                kind: EventKind::NodeCreated,
-                severity: EventSeverity::Info,
-                message: message.clone(),
-            });
+            let message = note_journal_failure(
+                &message,
+                state.commands.record_event(NewRuntimeEvent {
+                    node_id: Some(node.id),
+                    node_name: Some(node.name),
+                    kind: EventKind::NodeCreated,
+                    severity: EventSeverity::Info,
+                    message: message.clone(),
+                }),
+            );
             return Ok(message);
         }
         if let Operation::LabGroup(magic, action, members, package) = self.operation {
@@ -946,14 +952,35 @@ impl Plan {
             }
         };
         let message = format!("已应用经用户确认的变更\n{}", self.summary);
-        let _ = state.commands.record_event(NewRuntimeEvent {
-            node_id: Some(node.id),
-            node_name: Some(node.name),
-            kind,
-            severity: EventSeverity::Info,
-            message: message.clone(),
-        });
+        let message = note_journal_failure(
+            &message,
+            state.commands.record_event(NewRuntimeEvent {
+                node_id: Some(node.id),
+                node_name: Some(node.name),
+                kind,
+                severity: EventSeverity::Info,
+                message: message.clone(),
+            }),
+        );
         Ok(message)
+    }
+}
+
+/// A confirmed change is applied before its journal entry is written. If that
+/// write fails the change stays applied, but the reply must say the audit entry
+/// is missing instead of looking like an ordinary success.
+fn note_journal_failure(
+    message: &str,
+    event: anyhow::Result<crate::events::RuntimeEvent>,
+) -> String {
+    match event {
+        Ok(_) => message.to_string(),
+        Err(error) => {
+            log::warn!(
+                "assistant change was applied but its journal entry could not be recorded: {error}"
+            );
+            format!("{message}\n（变更已生效，但审计事件未能记录：{error}）")
+        }
     }
 }
 

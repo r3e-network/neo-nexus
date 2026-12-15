@@ -9,6 +9,22 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and sixty-first round
+
+* **A console-installed plugin recorded a `source_path` that was deleted as
+  soon as the job finished.** The upload job always removed its temporary
+  archive, while the installation record and installed manifest stored that
+  path, so every record pointed at a file that no longer existed. A successful
+  install now keeps the archive in `plugin-uploads`; failures still clean it
+  up, a replacement removes the previous managed archive, and removing a
+  package removes the archive its record named. Only files directly inside the
+  current workspace upload directory are removed, so CLI paths and records
+  restored from another host are left untouched.
+* **Two tests pin it**: web integration tests require a successful install's
+  recorded `source_path` to hold the uploaded bytes inside the upload
+  directory, and require removing the package to delete that managed archive.
+  Reverted, both fail.
+
 ### Closed in the hundred and sixty-second round
 
 * **A workspace backup dropped the alert routing policy entirely.** The export
