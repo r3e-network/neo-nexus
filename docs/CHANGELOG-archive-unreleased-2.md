@@ -653,3 +653,9 @@ source-quality gate enforces. Newer unreleased fixes stay in
   deadline for the whole run let the first member consume the entire timeout and
   failed every later one at its first check. Each wait now starts its own budget,
   and the failure message is true.
+- **An empty attention queue no longer contradicts the tiles above it.** The
+  queue's header read "last judged 3s ago" from the *newest* verdict while the
+  summary tiles on the same page read "oldest verdict 3h old", so one node
+  judged a second ago hid a node nobody had judged for hours — on the one
+  screen whose whole job is to say that nothing needs doing. It now names the
+  oldest verdict.

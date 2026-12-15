@@ -155,6 +155,21 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and eighteenth round
+
+* **The fleet API reported only whether an agent was alive.** The fleet
+  endpoint exposed hermes_connected but not whether a node had an agent
+  enrolled, whether autonomous healing was granted, when it last reported or
+  which version it runs, so a monitor could not tell an agent that lost its
+  healing grant from one running normally. Each node now carries
+  hermes_agent with enabled, autonomous_healing, last_heartbeat_unix,
+  agent_version when reported and is_alive, or null when unenrolled; both
+  the API and the workspace node tool build it from one shared summary.
+* **One web test pins it**: an enrolled live node reports healing on, its
+  heartbeat, version and alive true; an enrolled silent node reports its old
+  heartbeat, null version and alive false; an unenrolled node reports null,
+  while hermes_connected stays compatible. Dropping the field fails the
+  assertions.
 ### Closed in the three hundred and seventeenth round
 
 * **The workspace node inventory omitted Hermes enrolment.** The inventory
@@ -979,16 +994,3 @@ Nothing in them is open work.
   second call writes exactly one outage entry and a third write no duplicate.
   Marking the failure as recorded on the failed insert, the retry assertion
   fails.
-### Closed in the two hundred and fifty-eighth round
-
-* **CLI API token management left no audit entry.** The Web settings page
-  records `api-token-created` and `api-token-deleted`, while
-  `--create-api-token` and `--revoke-api-token` minted or revoked the same
-  credentials and recorded nothing. Both now record their event with the
-  console wording, and when the journal write fails they name the missing
-  entry in their output while still printing the one-time secret or reporting
-  the revocation.
-* **Two unit tests pin it**: the existing lifecycle test requires both journal
-  entries to exist, and a new test under a trigger refusing `runtime_events`
-  inserts requires the token to be created and revoked with the warning line.
-  Reverted to dropping the write, the create warning assertion fails.

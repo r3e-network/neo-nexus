@@ -154,6 +154,40 @@ FleetNode:
       description: Whether a guest Hermes agent heartbeat is active
       example: false
 
+    hermes_agent:
+      type: object
+      nullable: true
+      description: Hermes copilot enrolment and heartbeat summary, or null when no agent is enrolled
+      required:
+        - enabled
+        - autonomous_healing
+        - last_heartbeat_unix
+        - agent_version
+        - is_alive
+      properties:
+        enabled:
+          type: boolean
+          description: Whether the enrolled agent is switched on
+          example: true
+        autonomous_healing:
+          type: boolean
+          description: Whether the agent may restart, start or stop this node
+          example: false
+        last_heartbeat_unix:
+          type: integer
+          nullable: true
+          description: Last heartbeat time in Unix seconds, or null when the agent has never reported
+          example: 1800000000
+        agent_version:
+          type: string
+          nullable: true
+          description: Version the agent reported in its last heartbeat, or null when it has never reported one
+          example: 0.4.2
+        is_alive:
+          type: boolean
+          description: Whether the agent is enabled and its last heartbeat is less than 120 seconds old
+          example: true
+
     labels:
       type: object
       description: Operator-assigned grouping labels stored for this node; unset values are null
@@ -238,6 +272,7 @@ FleetPayload:
           signer_backend_label: Local encrypted wallet
           signer_backend_kind: local-wallet
           hermes_connected: false
+          hermes_agent: null
           labels:
             environment: production
             owner: platform-team

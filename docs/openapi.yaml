@@ -96,6 +96,7 @@ paths:
                     signer_backend_label: Local encrypted wallet
                     signer_backend_kind: local-wallet
                     hermes_connected: false
+                    hermes_agent: null
                   - id: testnet-seeder-02
                     name: Testnet Beta
                     role: ""
@@ -112,6 +113,7 @@ paths:
                     signer_backend_label: null
                     signer_backend_kind: null
                     hermes_connected: false
+                    hermes_agent: null
         
         "401":
           description: Unauthorized - invalid or missing credentials

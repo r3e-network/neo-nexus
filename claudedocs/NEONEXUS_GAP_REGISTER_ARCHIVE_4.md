@@ -838,3 +838,17 @@ Nothing in this archive is open work; earlier closures stay in
   entry to exist, and two new tests under a trigger refusing `runtime_events`
   inserts require the stored change and the warning line. Reverted to dropping
   the write, the wallet import warning assertion fails.
+
+### Closed in the two hundred and fifty-eighth round
+
+* **CLI API token management left no audit entry.** The Web settings page
+  records `api-token-created` and `api-token-deleted`, while
+  `--create-api-token` and `--revoke-api-token` minted or revoked the same
+  credentials and recorded nothing. Both now record their event with the
+  console wording, and when the journal write fails they name the missing
+  entry in their output while still printing the one-time secret or reporting
+  the revocation.
+* **Two unit tests pin it**: the existing lifecycle test requires both journal
+  entries to exist, and a new test under a trigger refusing `runtime_events`
+  inserts requires the token to be created and revoked with the warning line.
+  Reverted to dropping the write, the create warning assertion fails.

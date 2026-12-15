@@ -810,6 +810,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   The new `get_workspace_identity` tool lists each node with its source and
   witness (id, name, running, magic, genesis) and watches ordered by duty
   and fingerprint, reading the three tables once instead of per node.
+- **The workspace node inventory omitted Hermes enrolment.** A copilot could
+  not tell which workspace nodes had an enabled agent, granted healing or a
+  live heartbeat. Each node row now carries hermes_agent with enabled,
+  autonomous_healing, last_heartbeat_unix, agent_version when reported and
+  is_alive, or null when unenrolled.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -984,13 +989,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   node an operator had parked while editing it could be relaunched. The read
   now fails loudly: exits stay for the next tick, schedules stay pending, the
   observation pass is skipped, and an unreadable hold is treated as a hold.
-- **An empty attention queue no longer contradicts the tiles above it.** The
-  queue's header read "last judged 3s ago" from the *newest* verdict while the
-  summary tiles on the same page read "oldest verdict 3h old", so one node
-  judged a second ago hid a node nobody had judged for hours — on the one
-  screen whose whole job is to say that nothing needs doing. It now names the
-  oldest verdict.
-
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

@@ -139,6 +139,7 @@ pub struct FleetNode {
     pub signer_backend_label: Option<String>,
     pub signer_backend_kind: Option<&'static str>,
     pub hermes_connected: bool,
+    pub hermes_agent: Option<crate::agents::HermesAgentSummary>,
     pub labels: FleetLabels,
     pub restart_hold: Option<FleetRestartHold>,
     pub version_pin: Option<FleetVersionPin>,
@@ -233,10 +234,9 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                         backend.map(|backend| backend.profile().label.clone());
                     let signer_backend_kind = backend.map(|backend| backend.profile().kind.slug());
                     let wallet_binding = all_wallets.get(&row.node.id).cloned();
-                    let hermes_connected = all_hermes
-                        .iter()
-                        .find(|h| h.node_id == row.node.id)
-                        .is_some_and(|h| h.is_alive(now));
+                    let hermes = all_hermes.iter().find(|h| h.node_id == row.node.id);
+                    let hermes_connected = hermes.is_some_and(|h| h.is_alive(now));
+                    let hermes_agent = hermes.map(|h| h.summary(now));
                     let labels = all_labels.get(&row.node.id).cloned().unwrap_or_default();
                     let restart_hold = all_holds.get(&row.node.id).map(|(held_at_unix, reason)| {
                         FleetRestartHold {
@@ -271,6 +271,7 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                         signer_backend_label,
                         signer_backend_kind,
                         hermes_connected,
+                        hermes_agent,
                         labels: FleetLabels::from(labels),
                         restart_hold,
                         version_pin,

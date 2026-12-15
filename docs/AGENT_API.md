@@ -283,7 +283,8 @@ Returns real-time inventory and status of all configured nodes across Neo N3 and
       "signer_backend_ready": true,
       "signer_backend_label": "Local encrypted wallet",
       "signer_backend_kind": "local-wallet",
-      "hermes_connected": false
+      "hermes_connected": false,
+      "hermes_agent": null
     },
     {
       "id": "node-02",
@@ -301,7 +302,8 @@ Returns real-time inventory and status of all configured nodes across Neo N3 and
       "signer_backend_ready": null,
       "signer_backend_label": null,
       "signer_backend_kind": null,
-      "hermes_connected": false
+      "hermes_connected": false,
+      "hermes_agent": null
     }
   ]
 }

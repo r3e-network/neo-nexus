@@ -957,11 +957,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The workspace node inventory omitted Hermes enrolment.** A copilot could
-  not tell which workspace nodes had an enabled agent, granted healing or a
-  live heartbeat. Each node row now carries hermes_agent with enabled,
-  autonomous_healing, last_heartbeat_unix, agent_version when reported and
-  is_alive, or null when unenrolled.
+- **The fleet API reported only whether an agent was alive.** `/api/fleet`
+  exposed `hermes_connected` but not whether a node had an agent enrolled,
+  whether autonomous healing was granted, when it last reported or which
+  version it runs, so a monitor could not tell an agent that lost its healing
+  grant from one running normally. Each node now carries `hermes_agent` with
+  enabled, autonomous_healing, last_heartbeat_unix, agent_version when
+  reported and is_alive, or null when unenrolled; the fleet API and the
+  workspace node tool build it from one shared summary.
 
 ### Removed
 

@@ -2716,16 +2716,7 @@ pub(super) async fn call(
                             "signing_ready": backend.map(|backend| backend.signing_ready()),
                         })
                     });
-                    let hermes_agent = hermes.get(&node.id).map(|agent| {
-                        json!({
-                            "enabled": agent.enabled,
-                            "autonomous_healing": agent.autonomous_healing,
-                            "last_heartbeat_unix": agent.last_heartbeat_unix,
-                            "agent_version": (!agent.agent_version.is_empty())
-                                .then_some(agent.agent_version.clone()),
-                            "is_alive": agent.is_alive(now),
-                        })
-                    });
+                    let hermes_agent = hermes.get(&node.id).map(|agent| json!(agent.summary(now)));
                     rows.push(json!({
                         "id": node.id,
                         "name": node.name,

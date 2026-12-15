@@ -21688,3 +21688,69 @@ fn an_agent_can_read_the_workspace_identity_bindings() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn the_fleet_api_reports_hermes_enrolment_and_liveness() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let live_id = create_node(&server.db_path, "Hermes Live", 32433);
+    let quiet_id = create_node(&server.db_path, "Hermes Quiet", 32443);
+    let plain_id = create_node(&server.db_path, "Hermes Plain", 32453);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let mut live = neo_nexus::agents::HermesAgentAssociation::enrolled(&live_id);
+    live.autonomous_healing = true;
+    live.last_heartbeat_unix = Some(now);
+    live.agent_version = "0.4.2".to_string();
+    repo.save_hermes_agent(&live).expect("save live agent");
+    let mut quiet = neo_nexus::agents::HermesAgentAssociation::enrolled(&quiet_id);
+    quiet.last_heartbeat_unix = Some(now - 600);
+    repo.save_hermes_agent(&quiet).expect("save quiet agent");
+    let session = signed_in(&http, base);
+    let body = get_page(&http, &session, &format!("{base}/api/fleet"))
+        .into_string()
+        .expect("fleet answer");
+    let fleet: serde_json::Value = serde_json::from_str(&body).expect("fleet json");
+    let find = |id: &str| {
+        fleet["nodes"]
+            .as_array()
+            .expect("fleet nodes")
+            .iter()
+            .find(|row| row["id"] == id)
+            .cloned()
+            .expect("node row")
+    };
+    let live_row = find(&live_id);
+    assert_eq!(live_row["hermes_connected"], true, "{live_row}");
+    let agent = &live_row["hermes_agent"];
+    assert_eq!(agent["enabled"], true, "{live_row}");
+    assert_eq!(agent["autonomous_healing"], true, "{live_row}");
+    assert_eq!(agent["last_heartbeat_unix"], now, "{live_row}");
+    assert_eq!(agent["agent_version"], "0.4.2", "{live_row}");
+    assert_eq!(agent["is_alive"], true, "{live_row}");
+    let quiet_row = find(&quiet_id);
+    assert_eq!(quiet_row["hermes_connected"], false, "{quiet_row}");
+    assert_eq!(quiet_row["hermes_agent"]["enabled"], true, "{quiet_row}");
+    assert_eq!(
+        quiet_row["hermes_agent"]["autonomous_healing"], false,
+        "{quiet_row}"
+    );
+    assert_eq!(
+        quiet_row["hermes_agent"]["last_heartbeat_unix"],
+        now - 600,
+        "{quiet_row}"
+    );
+    assert_eq!(
+        quiet_row["hermes_agent"]["agent_version"],
+        serde_json::Value::Null,
+        "{quiet_row}"
+    );
+    assert_eq!(quiet_row["hermes_agent"]["is_alive"], false, "{quiet_row}");
+    let plain_row = find(&plain_id);
+    assert_eq!(plain_row["hermes_connected"], false, "{plain_row}");
+    assert!(plain_row["hermes_agent"].is_null(), "{plain_row}");
+}

@@ -76,6 +76,30 @@ impl HermesAgentAssociation {
                 .last_heartbeat_unix
                 .is_some_and(|last| current_unix.saturating_sub(last) < 120)
     }
+
+    /// The enrolment and heartbeat as inventories publish it.
+    ///
+    /// Shared by `/api/fleet` and the copilot workspace node tool so the two
+    /// surfaces cannot describe the same association differently.
+    pub fn summary(&self, current_unix: i64) -> HermesAgentSummary {
+        HermesAgentSummary {
+            enabled: self.enabled,
+            autonomous_healing: self.autonomous_healing,
+            last_heartbeat_unix: self.last_heartbeat_unix,
+            agent_version: (!self.agent_version.is_empty()).then(|| self.agent_version.clone()),
+            is_alive: self.is_alive(current_unix),
+        }
+    }
+}
+
+/// A node agent's enrolment and heartbeat reduced for inventories.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct HermesAgentSummary {
+    pub enabled: bool,
+    pub autonomous_healing: bool,
+    pub last_heartbeat_unix: Option<i64>,
+    pub agent_version: Option<String>,
+    pub is_alive: bool,
 }
 
 /// Generates a ready-to-use Nous Research Hermes config.yaml snippet with scoped MCP transport.
