@@ -9,6 +9,21 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and forty-first round
+
+* **A backup name that could not be checked for occupancy was treated as
+  free.** `unique_backup_path` asked `Path::exists()` about the first candidate
+  and each sequence number, so a metadata failure other than NotFound read as
+  an empty slot: the name could be handed out over an unseen backup or fail at
+  write time with no hint the check never ran. It now reads `symlink_metadata`
+  once: Ok means taken (including a link), NotFound means free, and any other
+  error stops the allocation with the path and reason. The same helper serves
+  drift reconciliation and the headless generator.
+* **One test pins it**: a unit test calls the allocator with a config path in a
+  directory that cannot be inspected and requires an error that names the path
+  and says it could not be inspected. Reverted, the allocator returns the first
+  candidate.
+
 ### Closed in the hundred and forty-second round
 
 * **A CI workflow path whose check failed was reported as missing.**

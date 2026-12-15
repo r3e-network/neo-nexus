@@ -11424,6 +11424,98 @@ fn a_wallet_delete_against_an_unreadable_workspace_is_not_a_404() {
     let response = post_form_as(&http, &session, &format!("{base}/wallets/ops/delete"), "");
     assert_eq!(response.status(), 500);
 }
+/// Node start, stop and a refused start still complete when the journal insert
+/// fails, and their flashes name the missing entry.
+#[test]
+fn supervision_actions_name_a_missing_journal_entry() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let (binary, args) = long_running_command();
+    let node = repository
+        .create_node(NewNode {
+            name: "journal-supervision".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: binary,
+            args,
+            runtime_version: "test".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 34022,
+            p2p_port: 34023,
+            ws_port: None,
+        })
+        .expect("node");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+
+    let started = into_response(
+        http.post(&format!("{base}/nodes/{}/start", node.id))
+            .set("cookie", &session)
+            .set("origin", base)
+            .call(),
+    );
+    assert_eq!(started.status(), 303);
+    let decoded =
+        neo_nexus::web::html::percent_decode(started.header("location").expect("redirect"));
+    assert!(decoded.contains("launched with PID"), "{decoded}");
+    assert!(
+        decoded.contains("the journal entry could not be recorded"),
+        "{decoded}"
+    );
+
+    let stopped = into_response(
+        http.post(&format!("{base}/nodes/{}/stop", node.id))
+            .set("cookie", &session)
+            .set("origin", base)
+            .call(),
+    );
+    assert_eq!(stopped.status(), 303);
+    let decoded =
+        neo_nexus::web::html::percent_decode(stopped.header("location").expect("redirect"));
+    assert!(decoded.contains("stopped"), "{decoded}");
+    assert!(
+        decoded.contains("the journal entry could not be recorded"),
+        "{decoded}"
+    );
+
+    let missing = Repository::open(&server.db_path)
+        .expect("reopen")
+        .create_node(NewNode {
+            name: "journal-missing".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: "/definitely/missing/neo-node".into(),
+            args: Vec::new(),
+            runtime_version: "v0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 34032,
+            p2p_port: 34033,
+            ws_port: None,
+        })
+        .expect("missing node");
+    let refused = into_response(
+        http.post(&format!("{base}/nodes/{}/start", missing.id))
+            .set("cookie", &session)
+            .set("origin", base)
+            .call(),
+    );
+    assert_eq!(refused.status(), 303);
+    let decoded =
+        neo_nexus::web::html::percent_decode(refused.header("location").expect("redirect"));
+    assert!(decoded.contains("failed:"), "{decoded}");
+    assert!(
+        decoded.contains("the journal entry could not be recorded"),
+        "{decoded}"
+    );
+}
 /// A filter value the build cannot decode is refused with a warning instead
 /// of silently listing the whole fleet under a filter URL.
 #[test]

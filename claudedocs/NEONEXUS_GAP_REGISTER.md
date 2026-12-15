@@ -354,20 +354,20 @@ Nothing in them is open work.
   NotFound stat to the classifier and requires the inspected wording with its
   reason in the first case and the installed wording in the second. Reverted,
   the first case says not installed.
-### Closed in the hundred and forty-first round
+### Closed in the two hundred and fifty-third round
 
-* **A backup name that could not be checked for occupancy was treated as
-  free.** `unique_backup_path` asked `Path::exists()` about the first candidate
-  and each sequence number, so a metadata failure other than NotFound read as
-  an empty slot: the name could be handed out over an unseen backup or fail at
-  write time with no hint the check never ran. It now reads `symlink_metadata`
-  once: Ok means taken (including a link), NotFound means free, and any other
-  error stops the allocation with the path and reason. The same helper serves
-  drift reconciliation and the headless generator.
-* **One test pins it**: a unit test calls the allocator with a config path in a
-  directory that cannot be inspected and requires an error that names the path
-  and says it could not be inspected. Reverted, the allocator returns the first
-  candidate.
+* **Supervision node start, stop and failed start swallowed a failed journal
+  write.** `launch_node`, `stop_node` and `operator_launch` recorded their
+  `node-started`, `node-restarted`, `node-stopped` and `node-start-failed`
+  events through `EngineState::journal`, whose failed write was dropped, so a
+  node page flash reported a launched, stopped or refused node with nothing in
+  the journal and no hint the entry was missing. A new `journal_note` helper
+  logs the failure and answers the note those callers append to their returned
+  message or error, which still carries the action outcome.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  starting and stopping a stub node and a refused start with a missing binary
+  all behave the same and their flashes name the missing entry. Reverted to
+  returning nothing from the helper, the start flash assertion fails.
 ### Closed in the two hundred and fifty-second round
 
 * **The CLI event journal export left no mark in the audit trail.** The Web

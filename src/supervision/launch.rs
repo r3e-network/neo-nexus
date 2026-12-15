@@ -104,7 +104,7 @@ pub fn launch_node(
             log_path,
             replaced_unmanaged,
         } => {
-            let message = format!(
+            let mut message = format!(
                 "{}{} launched with PID {}; log {}",
                 if replaced_unmanaged {
                     "replaced an unmanaged process; "
@@ -119,7 +119,7 @@ pub fn launch_node(
             // "who started this at 03:00" gets one answer rather than a gap.
             // A watchdog restart also lands here and adds its own entry above
             // this one, so the trigger and the effect are both visible.
-            state.journal(
+            if let Some(note) = state.journal_note(
                 node,
                 match action {
                     LaunchAction::Start => EventKind::NodeStarted,
@@ -127,7 +127,9 @@ pub fn launch_node(
                 },
                 EventSeverity::Info,
                 message.clone(),
-            );
+            ) {
+                message.push_str(&note);
+            }
             Ok(message)
         }
         crate::core::lifecycle::NodeLaunchOutcome::Failed { message } => {
@@ -143,8 +145,8 @@ pub(crate) fn operator_launch(
     node: &NodeConfig,
     action: LaunchAction,
 ) -> anyhow::Result<String> {
-    launch_node(state, node, action).inspect_err(|error| {
-        state.journal(
+    launch_node(state, node, action).map_err(|error| {
+        let note = state.journal_note(
             node,
             EventKind::NodeStartFailed,
             EventSeverity::Warning,
@@ -153,6 +155,10 @@ pub(crate) fn operator_launch(
                 crate::redaction::redact_multiline(&error.to_string())
             ),
         );
+        match note {
+            Some(note) => anyhow::anyhow!("{error}{note}"),
+            None => error,
+        }
     })
 }
 
@@ -167,17 +173,19 @@ pub fn stop_node(state: &EngineState, node: &NodeConfig) -> anyhow::Result<Strin
     };
     match outcome {
         PidStop::Stopped(stop) => {
-            let message = if stop.forced {
+            let mut message = if stop.forced {
                 format!("{} stopped (forced, pid {})", node.name, stop.pid)
             } else {
                 format!("{} stopped (pid {})", node.name, stop.pid)
             };
-            state.journal(
+            if let Some(note) = state.journal_note(
                 node,
                 EventKind::NodeStopped,
                 stop.event_severity(),
                 message.clone(),
-            );
+            ) {
+                message.push_str(&note);
+            }
             Ok(message)
         }
         PidStop::AlreadyGone => Ok(format!("{} was not running", node.name)),

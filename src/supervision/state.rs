@@ -141,6 +141,33 @@ impl EngineState {
         });
     }
 
+    /// Like [`Self::journal`], but answers the note to append to an operator
+    /// answer when the entry could not be written. The action itself has
+    /// already happened; the answer names the missing entry.
+    pub(super) fn journal_note(
+        &self,
+        node: &NodeConfig,
+        kind: EventKind,
+        severity: EventSeverity,
+        message: String,
+    ) -> Option<String> {
+        match self.repository.record_event(NewRuntimeEvent {
+            node_id: Some(node.id.clone()),
+            node_name: Some(node.name.clone()),
+            kind,
+            severity,
+            message,
+        }) {
+            Ok(_) => None,
+            Err(error) => {
+                log::warn!("node control action was not journalled: {error}");
+                Some(format!(
+                    " — the journal entry could not be recorded: {error}"
+                ))
+            }
+        }
+    }
+
     /// Journal an entry whose loss would leave a decision unrecorded.
     ///
     /// [`Self::journal`] describes what already happened, so a failed write
