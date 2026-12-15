@@ -122,6 +122,8 @@ pub(crate) fn render(
     );
 
     let opsitems_table = render_opsitems_table(&diagnostics);
+    let upgrade_reviews =
+        crate::core::chain_comparison::upgrade::workspace_reviews(&engine.repository, &nodes)?;
     let release_panel = release_panel(draft, outcome);
 
     Ok(format!(
@@ -129,6 +131,7 @@ pub(crate) fn render(
 {head}
 {stats}
 {ssm_bar}
+{upgrade_panel}
 {release_panel}
 <section class="surface">
     <div class="section-head">
@@ -157,10 +160,89 @@ pub(crate) fn render(
             ("Critical findings", diagnostics.critical_count.to_string()),
         ]),
         ssm_bar = ssm_bar,
+        upgrade_panel = upgrade_reviews_panel(&upgrade_reviews),
         release_panel = release_panel,
         opsitems_table = opsitems_table,
         readiness = html::escape(readiness.trim_end()),
     ))
+}
+
+fn upgrade_reviews_panel(reviews: &serde_json::Value) -> String {
+    let Some(holds) = reviews["scope_holds"]
+        .as_array()
+        .filter(|holds| !holds.is_empty())
+    else {
+        return String::new();
+    };
+    let details = reviews["reviews"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let rows = holds
+        .iter()
+        .map(|hold| {
+            let subject_id = hold["subject"]["node_id"].as_str().unwrap_or_default();
+            let subject_name = hold["subject"]["node_name"]
+                .as_str()
+                .unwrap_or(subject_id);
+            let subject = format!(
+                r#"<a href="/nodes/{}" style="font-weight: 600;">{}</a>"#,
+                html::urlencoding_lite(subject_id),
+                html::escape(subject_name)
+            );
+            let scope = hold["scope"].as_str().unwrap_or("unknown");
+            let held = hold["held_nodes"]
+                .as_array()
+                .map(|nodes| {
+                    if nodes.is_empty() {
+                        r#"<span class="muted">none</span>"#.to_string()
+                    } else {
+                        nodes
+                            .iter()
+                            .filter_map(|node| {
+                                node["node_id"].as_str().map(|id| {
+                                    let name = node["node_name"].as_str().unwrap_or(id);
+                                    format!(
+                                        r#"<a href="/nodes/{}">{}</a>"#,
+                                        html::urlencoding_lite(id),
+                                        html::escape(name)
+                                    )
+                                })
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                })
+                .unwrap_or_else(|| r#"<span class="muted">none</span>"#.to_string());
+            let summary = details
+                .iter()
+                .find(|row| row["node_id"].as_str() == Some(subject_id))
+                .and_then(|row| row["review"]["summary"].as_str())
+                .unwrap_or_default();
+            html::row(&[
+                html::raw_cell(&subject),
+                html::cell(scope),
+                html::raw_cell(&format!(
+                    r#"<span class="badge starting">● Pending</span><div class="muted" style="font-size: 11px;">{}</div>"#,
+                    html::escape(summary)
+                )),
+                html::raw_cell(&held),
+            ])
+        })
+        .collect::<Vec<_>>();
+    format!(
+        r#"<section class="surface" style="margin-top: 16px;">
+    <div class="section-head">
+        <h2>Runtime upgrade acceptances</h2>
+    </div>
+    <p class="muted" style="font-size: 12px;">A pending acceptance holds scheduled upgrades for the other nodes on the same client family, network and private-lab scope. Open the subject node to review or abandon it.</p>
+    {}
+</section>"#,
+        html::table(
+            &["Subject", "Scope", "Pending review", "Nodes held back"],
+            &rows
+        )
+    )
 }
 
 fn render_opsitems_table(diagnostics: &crate::diagnostics::FleetDiagnostics) -> String {

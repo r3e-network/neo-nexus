@@ -365,3 +365,17 @@ Nothing in this archive is open work; earlier closures stay in
   and under a trigger refusing inserts carries the refusal text, the missing
   entry note and the trigger message; a plain failure writes nothing.
   Dropping the note, the assertion fails.
+
+### Closed in the two hundred and seventieth round
+
+* **Fleet runtime upgrade events were dropped when the journal refused them.**
+  The upgrade worker wrote `runtime-upgrade-policy-run` and
+  `runtime-fleet-upgrade-run` through a helper that discarded the write
+  result, so a transient journal refusal left no record that an automatic
+  pass was skipped, triggered or completed. A pending journal now keeps
+  refused fleet events and retries them at the start of each later probe pass,
+  writing each once without blocking the pass itself.
+* **One unit test pins it**: a trigger refusing only `runtime-upgrade-policy-run`
+  makes the pending journal hold the event with nothing recorded; after the
+  trigger drops the next flush writes exactly one entry and a further flush
+  adds none. Dropping the retained event on failure, the assertion fails.

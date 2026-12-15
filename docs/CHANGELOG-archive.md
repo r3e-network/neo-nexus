@@ -899,6 +899,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   registered and answers `404` when it is not, and the node configuration
   and agent status endpoints build their enrolment summary through the same
   `HermesAgentSummary` as the fleet API.
+- **A heartbeat for a missing node read as a disabled agent.** `POST
+  /api/nodes/{id}/agent/heartbeat` answered `403` ("the guest agent is not
+  enabled") for an instance id that does not exist, because the update
+  matched no row and the false result was reported as an absent enrolment.
+  The endpoint now checks that the instance is registered and answers `404`
+  when it is not, while a registered node with no agent keeps its refusal.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

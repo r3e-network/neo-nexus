@@ -957,12 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A heartbeat for a missing node read as a disabled agent.** `POST
-  /api/nodes/{id}/agent/heartbeat` answered `403` ("the guest agent is not
-  enabled") for an instance id that does not exist, because the update
-  matched no row and the false result was reported as an absent enrolment.
-  The endpoint now checks that the instance is registered and answers `404`
-  when it is not, while a registered node with no agent keeps its refusal.
+- **A pending upgrade acceptance was visible only on its subject node.** The
+  node detail page showed the acceptance, but the operations overview did
+  not show which acceptance was pending or which other nodes on the same
+  client, network and lab scope it held back. The Operations page now lists
+  each pending acceptance with its subject link, scope, summary and the
+  nodes it holds, using the same workspace reviews the copilot tool reads.
 
 ### Removed
 

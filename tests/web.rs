@@ -22250,6 +22250,16 @@ fn an_agent_can_read_the_workspace_upgrade_reviews() {
             .contains("reads every node's runtime upgrade acceptance review in the workspace"),
         "{confined_call}"
     );
+    let session = signed_in(&http, base);
+    let page = get_page(&http, &session, &format!("{base}/operations"))
+        .into_string()
+        .expect("operations page");
+    assert!(
+        page.contains("Runtime upgrade acceptances")
+            && page.contains("Upgrade Beta")
+            && page.contains(&format!("/nodes/{alpha}")),
+        "the operations page must show the pending acceptance and the held node: {page}"
+    );
 }
 #[test]
 fn the_agent_status_endpoint_distinguishes_a_missing_node_from_an_unenrolled_one() {

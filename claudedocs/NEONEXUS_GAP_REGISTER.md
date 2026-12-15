@@ -157,6 +157,18 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and thirty-first round
+
+* **A pending upgrade acceptance was visible only on its subject node.** The
+  node detail page showed the acceptance, but the operations overview did not
+  show which acceptance was pending or which other nodes on the same client,
+  network and lab scope it held back. The Operations page now renders each
+  pending acceptance with its subject link, scope, rendered summary and the
+  held nodes, using the same workspace review query the copilot tool reads;
+  the section stays absent when nothing is pending.
+* **One web test pins it**: the existing upgrade review fixture now also
+  requests the Operations page and finds the pending acceptance section, the
+  subject link and the held node.
 ### Closed in the three hundred and thirtieth round
 
 * **A heartbeat for a missing node read as a disabled agent.** The heartbeat
@@ -980,16 +992,3 @@ Nothing in them is open work.
   trigger refusing inserts the returned error carries the original reason, the
   missing-entry note and the trigger message while no event is added.
   Dropping the note, the assertion fails.
-### Closed in the two hundred and seventieth round
-
-* **Fleet runtime upgrade events were dropped when the journal refused them.**
-  The upgrade worker wrote `runtime-upgrade-policy-run` and
-  `runtime-fleet-upgrade-run` through a helper that discarded the write
-  result, so a transient journal refusal left no record that an automatic
-  pass was skipped, triggered or completed. A pending journal now keeps
-  refused fleet events and retries them at the start of each later probe pass,
-  writing each once without blocking the pass itself.
-* **One unit test pins it**: a trigger refusing only `runtime-upgrade-policy-run`
-  makes the pending journal hold the event with nothing recorded; after the
-  trigger drops the next flush writes exactly one entry and a further flush
-  adds none. Dropping the retained event on failure, the assertion fails.
