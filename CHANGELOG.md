@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A historical backfill diagnostic now names why its snapshot could not be
+  read.** The diagnostic folded `snapshot` into `None`, so a shared cache path
+  that was not a regular file, an unreadable cache or a mismatched target all
+  produced the same "cannot verify" notice. It now carries the reason — the
+  underlying OS or database error, a wrong-kind cache path or a target hash
+  mismatch — into the notice and actions shown to the operator and agent.
 - **The instance details now show the chain data directory a node will use.**
   The details tab listed ports, binary and storage driver but never the resolved
   data directory, so a Neo X node with `--datadir` or a neo-go node with an

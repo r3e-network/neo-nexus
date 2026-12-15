@@ -663,6 +663,16 @@ Nothing in them is open work.
   managed config and requires `ApplicationConfiguration.Consensus.Enabled`
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
+### Closed in the hundred and seventy-seventh round
+
+* **A historical backfill diagnostic hid why its snapshot was unavailable.**
+  `diagnostic` folded `snapshot` into `None` with `.ok()`, so an uninspectable
+  cache path, a missing network cache or a mismatched target all read as the
+  same generic notice. It now distinguishes the snapshot error or target
+  mismatch and includes that reason in the notice and action shown to the
+  operator and agent.
+* **One unit test pins it**: a job whose shared cache path is a directory
+  reports "共享区块库路径不是普通文件" in its diagnostic. Reverted, the test fails.
 ### Closed in the hundred and seventy-sixth round
 
 * **The instance details did not show which chain data directory a node uses.**

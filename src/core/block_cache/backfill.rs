@@ -123,30 +123,34 @@ pub(crate) fn diagnostic(
     else {
         return Ok(Value::Null);
     };
-    let through = snapshot(repo, job.magic, Some(job.target))
-        .ok()
-        .filter(|(height, tip)| *height <= job.target && tip.hash == job.hash)
-        .map(|(height, _)| height);
+    let (through, unavailable) = match snapshot(repo, job.magic, Some(job.target)) {
+        Ok((height, tip)) if height <= job.target && tip.hash == job.hash => (Some(height), None),
+        Ok(_) => (
+            None,
+            Some("补验进度或目标区块哈希与任务记录不一致".to_string()),
+        ),
+        Err(error) => (None, Some(format!("{error:#}"))),
+    };
     let enabled = repo.load_rpc_health_monitor_policy()?.enabled;
     let failed = repo.backfill_failure(&job)?.is_some();
-    let (status, notice) = if through.is_none() {
+    let (status, notice) = if let Some(reason) = unavailable {
         (
             "unavailable",
-            "本地补验进度或目标无法核实，请检查共享区块库。",
+            format!("本地补验进度或目标无法核实：{reason}。请检查共享区块库。"),
         )
     } else if through == Some(job.target) {
-        ("finishing", "目标已核验，等待管理器结束任务。")
+        ("finishing", "目标已核验，等待管理器结束任务。".to_string())
     } else if !enabled {
-        ("paused", "RPC 监控已关闭，历史补验暂停。")
+        ("paused", "RPC 监控已关闭，历史补验暂停。".to_string())
     } else if !node.status.is_running() {
-        ("stopped", "历史补验等待本节点启动。")
+        ("stopped", "历史补验等待本节点启动。".to_string())
     } else if failed {
         (
             "retrying",
-            "上次补验未完成，请检查历史状态服务及区块库巡检告警。",
+            "上次补验未完成，请检查历史状态服务及区块库巡检告警。".to_string(),
         )
     } else {
-        ("scheduled", "历史补验已排队。")
+        ("scheduled", "历史补验已排队。".to_string())
     };
     if repo.backfill_job(job.magic)?.as_ref() != Some(&job) {
         return Ok(Value::Null);
