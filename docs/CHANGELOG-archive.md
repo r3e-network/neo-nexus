@@ -611,6 +611,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   entry twice (once in the action and once in the finish step). A failed write
   now appends the missing-entry note to the success or error answer while the
   process still changes state, and a stop records one entry.
+- **A chat proposal binding a node to an unready signer says it cannot sign.**
+  The assistant proposed switching a node to a loaded NeoOS backend without its
+  restricted signing identity as an ordinary binding, so the operator confirmed
+  it and only later found nothing could sign. The proposal text now names the
+  missing restricted signing identity and states the node cannot sign until it
+  is configured, matching the binding page and save flash.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

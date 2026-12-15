@@ -386,3 +386,14 @@ Nothing in this archive is open work; earlier closures stay in
   and stays unknown until both are sampled.
 * **One unit test pins it**: a sample with capacity and verified count but an
   unread unverified count derives no utilisation; reverting to zero fails it.
+
+### Closed in the two hundred and twenty-fourth round
+
+* **Role changes and private lab exports ignored a failed journal write.**
+  Both wrote their audit event with `let _ =`, so a duty change or launch-pack
+  export whose journal insert failed still answered with plain success and
+  left no entry behind. The role change now warns in its banner and the export
+  answer names the missing entry; both log the failure.
+* **Two web tests pin it**: with a trigger refusing journal writes, a role
+  change flashes a warning naming the journal while the duty still changes, and
+  an export answer names the missing journal entry.

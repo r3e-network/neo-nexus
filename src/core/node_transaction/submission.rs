@@ -24,6 +24,7 @@ impl Quote {
         ensure!(confirmed_id == id, "交易 ID 与预演不匹配。");
         self.check_genesis()?;
         let report = self.plan.sign(repository, registry, approval)?;
+        let usage_note = report["signing_usage_error"].as_str().map(str::to_string);
         let signed = report["signed_transaction_base64"]
             .as_str()
             .context("缺少签名结果。")?;
@@ -39,7 +40,11 @@ impl Quote {
                 && repository.load_node_signer_key(&node.id)?.as_ref() == Some(&self.plan.key),
             "节点或签名器已更改。"
         );
-        submit_verified(repository, node, signed, &id)
+        let submitted = submit_verified(repository, node, signed, &id)?;
+        Ok(match usage_note {
+            Some(note) => format!("{submitted} — {note}"),
+            None => submitted,
+        })
     }
 }
 

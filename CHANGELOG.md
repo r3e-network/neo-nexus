@@ -957,12 +957,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A chat proposal binding a node to an unready signer says it cannot sign.**
-  The assistant proposed switching a node to a loaded NeoOS backend without its
-  restricted signing identity as an ordinary binding, so the operator confirmed
-  it and only later found nothing could sign. The proposal text now names the
-  missing restricted signing identity and states the node cannot sign until it
-  is configured, matching the binding page and save flash.
+- **A signature whose usage entry could not be recorded says so.** The node
+  signer route dropped a failed `neo-wallet-profile-used` write, so a signed
+  transaction or refusal could reach the caller with nothing in the journal and
+  no note. The route now returns the missing-entry note: the signed report
+  carries `signing_usage_recorded` and `signing_usage_error`, a refusal names it
+  in its error, and a submitted transaction appends it to its result; the
+  journal write is still logged.
 
 ### Removed
 

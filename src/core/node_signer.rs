@@ -1328,13 +1328,13 @@ impl<'a> NodeSignerRoute<'a> {
         self.registry.backend(&self.key.backend_id)
     }
 
-    fn record_signing_usage<T>(&self, operation: &str, result: &Outcome<T>) {
+    fn record_signing_usage<T>(&self, operation: &str, result: &Outcome<T>) -> Option<String> {
         let decision = if result.is_allowed() {
             "allowed"
         } else {
             "refused"
         };
-        let _ = self.repository.record_event(NewRuntimeEvent {
+        match self.repository.record_event(NewRuntimeEvent {
             node_id: Some(self.node_id.clone()),
             node_name: Some(self.node_name.clone()),
             kind: crate::events::EventKind::NeoWalletProfileUsed,
@@ -1347,34 +1347,51 @@ impl<'a> NodeSignerRoute<'a> {
                 "{operation} {decision} by signer {}/{}",
                 self.key.backend_id, self.key.key_id
             ),
-        });
+        }) {
+            Ok(_) => None,
+            Err(error) => {
+                log::warn!("signer usage event was not journalled: {error}");
+                Some(format!(
+                    "the signer usage entry ({operation} {decision}) could not be recorded: {error}"
+                ))
+            }
+        }
     }
 
-    pub fn sign_transaction(&self, request: &SignRequest) -> Result<Outcome<Signature>> {
+    pub fn sign_transaction(
+        &self,
+        request: &SignRequest,
+    ) -> Result<(Outcome<Signature>, Option<String>)> {
         let result = self.registry.sign_transaction(&self.key, request)?;
-        self.record_signing_usage("transaction signing", &result);
-        Ok(result)
+        let note = self.record_signing_usage("transaction signing", &result);
+        Ok((result, note))
     }
 
-    pub fn sign_consensus(&self, request: &SignRequest) -> Result<Outcome<Signature>> {
+    pub fn sign_consensus(
+        &self,
+        request: &SignRequest,
+    ) -> Result<(Outcome<Signature>, Option<String>)> {
         let result = self.registry.sign_consensus(&self.key, request)?;
-        self.record_signing_usage("consensus signing", &result);
-        Ok(result)
+        let note = self.record_signing_usage("consensus signing", &result);
+        Ok((result, note))
     }
 
-    pub fn sign_raw(&self, request: &RawSignRequest) -> Result<Outcome<RawSignature>> {
+    pub fn sign_raw(
+        &self,
+        request: &RawSignRequest,
+    ) -> Result<(Outcome<RawSignature>, Option<String>)> {
         let result = self.registry.sign_raw(&self.key, request)?;
-        self.record_signing_usage("raw signing", &result);
-        Ok(result)
+        let note = self.record_signing_usage("raw signing", &result);
+        Ok((result, note))
     }
 
     pub fn sign_eip191_fulfillment(
         &self,
         request: &Eip191FulfillmentRequest,
-    ) -> Result<Outcome<Eip191FulfillmentSignature>> {
+    ) -> Result<(Outcome<Eip191FulfillmentSignature>, Option<String>)> {
         let result = self.registry.sign_eip191_fulfillment(&self.key, request)?;
-        self.record_signing_usage("EIP-191 fulfillment", &result);
-        Ok(result)
+        let note = self.record_signing_usage("EIP-191 fulfillment", &result);
+        Ok((result, note))
     }
 
     pub fn key_info(&self) -> Result<Outcome<KeyPublic>> {

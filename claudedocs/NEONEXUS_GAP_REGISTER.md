@@ -155,6 +155,19 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and eighty-ninth round
+
+* **A signed transaction whose usage event could not be written did not say so.**
+  `NodeSignerRoute::record_signing_usage` dropped a failed
+  `neo-wallet-profile-used` write, so a signed transaction or a refusal could
+  reach the caller with nothing in the journal and no note. The route now
+  returns the missing-entry note: signed reports carry `signing_usage_recorded`
+  and `signing_usage_error`, refusals name it in their error, and a submitted
+  transaction appends it to its answer while the warning is still logged.
+* **One web test pins it**: with a trigger refusing journal inserts, signing a
+  reviewed transfer still succeeds and the downloaded report says the usage
+  entry was not recorded with the trigger error; dropping the note, the
+  assertion fails.
 ### Closed in the two hundred and eighty-eighth round
 
 * **A chat proposal binding a node to an unready signer read like an ordinary
@@ -985,13 +998,3 @@ Nothing in them is open work.
 * **One domain test pins it**: an archive whose role is replaced with an
   unknown value is refused with the node id and the value, and writes nothing;
   reverting to the fold imports it with zero duties.
-### Closed in the two hundred and twenty-fourth round
-
-* **Role changes and private lab exports ignored a failed journal write.**
-  Both wrote their audit event with `let _ =`, so a duty change or launch-pack
-  export whose journal insert failed still answered with plain success and
-  left no entry behind. The role change now warns in its banner and the export
-  answer names the missing entry; both log the failure.
-* **Two web tests pin it**: with a trigger refusing journal writes, a role
-  change flashes a warning naming the journal while the duty still changes, and
-  an export answer names the missing journal entry.

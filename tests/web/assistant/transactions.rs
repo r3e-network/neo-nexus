@@ -384,6 +384,28 @@ fn sign_only_the_reviewed_native_call_and_keep_the_download_out_of_chat() {
         .unwrap()
         .iter()
         .all(|e| !e.message.contains(TOKEN) && !e.message.contains("signed_transaction")));
+    let refused_review = review("转账", transfer);
+    rusqlite::Connection::open(&server.db_path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        )
+        .unwrap();
+    let refused_signing = sign(&chat, &refused_review, "0.00912", TOKEN);
+    assert_eq!(refused_signing.status(), 200);
+    let report = json_body(refused_signing);
+    assert_eq!(report["signing_usage_recorded"], false, "{report}");
+    assert!(
+        report["signing_usage_error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("journal unavailable test"),
+        "a signing usage entry refused by the journal must be named: {report}"
+    );
+    rusqlite::Connection::open(&server.db_path)
+        .unwrap()
+        .execute_batch("DROP TRIGGER refuse_journal")
+        .unwrap();
 }
 
 fn witness(server: &Server, repo: &Repository) -> (String, Arc<AtomicU64>) {

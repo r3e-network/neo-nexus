@@ -257,10 +257,17 @@ impl Plan {
             chain_family: Some("neo-n3".to_string()),
             ..SignRequest::neo_n3(&self.key.key_id, hex_encode(&self.unsigned))
         };
-        let reply = route
-            .sign_transaction(&request)?
-            .into_parts()
-            .map_err(|_| anyhow::anyhow!("transaction refused by signer policy"))?;
+        let (outcome, usage_note) = route.sign_transaction(&request)?;
+        let reply = match outcome.into_parts() {
+            Ok(reply) => reply,
+            Err(_) => {
+                let reason = usage_note.as_deref().map_or_else(
+                    || "transaction refused by signer policy".to_string(),
+                    |note| format!("transaction refused by signer policy — {note}"),
+                );
+                return Err(anyhow::anyhow!(reason));
+            }
+        };
         ensure!(
             reply.key_id == self.key.key_id
                 && reply.address == identity.address
@@ -303,6 +310,10 @@ impl Plan {
         simulation["minimum_network_fee"] = minimum.into();
         report["simulation"] = simulation;
         report["signed_transaction_base64"] = self.with_witness(&invocation, &verification).into();
+        report["signing_usage_recorded"] = usage_note.is_none().into();
+        if let Some(note) = usage_note {
+            report["signing_usage_error"] = note.into();
+        }
         Ok(report)
     }
 

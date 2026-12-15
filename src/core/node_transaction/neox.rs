@@ -247,16 +247,23 @@ Gas 限额 {} · 基础费 {} · 优先费上限 {} · 单价上限 {} wei/gas
         }
         self.check_binding(repo)?;
         let unsigned = tx.encode(None);
-        let reply = route
-            .sign_transaction(&SignRequest {
-                request_id: Some(self.approval.clone()),
-                key_id: self.key.key_id.clone(),
-                unsigned_hex: hex_encode(&unsigned),
-                chain_family: Some("neox".into()),
-                chain_id: Some(tx.chain),
-            })?
-            .into_parts()
-            .map_err(|_| anyhow::anyhow!("签名服务拒绝了交易。"))?;
+        let (outcome, usage_note) = route.sign_transaction(&SignRequest {
+            request_id: Some(self.approval.clone()),
+            key_id: self.key.key_id.clone(),
+            unsigned_hex: hex_encode(&unsigned),
+            chain_family: Some("neox".into()),
+            chain_id: Some(tx.chain),
+        })?;
+        let reply = match outcome.into_parts() {
+            Ok(reply) => reply,
+            Err(_) => {
+                let reason = usage_note.as_deref().map_or_else(
+                    || "签名服务拒绝了交易。".to_string(),
+                    |note| format!("签名服务拒绝了交易。{note}"),
+                );
+                return Err(anyhow::anyhow!(reason));
+            }
+        };
         ensure!(
             reply.key_id == self.key.key_id
                 && reply.chain_family.as_deref() == Some("neox")
@@ -289,7 +296,9 @@ Gas 限额 {} · 基础费 {} · 优先费上限 {} · 单价上限 {} wei/gas
             "maximum_fee_wei":self.fee().to_string(),"nonce":tx.nonce,"gas_limit":tx.gas,
             "max_fee_per_gas_wei":tx.price.to_string(),"max_priority_fee_per_gas_wei":tx.tip.to_string(),
             "unsigned_hex":hex_encode(&unsigned),"signing_digest":self.digest(),"approval_sha256":self.approval,
-            "signed_transaction":raw,"txid":id,"broadcast":false}),
+            "signed_transaction":raw,"txid":id,"broadcast":false,
+            "signing_usage_recorded": usage_note.is_none(),
+            "signing_usage_error": usage_note}),
         )
     }
 
@@ -302,6 +311,7 @@ Gas 限额 {} · 基础费 {} · 优先费上限 {} · 单价上限 {} wei/gas
     ) -> Result<String> {
         ensure!(digest == self.digest(), "签名摘要不匹配。");
         let report = self.sign(repo, registry, approval)?;
+        let usage_note = report["signing_usage_error"].as_str().map(str::to_string);
         let tx = &self.sample.transfer;
         let (chain, height, genesis) =
             crate::core::chain_comparison::chain_identity(&self.node, None)?;
@@ -323,14 +333,18 @@ Gas 限额 {} · 基础费 {} · 优先费上限 {} · 单价上限 {} wei/gas
         .map_err(|_| anyhow::anyhow!("无法再次核对 Neo X 节点状态。"))?;
         ensure!(quantity(&nonce)? == u128::from(tx.nonce), "Nonce 已变化。");
         self.check_binding(repo)?;
-        super::submission::submit_verified(
+        let submitted = super::submission::submit_verified(
             repo,
             &self.node,
             report["signed_transaction"]
                 .as_str()
                 .context("缺少签名交易。")?,
             report["txid"].as_str().context("缺少交易 ID。")?,
-        )
+        )?;
+        Ok(match usage_note {
+            Some(note) => format!("{submitted} — {note}"),
+            None => submitted,
+        })
     }
 }
 
