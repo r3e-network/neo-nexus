@@ -361,6 +361,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   installation removal wrote their journal event with the result discarded,
   and runtime installation noted but did not surface a failed load record.
   Each now logs the failure and names the missing entry in its flash/answer.
+- **Runtime installations no longer overwrite each other on normalised
+  versions.** Install directories used `safe_fragment(version)`, which lower-
+  cases and drops punctuation, so `1.0.0-RC1` and `1.0.0-rc1` shared one path
+  and the second install replaced the first binary. The directory now carries a
+  short digest of the exact package id and version.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

@@ -540,27 +540,21 @@ Nothing in them is open work.
   regular file to the classifier and requires the inspection error, the
   not-found wording and a successful path. Reverted, the permission failure says
   it is not a file.
-### Closed in the hundred and fifty-fifth round
+### Closed in the two hundred and thirty-eighth round
 
-* **A support bundle log entry whose path could not be inspected was reported
-  as absent.** The unreadable-log entry asked `Path::exists()`, which answers
-  false for a metadata failure as well as for a missing path. The diagnosis
-  field is now `Option<bool>`: `Some(true)` for a path that was seen,
-  `Some(false)` for NotFound, and `None` when the filesystem cannot be
-  inspected, so the JSON reports `null` instead of claiming the log is gone.
-* **One test pins it**: a unit test checks a real log, a missing log and a path
-  with an embedded NUL and requires `Some(true)`, `Some(false)` and `None`.
-  Reverted to `exists()`, the NUL case returns `Some(false)`.
-### Closed in the hundred and fifty-sixth round
-
-* **Temporary artifact cleanup left a dangling link behind.** `discard` asked
-  `Path::exists()` before removing each staged temporary file, which returns
-  false for a dangling link, so the link stayed under the temporary name.
-  Removing the temporary name directly drops any entry there and ignores
-  absence, with no pre-check to misread.
-* **One test pins it**: a unit test plants a dangling link at a staged temporary
-  name, calls `discard` and requires the link to be gone. Reverted to the exists
-  check, it stays.
+* **A failed manifest write left the new runtime binary in place.** `install`
+  moved the verified binary over the previous one and then wrote
+  `runtime-install.json`; when that write failed it reported a failed install
+  while the new binary had already replaced the old one under a manifest naming
+  the old hash or none at all. The manifest is now written to a staging file
+  and moved into place, the previous binary is set aside until the manifest
+  succeeds, and a failure removes the new binary, restores the old one and
+  names whether the restore worked (or where the backup still is); the backup
+  is discarded once the install succeeds.
+* **One domain test pins it**: an install over an existing binary whose manifest
+  path is a directory fails naming the manifest and the restore, keeps the
+  first binary with its own bytes and leaves no staging files behind. Reverted
+  to the direct write, the check on the binary bytes fails.
 ### Closed in the two hundred and thirty-seventh round
 
 * **Distinct runtime versions could overwrite each other on disk.** The install

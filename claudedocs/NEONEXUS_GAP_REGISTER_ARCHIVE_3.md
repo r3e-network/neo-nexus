@@ -9,6 +9,29 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and fifty-fifth round
+
+* **A support bundle log entry whose path could not be inspected was reported
+  as absent.** The unreadable-log entry asked `Path::exists()`, which answers
+  false for a metadata failure as well as for a missing path. The diagnosis
+  field is now `Option<bool>`: `Some(true)` for a path that was seen,
+  `Some(false)` for NotFound, and `None` when the filesystem cannot be
+  inspected, so the JSON reports `null` instead of claiming the log is gone.
+* **One test pins it**: a unit test checks a real log, a missing log and a path
+  with an embedded NUL and requires `Some(true)`, `Some(false)` and `None`.
+  Reverted to `exists()`, the NUL case returns `Some(false)`.
+
+### Closed in the hundred and fifty-sixth round
+
+* **Temporary artifact cleanup left a dangling link behind.** `discard` asked
+  `Path::exists()` before removing each staged temporary file, which returns
+  false for a dangling link, so the link stayed under the temporary name.
+  Removing the temporary name directly drops any entry there and ignores
+  absence, with no pre-check to misread.
+* **One test pins it**: a unit test plants a dangling link at a staged temporary
+  name, calls `discard` and requires the link to be gone. Reverted to the exists
+  check, it stays.
+
 ### Closed in the hundred and fifty-seventh round
 
 * **The log collector silently treated an uninspectable log as missing.**

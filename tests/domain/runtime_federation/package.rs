@@ -95,6 +95,69 @@ fn versions_that_normalise_to_the_same_fragment_install_side_by_side() {
     );
 }
 
+/// A manifest that cannot be written must fail the install without leaving the
+/// new binary behind the record it could not replace.
+#[test]
+fn a_manifest_that_cannot_be_written_restores_the_previous_runtime_binary() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let root = temp_dir.path().join("runtimes");
+    let first_source = temp_dir.path().join("first-runtime");
+    let second_source = temp_dir.path().join("second-runtime");
+    std::fs::write(&first_source, "first runtime bytes").unwrap();
+    std::fs::write(&second_source, "second runtime bytes").unwrap();
+    let manifest = |source: &std::path::Path| {
+        let (sha256, _) = sha256_file(source).unwrap();
+        RuntimePackageManifest {
+            id: "neo-rs-reinstall".to_string(),
+            label: "neo-rs".to_string(),
+            node_type: NodeType::NeoRs,
+            version: "v1.0.0".to_string(),
+            platform: RuntimePlatform::current(),
+            source_path: source.to_path_buf(),
+            executable_name: "neo-node".to_string(),
+            expected_sha256: sha256,
+            signature_path: None,
+            ed25519_public_key: None,
+        }
+    };
+    let first = RuntimePackageManager::install(&manifest(&first_source), &root).unwrap();
+    let manifest_path = first.binary_path.with_file_name("runtime-install.json");
+    std::fs::remove_file(&manifest_path).unwrap();
+    std::fs::create_dir(&manifest_path).unwrap();
+
+    let error = RuntimePackageManager::install(&manifest(&second_source), &root)
+        .expect_err("the manifest path is a directory");
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("failed to write runtime manifest"),
+        "{message}"
+    );
+    assert!(
+        message.contains("the previous binary was restored"),
+        "{message}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&first.binary_path).unwrap(),
+        "first runtime bytes",
+        "a failed install must not replace the binary it could not record"
+    );
+    let leftovers: Vec<String> = std::fs::read_dir(first.binary_path.parent().unwrap())
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|name| {
+            name.contains(".previous")
+                || name.ends_with(".installing")
+                || name.ends_with(".writing")
+        })
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "leftover staging files: {leftovers:?}"
+    );
+    std::fs::remove_dir(&manifest_path).unwrap();
+}
+
 #[test]
 fn runtime_package_manager_rejects_checksum_mismatch_before_install() {
     let temp_dir = tempfile::tempdir().unwrap();

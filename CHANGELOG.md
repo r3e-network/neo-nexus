@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Runtime installations no longer overwrite each other on normalised
-  versions.** Install directories used `safe_fragment(version)`, which lower-
-  cases and drops punctuation, so `1.0.0-RC1` and `1.0.0-rc1` shared one path
-  and the second install replaced the first binary. The directory now carries a
-  short digest of the exact package id and version.
+- **A runtime install that cannot record its manifest no longer replaces the
+  binary it could not name.** The verified binary was moved into place before
+  `runtime-install.json` was written, so a failed write reported a failed
+  install over the new binary. The manifest now stages beside its destination
+  and the previous binary is restored on failure, naming whether it was.
 
 ### Removed
 

@@ -28,8 +28,22 @@ pub(super) fn write_install_manifest(
     };
     let text =
         serde_json::to_string_pretty(&manifest).context("failed to render runtime manifest")?;
-    fs::write(&path, text.as_bytes())
-        .with_context(|| format!("failed to write runtime manifest {}", path.display()))?;
+    // Write beside the destination and move it into place, so a partial write
+    // cannot leave a truncated manifest that the next read reports as corrupt.
+    let staging = install_dir.join(format!(
+        "runtime-install.json.{}.writing",
+        uuid::Uuid::new_v4().simple()
+    ));
+    if let Err(error) = fs::write(&staging, text.as_bytes()) {
+        let _ = fs::remove_file(&staging);
+        return Err(error)
+            .with_context(|| format!("failed to write runtime manifest {}", path.display()));
+    }
+    if let Err(error) = crate::runtime::io::replace_file(&staging, &path) {
+        let _ = fs::remove_file(&staging);
+        return Err(error)
+            .with_context(|| format!("failed to write runtime manifest {}", path.display()));
+    }
     Ok(path)
 }
 

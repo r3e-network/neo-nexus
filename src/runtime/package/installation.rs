@@ -83,14 +83,11 @@ impl RuntimePackageManager {
             let _ = fs::remove_file(&temp_path);
             anyhow::bail!("runtime package copy verification failed before install");
         }
-        if let Err(error) =
-            make_executable(&temp_path).and_then(|()| replace_file(&temp_path, &binary_path))
-        {
+        let installed_at_unix = current_unix_time()?;
+        if let Err(error) = make_executable(&temp_path) {
             let _ = fs::remove_file(&temp_path);
             return Err(error);
         }
-
-        let installed_at_unix = current_unix_time()?;
         let installation = RuntimeInstallation {
             package_id: manifest.id.trim().to_string(),
             label: manifest.label.trim().to_string(),
@@ -104,7 +101,65 @@ impl RuntimePackageManager {
             bytes: verification.bytes,
             installed_at_unix,
         };
-        write_install_manifest(&install_dir, &installation)?;
+        // The manifest can still fail to be written, and when it does the
+        // install has to fail without leaving the new binary behind a record
+        // that names the old one (or no record at all). Keep whatever binary
+        // was already there until the manifest is in place, then discard it.
+        let backup_path = install_dir.join(format!(
+            "{executable_name}.{}.previous",
+            Uuid::new_v4().simple()
+        ));
+        let backup = match fs::symlink_metadata(&binary_path) {
+            Ok(_) => match replace_file(&binary_path, &backup_path).with_context(|| {
+                format!(
+                    "failed to set aside the existing runtime binary {}",
+                    binary_path.display()
+                )
+            }) {
+                Ok(()) => Some(backup_path),
+                Err(error) => {
+                    let _ = fs::remove_file(&temp_path);
+                    return Err(error);
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                let _ = fs::remove_file(&temp_path);
+                return Err(anyhow::Error::new(error).context(format!(
+                    "failed to inspect the runtime binary path {}",
+                    binary_path.display()
+                )));
+            }
+        };
+        if let Err(error) = replace_file(&temp_path, &binary_path) {
+            let _ = fs::remove_file(&temp_path);
+            if let Some(backup) = &backup {
+                if let Err(restore) = replace_file(backup, &binary_path) {
+                    return Err(error.context(format!(
+                        "the previous binary could not be restored from {}: {restore}",
+                        backup.display()
+                    )));
+                }
+            }
+            return Err(error);
+        }
+        if let Err(error) = write_install_manifest(&install_dir, &installation) {
+            let _ = fs::remove_file(&binary_path);
+            let rollback = match &backup {
+                Some(backup) => match replace_file(backup, &binary_path) {
+                    Ok(()) => "the previous binary was restored".to_string(),
+                    Err(restore) => format!(
+                        "the previous binary could not be restored from {}: {restore}",
+                        backup.display()
+                    ),
+                },
+                None => "no previous binary was present".to_string(),
+            };
+            return Err(error.context(format!("runtime installation was rolled back: {rollback}")));
+        }
+        if let Some(backup) = backup {
+            let _ = fs::remove_file(&backup);
+        }
         Ok(installation)
     }
 }
