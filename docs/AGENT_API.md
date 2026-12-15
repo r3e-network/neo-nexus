@@ -660,6 +660,15 @@ node even when an independent N3 reader supplies public chain evidence.
 | `plan_runtime_change` | Node | Check target size, SHA-256, platform, network and role constraints. Supply `{"package_id":"local-rs"}` or `{"rollback":true}`. Returns `requires_stop`, `pinned_after` and dependency counts. Read only |
 | `get_identity_monitor` | Workspace | N3 watch IDs, retained membership results, freshness, outstanding failures and history reviews |
 | `get_inspection_source` | Workspace | Selected N3 reader, optional identity witness, candidates, and nodes that depend on the subject for inspection |
+| `get_consensus_overview` | Workspace | Validator processes, dBFT threshold and observed height agreement for the selected managed private lab. Agreement does not establish actual signing |
+| `get_audit_progress` | Workspace | Persisted cross-client sampling, pending catch-up, unresolved disagreements involving this node, monitoring policy and observation budget. A sample does not verify history before monitoring began |
+| `list_chain_disputes` | Workspace | Up to 20 unresolved monitoring records involving this node, with historical evidence and the remaining height interval. Use `compare_chain_state` to recheck live data |
+| `verify_route_view` | Workspace | Check an account balance, public transaction receipt or N3 governance through a guarded route. Supply `route`, `view` (`balance`, `governance` or `receipt`) and a public `subject`; never private material |
+| `plan_route_handoff` | Workspace | Preview a guarded read route switch from this node to another replica. Read only: no live checks, publication, process or signer changes |
+| `query_read_route` | Workspace | Read a named workspace route with public JSON-RPC parameters. Inspect assurance and witness before relying on results; guarded queries may advance verified checkpoints and journal mismatches |
+| `get_route_incidents` | Workspace | Up to 128 unresolved response differences for a workspace route. Excludes RPC input and response payloads |
+| `get_replica_report` | Workspace | Compare the saved N3 replica creation receipt with the current cache. This does not verify live state |
+| `plan_verified_replica` | Workspace | Preview replay of cached N3 blocks into a fresh node. Read only: does not launch a process, create a node or change routing |
 
 Workspace tools require an operator session or `admin_all`. A node-scoped
 agent can see that the evidence came from an independent reader without

@@ -256,6 +256,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   note dropped the read error, so a failed database read looked like a missing
   feature. They now include the cause, and the identity and witness notes say
   that a failed read does not mean no record exists.
+- **The CLI log command silently clamped its line count.** `--node-logs` turned
+  a request for 99999 lines or 0 lines into 2000 or 1 without saying so, so a
+  script read the result as the window it asked for. Out-of-range values are
+  now refused with the accepted 1 to 2000 range, matching the agent and
+  console surfaces.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

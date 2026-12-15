@@ -351,3 +351,24 @@ fn every_declared_http_surface_is_served_by_the_router() {
         missing.join("\n  ")
     );
 }
+
+/// Every tool the catalogue offers must be named in the protocol reference,
+/// so an operator wiring an agent against the docs can rely on the list.
+#[test]
+fn every_offered_agent_tool_is_named_in_the_reference() {
+    let text =
+        fs::read_to_string("docs/AGENT_API.md").expect("the agent API reference is readable");
+    let tools = crate::web::api::hermes_tools::catalogue(false);
+    assert!(tools.len() > 20, "the catalogue returned too few tools");
+    let missing: Vec<String> = tools
+        .iter()
+        .filter_map(|tool| tool.get("name").and_then(serde_json::Value::as_str))
+        .filter(|name| !text.contains(&format!("`{name}`")))
+        .map(str::to_string)
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "docs/AGENT_API.md does not name offered agent tools: {}",
+        missing.join(", ")
+    );
+}

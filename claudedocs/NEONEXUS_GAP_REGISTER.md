@@ -671,6 +671,15 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and seventeenth round
+
+* **Nine agent tools were missing from the protocol reference.** The catalogue
+  offered guarded route, replica, consensus and chain-dispute tools that
+  `docs/AGENT_API.md` did not name, so an operator reading the contract could
+  not know they exist. All nine are now documented in the inspection table.
+* **One parity test pins it**: every tool in the offered catalogue must be
+  named in the reference; dropping one row fails the test.
+
 ### Closed in the two hundred and sixteenth round
 
 * **The CLI log command silently clamped its line count.** `--node-logs`
@@ -980,19 +989,3 @@ Nothing in them is open work.
   archive without the fields validates and clears the overwritten bindings; and
   unknown, self-referencing, shared or chain-mismatched sources are refused
   with the node named. Reverted to skipping the restore write, two tests fail.
-
-### Closed in the hundred and ninety-second round
-
-* **Workspace backups dropped every registered NeoFS monitor.** Monitors live
-  in `neofs_monitors`, so an archive restored a workspace whose NeoFS
-  monitoring had silently stopped watching every registered service. The
-  archive now carries a defaulted `neofs_monitors` list (legacy archives still
-  load), export reads the registered endpoints, restore adds or replaces the
-  monitors it names in the same transaction while monitors it does not name
-  stay, refusing a port held by a kept monitor, and the summaries and
-  confirmation page count them.
-* **Four domain tests pin it**: monitors survive a snapshot and import round
-  trip and are counted; monitors the archive does not name stay registered; a
-  port held by a kept monitor is refused before any write; and malformed,
-  duplicate or legacy archives are handled as documented. Reverted to skipping
-  the restore write, three tests fail.

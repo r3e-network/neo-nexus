@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The CLI log command silently clamped its line count.** `--node-logs` turned
-  a request for 99999 lines or 0 lines into 2000 or 1 without saying so, so a
-  script read the result as the window it asked for. Out-of-range values are
-  now refused with the accepted 1 to 2000 range, matching the agent and
-  console surfaces.
+- **Nine agent tools were undocumented.** The protocol reference omitted the
+  guarded route, replica and chain-monitoring tools the catalogue offers, so
+  an operator reading the contracts could not know they exist. All are now
+  described in `docs/AGENT_API.md`, and a parity test fails when the catalogue
+  offers a tool the reference does not name.
 
 ### Removed
 

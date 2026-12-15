@@ -9,6 +9,22 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and ninety-second round
+
+* **Workspace backups dropped every registered NeoFS monitor.** Monitors live
+  in `neofs_monitors`, so an archive restored a workspace whose NeoFS
+  monitoring had silently stopped watching every registered service. The
+  archive now carries a defaulted `neofs_monitors` list (legacy archives still
+  load), export reads the registered endpoints, restore adds or replaces the
+  monitors it names in the same transaction while monitors it does not name
+  stay, refusing a port held by a kept monitor, and the summaries and
+  confirmation page count them.
+* **Four domain tests pin it**: monitors survive a snapshot and import round
+  trip and are counted; monitors the archive does not name stay registered; a
+  port held by a kept monitor is refused before any write; and malformed,
+  duplicate or legacy archives are handled as documented. Reverted to skipping
+  the restore write, three tests fail.
+
 ### Closed in the hundred and ninety-first round
 
 * **Workspace backups dropped the per-node runtime pin.** The pin excluding a
