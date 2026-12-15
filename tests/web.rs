@@ -23355,6 +23355,25 @@ fn an_invalid_event_limit_is_reported_and_refused_on_export() {
         "{body}"
     );
 }
+#[test]
+fn a_missing_private_lab_names_the_requested_magic() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let page = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/private-network"),
+        "action=stop&magic=999999",
+    )
+    .into_string()
+    .expect("lab review page");
+    assert!(
+        page.contains("No private lab with network magic 999999 is hosted in this workspace."),
+        "{page}"
+    );
+}
 
 #[test]
 fn a_hermes_agent_token_can_be_issued_with_an_expiry() {

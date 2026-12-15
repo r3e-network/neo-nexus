@@ -246,7 +246,10 @@ fn review_stop(state: &WebState, magic: Option<u32>) -> Result<String> {
         .filter(|node| groups.get(&node.id) == Some(&magic))
         .collect::<Vec<_>>();
     members.sort_by(|left, right| left.id.cmp(&right.id));
-    ensure!(!members.is_empty(), "Lab was not found");
+    ensure!(
+        !members.is_empty(),
+        "No private lab with network magic {magic} is hosted in this workspace."
+    );
     let running = members
         .iter()
         .filter(|node| node.status.is_active() || node.pid.is_some())
@@ -336,7 +339,10 @@ fn export_lab_launch_pack(state: &WebState, magic: u32) -> Result<String> {
     let engine = state.engine_state();
     let repo = &engine.repository;
     let members = repo.lab_members_for_export(magic)?;
-    ensure!(!members.is_empty(), "Lab was not found");
+    ensure!(
+        !members.is_empty(),
+        "No private lab with network magic {magic} is hosted in this workspace."
+    );
     let roles = repo.list_node_roles()?;
     let template = match repo.lab_template(magic)? {
         Some(template) => template,
@@ -519,7 +525,17 @@ pub(super) fn operate_reviewed(
             vec![repo.add_lab_replica(req.magic.context("Choose a lab")?, &runtime)?]
         }
     };
-    ensure!(!nodes.is_empty(), "Lab was not found");
+    if nodes.is_empty() {
+        anyhow::bail!(
+            "{}",
+            req.magic.map_or_else(
+                || "No private lab is hosted in this workspace.".to_string(),
+                |magic| format!(
+                    "No private lab with network magic {magic} is hosted in this workspace."
+                ),
+            )
+        );
+    }
     let mut errors = Vec::new();
     let mut changed = 0;
     for node in &nodes {

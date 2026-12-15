@@ -963,3 +963,8 @@ source-quality gate enforces. Newer unreleased fixes stay in
   agent is enabled or any credential is revoked, and valid values store the
   expiry on the new instance-scoped token.
 
+- **The CLI could create and revoke API tokens but not rotate one.** Automation
+  had to revoke a key and rebuild its grants to replace a leaked secret. The
+  new `--rotate-api-token <db> <token-id>` replaces the secret in place, prints
+  it once and journals `api-token-rotated`.
+

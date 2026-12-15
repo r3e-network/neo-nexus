@@ -982,10 +982,10 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **The CLI could create and revoke API tokens but not rotate one.** Automation
-  had to revoke a key and rebuild its grants to replace a leaked secret. The
-  new `--rotate-api-token <db> <token-id>` replaces the secret in place, prints
-  it once and journals `api-token-rotated`.
+- **The journal silently replaced an unusable row limit.** A `limit` value that
+  was not a whole number fell back to 100 rows and an out-of-range value was
+  clamped to 500. The page now warns naming the value and what is shown
+  instead, and exporting with such a limit is refused with 400.
 
 ## Released versions
 

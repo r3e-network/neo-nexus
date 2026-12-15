@@ -157,6 +157,13 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and seventieth round
+
+* **Private lab operations only said Lab was not found.** Stopping, exporting
+  or operating on a missing lab now names the requested network magic (or says
+  no lab is hosted when none was given), so a deleted lab is distinguishable
+  from a mistyped identifier.
+* **One web test pins it**: a stop review for magic 999999 names that magic.
 ### Closed in the three hundred and sixty-ninth round
 
 * **An unusable journal row limit was silently replaced.** A non-numeric limit
