@@ -9,6 +9,21 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and ninety-seventh round
+
+* **The backup page claimed every artifact was captured and the review page
+  said alert routing never travels.** The page promised the archive captured
+  every file and the review said alert routing was not carried, although
+  non-secret routing settings have travelled since the hundred and sixty-second
+  round and only the webhook URL is withheld. Both pages now say the archive
+  carries database records and policies, list what is not carried — chain data
+  and logs, files named by records, private lab memberships and wallets, read
+  routes, and observation history — note that package files are not copied, and
+  explain the blank webhook URL restored with routing settings.
+* **One web test pins it**: the backup page and import review are checked for
+  the records-not-files wording, the exclusion list and the restored webhook
+  note, and the review must no longer claim alert routing never travels.
+
 ### Closed in the hundred and ninety-sixth round
 
 * **Workspace backups dropped the installed runtime registry.** Runtime package

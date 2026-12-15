@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Role changes and lab exports now report a journal entry that could not be
-  written.** Both wrote their audit event with the result discarded, so a
-  change or export whose journal insert failed still showed plain success.
-  The role banner now turns into a warning and the export answer names the
-  missing entry, with the failure logged.
+- **A backup carrying an unknown duty is refused instead of restoring as
+  no duty.** An unparseable non-empty role was folded into none, so a
+  validator restored as a relay and any duty the target node held was cleared,
+  with the summary reporting zero duties. Import validation now fails with the
+  node and value named; absent or empty roles still restore as no duty.
 
 ### Removed
 

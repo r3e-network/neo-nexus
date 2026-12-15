@@ -93,6 +93,29 @@ fn duties_and_wallet_bindings_survive_a_backup_round_trip() {
     );
 }
 
+#[test]
+fn a_backup_with_an_unknown_duty_is_refused_instead_of_losing_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = Repository::open(temp.path().join("source.db")).unwrap();
+    let id = node_on(&source, "validator-01", NodeType::NeoGo, 0);
+    source.set_node_role(&id, Some(NodeRole::RpcApi)).unwrap();
+    let backup = WorkspaceBackupExporter::snapshot(&source, "3.2.0", 1_770_000_000).unwrap();
+    let mut json = serde_json::to_value(&backup).unwrap();
+    json["nodes"][0]["role"] = serde_json::Value::String("future-duty".to_string());
+    let broken: WorkspaceBackup = serde_json::from_value(json).unwrap();
+
+    let target = Repository::open(temp.path().join("target.db")).unwrap();
+    let error = WorkspaceBackupImporter::import(&target, &broken)
+        .expect_err("an unknown duty must not restore as no duty");
+    let message = error.to_string();
+    assert!(message.contains(&id), "{message}");
+    assert!(message.contains("future-duty"), "{message}");
+    assert!(
+        target.list_nodes().unwrap().is_empty(),
+        "a refused import must write nothing"
+    );
+}
+
 /// Re-importing must not accumulate: a second restore of the same backup leaves
 /// the same duties, not duplicates or a cleared table.
 #[test]

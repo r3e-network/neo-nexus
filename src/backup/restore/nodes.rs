@@ -29,9 +29,10 @@ pub(in crate::backup) struct RestoredNodeHermes {
 
 /// A node's duty and wallet binding, restored alongside it.
 ///
-/// An unrecognised role reads as `None` rather than failing the whole import,
-/// matching `Repository::load_node_role`: a duty removed in a later version must
-/// not make a backup unrestorable.
+/// An absent or empty role restores as no duty, but a non-empty role this build
+/// cannot name fails the import with the node and value named. Folding it into
+/// `None` restored a validator as a plain relay and cleared whatever duty the
+/// target held, silently.
 pub(in crate::backup) struct RestoredNodeBindings {
     pub(in crate::backup) role: Option<NodeRole>,
     pub(in crate::backup) wallet_profile_id: Option<String>,
@@ -101,7 +102,7 @@ pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNo
     let hermes = restored_hermes(backup)?;
 
     let bindings = RestoredNodeBindings {
-        role: backup.role.as_deref().and_then(NodeRole::from_persist_key),
+        role: restored_role(&backup.id, backup.role.as_deref())?,
         wallet_profile_id: backup
             .wallet_profile_id
             .as_deref()
@@ -154,6 +155,15 @@ pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNo
         restart_hold,
         runtime_pin,
     })
+}
+
+fn restored_role(node_id: &str, raw: Option<&str>) -> Result<Option<NodeRole>> {
+    let Some(role) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    NodeRole::from_persist_key(role)
+        .map(Some)
+        .with_context(|| format!("backup node {node_id} has an unsupported duty {role:?}"))
 }
 
 fn restored_identity_watch(

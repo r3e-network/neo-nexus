@@ -671,6 +671,17 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and twenty-fifth round
+
+* **A backup carrying an unknown non-empty duty restored the node as no duty.**
+  `restored_node` folded a role it could not parse into `None`, so a validator
+  came back as a relay, an existing duty on the target node was cleared, and
+  the summary reported zero duties. A non-empty role this build cannot name now
+  fails validation with the node and value named; absent or empty roles still
+  restore as no duty.
+* **One domain test pins it**: an archive whose role is replaced with an
+  unknown value is refused with the node id and the value, and writes nothing;
+  reverting to the fold imports it with zero duties.
 ### Closed in the two hundred and twenty-fourth round
 
 * **Role changes and private lab exports ignored a failed journal write.**
@@ -983,18 +994,3 @@ Nothing in them is open work.
 * **One web test pins it**: the confined and operator answers are checked for
   both fields while the confined answer still hides host paths. Reverted to
   omitting the fields, the test fails.
-
-### Closed in the hundred and ninety-seventh round
-
-* **The backup page claimed every artifact was captured and the review page
-  said alert routing never travels.** The page promised the archive captured
-  every file and the review said alert routing was not carried, although
-  non-secret routing settings have travelled since the hundred and sixty-second
-  round and only the webhook URL is withheld. Both pages now say the archive
-  carries database records and policies, list what is not carried — chain data
-  and logs, files named by records, private lab memberships and wallets, read
-  routes, and observation history — note that package files are not copied, and
-  explain the blank webhook URL restored with routing settings.
-* **One web test pins it**: the backup page and import review are checked for
-  the records-not-files wording, the exclusion list and the restored webhook
-  note, and the review must no longer claim alert routing never travels.
