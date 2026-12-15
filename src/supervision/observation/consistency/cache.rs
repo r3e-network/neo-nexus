@@ -23,10 +23,13 @@ impl Checks {
     pub fn schedule(&mut self, state: &EngineState, nodes: &[NodeConfig]) {
         self.unavailable
             .retain(|id| nodes.iter().any(|n| n.id == *id && n.status.is_running()));
-        self.remaining = if review::available(&state.repository) {
-            nodes.iter().filter(|n| eligible(n)).count()
-        } else {
-            0
+        self.remaining = match review::available(&state.repository) {
+            Ok(true) => nodes.iter().filter(|n| eligible(n)).count(),
+            Ok(false) => 0,
+            Err(error) => {
+                log::warn!("Cannot inspect the shared block cache for checkpoint review: {error}");
+                0
+            }
         };
     }
 

@@ -73,7 +73,7 @@ pub(crate) fn report(repo: &Repository, node: &NodeConfig) -> Result<Value> {
         return Ok(json!({"receipt":null,"summary":"没有该节点的验证副本创建记录。"}));
     };
     let check = (|| -> Result<()> {
-        ensure!(path(repo)?.is_file(), "缺少创建时的共享区块库。");
+        require_cache_database(repo, "缺少创建时的共享区块库。")?;
         let mut db = reader(repo)?;
         let tx = db.transaction()?;
         record.check_prefix(repo, node, &tx)?;

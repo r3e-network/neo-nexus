@@ -89,3 +89,84 @@ fn block_body_checks_lengths_and_witness_boundaries() {
     block[47] = 0xff;
     assert!(verify(&block, &hash).is_err());
 }
+
+#[test]
+fn an_uninspectable_cache_path_is_not_reported_as_missing() -> Result<()> {
+    let path = std::path::Path::new("/workspace/n3-blocks.sqlite3");
+    let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "not found");
+    assert_eq!(
+        super::super::classify_cache_database(path, Err(missing))?,
+        super::super::CacheDatabaseState::Missing
+    );
+    let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "access denied");
+    let error = super::super::classify_cache_database(path, Err(denied))
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(error.contains("无法检查共享区块库"), "{error}");
+    assert!(error.contains("access denied"), "{error}");
+
+    let directory = tempfile::tempdir()?;
+    let file = directory.path().join("n3-blocks.sqlite3");
+    std::fs::write(&file, b"cache")?;
+    let metadata = std::fs::symlink_metadata(&file)?;
+    assert_eq!(
+        super::super::classify_cache_database(&file, Ok(metadata))?,
+        super::super::CacheDatabaseState::File
+    );
+    let folder = directory.path().join("folder");
+    std::fs::create_dir(&folder)?;
+    let metadata = std::fs::symlink_metadata(&folder)?;
+    assert_eq!(
+        super::super::classify_cache_database(&folder, Ok(metadata))?,
+        super::super::CacheDatabaseState::NotFile
+    );
+    Ok(())
+}
+
+#[test]
+fn requiring_the_shared_cache_names_a_wrong_kind_instead_of_no_cache() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let repo = Repository::open(directory.path().join("workspace.db"))?;
+    let missing = super::super::require_cache_database(&repo, "there is no cache")
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert_eq!(missing, "there is no cache");
+    let cache = directory.path().join("n3-blocks.sqlite3");
+    std::fs::create_dir(&cache)?;
+    let error = super::super::require_cache_database(&repo, "there is no cache")
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(error.contains("存在但不是普通文件"), "{error}");
+    assert_ne!(error, "there is no cache");
+    std::fs::remove_dir(&cache)?;
+    std::fs::write(&cache, b"cache")?;
+    super::super::require_cache_database(&repo, "there is no cache")?;
+    assert!(super::super::review::available(&repo)?);
+    std::fs::remove_file(&cache)?;
+    assert!(!super::super::review::available(&repo)?);
+    Ok(())
+}
+
+#[test]
+fn a_chain_database_file_that_cannot_be_inspected_is_not_called_incomplete() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let current = directory.path().join("CURRENT");
+    assert!(!super::super::chain_database_file_exists(&current)?);
+    std::fs::write(&current, b"manifest")?;
+    assert!(super::super::chain_database_file_exists(&current)?);
+    let directory_as_file = directory.path().join("folder");
+    std::fs::create_dir(&directory_as_file)?;
+    assert!(!super::super::chain_database_file_exists(
+        &directory_as_file
+    )?);
+    let invalid = std::path::Path::new("bad\0path");
+    let error = super::super::chain_database_file_exists(invalid)
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(error.contains("无法检查链数据库文件"), "{error}");
+    Ok(())
+}

@@ -189,10 +189,7 @@ impl Replica {
         } else {
             None
         };
-        ensure!(
-            path(repo)?.is_file(),
-            "尚无缓存，请先在来源节点上执行「缓存区块 128」。"
-        );
+        require_cache_database(repo, "尚无缓存，请先在来源节点上执行「缓存区块 128」。")?;
         let db = reader(repo)?;
         let tip = tip_at(&db, magic, height.unwrap_or(u32::MAX))?
             .context("该网络没有缓存。请先缓存区块。")?;
@@ -288,9 +285,9 @@ impl Replica {
         let observed = self.probe(repo, temp, stage.path(), &node)?;
         RuntimePackageManager::verify_installation(&self.package)?;
         ensure!(
-            crate::snapshots::resolve_node_data_dir(&node, &dir)
-                .join("CURRENT")
-                .is_file(),
+            chain_database_file_exists(
+                &crate::snapshots::resolve_node_data_dir(&node, &dir).join("CURRENT")
+            )?,
             "临时客户端退出后数据库不完整。"
         );
         let mut db = Connection::open_with_flags(path(repo)?, OpenFlags::SQLITE_OPEN_READ_WRITE)?;

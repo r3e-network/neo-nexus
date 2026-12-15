@@ -29,7 +29,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 use serde_json::json;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -83,11 +83,73 @@ fn path(repo: &Repository) -> Result<PathBuf> {
         .parent()
         .context("Missing workspace")?
         .join("n3-blocks.sqlite3");
-    ensure!(
-        path != repo.db_path() && !path.is_symlink(),
-        "Invalid block cache path"
-    );
+    ensure!(path != repo.db_path(), "Invalid block cache path");
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            anyhow::bail!("Invalid block cache path")
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => anyhow::bail!("无法检查共享区块库路径 {}（{error}）", path.display()),
+    }
     Ok(path)
+}
+
+/// What the shared block-cache database path is on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CacheDatabaseState {
+    Missing,
+    File,
+    NotFile,
+}
+
+fn classify_cache_database(
+    path: &Path,
+    metadata: std::io::Result<std::fs::Metadata>,
+) -> Result<CacheDatabaseState> {
+    match metadata {
+        Ok(metadata) if metadata.is_file() => Ok(CacheDatabaseState::File),
+        Ok(_) => Ok(CacheDatabaseState::NotFile),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(CacheDatabaseState::Missing)
+        }
+        Err(error) => anyhow::bail!("无法检查共享区块库 {}（{error}）", path.display()),
+    }
+}
+
+/// Classify the shared block-cache database without folding a failed metadata
+/// read into absence.
+pub(crate) fn cache_database_state(repo: &Repository) -> Result<CacheDatabaseState> {
+    let path = path(repo)?;
+    classify_cache_database(&path, std::fs::symlink_metadata(&path))
+}
+
+/// Require the shared block-cache database to exist as a regular file.
+///
+/// Absence gets the caller's own message; a wrong kind or an uninspectable
+/// path says which of those happened instead of reporting no cache.
+pub(crate) fn require_cache_database(repo: &Repository, missing: &str) -> Result<()> {
+    let path = path(repo)?;
+    match classify_cache_database(&path, std::fs::symlink_metadata(&path))? {
+        CacheDatabaseState::File => Ok(()),
+        CacheDatabaseState::Missing => anyhow::bail!("{missing}"),
+        CacheDatabaseState::NotFile => anyhow::bail!(
+            "共享区块库 {} 存在但不是普通文件；请检查该路径。",
+            path.display()
+        ),
+    }
+}
+
+/// Whether a chain database directory holds its `CURRENT` file, without
+/// reading an uninspectable path as an incomplete database.
+pub(crate) fn chain_database_file_exists(path: &Path) -> Result<bool> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => {
+            anyhow::bail!("无法检查链数据库文件 {}（{error}）", path.display())
+        }
+    }
 }
 fn reader(repo: &Repository) -> Result<Connection> {
     let db = Connection::open_with_flags(path(repo)?, OpenFlags::SQLITE_OPEN_READ_ONLY)?;

@@ -85,8 +85,16 @@ impl std::fmt::Display for Unrecoverable {
 impl std::error::Error for Unrecoverable {}
 
 fn snapshot(repo: &Repository, magic: u32, limit: Option<u32>) -> Result<(u32, Tip)> {
-    if !path(repo)?.is_file() {
-        return Err(anyhow::Error::new(Unrecoverable("尚无可补验的本地区块。")));
+    match cache_database_state(repo)? {
+        CacheDatabaseState::File => {}
+        CacheDatabaseState::Missing => {
+            return Err(anyhow::Error::new(Unrecoverable("尚无可补验的本地区块。")))
+        }
+        CacheDatabaseState::NotFile => {
+            return Err(anyhow::Error::new(Unrecoverable(
+                "共享区块库路径不是普通文件。",
+            )))
+        }
     }
     let mut db = reader(repo)?;
     let tx = db.transaction()?;

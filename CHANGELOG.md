@@ -234,6 +234,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A shared block-cache path that cannot be inspected is no longer reported as
+  no cache.** The block-cache helpers asked `Path::is_file()` and
+  `Path::is_symlink()`, which turn a metadata error into `false`: a permission or
+  I/O failure on `n3-blocks.sqlite3` was answered as "no cache" by replay, verify
+  and replica creation, as "the shared cache is missing" in replica receipts,
+  and as an unrecoverable "no local blocks to verify" by backfill — never
+  retried. One classifier now separates missing, regular file, wrong kind and
+  uninspectable paths, and the client database `CURRENT` checks distinguish an
+  unreadable directory from an incomplete replay.
 - **The second, unwired set of node metrics adapters is gone.**
   `src/metrics/prometheus/*_adapter.rs` carried five types implementing the
   supervisor traits, with hardcoded metrics URLs and sync-progress parsers that
@@ -953,15 +962,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one node that differ only in case — is refused before anything is written,
   rather than failing inside the restore on a constraint error that names
   nothing an operator can act on.
-- **A stored procedure this build can no longer run says so wherever it is
-  offered.** A procedure is checked against the tool catalogue when it is
-  written and again when an operator switches it on, but the catalogue moves
-  with the build: a tool a later version no longer offers leaves an enabled
-  procedure whose step can never run, and nothing re-reads it. `list_skills`
-  now carries `runnable` and `blocked_reason` on every entry, and the instance
-  panel names the step that cannot run, so neither an agent nor an operator
-  reads "enabled" as "the agent can follow this". A read changes nothing:
-  the stored state stays what the operator decided.
 
 ### Removed
 

@@ -191,8 +191,8 @@ pub(crate) fn saved(repo: &Repository, node: &NodeConfig) -> Result<Option<serde
     combined(repo, magic, repo.cache_review(&node.id, magic)?.as_ref())
 }
 
-pub(crate) fn available(repo: &Repository) -> bool {
-    path(repo).is_ok_and(|p| p.is_file())
+pub(crate) fn available(repo: &Repository) -> Result<bool> {
+    Ok(cache_database_state(repo)? == CacheDatabaseState::File)
 }
 
 fn point(db: &Connection, magic: u32, height: u32) -> Result<(Tip, checkpoint::Reference)> {

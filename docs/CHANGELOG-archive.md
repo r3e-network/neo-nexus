@@ -10,6 +10,15 @@ These entries were written for the unreleased line and moved here verbatim
 so [CHANGELOG.md](../CHANGELOG.md) stays within the maintenance-file size
 limit; the newest unreleased entries stay in that file.
 
+- **A stored procedure this build can no longer run says so wherever it is
+  offered.** A procedure is checked against the tool catalogue when it is
+  written and again when an operator switches it on, but the catalogue moves
+  with the build: a tool a later version no longer offers leaves an enabled
+  procedure whose step can never run, and nothing re-reads it. `list_skills`
+  now carries `runnable` and `blocked_reason` on every entry, and the instance
+  panel names the step that cannot run, so neither an agent nor an operator
+  reads "enabled" as "the agent can follow this". A read changes nothing:
+  the stored state stays what the operator decided.
 - **A restored procedure this build cannot run is no longer switched on.**
   Every path that writes a procedure checks it against the tool catalogue —
   the agent's own proposal, the form an operator writes with, and the review

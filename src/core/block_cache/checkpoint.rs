@@ -138,7 +138,7 @@ impl Check {
 
 pub(crate) fn verify(repo: &Repository, node: &NodeConfig, height: Option<u32>) -> Result<Check> {
     let magic = network(repo, node)?;
-    ensure!(path(repo)?.is_file(), "当前网络没有缓存。");
+    require_cache_database(repo, "当前网络没有缓存。")?;
     let db = reader(repo)?;
     let tip = tip_at(&db, magic, height.unwrap_or(u32::MAX))?.context("当前网络没有缓存。")?;
     ensure!(height.is_none_or(|h| h == tip.height), "所选高度尚未缓存。");

@@ -61,10 +61,7 @@ pub(crate) fn prepare(repo: &Repository, node: &NodeConfig, height: Option<u32>)
         "回放仅适用于没有签名职责的节点。"
     );
     let magic = network(repo, node)?;
-    ensure!(
-        path(repo)?.is_file(),
-        "当前网络没有缓存，请先在运行中的节点上缓存区块。"
-    );
+    require_cache_database(repo, "当前网络没有缓存，请先在运行中的节点上缓存区块。")?;
     let tip =
         tip_at(&reader(repo)?, magic, height.unwrap_or(u32::MAX))?.context("当前网络尚无缓存。")?;
     ensure!(
@@ -211,7 +208,9 @@ fn import(plan: &Plan, dir: &Path) -> Result<PathBuf> {
     }
     let data = crate::snapshots::resolve_node_data_dir(node, dir);
     ensure!(
-        !dir.join("data").is_symlink() && !data.is_symlink() && data.join("CURRENT").is_file(),
+        !dir.join("data").is_symlink()
+            && !data.is_symlink()
+            && chain_database_file_exists(&data.join("CURRENT"))?,
         "Client did not create the expected chain database"
     );
     // neo-rs keeps historical roots under data/Plugins, alongside the chain DB.
