@@ -9,6 +9,18 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and seventy-eighth round
+
+* **The agent configuration tool did not say where a node's chain data lives.**
+  `get_node_config` now returns `data_directory` and `data_directory_known`
+  using the same resolver as snapshot apply, including a Neo X `--datadir` and
+  an external config file's unknown path. A credential confined to one instance
+  receives the known flag and a null path, never a host directory.
+* **The existing confined-token web test pins it**: the confined answer carries
+  `data_directory: null` and `data_directory_known: true` with no
+  `Data_LevelDB_` path, while the operator answer carries the resolved path.
+  Reverted, the test fails.
+
 ### Closed in the hundred and seventy-seventh round
 
 * **A historical backfill diagnostic hid why its snapshot was unavailable.**

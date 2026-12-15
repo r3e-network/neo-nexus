@@ -961,6 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
+- **A held node whose crash could not be recorded kept its running row.** When
+  the watchdog found an operator-held node crashed, it dropped a failed Error
+  status write with `let _ =`: the row kept claiming to run and the journal
+  mentioned only the hold. The skip entry now names the refused write and its
+  reason, and a failed journal write is logged like other check failures.
 
 ### Removed
 

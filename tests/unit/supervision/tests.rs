@@ -499,3 +499,91 @@ fn a_read_only_node_with_a_dormant_binding_does_not_need_a_registered_backend() 
         "the launch must be refused for its own reason, not for a backend a read-only duty never uses: {message}"
     );
 }
+/// A held node that the watchdog finds crashed is marked Error and left
+/// alone. When that status write fails the row still says the node runs, so
+/// the skip entry has to say the workspace could not record the stop rather
+/// than reporting only that restarts are held.
+#[test]
+fn a_held_crash_whose_status_cannot_be_recorded_says_so_in_the_journal() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::open(directory.path().join("workspace.db")).unwrap();
+    let created = repository
+        .create_node(NewNode {
+            name: "held node".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("/missing/neo-go"),
+            args: Vec::new(),
+            runtime_version: "test".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 22332,
+            p2p_port: 22333,
+            ws_port: None,
+        })
+        .unwrap();
+    repository
+        .update_node_status(&created.id, NodeStatus::Running, Some(4343))
+        .unwrap();
+    repository
+        .hold_node_restarts(&created.id, "operator is editing", 1_700_000_000)
+        .unwrap();
+    let node = repository
+        .list_nodes()
+        .unwrap()
+        .into_iter()
+        .find(|node| node.id == created.id)
+        .unwrap();
+    rusqlite::Connection::open(directory.path().join("workspace.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER block_held_crash BEFORE UPDATE ON nodes
+             WHEN NEW.status = 'error'
+             BEGIN SELECT RAISE(ABORT, 'held crash refused by test'); END;",
+        )
+        .unwrap();
+    let state = EngineState {
+        repository: repository.clone(),
+        data_dir: directory.path().to_path_buf(),
+        supervisor: Arc::new(Mutex::new(ProcessSupervisor::default())),
+        signer_registry: SignerRegistry::empty(),
+        metrics: Arc::new(crate::metrics::MetricsStore::default()),
+    };
+    let mut loop_state = LoopState::with_policy(
+        RestartPolicy::with_enabled(true, 3, Duration::from_secs(1), Duration::from_secs(4)),
+        false,
+    );
+    loop_state.schedule_restart(&state, &node, "crash detected");
+
+    let event = repository
+        .list_events(RuntimeEventFilter::of_kind(EventKind::WatchdogSkipped, 20))
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the held crash must be journalled");
+    assert_eq!(event.severity, crate::events::EventSeverity::Warning);
+    assert!(
+        event
+            .message
+            .contains("automatic restart is held for this node: operator is editing"),
+        "the entry must still carry the hold reason: {}",
+        event.message
+    );
+    assert!(
+        event
+            .message
+            .contains("could not record that the node is not running"),
+        "the entry must name the refused status write: {}",
+        event.message
+    );
+    let after = repository
+        .list_nodes()
+        .unwrap()
+        .into_iter()
+        .find(|node| node.id == created.id)
+        .unwrap();
+    assert_eq!(
+        after.status,
+        NodeStatus::Running,
+        "a refused status write leaves the row as it was"
+    );
+}

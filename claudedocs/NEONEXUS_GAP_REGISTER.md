@@ -671,6 +671,18 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and first round
+
+* **A held node whose crash could not be recorded kept its running row.** When
+  the watchdog found an operator-held node crashed, it dropped a failed Error
+  status write with `let _ =`: the row kept claiming to run and the journal
+  mentioned only the hold. The skip entry now names the refused write and its
+  reason, and a failed journal write is logged like other check failures.
+* **One unit test pins it**: with a trigger refusing the Error transition, a
+  held running node's skip entry carries both the hold reason and the refused
+  write, and the row stays as it was. Reverted to ignoring the write, the test
+  fails.
+
 ### Closed in the two hundredth round
 
 * **The agent configuration tool did not report identity bindings or watches.**
@@ -982,15 +994,3 @@ Nothing in them is open work.
   node deletion and schema upgrade from version 23; a web test edits the Tags
   tab, verifies the saved labels, filters the instance list and requires an
   invalid tag to be refused. Reverted to a no-op write, both fail.
-
-### Closed in the hundred and seventy-eighth round
-
-* **The agent configuration tool did not say where a node's chain data lives.**
-  `get_node_config` now returns `data_directory` and `data_directory_known`
-  using the same resolver as snapshot apply, including a Neo X `--datadir` and
-  an external config file's unknown path. A credential confined to one instance
-  receives the known flag and a null path, never a host directory.
-* **The existing confined-token web test pins it**: the confined answer carries
-  `data_directory: null` and `data_directory_known: true` with no
-  `Data_LevelDB_` path, while the operator answer carries the resolved path.
-  Reverted, the test fails.

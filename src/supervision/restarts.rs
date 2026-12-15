@@ -195,22 +195,35 @@ impl LoopState {
         };
         if let Some(hold_reason) = held {
             self.watchdog.clear(&node.id);
-            let _ = state.repository.transition_node_status(
+            let settled = state.repository.transition_node_status(
                 &node.id,
                 node.status,
                 node.pid,
                 NodeStatus::Error,
                 None,
             );
-            state.journal(
+            let base = if hold_reason.trim().is_empty() {
+                format!("{reason}; automatic restart is held for this node")
+            } else {
+                format!("{reason}; automatic restart is held for this node: {hold_reason}")
+            };
+            let message = match settled {
+                Ok(_) => base,
+                Err(error) => {
+                    warn!(
+                        "neo-nexus: could not record the crash of held node {}: {error}",
+                        node.id
+                    );
+                    format!(
+                        "{base}; the workspace could not record that the node is not running ({error})"
+                    )
+                }
+            };
+            state.journal_checked(
                 node,
                 EventKind::WatchdogSkipped,
                 EventSeverity::Warning,
-                if hold_reason.trim().is_empty() {
-                    format!("{reason}; automatic restart is held for this node")
-                } else {
-                    format!("{reason}; automatic restart is held for this node: {hold_reason}")
-                },
+                message,
             );
             return;
         }
