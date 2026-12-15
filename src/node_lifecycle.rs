@@ -191,15 +191,15 @@ pub fn execute_node_launch(
     if let Err(error) =
         crate::core::runtime_change::verify_binding(repository, node, &plan.binary_path)
     {
-        restore_launch_claim(repository, node, claim_pid);
+        let restore = restore_launch_claim(repository, node, claim_pid);
         return NodeLaunchOutcome::Failed {
-            message: error.to_string(),
+            message: format!("{error}{restore}"),
         };
     }
     if let Err(error) = signer_launch.validate_claim(repository, node) {
-        restore_launch_claim(repository, node, claim_pid);
+        let restore = restore_launch_claim(repository, node, claim_pid);
         return NodeLaunchOutcome::Failed {
-            message: error.to_string(),
+            message: format!("{error}{restore}"),
         };
     }
 
@@ -216,9 +216,9 @@ pub fn execute_node_launch(
             lab.as_ref(),
             &generation,
         ) {
-            restore_launch_claim(repository, node, claim_pid);
+            let restore = restore_launch_claim(repository, node, claim_pid);
             return NodeLaunchOutcome::Failed {
-                message: error.to_string(),
+                message: format!("{error}{restore}"),
             };
         }
     }
@@ -229,9 +229,9 @@ pub fn execute_node_launch(
         match quiesce_before_restart(supervisor, node, &log_path) {
             Ok(replaced) => replaced,
             Err(error) => {
-                restore_launch_claim(repository, node, claim_pid);
+                let restore = restore_launch_claim(repository, node, claim_pid);
                 return NodeLaunchOutcome::Failed {
-                    message: error.to_string(),
+                    message: format!("{error}{restore}"),
                 };
             }
         }
@@ -270,9 +270,9 @@ pub fn execute_node_launch(
         // supervised here still owns its wallet and RocksDB lock.
         if action == LaunchAction::Restart {
             if let Err(error) = supervisor.stop(&node.id) {
-                restore_launch_claim(repository, node, claim_pid);
+                let restore = restore_launch_claim(repository, node, claim_pid);
                 return NodeLaunchOutcome::Failed {
-                    message: format!("无法停止原 neo-rs 进程，已取消重启。{error}"),
+                    message: format!("无法停止原 neo-rs 进程，已取消重启。{error}{restore}"),
                 };
             }
         }
@@ -304,14 +304,19 @@ pub fn execute_node_launch(
                 .confirm_startup(&node.id, LAUNCH_SETTLE_WINDOW)
                 .failure_summary(&node.name)
             {
-                let _ = repository.transition_node_status(
+                let message = match repository.transition_node_status(
                     &node.id,
                     NodeStatus::Starting,
                     claim_pid,
                     NodeStatus::Error,
                     None,
-                );
-                return NodeLaunchOutcome::Failed { message: reason };
+                ) {
+                    Ok(_) => reason,
+                    Err(error) => format!(
+                        "{reason}; the workspace could not record that the failed start is over ({error:#}), so the row may still say it is starting"
+                    ),
+                };
+                return NodeLaunchOutcome::Failed { message };
             }
             let persisted = repository.transition_node_status(
                 &node.id,
@@ -341,14 +346,19 @@ pub fn execute_node_launch(
                 .confirm_startup(&node.id, std::time::Duration::ZERO)
                 .failure_summary(&node.name)
             {
-                let _ = repository.transition_node_status(
+                let message = match repository.transition_node_status(
                     &node.id,
                     NodeStatus::Running,
                     Some(pid),
                     NodeStatus::Error,
                     None,
-                );
-                return NodeLaunchOutcome::Failed { message: reason };
+                ) {
+                    Ok(_) => reason,
+                    Err(error) => format!(
+                        "{reason}; the workspace could not record that the process is gone ({error:#}), so the row may still say it is running with pid {pid}"
+                    ),
+                };
+                return NodeLaunchOutcome::Failed { message };
             }
             NodeLaunchOutcome::Started {
                 pid,
@@ -364,16 +374,19 @@ pub fn execute_node_launch(
                 .is_managing(&node.id)
                 .then_some(node.pid)
                 .flatten();
-            let _ = repository.transition_node_status(
+            let message = match repository.transition_node_status(
                 &node.id,
                 NodeStatus::Starting,
                 claim_pid,
                 NodeStatus::Error,
                 retained_pid,
-            );
-            NodeLaunchOutcome::Failed {
-                message: error.to_string(),
-            }
+            ) {
+                Ok(_) => error.to_string(),
+                Err(write_error) => format!(
+                    "{error}; the workspace could not record the failed start ({write_error:#}), so the row may still say it is starting"
+                ),
+            };
+            NodeLaunchOutcome::Failed { message }
         }
     }
 }
@@ -534,23 +547,25 @@ fn cleanup_uncommitted_start(
     pid: u32,
 ) -> String {
     match supervisor.stop(&node.id) {
-        Ok(Some(_)) => {
-            let _ = repository.transition_node_status(
-                &node.id,
-                NodeStatus::Starting,
-                claim_pid,
-                NodeStatus::Error,
-                None,
-            );
-            "已停止此次启动的进程。".to_string()
-        }
+        Ok(Some(_)) => match repository.transition_node_status(
+            &node.id,
+            NodeStatus::Starting,
+            claim_pid,
+            NodeStatus::Error,
+            None,
+        ) {
+            Ok(_) => "已停止此次启动的进程。".to_string(),
+            Err(error) => format!(
+                "已停止此次启动的进程，但未能把状态记录为错误（{error:#}），该节点可能仍显示启动中。"
+            ),
+        },
         Ok(None) => {
-            preserve_unsettled_pid(repository, node, claim_pid, pid);
-            format!("no process handle remained for pid {pid}")
+            let note = preserve_unsettled_pid(repository, node, claim_pid, pid);
+            format!("no process handle remained for pid {pid}{note}")
         }
         Err(error) => {
-            preserve_unsettled_pid(repository, node, claim_pid, pid);
-            format!("cleanup of pid {pid} failed: {error}")
+            let note = preserve_unsettled_pid(repository, node, claim_pid, pid);
+            format!("cleanup of pid {pid} failed: {error}{note}")
         }
     }
 }
@@ -560,27 +575,44 @@ fn preserve_unsettled_pid(
     node: &NodeConfig,
     claim_pid: Option<u32>,
     pid: u32,
-) {
-    let _ = repository.transition_node_status(
+) -> String {
+    // A concurrent Stop may have won between spawn and persistence. Never
+    // overwrite that durable intent; the retained supervisor handle is still
+    // reachable by the waiting Web stop (or by this supervisor's Drop in CLI).
+    match repository.transition_node_status(
         &node.id,
         NodeStatus::Starting,
         claim_pid,
         NodeStatus::Error,
         Some(pid),
-    );
-    // A concurrent Stop may have won between spawn and persistence. Never
-    // overwrite that durable intent; the retained supervisor handle is still
-    // reachable by the waiting Web stop (or by this supervisor's Drop in CLI).
+    ) {
+        Ok(_) => String::new(),
+        Err(error) => format!(
+            "; the workspace could not record the failed start ({error:#}), so the row may still say it is starting with pid {pid}"
+        ),
+    }
 }
 
-fn restore_launch_claim(repository: &Repository, node: &NodeConfig, claim_pid: Option<u32>) {
-    let _ = repository.transition_node_status(
+/// Put the row back the way it was before the claim, or say that the write
+/// failed: a launch that gives up while the row still says `Starting` leaves
+/// an operator with a lease nothing will release.
+fn restore_launch_claim(
+    repository: &Repository,
+    node: &NodeConfig,
+    claim_pid: Option<u32>,
+) -> String {
+    match repository.transition_node_status(
         &node.id,
         NodeStatus::Starting,
         claim_pid,
         node.status,
         node.pid,
-    );
+    ) {
+        Ok(_) => String::new(),
+        Err(error) => format!(
+            "; the workspace could not restore the previous status ({error:#}), so the row may still say it is starting"
+        ),
+    }
 }
 
 /// The managed config to write before launching, with the plugins needed to
@@ -591,3 +623,7 @@ pub struct ManagedConfig<'a> {
     pub path: &'a Path,
     pub plugins: &'a [PluginState],
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/node_lifecycle/tests.rs"]
+mod tests;

@@ -206,6 +206,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   timeline entry, so pages kept showing the previous verdict as current. A
   write failure is now journalled once per node as `node-health-unrecorded`
   with its cause; a refused timeline entry is named on the change itself.
+- **An unreadable sample history was judged as a node with no samples.** When
+  the fleet history snapshot failed, the per-node fallback dropped a node
+  whose history could not be read and judged it from an empty window, replacing
+  its stored verdict. That node is now skipped and journalled once as
+  `node-history-unreadable` with its cause; it is judged again once readable.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

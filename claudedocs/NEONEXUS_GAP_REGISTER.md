@@ -671,6 +671,20 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and seventh round
+
+* **A failed launch whose status write was refused still looked like it was
+  still starting.** The launch pipeline dropped failed `transition_node_status`
+  writes when recording `Error`, restoring the prior status after an early
+  refusal, or cleaning up a failed child. The returned failure message named
+  only the original error while the row kept a lease nothing would release.
+  Every such path now appends that the status write failed, its cause, and that
+  the row may still show its old status.
+* **Three unit tests pin it**: a missing runtime, a runtime that dies during
+  startup and a launch refused before spawning each refuse the status write
+  and require the message to name it while the row still says starting.
+  Reverted to the ignored writes, all three fail.
+
 ### Closed in the two hundred and sixth round
 
 * **An unreadable sample history was judged as a node with no samples.** When
@@ -975,26 +989,3 @@ Nothing in them is open work.
 * **One web test pins it**: a neo-cli node with RpcServer disabled, then
   enabled, is checked for both messages and endpoint text. Reverted to
   ignoring the plugin state, the disabled assertions fail.
-
-### Closed in the hundred and eighty-fourth round
-
-* **The health tab re-read restart hold and restored quarantine state.** Both
-  panels opened SQLite again and folded a read failure into an absent panel,
-  so a race could hide a held watchdog or a restored launch command the detail
-  page had already loaded. The page passes the loaded facts into
-  `HealthTabFacts`, and the panels render from that single read.
-* **One web test pins it**: a stopped node with a held restart and a restored
-  launch command renders both panels and the launch command, then shows the
-  hold control after release. Reverted to passing no facts, the test fails.
-
-### Closed in the hundred and eighty-third round
-
-* **The agent smoke sweep journalled a failed binary below the console
-  severity.** The node page and batch bar journalled a failed, timed-out or
-  blocked smoke probe at Critical and a review at Warning, while the agent
-  tool mapped every non-pass outcome to Warning, hiding a broken binary from
-  Critical alert rules. `RuntimeSmokeStatus::journal_severity` now holds the
-  single mapping and the console, batch bar and agent tool all call it.
-* **One web test pins it**: an agent `smoke_test_node` call against a node
-  whose binary is missing reports `BLOCKED` and requires its journal entry at
-  Critical. Reverted to the agent's own Info/Warning branch, the test fails.

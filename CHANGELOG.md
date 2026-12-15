@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An unreadable sample history was judged as a node with no samples.** When
-  the fleet history snapshot failed, the per-node fallback dropped a node
-  whose history could not be read and judged it from an empty window, replacing
-  its stored verdict. That node is now skipped and journalled once as
-  `node-history-unreadable` with its cause; it is judged again once readable.
+- **A failed launch could leave its row saying Starting without a word.** When
+  the error or restored status could not be written, the failure message named
+  only the original error while the row kept a lease nothing would release.
+  Each such failure, and failed-child cleanup, now says the status write was
+  refused, names the cause, and warns the row may still show its old status.
 
 ### Removed
 
