@@ -599,6 +599,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   nodes now carry `signer_backend_ready`, the profiles table has a Ready column
   naming a missing signing identity, and both signer pages warn which loaded
   profiles cannot sign yet; the OpenAPI schema and agent API example name it.
+- **Binding a node names a backend that cannot sign.** The node signer binding
+  form, the node editor signer picker and the bound-backend summary listed a
+  loaded NeoOS service without its restricted signing identity like any usable
+  backend. Both pickers now mark those profiles `signing identity missing`, the
+  node page appends it to the bound backend, and saving such a binding keeps the
+  success flash while saying the node cannot sign until one is configured.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

@@ -957,12 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Binding a node names a backend that cannot sign.** The node signer binding
-  form, the node editor signer picker and the bound-backend summary listed a
-  loaded NeoOS service without its restricted signing identity like any usable
-  backend. Both pickers now mark those profiles `signing identity missing`, the
-  node page appends it to the bound backend, and saving such a binding keeps the
-  success flash while saying the node cannot sign until one is configured.
+- **A NeoFS action whose event could not be written says so, and stops record
+  once.** Starting, stopping or restarting a NeoFS service dropped a failed
+  `neofs-health-changed` write and still answered success, and a stop wrote its
+  entry twice (once in the action and once in the finish step). A failed write
+  now appends the missing-entry note to the success or error answer while the
+  process still changes state, and a stop records one entry.
 
 ### Removed
 

@@ -362,3 +362,17 @@ Nothing in this archive is open work; earlier closures stay in
 * **One web test pins it**: a wallet with an uncommon version imported and
   verified reports the warning, does not claim all checks passed, refreshes the
   verified time and keeps the stored last-used time; reverting the handler fails.
+
+### Closed in the two hundred and twenty-second round
+
+* **The CLI wallet import bypassed the console path rule.**
+  `--import-wallet-profile` called the profile loader with the raw argument,
+  accepting a wallet outside the workspace database directory and storing a
+  relative or external path, which the console's verify then refused. Both
+  surfaces now resolve through one shared function requiring the file under
+  the workspace and storing the canonical path.
+* **One CLI unit test pins it**: a wallet in another directory is refused with
+  the rule and stores nothing; a wallet inside the workspace is stored as its
+  canonical path.
+* **One web unit test follows the moved helper**: the unresolved-path message is
+  now tested at the shared wallet module.

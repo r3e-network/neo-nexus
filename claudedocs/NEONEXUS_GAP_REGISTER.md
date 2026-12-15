@@ -155,6 +155,19 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and eighty-seventh round
+
+* **A NeoFS action whose event could not be written answered plain success, and
+  a stop recorded its event twice.** Starting, stopping or restarting a NeoFS
+  service dropped a failed `neofs-health-changed` write and returned the action
+  text unchanged, while stop journaled in both the stop step and the finish
+  step. A failed write now appends the missing-entry note to the success or
+  error answer while the process still changes state; internal restart notes
+  travel in the recorded entry, and stop records one entry.
+* **One web test pins it**: with the journal trigger refusing writes, starting a
+  NeoFS fixture still reports the start and names the unrecorded entry and
+  error, and after the trigger is dropped a stop records exactly one stop entry.
+  Dropping the note or restoring the duplicate write, the assertion fails.
 ### Closed in the two hundred and eighty-sixth round
 
 * **Node binding forms did not mark a loaded backend that cannot sign.** The
@@ -980,16 +993,3 @@ Nothing in them is open work.
   and stays unknown until both are sampled.
 * **One unit test pins it**: a sample with capacity and verified count but an
   unread unverified count derives no utilisation; reverting to zero fails it.
-### Closed in the two hundred and twenty-second round
-
-* **The CLI wallet import bypassed the console path rule.**
-  `--import-wallet-profile` called the profile loader with the raw argument,
-  accepting a wallet outside the workspace database directory and storing a
-  relative or external path, which the console's verify then refused. Both
-  surfaces now resolve through one shared function requiring the file under
-  the workspace and storing the canonical path.
-* **One CLI unit test pins it**: a wallet in another directory is refused with
-  the rule and stores nothing; a wallet inside the workspace is stored as its
-  canonical path.
-* **One web unit test follows the moved helper**: the unresolved-path message is
-  now tested at the shared wallet module.

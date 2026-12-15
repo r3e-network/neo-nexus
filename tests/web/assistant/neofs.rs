@@ -603,3 +603,41 @@ fn neofs_shutdown_names_an_unrecorded_shutdown_event() {
     assert!(text.contains("journal unavailable test"), "{text}");
     assert!(!server.state.supervisor().is_managing("neofs:store"));
 }
+
+#[test]
+fn neofs_action_names_an_unrecorded_event_and_stops_write_one_entry() {
+    let server = spawn_server();
+    let chat = Chat::patient(&server, "");
+    let binary = stub_runtime::neofs_binary();
+    register(&server, &chat, &binary, "store", false);
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute_batch(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        )
+        .expect("trigger");
+    let started = act(&chat, "启动 NeoFS store");
+    assert!(started.contains("已启动 NeoFS store"), "{started}");
+    assert!(
+        started.contains("journal entry could not be recorded")
+            && started.contains("journal unavailable test"),
+        "a started NeoFS service must name its missing journal entry: {started}"
+    );
+    assert!(server.state.supervisor().is_managing("neofs:store"));
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute_batch("DROP TRIGGER refuse_journal")
+        .expect("drop trigger");
+    let stopped = act(&chat, "停止 NeoFS store");
+    assert!(stopped.contains("已停止 NeoFS store"), "{stopped}");
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    assert_eq!(
+        repo.list_recent_events(40)
+            .expect("events")
+            .iter()
+            .filter(|event| event.message.contains("已停止 NeoFS store"))
+            .count(),
+        1,
+        "stopping a NeoFS service records one stop entry, not two"
+    );
+}

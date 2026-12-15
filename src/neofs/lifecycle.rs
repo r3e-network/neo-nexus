@@ -56,15 +56,24 @@ pub(crate) fn status(state: &EngineState, ep: &Endpoint) -> String {
         .unwrap_or_else(|| "仅监控".into())
 }
 
-fn journal(state: &EngineState, ep: &Endpoint, severity: EventSeverity, detail: &str) {
-    if let Err(e) = state.repository.record_event(NewRuntimeEvent {
+fn journal(
+    state: &EngineState,
+    ep: &Endpoint,
+    severity: EventSeverity,
+    detail: &str,
+) -> Option<String> {
+    match state.repository.record_event(NewRuntimeEvent {
         node_id: None,
         node_name: None,
         kind: EventKind::NeoFsHealthChanged,
         severity,
         message: format!("NeoFS {} · {detail}", ep.label()),
     }) {
-        log::warn!("NeoFS event unavailable: {e}");
+        Ok(_) => None,
+        Err(e) => {
+            log::warn!("NeoFS event unavailable: {e}");
+            Some(format!(" — the journal entry could not be recorded: {e}"))
+        }
     }
 }
 
@@ -138,16 +147,23 @@ impl Plan {
 
     pub(crate) fn apply(self, state: &EngineState) -> Result<String> {
         let result = self.execute(state);
-        match &result {
-            Ok((severity, text)) => journal(state, &self.ep, *severity, text),
-            Err(e) => journal(
-                state,
-                &self.ep,
-                EventSeverity::Warning,
-                &format!("操作未完成。{e}"),
-            ),
+        match result {
+            Ok((severity, mut text)) => {
+                if let Some(note) = journal(state, &self.ep, severity, &text) {
+                    if !text.contains("journal entry could not be recorded") {
+                        text.push_str(&note);
+                    }
+                }
+                Ok(text)
+            }
+            Err(error) => {
+                let detail = format!("操作未完成。{error}");
+                match journal(state, &self.ep, EventSeverity::Warning, &detail) {
+                    Some(note) => Err(anyhow::anyhow!("{error}{note}")),
+                    None => Err(error),
+                }
+            }
         }
-        result.map(|(_, text)| text)
     }
 
     fn execute(&self, state: &EngineState) -> Result<(EventSeverity, String)> {
@@ -195,7 +211,10 @@ impl Plan {
             if self.action == Action::Stop {
                 return Ok((severity, text));
             }
-            journal(state, &self.ep, severity, &text);
+            let mut text = text;
+            if let Some(note) = journal(state, &self.ep, severity, &text) {
+                text.push_str(&note);
+            }
             if severity == EventSeverity::Warning {
                 stop_notice = Some(text);
             }
@@ -371,7 +390,7 @@ pub(crate) fn exited(state: &EngineState, watch: &mut Watchdog, exit: &ProcessEx
     if exit.exit_code == Some(0) {
         watch.clear(&slot.retry_id);
         guard.neofs.remove(&exit.process_id);
-        journal(state, &ep, EventSeverity::Info, "服务已正常退出。");
+        let _ = journal(state, &ep, EventSeverity::Info, "服务已正常退出。");
         return;
     }
     let code = exit
@@ -413,7 +432,7 @@ fn schedule(
             }
         }
     };
-    journal(
+    let _ = journal(
         state,
         &ep,
         EventSeverity::Critical,
@@ -446,7 +465,7 @@ pub(crate) fn retry(state: &EngineState, watch: &mut Watchdog, key: &str) {
     if !verified || endpoint(state, &ep.name).as_ref().ok() != Some(ep) {
         guard.neofs.remove(id);
         watch.clear(key);
-        journal(
+        let _ = journal(
             state,
             ep,
             EventSeverity::Critical,
@@ -457,7 +476,7 @@ pub(crate) fn retry(state: &EngineState, watch: &mut Watchdog, key: &str) {
     match launch(&mut guard, state, slot.profile.clone(), key.to_owned()) {
         Ok(msg) => {
             watch.mark_restarted(key, Instant::now());
-            journal(
+            let _ = journal(
                 state,
                 ep,
                 EventSeverity::Warning,
@@ -478,7 +497,7 @@ pub(crate) fn sync_pending(state: &EngineState, watch: &mut Watchdog) {
             )
         {
             watch.clear(&slot.retry_id);
-            journal(
+            let _ = journal(
                 state,
                 &slot.profile.ep,
                 EventSeverity::Info,
