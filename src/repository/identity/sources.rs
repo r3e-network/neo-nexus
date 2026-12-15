@@ -57,6 +57,62 @@ impl Repository {
         witness(&self.connection()?, id)
     }
 
+    /// Remove any identity binding a restored node owned before its row is
+    /// rewritten, so the source triggers do not refuse a legitimate network or
+    /// runtime change the archive is about to apply.
+    pub(in crate::repository) fn clear_node_identity_bindings_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        node_id: &str,
+    ) -> Result<()> {
+        for table in ["inspection_sources", "identity_witnesses"] {
+            transaction.execute(
+                &format!("DELETE FROM {table} WHERE node_id = ?1"),
+                params![node_id],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Write a restored node's inspection source and identity witness. Each
+    /// binding is optional and `None` clears the row the overwritten node
+    /// carried.
+    pub(in crate::repository) fn replace_node_identity_bindings_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        node_id: &str,
+        inspection_source: Option<&RestoredIdentityBinding>,
+        identity_witness: Option<&RestoredIdentityBinding>,
+    ) -> Result<()> {
+        for (table, binding) in [
+            ("inspection_sources", inspection_source),
+            ("identity_witnesses", identity_witness),
+        ] {
+            transaction.execute(
+                &format!("DELETE FROM {table} WHERE node_id = ?1"),
+                params![node_id],
+            )?;
+            if let Some(binding) = binding {
+                transaction
+                    .execute(
+                        &format!(
+                            "INSERT INTO {table}(node_id,source_id,magic,genesis,generation)
+                             VALUES(?1,?2,?3,?4,?5)"
+                        ),
+                        params![
+                            node_id,
+                            binding.source_id,
+                            binding.magic,
+                            binding.genesis,
+                            binding.generation
+                        ],
+                    )
+                    .with_context(|| {
+                        format!("failed to restore the {table} binding for node {node_id}")
+                    })?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn inspection_dependents(&self, reader_id: &str) -> Result<Vec<(String, String)>> {
         let db = self.connection()?;
         let mut query = db.prepare(

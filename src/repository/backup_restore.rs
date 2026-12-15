@@ -22,6 +22,15 @@ pub struct RestoredHermesAgent {
     pub healing_grant_withheld: bool,
 }
 
+/// An independent-nodes identity binding restored with its node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoredIdentityBinding {
+    pub source_id: String,
+    pub magic: u32,
+    pub genesis: String,
+    pub generation: String,
+}
+
 /// A registered NeoFS monitoring endpoint restored from an archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoredNeoFsMonitor {
@@ -51,6 +60,12 @@ pub struct RestoredNodeBundle {
     /// The runtime pin the archive recorded, as `(reason, at_unix)`; a missing
     /// pin clears the one the overwritten node carried.
     pub runtime_pin: Option<(String, u64)>,
+    /// The independent node this node reads identity evidence from; a missing
+    /// binding clears the one the overwritten node carried.
+    pub inspection_source: Option<RestoredIdentityBinding>,
+    /// The second independent node required to agree on identity; a missing
+    /// binding clears the one the overwritten node carried.
+    pub identity_witness: Option<RestoredIdentityBinding>,
 }
 
 pub struct WorkspaceBackupRestore {
@@ -99,6 +114,10 @@ pub struct WorkspaceBackupRestoreCounts {
     pub restart_hold_count: usize,
     /// Nodes restored pinned to their runtime version.
     pub runtime_pin_count: usize,
+    /// Nodes restored with an inspection source.
+    pub inspection_source_count: usize,
+    /// Nodes restored with an identity witness.
+    pub identity_witness_count: usize,
 }
 
 impl Repository {
@@ -143,6 +162,10 @@ impl Repository {
                 "DELETE FROM node_signer_bindings WHERE node_id = ?1",
                 params![&bundle.node.id],
             )?;
+            // The identity-source triggers refuse a node update whose network or
+            // runtime changes while a source row still points at it. Every row
+            // owned by a restored node is about to be replaced from the archive.
+            Self::clear_node_identity_bindings_tx(&transaction, &bundle.node.id)?;
         }
 
         for profile in &data.remote_servers {
@@ -176,6 +199,8 @@ impl Repository {
         let mut label_count = 0;
         let mut restart_hold_count = 0;
         let mut runtime_pin_count = 0;
+        let mut inspection_source_count = 0;
+        let mut identity_witness_count = 0;
 
         for bundle in &data.nodes {
             plugin_state_count += bundle.plugins.len();
@@ -247,6 +272,18 @@ impl Repository {
                 &bundle.node.id,
                 bundle.signer_key.as_ref(),
             )?;
+            Self::replace_node_identity_bindings_tx(
+                &transaction,
+                &bundle.node.id,
+                bundle.inspection_source.as_ref(),
+                bundle.identity_witness.as_ref(),
+            )?;
+            if bundle.inspection_source.is_some() {
+                inspection_source_count += 1;
+            }
+            if bundle.identity_witness.is_some() {
+                identity_witness_count += 1;
+            }
             if bundle.signer_key.is_some() {
                 signer_binding_count += 1;
             }
@@ -278,6 +315,8 @@ impl Repository {
             label_count,
             restart_hold_count,
             runtime_pin_count,
+            inspection_source_count,
+            identity_witness_count,
         })
     }
 

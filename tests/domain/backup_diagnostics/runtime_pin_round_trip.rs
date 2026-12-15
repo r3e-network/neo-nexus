@@ -47,6 +47,8 @@ fn pin(repo: &Repository, node: &NodeConfig, reason: &str, at_unix: u64) {
             labels: Default::default(),
             restart_hold: None,
             runtime_pin: Some((reason.to_string(), at_unix)),
+            inspection_source: None,
+            identity_witness: None,
         }],
         events: Vec::new(),
     };

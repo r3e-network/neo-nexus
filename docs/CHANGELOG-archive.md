@@ -116,6 +116,14 @@ limit; the newest unreleased entries stay in that file.
   `runtime_pin` block (legacy archives still load), export reads the stored
   pin, restore writes or clears it in the same transaction and the summaries
   and confirmation page count pinned nodes.
+- **Workspace backups dropped every registered NeoFS monitor.** Monitors live
+  in `neofs_monitors`, so an archive restored a workspace whose NeoFS
+  monitoring had silently stopped watching every registered service. The
+  archive now carries a defaulted `neofs_monitors` list (legacy archives still
+  load); export reads the registered endpoints, restore adds or replaces the
+  monitors it names in the same transaction while monitors it does not name
+  stay, refusing a port held by a kept monitor, and the summaries and
+  confirmation page count them.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

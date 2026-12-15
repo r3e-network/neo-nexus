@@ -20,4 +20,8 @@ pub(in crate::backup) struct BackupValidationCounts {
     pub(in crate::backup) runtime_pin_count: usize,
     /// Registered NeoFS monitoring endpoints carried by the archive.
     pub(in crate::backup) neofs_monitor_count: usize,
+    /// Nodes reading identity evidence from an independent inspection source.
+    pub(in crate::backup) inspection_source_count: usize,
+    /// Nodes requiring a second independent identity witness.
+    pub(in crate::backup) identity_witness_count: usize,
 }

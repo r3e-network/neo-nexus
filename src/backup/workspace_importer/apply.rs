@@ -61,6 +61,8 @@ pub(in crate::backup) fn import_backup(
         label_count: counts.label_count,
         restart_hold_count: counts.restart_hold_count,
         runtime_pin_count: counts.runtime_pin_count,
+        inspection_source_count: counts.inspection_source_count,
+        identity_witness_count: counts.identity_witness_count,
         schema_version: validation.schema_version,
         exported_at_unix: validation.exported_at_unix,
     })

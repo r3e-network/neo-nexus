@@ -10,27 +10,30 @@ use crate::{
     },
     catalog::PluginState,
     plugins::PluginInstallation,
+    repository::RestoredIdentityBinding,
     types::NodeConfig,
 };
 
+#[derive(Default)]
+struct ValidationIndex {
+    node_ids: BTreeSet<String>,
+    ports: BTreeMap<u16, (String, &'static str)>,
+    wallet_profiles: BTreeMap<String, String>,
+    signer_keys: BTreeMap<(String, String), String>,
+    skill_ids: BTreeSet<String>,
+}
+
 pub(super) fn validate_backup_nodes(backup: &WorkspaceBackup) -> Result<BackupValidationCounts> {
-    let mut node_ids = BTreeSet::new();
-    let mut ports = BTreeMap::new();
-    let mut wallet_profiles = BTreeMap::new();
-    let mut signer_keys = BTreeMap::new();
-    let mut skill_ids = BTreeSet::new();
+    let mut index = ValidationIndex::default();
     let mut counts = BackupValidationCounts::default();
+    let known_node_ids: BTreeSet<String> = backup
+        .nodes
+        .iter()
+        .map(|node| node.id.trim().to_string())
+        .collect();
 
     for node_backup in &backup.nodes {
-        validate_backup_node(
-            node_backup,
-            &mut node_ids,
-            &mut ports,
-            &mut wallet_profiles,
-            &mut signer_keys,
-            &mut skill_ids,
-            &mut counts,
-        )?;
+        validate_backup_node(node_backup, &known_node_ids, &mut index, &mut counts)?;
     }
 
     Ok(counts)
@@ -38,14 +41,11 @@ pub(super) fn validate_backup_nodes(backup: &WorkspaceBackup) -> Result<BackupVa
 
 fn validate_backup_node(
     node_backup: &NodeBackup,
-    node_ids: &mut BTreeSet<String>,
-    ports: &mut BTreeMap<u16, (String, &'static str)>,
-    wallet_profiles: &mut BTreeMap<String, String>,
-    signer_keys: &mut BTreeMap<(String, String), String>,
-    skill_ids: &mut BTreeSet<String>,
+    known_node_ids: &BTreeSet<String>,
+    index: &mut ValidationIndex,
     counts: &mut BackupValidationCounts,
 ) -> Result<()> {
-    insert_unique_value(node_ids, "node id", node_backup.id.trim())?;
+    insert_unique_value(&mut index.node_ids, "node id", node_backup.id.trim())?;
     let RestoredNode {
         node,
         plugins,
@@ -57,10 +57,13 @@ fn validate_backup_node(
         runtime_pin,
     } = restored_node(node_backup)?;
     validate_node_plugin_inventory(&node, &plugins, &plugin_installations)?;
-    validate_node_hermes(&node, &hermes, skill_ids)?;
-    validate_node_ports_are_unique(&node, ports)?;
+    validate_node_hermes(&node, &hermes, &mut index.skill_ids)?;
+    validate_node_ports_are_unique(&node, &mut index.ports)?;
     if let Some(wallet_id) = bindings.wallet_profile_id {
-        if let Some(existing_node) = wallet_profiles.insert(wallet_id.clone(), node.name.clone()) {
+        if let Some(existing_node) = index
+            .wallet_profiles
+            .insert(wallet_id.clone(), node.name.clone())
+        {
             anyhow::bail!(
                 "duplicate backup wallet profile {wallet_id}: assigned to both {existing_node} and {}",
                 node.name
@@ -69,7 +72,7 @@ fn validate_backup_node(
     }
     if let Some(signer_key) = bindings.signer_key {
         let key = (signer_key.backend_id.clone(), signer_key.key_id.clone());
-        if let Some(existing_node) = signer_keys.insert(key, node.name.clone()) {
+        if let Some(existing_node) = index.signer_keys.insert(key, node.name.clone()) {
             anyhow::bail!(
                 "duplicate backup signer key {}/{}: assigned to both {existing_node} and {}",
                 signer_key.backend_id,
@@ -101,6 +104,49 @@ fn validate_backup_node(
     if runtime_pin.is_some() {
         counts.runtime_pin_count += 1;
     }
+    if let Some(binding) = &bindings.inspection_source {
+        validate_identity_source_reference(&node, binding, known_node_ids, "inspection source")?;
+        counts.inspection_source_count += 1;
+    }
+    if let Some(binding) = &bindings.identity_witness {
+        validate_identity_source_reference(&node, binding, known_node_ids, "identity witness")?;
+        counts.identity_witness_count += 1;
+    }
+    if let (Some(inspection), Some(witness)) =
+        (&bindings.inspection_source, &bindings.identity_witness)
+    {
+        anyhow::ensure!(
+            inspection.source_id != witness.source_id,
+            "backup node {} uses the same node {} as both inspection source and identity witness",
+            node.name,
+            inspection.source_id
+        );
+        anyhow::ensure!(
+            inspection.magic == witness.magic && inspection.genesis == witness.genesis,
+            "backup node {} inspection source and identity witness disagree on chain identity",
+            node.name
+        );
+    }
+    Ok(())
+}
+
+fn validate_identity_source_reference(
+    node: &NodeConfig,
+    binding: &RestoredIdentityBinding,
+    known_node_ids: &BTreeSet<String>,
+    role: &str,
+) -> Result<()> {
+    anyhow::ensure!(
+        known_node_ids.contains(binding.source_id.trim()),
+        "backup node {} {role} {} is not a node in this archive",
+        node.name,
+        binding.source_id
+    );
+    anyhow::ensure!(
+        binding.source_id.trim() != node.id,
+        "backup node {} names itself as its {role}",
+        node.name
+    );
     Ok(())
 }
 

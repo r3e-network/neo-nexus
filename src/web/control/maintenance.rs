@@ -144,11 +144,13 @@ pub async fn handle_backup_export(State(state): State<WebState>) -> Response {
                 + export.neo_wallet_profile_count;
 
             let message = format!(
-                "workspace backup exported — {} nodes ({} labelled, {} restart holds, {} version pins), {} profiles, {} snapshots, {} NeoFS monitors, {} events, {} agent registrations, {} agent procedures → {}",
+                "workspace backup exported — {} nodes ({} labelled, {} restart holds, {} version pins, {} inspection sources, {} identity witnesses), {} profiles, {} snapshots, {} NeoFS monitors, {} events, {} agent registrations, {} agent procedures → {}",
                 export.node_count,
                 export.label_count,
                 export.restart_hold_count,
                 export.runtime_pin_count,
+                export.inspection_source_count,
+                export.identity_witness_count,
                 total_profiles,
                 export.fast_sync_snapshot_count,
                 export.neofs_monitor_count,
@@ -312,7 +314,7 @@ pub struct ClearLogsForm {
 /// that has to be read before anything is written.
 enum ImportOutcome {
     Message(String),
-    Confirm(crate::backup::WorkspaceBackupValidation),
+    Confirm(Box<crate::backup::WorkspaceBackupValidation>),
 }
 
 /// Bring a workspace archive in, from a path on this server.
@@ -387,17 +389,19 @@ pub async fn handle_backup_import(
                 "this workspace",
             )?;
             if !form.confirmed() {
-                return Ok(ImportOutcome::Confirm(validation));
+                return Ok(ImportOutcome::Confirm(Box::new(validation)));
             }
             let imported = state_for_task.commands.import_backup(&path)?;
             let message = format!(
-                "workspace backup imported — {} nodes created, {} updated, {} duties, {} labelled nodes, {} restart holds, {} version pins, {} signer bindings, {} NeoFS monitors, {} events, {} agent registrations, {} agent procedures ({} healing grants not restored, {} procedures restored proposed because this build cannot run them)",
+                "workspace backup imported — {} nodes created, {} updated, {} duties, {} labelled nodes, {} restart holds, {} version pins, {} inspection sources, {} identity witnesses, {} signer bindings, {} NeoFS monitors, {} events, {} agent registrations, {} agent procedures ({} healing grants not restored, {} procedures restored proposed because this build cannot run them)",
                 imported.created_nodes,
                 imported.updated_nodes,
                 imported.role_count,
                 imported.label_count,
                 imported.restart_hold_count,
                 imported.runtime_pin_count,
+                imported.inspection_source_count,
+                imported.identity_witness_count,
                 imported.signer_binding_count,
                 imported.neofs_monitor_count,
                 imported.event_count,

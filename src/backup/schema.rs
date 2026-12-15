@@ -4,9 +4,9 @@ mod profiles;
 mod summary;
 
 pub use inventory::{
-    EventBackup, HermesAgentBackup, HermesSkillBackup, NodeBackup, NodeLabelsBackup,
-    NodeRestartHoldBackup, NodeRuntimePinBackup, NodeSignerKeyBackup, PluginBackup,
-    PluginInstallationBackup,
+    EventBackup, HermesAgentBackup, HermesSkillBackup, NodeBackup, NodeIdentitySourceBackup,
+    NodeLabelsBackup, NodeRestartHoldBackup, NodeRuntimePinBackup, NodeSignerKeyBackup,
+    PluginBackup, PluginInstallationBackup,
 };
 pub use payload::WorkspaceBackup;
 pub use profiles::{

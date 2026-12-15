@@ -67,6 +67,22 @@ pub struct NodeBackup {
     /// upgrade wave while the summary reported the node fully restored.
     #[serde(default)]
     pub runtime_pin: Option<NodeRuntimePinBackup>,
+    /// The independent N3 node this node reads identity and consensus evidence
+    /// from, if one was selected.
+    #[serde(default)]
+    pub inspection_source: Option<NodeIdentitySourceBackup>,
+    /// The second independent N3 node that must agree before identity checks
+    /// pass, if one was selected.
+    #[serde(default)]
+    pub identity_witness: Option<NodeIdentitySourceBackup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeIdentitySourceBackup {
+    pub source_id: String,
+    pub magic: u32,
+    pub genesis: String,
+    pub generation: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

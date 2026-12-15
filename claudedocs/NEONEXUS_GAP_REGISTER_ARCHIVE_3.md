@@ -9,6 +9,24 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and sixty-eighth round
+
+* **A shared block-cache path that cannot be inspected was reported as absent.**
+  `Path::is_file()` and `Path::is_symlink()` fold a metadata failure into
+  `false`, so `src/core/block_cache` answered a permission or I/O error on
+  `n3-blocks.sqlite3` as "no cache" in replay, verify and replica creation, as
+  "the shared cache is missing" in replica receipts, as unrecoverable "no local
+  blocks to verify" in backfill (never retried), and as an incomplete database
+  for a temp client's unreadable `CURRENT` file. `cache_database_state`,
+  `require_cache_database` and `chain_database_file_exists` now tell absence,
+  wrong kind, regular file and inspection failure apart; `path()` classifies
+  its own symlink metadata. The checkpoint review scheduler also logs why
+  availability could not be read instead of silently skipping the pass.
+* **Three unit tests pin it**: missing, permission-denied, wrong kind and
+  regular-file metadata are classified distinctly; a directory at the cache path
+  is named instead of answered as no cache; and a `CURRENT` path that cannot be
+  inspected says so. Reverted to the old folding, two of them fail.
+
 ### Closed in the hundred and sixty-seventh round
 
 * **The unwired metrics adapters are gone.** `src/metrics/prometheus/*_adapter.rs`

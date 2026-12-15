@@ -136,6 +136,8 @@ fn a_restore_applies_a_wallet_identity_when_the_archive_replaces_the_node_holdin
                 labels: Default::default(),
                 restart_hold: None,
                 runtime_pin: None,
+                inspection_source: None,
+                identity_witness: None,
             }],
         ))
         .expect("the archive replaces the only node holding the profile");

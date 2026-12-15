@@ -6,7 +6,7 @@ use crate::{
     agents::hermes_skill::{HermesSkill, HermesSkillOrigin, HermesSkillState, HermesSkillStep},
     catalog::{PluginId, PluginState},
     plugins::PluginInstallation,
-    repository::{validate_node_config, RestoredHermesAgent},
+    repository::{validate_node_config, RestoredHermesAgent, RestoredIdentityBinding},
     roles::NodeRole,
     signing::SignerKeyRef,
     types::{
@@ -34,6 +34,8 @@ pub(in crate::backup) struct RestoredNodeBindings {
     pub(in crate::backup) role: Option<NodeRole>,
     pub(in crate::backup) wallet_profile_id: Option<String>,
     pub(in crate::backup) signer_key: Option<SignerKeyRef>,
+    pub(in crate::backup) inspection_source: Option<RestoredIdentityBinding>,
+    pub(in crate::backup) identity_witness: Option<RestoredIdentityBinding>,
 }
 
 /// Everything one archive node restores into: the node itself, its plugin
@@ -109,6 +111,11 @@ pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNo
             .map(|key| SignerKeyRef::new(&key.backend_id, &key.key_id))
             .transpose()
             .with_context(|| format!("backup node {} has an invalid signer binding", backup.id))?,
+        inspection_source: restored_identity_binding(
+            &backup.id,
+            backup.inspection_source.as_ref(),
+        )?,
+        identity_witness: restored_identity_binding(&backup.id, backup.identity_witness.as_ref())?,
     };
 
     // Labels are stored as values an operator can also type in the form, so an
@@ -139,6 +146,23 @@ pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNo
         restart_hold,
         runtime_pin,
     })
+}
+
+fn restored_identity_binding(
+    node_id: &str,
+    binding: Option<&super::super::schema::NodeIdentitySourceBackup>,
+) -> Result<Option<RestoredIdentityBinding>> {
+    let Some(binding) = binding else {
+        return Ok(None);
+    };
+    validate_node_id(&binding.source_id)
+        .with_context(|| format!("backup node {node_id} names an unsafe identity source id"))?;
+    Ok(Some(RestoredIdentityBinding {
+        source_id: binding.source_id.clone(),
+        magic: binding.magic,
+        genesis: binding.genesis.clone(),
+        generation: binding.generation.clone(),
+    }))
 }
 
 /// Read a node's agent and procedures out of the archive.

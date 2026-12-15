@@ -64,5 +64,15 @@ pub(super) fn backup_export_summary(
             .iter()
             .filter(|node| node.runtime_pin.is_some())
             .count(),
+        inspection_source_count: backup
+            .nodes
+            .iter()
+            .filter(|node| node.inspection_source.is_some())
+            .count(),
+        identity_witness_count: backup
+            .nodes
+            .iter()
+            .filter(|node| node.identity_witness.is_some())
+            .count(),
     }
 }

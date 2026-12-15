@@ -91,13 +91,15 @@ fn import_backup(args: &[String], option: &str) -> Result<(PathBuf, WorkspaceBac
         kind: EventKind::BackupImported,
         severity: EventSeverity::Warning,
         message: format!(
-            "workspace backup imported — {} nodes created, {} updated, {} duties, {} labelled nodes, {} restart holds, {} version pins, {} signer bindings, {} NeoFS monitors, {} events",
+            "workspace backup imported — {} nodes created, {} updated, {} duties, {} labelled nodes, {} restart holds, {} version pins, {} inspection sources, {} identity witnesses, {} signer bindings, {} NeoFS monitors, {} events",
             import.created_nodes,
             import.updated_nodes,
             import.role_count,
             import.label_count,
             import.restart_hold_count,
             import.runtime_pin_count,
+            import.inspection_source_count,
+            import.identity_witness_count,
             import.signer_binding_count,
             import.neofs_monitor_count,
             import.event_count

@@ -34,6 +34,8 @@ pub struct WorkspaceBackupExport {
     pub restart_hold_count: usize,
     /// Nodes pinned to their current runtime version.
     pub runtime_pin_count: usize,
+    pub inspection_source_count: usize,
+    pub identity_witness_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -74,6 +76,8 @@ pub struct WorkspaceBackupImport {
     pub restart_hold_count: usize,
     /// Nodes restored pinned to their runtime version.
     pub runtime_pin_count: usize,
+    pub inspection_source_count: usize,
+    pub identity_witness_count: usize,
     pub schema_version: u16,
     pub exported_at_unix: u64,
 }
@@ -112,4 +116,6 @@ pub struct WorkspaceBackupValidation {
     pub restart_hold_count: usize,
     /// Nodes pinned to their runtime version in the archive.
     pub runtime_pin_count: usize,
+    pub inspection_source_count: usize,
+    pub identity_witness_count: usize,
 }

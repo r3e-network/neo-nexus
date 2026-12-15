@@ -7,6 +7,8 @@ mod duty_round_trip;
 mod export;
 #[path = "backup_diagnostics/hermes_round_trip.rs"]
 mod hermes_round_trip;
+#[path = "backup_diagnostics/identity_binding_round_trip.rs"]
+mod identity_binding_round_trip;
 #[path = "backup_diagnostics/import.rs"]
 mod import;
 #[path = "backup_diagnostics/labels_round_trip.rs"]

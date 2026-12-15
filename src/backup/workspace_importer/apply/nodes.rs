@@ -30,6 +30,8 @@ pub(super) fn prepare_nodes(backup: &WorkspaceBackup) -> Result<Vec<RestoredNode
                 role: bindings.role,
                 wallet_profile_id: bindings.wallet_profile_id,
                 signer_key: bindings.signer_key,
+                inspection_source: bindings.inspection_source,
+                identity_witness: bindings.identity_witness,
                 agent: hermes.agent,
                 skills: hermes.skills,
                 demoted_skill_count: hermes.demoted_skill_count,
