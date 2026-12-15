@@ -957,12 +957,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A mistyped preview field no longer discards the blank form.** The assistant
-  preview handler took the pending form before validating the amount, address,
-  candidate or delivery choice, so one invalid field returned a failure note
-  with the form gone and forced the operator to start the transfer over. A
-  failed preview now keeps the same form and nonce while the request is still
-  valid, says the form was kept, and accepts a corrected submission.
+- **A loaded signer backend without a signing identity read as ready.** A NeoOS
+  service profile with no restricted signing identity could not dispatch any
+  signing request, yet status, configuration, profiles, diagnosis and the
+  assistant listed it as loaded with every capability. They now report whether
+  a signing identity is ready: status says the signing identity is missing,
+  agent fields carry `signing_ready`, diagnosis reports `signer_backend_ready`
+  with a next check, and the chat and profile outputs gate capabilities on it.
 
 ### Removed
 

@@ -161,6 +161,16 @@ impl ConfiguredSignerBackend {
         }
     }
 
+    /// Whether a signing request can be dispatched to this backend right now.
+    ///
+    /// A remote custody service signs only through its restricted signing
+    /// identity; holding its admin client is not enough. Local backends carry
+    /// their own signer and are always ready to dispatch.
+    pub fn signing_ready(&self) -> bool {
+        self.service()
+            .is_none_or(|service| service.signing_client().is_some())
+    }
+
     /// The one key this backend owns, when that is knowable here.
     ///
     /// A process-local wallet holds exactly one key, and a local signer is

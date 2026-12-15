@@ -580,6 +580,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   request, so a typo cost the reviewed preview without signing anything. Those
   values are now checked before any signer is asked; on refusal the flow is
   restored and the page says the confirmation stays valid.
+- **A mistyped preview field no longer discards the blank form.** The assistant
+  preview handler took the pending form before validating the amount, address,
+  candidate or delivery choice, so one invalid field returned a failure note
+  with the form gone and forced the operator to start the transfer over. A
+  failed preview now keeps the same form and nonce while the request is still
+  valid, says the form was kept, and accepts a corrected submission.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

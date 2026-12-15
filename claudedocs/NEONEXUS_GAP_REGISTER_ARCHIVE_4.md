@@ -317,3 +317,13 @@ Nothing in this archive is open work; earlier closures stay in
   not know they exist. All nine are now documented in the inspection table.
 * **One parity test pins it**: every tool in the offered catalogue must be
   named in the reference; dropping one row fails the test.
+
+### Closed in the two hundred and eighteenth round
+
+* **A minted or rotated caller token disappeared when the inventory read failed.**
+  `closed_page` replaced the whole signer page on an inventory failure and
+  dropped the one-time token, while the success flash still announced the
+  change; after a rotation the previous token was already dead. The failure
+  page now renders the token and its shown-once notice beside the read error.
+* **One web test pins it**: with every inventory route refused, create and rotate
+  still return the new token with `no-store`; reverting the call fails the test.

@@ -155,6 +155,21 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and eighty-fourth round
+
+* **A loaded signer backend without a signing identity was reported as ready.**
+  A NeoOS service profile holding only its admin credential could not dispatch
+  any signing request, yet the status line, agent configuration, signer
+  profiles, diagnosis and assistant signer list read it as loaded with every
+  capability. `ConfiguredSignerBackend::signing_ready()` now checks the
+  restricted signing identity, and status, `get_node_config`,
+  `get_signer_profiles`, diagnosis (`signer_backend_ready` plus a next check)
+  and the chat signer list gate capabilities on it and say signing identity
+  missing or not ready; the chat line also names console and relay roles.
+* **Three tests pin it**: a service profile without a signing identity reads
+  not ready in status, config, diagnosis and signer profiles while a local
+  signer stays ready, and the chat signer answer names role and not-ready;
+  dropping the readiness field or its check fails the assertions.
 ### Closed in the two hundred and eighty-third round
 
 * **A mistyped preview field discarded the assistant transaction form.** The
@@ -983,12 +998,3 @@ Nothing in them is open work.
   and the password must not contain a character a node config cannot carry.
 * **One unit test pins it**: after the password file is changed the handoff is
   refused with the reason; restoring the password makes it succeed again.
-### Closed in the two hundred and eighteenth round
-
-* **A minted or rotated caller token disappeared when the inventory read failed.**
-  `closed_page` replaced the whole signer page on an inventory failure and
-  dropped the one-time token, while the success flash still announced the
-  change; after a rotation the previous token was already dead. The failure
-  page now renders the token and its shown-once notice beside the read error.
-* **One web test pins it**: with every inventory route refused, create and rotate
-  still return the new token with `no-store`; reverting the call fails the test.

@@ -85,12 +85,22 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
         .repository
         .inspection_source(&node.id)?;
     let mut signer_backend_loaded = None;
+    let mut signer_backend_ready = None;
     if let Some(key) = &signer {
-        let loaded = state.custody().registry().backend(&key.backend_id).is_ok();
+        let registry = state.custody().registry();
+        let backend = registry.backend(&key.backend_id).ok();
+        let loaded = backend.is_some();
+        let ready = backend.is_some_and(|backend| backend.signing_ready());
         signer_backend_loaded = Some(loaded);
+        signer_backend_ready = Some(ready);
         if !loaded {
             actions.push(NextAction::operator(format!(
                 "绑定的签名后端 {} 未在本工作台加载，节点无法用该密钥签名；请在 Signer profiles 中加载或注册该后端，或为该节点重新绑定可用的签名器。",
+                key.backend_id
+            )));
+        } else if !ready {
+            actions.push(NextAction::operator(format!(
+                "绑定的签名后端 {} 已加载但缺少受限签名身份，无法签名；请在 Signer profiles 中为该后端补充签名凭据，或为该节点重新绑定可用的签名器。",
                 key.backend_id
             )));
         }
@@ -280,7 +290,7 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
 
     Ok(json!({
         "alert_delivery":alert_delivery,"runtime_change":binding,"node_id":node.id, "status":node.status.label(),"role":role.map(|r|r.slug()),
-        "cache_conflict":cache_conflict,"cache_conflict_checked":cache_conflict_checked,"cache_backfill":cache_backfill,"signer_bound":bound,"signer_backend_loaded":signer_backend_loaded,"consensus":consensus,"identity_monitor":identity_monitor,
+        "cache_conflict":cache_conflict,"cache_conflict_checked":cache_conflict_checked,"cache_backfill":cache_backfill,"signer_bound":bound,"signer_backend_loaded":signer_backend_loaded,"signer_backend_ready":signer_backend_ready,"consensus":consensus,"identity_monitor":identity_monitor,
         "health":health.map(|h|json!({"state":h.state.label(),"age_seconds":h.evaluated_seconds_ago(now),
             "reason":crate::redaction::redact_sensitive_text(&h.reason),"suspected_cause":h.cause})),
         "progress":{"height":height,"earlier_height":previous,

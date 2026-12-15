@@ -127,6 +127,29 @@ fn chat_confirms_plugin_changes_once_per_session_and_rejects_stale_plans() {
     assert!(!chat.submit("clear=1").contains("已应用经用户确认的变更"));
 }
 
+#[test]
+fn chat_signers_name_route_roles_and_a_missing_signing_identity() {
+    let registry_dir = tempfile::tempdir().unwrap();
+    let token = registry_dir.path().join("admin.token");
+    std::fs::write(&token, format!("{}\n", "c".repeat(48))).unwrap();
+    crate::wallet_fixture::protect_password(&token);
+    let registry_path = registry_dir.path().join("signers.toml");
+    std::fs::write(
+        &registry_path,
+        "version = 1\nconsole_backend = \"custody\"\n[[backends]]\nid = \"custody\"\nlabel = \"Custody\"\nkind = \"neo-os-service\"\nurl = \"https://signer.example\"\nadmin_token_file = \"admin.token\"\n",
+    )
+    .unwrap();
+    let server =
+        spawn_server_custody(Custody::from_profiles_file(registry_path).expect("registry loads"));
+    let repo = Repository::open(&server.db_path).unwrap();
+    let id = node(&repo, NodeType::NeoCli);
+    let chat = Chat::new(&server, &id);
+    let answer = chat.ask("签名器");
+    assert!(answer.contains("控制台"), "{answer}");
+    assert!(answer.contains("N3 共识 false"), "{answer}");
+    assert!(answer.contains("签名身份未就绪"), "{answer}");
+}
+
 /// A confirmed change whose audit event cannot be written must say so while
 /// still reflecting that the change took effect.
 #[test]

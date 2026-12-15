@@ -19178,6 +19178,7 @@ fn an_agent_can_read_the_loaded_signer_profiles_and_routes() {
         local["capabilities"]["neo_n3_transaction"], false,
         "{local}"
     );
+    assert_eq!(local["signing_ready"], true, "{local}");
     let custody_profile = profiles
         .iter()
         .find(|profile| profile["id"] == "custody")
@@ -19196,6 +19197,7 @@ fn an_agent_can_read_the_loaded_signer_profiles_and_routes() {
         custody_profile["capabilities"]["key_administration"], true,
         "{custody_profile}"
     );
+    assert_eq!(custody_profile["signing_ready"], false, "{custody_profile}");
     for leaked in [
         registry_path.to_string_lossy().to_string(),
         "admin.token".to_string(),
@@ -19240,5 +19242,93 @@ fn an_agent_can_read_the_loaded_signer_profiles_and_routes() {
     assert!(
         confined_call.contains("lists every signer backend in the workspace"),
         "{confined_call}"
+    );
+}
+
+#[test]
+fn agent_status_and_diagnosis_name_a_loaded_signer_backend_without_a_signing_identity() {
+    let registry_dir = tempfile::tempdir().expect("registry dir");
+    let token = registry_dir.path().join("admin.token");
+    std::fs::write(&token, format!("{}\n", "c".repeat(48))).expect("token file");
+    wallet_fixture::protect_password(&token);
+    let registry_path = registry_dir.path().join("signers.toml");
+    std::fs::write(
+        &registry_path,
+        "version = 1\nconsole_backend = \"custody\"\n[[backends]]\nid = \"custody\"\nlabel = \"Custody\"\nkind = \"neo-os-service\"\nurl = \"https://signer.example\"\nadmin_token_file = \"admin.token\"\n",
+    )
+    .expect("registry");
+    let server =
+        spawn_server_custody(Custody::from_profiles_file(registry_path).expect("registry loads"));
+    let http = agent();
+    let base = &server.base_url;
+    let node_id = create_node(&server.db_path, "signer-identity-node", 21435);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    repo.set_node_signer_key(
+        &node_id,
+        Some(&neo_nexus::signing::SignerKeyRef::new("custody", "key-1").expect("key ref")),
+    )
+    .expect("bind signer");
+    let secret = repo
+        .create_api_token(
+            "agent-signer-identity",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let request = |name: &str, id: u32| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"{name}"}}}}"#
+        )
+    };
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        &request("get_node_status", 1),
+    );
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let text = envelope["result"]["content"][0]["text"]
+        .as_str()
+        .expect("status text");
+    assert!(
+        text.contains(
+            "Signer Lease: custody/key-1 (neo-os-service backend loaded, signing identity missing)"
+        ),
+        "{text}"
+    );
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        &request("get_node_config", 2),
+    );
+    assert_eq!(status, 200, "{body}");
+    let config = config_of(&body);
+    let lease = &config["signer_lease"];
+    assert_eq!(lease["backend_id"], "custody");
+    assert_eq!(lease["backend_loaded"], true, "{lease}");
+    assert_eq!(lease["signing_ready"], false, "{lease}");
+    assert_eq!(
+        lease["signing_capabilities"]["neo_n3_transaction"], true,
+        "{lease}"
+    );
+    let (status, body) = mcp_call(&http, base, &node_id, &secret, &request("diagnose_node", 3));
+    assert_eq!(status, 200, "{body}");
+    let report: serde_json::Value = serde_json::from_str(&body).expect("diagnostic response");
+    let evidence = &report["result"]["structuredContent"];
+    assert_eq!(evidence["signer_backend_loaded"], true, "{evidence}");
+    assert_eq!(evidence["signer_backend_ready"], false, "{evidence}");
+    let checks = evidence["recommended_checks"].to_string();
+    assert!(
+        checks.contains("缺少受限签名身份") && checks.contains("custody"),
+        "{checks}"
     );
 }

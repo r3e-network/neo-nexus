@@ -65,12 +65,12 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name": "get_node_status",
-            "description": "Inspect process status, chain health verdict, restart hold, ports, signer lease and whether its backend is loaded, RPC health and the lifecycle action budget the circuit breaker enforces for this node, with the block height the RPC probe returned. Peer count and sync progress are not measured by this tool: use get_peer_health and diagnose_node.",
+            "description": "Inspect process status, chain health verdict, restart hold, ports, signer lease, whether its backend is loaded and whether its signing identity is ready, RPC health and the lifecycle action budget the circuit breaker enforces for this node, with the block height the RPC probe returned. Peer count and sync progress are not measured by this tool: use get_peer_health and diagnose_node.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
             "name": "get_node_config",
-            "description": "Inspect declarative configuration, role, ports, network, storage engine, chain data directory when resolvable, grouping labels, wallet binding, signer lease, automatic-restart hold, runtime version pin, inspection source, identity witness and identity watches for this node, with the copilot enrolment, the last heartbeat this console recorded and whether the agent still counts as alive. The signer lease says whether the bound backend is loaded in this workbench, with its label, kind and Neo N3/Neo X signing capabilities. A credential confined to one instance receives the binary's file name and no host paths, and is not told the id or name of another instance serving as an inspection source or identity witness.",
+            "description": "Inspect declarative configuration, role, ports, network, storage engine, chain data directory when resolvable, grouping labels, wallet binding, signer lease, automatic-restart hold, runtime version pin, inspection source, identity witness and identity watches for this node, with the copilot enrolment, the last heartbeat this console recorded and whether the agent still counts as alive. The signer lease says whether the bound backend is loaded in this workbench and whether it is ready to sign (a NeoOS service needs its restricted signing identity), with its label, kind and Neo N3/Neo X signing capabilities. A credential confined to one instance receives the binary's file name and no host paths, and is not told the id or name of another instance serving as an inspection source or identity witness.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -301,7 +301,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         }));
         tools.push(json!({
             "name": "get_signer_profiles",
-            "description": "Read the signer backends loaded in this workbench, which one serves the console or public relay route, and each backend's id, label, kind, roles, single key id when known and signing capabilities. No file path, endpoint or credential is returned. A node bound to a backend that is not loaded in this workbench cannot sign.",
+            "description": "Read the signer backends loaded in this workbench, which one serves the console or public relay route, and each backend's id, label, kind, roles, single key id when known, whether its signing identity is ready and its signing capabilities. No file path, endpoint or credential is returned. A node bound to a backend that is not loaded in this workbench cannot sign.",
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
@@ -719,8 +719,14 @@ pub(super) async fn call(
                 |k| {
                     let registry = state.custody().registry();
                     match registry.backend(&k.backend_id) {
-                        Ok(backend) => format!(
+                        Ok(backend) if backend.signing_ready() => format!(
                             "{}/{} ({} backend loaded)",
+                            k.backend_id,
+                            k.key_id,
+                            backend.profile().kind.slug()
+                        ),
+                        Ok(backend) => format!(
+                            "{}/{} ({} backend loaded, signing identity missing)",
                             k.backend_id,
                             k.key_id,
                             backend.profile().kind.slug()
@@ -883,6 +889,7 @@ pub(super) async fn call(
                         "backend_id": k.backend_id,
                         "key_id": k.key_id,
                         "backend_loaded": backend.is_some(),
+                        "signing_ready": backend.map(|backend| backend.signing_ready()),
                         "backend_label": backend.map(|backend| backend.profile().label.clone()),
                         "backend_kind": backend.map(|backend| backend.profile().kind.slug()),
                         "signing_capabilities": signing_capabilities,
@@ -2069,6 +2076,7 @@ pub(super) async fn call(
                     }
                     let backend = registry.backend(&profile.id).ok();
                     let sole_key_id = backend.and_then(|backend| backend.sole_key_id());
+                    let signing_ready = backend.map(|backend| backend.signing_ready());
                     let capabilities = backend.map(|backend| backend.capabilities());
                     json!({
                         "id": profile.id,
@@ -2076,6 +2084,7 @@ pub(super) async fn call(
                         "kind": profile.kind.slug(),
                         "roles": roles,
                         "sole_key_id": sole_key_id,
+                        "signing_ready": signing_ready,
                         "capabilities": capabilities.map(|capabilities| json!({
                             "neo_n3_transaction": capabilities.neo_n3_transaction,
                             "neo_n3_consensus": capabilities.neo_n3_consensus,

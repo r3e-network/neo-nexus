@@ -397,17 +397,29 @@ pub(super) fn read(
             for profile in registry.profiles() {
                 let backend = registry.backend(&profile.id)?;
                 let caps = backend.capabilities();
-                let ready = backend
-                    .service()
-                    .is_none_or(|s| s.signing_client().is_some());
+                let ready = backend.signing_ready();
+                let mut roles = Vec::new();
+                if registry.console_backend_id() == Some(profile.id.as_str()) {
+                    roles.push("控制台");
+                }
+                if registry.relay_backend_id() == Some(profile.id.as_str()) {
+                    roles.push("公共中继");
+                }
+                let route = if roles.is_empty() {
+                    "仅显式绑定".to_string()
+                } else {
+                    roles.join(" + ")
+                };
                 rows.push(format!(
-                    "{} · {} · {} · N3 交易 {} · N3 共识 {} · Neo X 交易 {}",
+                    "{} · {} · {} · {} · N3 交易 {} · N3 共识 {} · Neo X 交易 {}{}",
                     profile.id,
                     profile.label,
                     profile.kind,
+                    route,
                     ready && caps.neo_n3_transaction,
-                    caps.neo_n3_consensus,
-                    ready && caps.neox_transaction
+                    ready && caps.neo_n3_consensus,
+                    ready && caps.neox_transaction,
+                    if ready { "" } else { " · 签名身份未就绪" }
                 ));
             }
             if rows.len() == 1 {
