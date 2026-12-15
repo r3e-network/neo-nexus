@@ -315,18 +315,18 @@ Nothing in them is open work.
   directory and then at a NUL path and requires the signer-wallet check to name
   the wrong kind and the failed inspection instead of printing the bare path.
   Reverted, it fails.
-### Closed in the hundred and thirty-eighth round
+### Closed in the two hundred and fifty-sixth round
 
-* **Runtime smoke evidence vouched for the wrapper when the wrapped path could
-  not be inspected.** `wrapped_runtime_target` asked `Path::is_file()` about
-  each wrapper argument, skipped a malformed or unreadable one and returned
-  none, so `runtime_binary_evidence` hashed the wrapper executable and reported
-  it as the verified runtime binary. A failed inspection is now remembered; a
-  later readable argument still wins, and with none the evidence is Unavailable
-  and names the path that could not be inspected.
-* **One test pins it**: a unit test runs a wrapper with a NUL path as its
-  runtime argument and requires the evidence status to be Unavailable and the
-  message to say the path could not be inspected. Reverted, it is Verified.
+* **CLI backup export left no audit entry.** The Web backup button recorded
+  `backup-exported` after writing an archive while `--export-backup` and
+  `--export-backup-json` wrote the same archive and recorded nothing. Both now
+  record the export with its node count, bytes written and path, and when the
+  journal write fails they name the missing entry in the text output or on
+  stderr for JSON while the archive stays written.
+* **Two unit tests pin it**: the existing export test requires the journal
+  entry to exist, and a new test under a trigger refusing `runtime_events`
+  inserts requires the archive and the warning line for text and a valid JSON
+  report for JSON. Reverted to dropping the write, the warning assertion fails.
 ### Closed in the two hundred and fifty-fifth round
 
 * **CLI config export and reconcile left no audit entry.** The Web config page

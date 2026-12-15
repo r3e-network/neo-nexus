@@ -451,6 +451,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   without the audit entry the Web operations page records. Each now records
   its event on success and names a failed journal write in its output (or on
   stderr for JSON) while keeping the report files.
+- **CLI config export and reconcile now journal their own runs.** Exporting
+  node configs and reconciling a drifted config wrote files without the
+  `config-exported` / `config-applied` entries their Web controls record. Each
+  now records its event and names a failed journal write in its output (or on
+  stderr for JSON) while keeping the written files.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

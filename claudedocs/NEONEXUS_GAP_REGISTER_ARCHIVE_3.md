@@ -9,6 +9,19 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and thirty-eighth round
+
+* **Runtime smoke evidence vouched for the wrapper when the wrapped path could
+  not be inspected.** `wrapped_runtime_target` asked `Path::is_file()` about
+  each wrapper argument, skipped a malformed or unreadable one and returned
+  none, so `runtime_binary_evidence` hashed the wrapper executable and reported
+  it as the verified runtime binary. A failed inspection is now remembered; a
+  later readable argument still wins, and with none the evidence is Unavailable
+  and names the path that could not be inspected.
+* **One test pins it**: a unit test runs a wrapper with a NUL path as its
+  runtime argument and requires the evidence status to be Unavailable and the
+  message to say the path could not be inspected. Reverted, it is Verified.
+
 ### Closed in the hundred and thirty-ninth round
 
 * **NeoFS configuration, wallet and binary checks folded every stat failure

@@ -15,12 +15,19 @@ pub(in crate::cli::actions) fn validate_backup_json_text(args: &[String]) -> Res
 }
 
 pub(in crate::cli::actions) fn export_backup_text(args: &[String]) -> Result<String> {
-    let export = export_backup(args, "--export-backup")?;
-    Ok(export.to_cli_text())
+    let (export, note) = export_backup(args, "--export-backup")?;
+    let mut text = export.to_cli_text();
+    if let Some(note) = note {
+        text.push_str(&format!("{note}\n"));
+    }
+    Ok(text)
 }
 
 pub(in crate::cli::actions) fn export_backup_json_text(args: &[String]) -> Result<String> {
-    let export = export_backup(args, "--export-backup-json")?;
+    let (export, note) = export_backup(args, "--export-backup-json")?;
+    if let Some(note) = note {
+        eprintln!("{note}");
+    }
     backup_export_json_text(&export)
 }
 
@@ -51,17 +58,33 @@ pub(in crate::cli::actions) fn import_backup_json_text(args: &[String]) -> Resul
     )
 }
 
-fn export_backup(args: &[String], option: &str) -> Result<WorkspaceBackupExport> {
+fn export_backup(args: &[String], option: &str) -> Result<(WorkspaceBackupExport, Option<String>)> {
     require_arg_count(args, 4, option)?;
     let db_path = PathBuf::from(&args[2]);
     ensure_workspace_database(&db_path)?;
     let repository = Repository::open(&db_path)
         .with_context(|| format!("failed to open workspace database {}", db_path.display()))?;
-    WorkspaceBackupExporter::write(
+    let export = WorkspaceBackupExporter::write(
         &repository,
         PathBuf::from(&args[3]),
         env!("CARGO_PKG_VERSION"),
-    )
+    )?;
+    let note = super::journal_cli_event(
+        &repository,
+        NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::BackupExported,
+            severity: EventSeverity::Info,
+            message: format!(
+                "workspace backup exported — {} nodes, {} bytes written → {}",
+                export.node_count,
+                export.bytes_written,
+                export.path.display(),
+            ),
+        },
+    );
+    Ok((export, note))
 }
 
 fn import_backup(

@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **CLI config export and reconcile now journal their own runs.** Exporting
-  node configs and reconciling a drifted config wrote files without the
-  `config-exported` / `config-applied` entries their Web controls record. Each
-  now records its event and names a failed journal write in its output (or on
-  stderr for JSON) while keeping the written files.
+- **CLI backup export now journals its own run.** `--export-backup` and its
+  JSON form wrote the workspace archive without the `backup-exported` entry
+  the Web backup button records. Both now record the export with its node
+  count, bytes and path, and name a failed journal write in the output (or on
+  stderr for JSON) while keeping the archive.
 
 ### Removed
 
