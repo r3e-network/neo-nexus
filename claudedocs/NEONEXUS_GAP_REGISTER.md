@@ -157,6 +157,15 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fifty-seventh round
+
+* **Hermes could not audit workspace API access keys.** A wide agent could
+  read nodes and policies but not which keys exist, what they grant or whether
+  one has expired. Workspace-only get_workspace_access_keys now lists key ids,
+  names, grants, creation and expiry times and expiry state with no secret hash
+  or plaintext, and confined credentials are neither offered nor allowed it.
+* **One web test pins it**: the tool lists live and expired keys, refuses
+  arguments, leaks no secret and is hidden from and refused to a confined key.
 ### Closed in the three hundred and fifty-sixth round
 
 * **An API token secret could not be rotated from the console.** Suspecting a
@@ -979,16 +988,3 @@ Nothing in them is open work.
   without a signing identity shows the missing restricted signing identity and
   that the node cannot sign in the proposal. Dropping the warning, the assertion
   fails.
-### Closed in the two hundred and eighty-seventh round
-
-* **A NeoFS action whose event could not be written answered plain success, and
-  a stop recorded its event twice.** Starting, stopping or restarting a NeoFS
-  service dropped a failed `neofs-health-changed` write and returned the action
-  text unchanged, while stop journaled in both the stop step and the finish
-  step. A failed write now appends the missing-entry note to the success or
-  error answer while the process still changes state; internal restart notes
-  travel in the recorded entry, and stop records one entry.
-* **One web test pins it**: with the journal trigger refusing writes, starting a
-  NeoFS fixture still reports the start and names the unrecorded entry and
-  error, and after the trigger is dropped a stop records exactly one stop entry.
-  Dropping the note or restoring the duplicate write, the assertion fails.

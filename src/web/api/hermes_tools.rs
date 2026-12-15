@@ -405,6 +405,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_workspace_access_keys",
+            "description": "Read every API access key registered in this workspace with id, display id, name, permission grants, creation and expiry times and whether the key has expired. Secret hashes and plaintext secrets are never returned. Reading changes nothing. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -4128,6 +4133,89 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_workspace_access_keys" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_workspace_access_keys").unwrap_or(
+                                    "lists every API access key in the workspace"
+                                )
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let keys: Vec<Value> = workspace
+                    .list_api_tokens()?
+                    .into_iter()
+                    .map(|token| {
+                        json!({
+                            "id": token.id.to_string(),
+                            "display_id": token.display_id(),
+                            "name": token.name,
+                            "permissions": token
+                                .permissions
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>(),
+                            "created_at_unix": token.created_at_unix,
+                            "expires_at_unix": token.expires_at_unix,
+                            "expired": token.is_expired(),
+                        })
+                    })
+                    .collect();
+                Ok(json!({
+                    "key_count": keys.len(),
+                    "keys": keys,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the workspace access keys", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "access key task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -4337,6 +4425,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_workspace_jobs" => "reads the workspace background jobs and progress",
         "get_workspace_logs" => "lists every node log file state in the workspace",
         "get_runtime_catalog_profiles" => "lists every runtime catalog profile in the workspace",
+        "get_workspace_access_keys" => "lists every API access key in the workspace",
         _ => return None,
     })
 }

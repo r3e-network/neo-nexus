@@ -23031,3 +23031,91 @@ fn an_api_token_can_be_rotated_from_the_console() {
         "rotation must be journalled"
     );
 }
+#[test]
+fn an_agent_can_read_workspace_access_key_metadata() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node_id = create_node(&server.db_path, "Access Key Node", 33933);
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let (live, live_secret) = repo
+        .create_api_token("agent-audit-key", vec![TokenPermission::ReadFleet], None)
+        .expect("live key");
+    let (expired, expired_secret) = repo
+        .create_api_token(
+            "agent-expired-key",
+            vec![TokenPermission::ReadReadiness],
+            Some(1),
+        )
+        .expect("expired key");
+    let wide_secret = repo
+        .create_api_token("wide-keys-view", vec![TokenPermission::AdminAll], None)
+        .expect("wide key")
+        .1;
+    let confined_secret = repo
+        .create_api_token(
+            "agent-keys-view",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("confined key")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_workspace_access_keys","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, body) = call(&wide_secret, 1, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json envelope");
+    let payload = &envelope["result"]["structuredContent"];
+    let keys = payload["keys"].as_array().expect("keys");
+    assert_eq!(keys.len(), 4, "{payload}");
+    let live_row = keys
+        .iter()
+        .find(|row| row["name"] == "agent-audit-key")
+        .expect("live key row");
+    assert_eq!(live_row["id"], live.id.to_string(), "{live_row}");
+    assert_eq!(live_row["expired"], false, "{live_row}");
+    assert!(
+        live_row["permissions"]
+            .as_array()
+            .is_some_and(|permissions| permissions.iter().any(|value| value == "read_fleet")),
+        "{live_row}"
+    );
+    let expired_row = keys
+        .iter()
+        .find(|row| row["name"] == "agent-expired-key")
+        .expect("expired key row");
+    assert_eq!(expired_row["id"], expired.id.to_string(), "{expired_row}");
+    assert_eq!(expired_row["expired"], true, "{expired_row}");
+    assert!(!body.contains(&live_secret), "no secret may leak");
+    assert!(!body.contains(&expired_secret), "no secret may leak");
+    assert!(!body.contains("secret_hash"), "{body}");
+    let (status, refused_arguments) = call(&wide_secret, 2, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &confined_secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_workspace_access_keys"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&confined_secret, 4, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("lists every API access key in the workspace"),
+        "{confined_call}"
+    );
+}

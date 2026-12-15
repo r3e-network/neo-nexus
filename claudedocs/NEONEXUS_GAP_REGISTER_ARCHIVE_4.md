@@ -609,3 +609,16 @@ Nothing in this archive is open work; earlier closures stay in
   identity, the security tab shows signing identity missing for the bound
   backend, and the new-node form marks the option. Dropping the warning or the
   option marker fails the assertions.
+### Closed in the two hundred and eighty-seventh round
+
+* **A NeoFS action whose event could not be written answered plain success, and
+  a stop recorded its event twice.** Starting, stopping or restarting a NeoFS
+  service dropped a failed `neofs-health-changed` write and returned the action
+  text unchanged, while stop journaled in both the stop step and the finish
+  step. A failed write now appends the missing-entry note to the success or
+  error answer while the process still changes state; internal restart notes
+  travel in the recorded entry, and stop records one entry.
+* **One web test pins it**: with the journal trigger refusing writes, starting a
+  NeoFS fixture still reports the start and names the unrecorded entry and
+  error, and after the trigger is dropped a stop records exactly one stop entry.
+  Dropping the note or restoring the duplicate write, the assertion fails.

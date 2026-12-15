@@ -893,3 +893,9 @@ source-quality gate enforces. Newer unreleased fixes stay in
   package", which could leave the old uploaded archive behind. The read now
   fails the commit and restores the previous package, naming the read error.
 
+- **New API tokens could only be issued without an expiry.** The token record,
+  listing and verifier already understood an expiration time, but the console
+  form always created permanent keys. The create form now takes an optional
+  lifetime in days (1 to 3650, blank still means never); invalid values return
+  to the form with the reason.
+

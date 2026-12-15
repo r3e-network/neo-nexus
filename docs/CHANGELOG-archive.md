@@ -982,11 +982,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **New API tokens could only be issued without an expiry.** The token record,
-  listing and verifier already understood an expiration time, but the console
-  form always created permanent keys. The create form now takes an optional
-  lifetime in days (1 to 3650, blank still means never); invalid values return
-  to the form with the reason.
+- **The console could issue an API token but not rotate its secret.** An
+  operator who suspected a leak had to revoke the key and create a replacement
+  from scratch, losing its identity and grants. Each token now has a Rotate
+  confirmation page and POST that replaces the secret in one transaction,
+  keeps name, grants and expiry, shows the new secret once and journals
+  `api-token-rotated`; expired keys are refused.
 
 ## Released versions
 
