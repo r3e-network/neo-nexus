@@ -11424,6 +11424,82 @@ fn a_wallet_delete_against_an_unreadable_workspace_is_not_a_404() {
     let response = post_form_as(&http, &session, &format!("{base}/wallets/ops/delete"), "");
     assert_eq!(response.status(), 500);
 }
+/// Access key, settings and operations answers still complete when the journal
+/// insert fails, but they name the missing entry.
+#[test]
+fn api_token_settings_and_operations_audit_failures_are_named() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+
+    let created = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/settings/api-tokens/create"),
+        "name=journal-key&admin_all=on",
+    );
+    assert_eq!(created.status(), 200);
+    let page = created.into_string().expect("html");
+    assert!(page.contains("Access Key Created Successfully"), "{page}");
+    assert!(
+        page.contains("journal entry could not be recorded"),
+        "{page}"
+    );
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let tokens = repo.list_api_tokens().expect("tokens");
+    let token = tokens.first().expect("token created");
+    let id = token.id.to_string();
+
+    let deleted = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/settings/api-tokens/{id}/delete"),
+        "",
+    );
+    assert_eq!(deleted.status(), 303);
+    let location = deleted.header("location").unwrap_or("");
+    assert!(location.contains("deleted"), "{location}");
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+    assert!(repo.list_api_tokens().expect("tokens").is_empty());
+
+    let saved = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/settings/watchdog"),
+        "enabled=Enabled&max_restart_attempts=4&base_delay_seconds=5&max_delay_seconds=60",
+    );
+    assert_eq!(saved.status(), 303);
+    let location = saved.header("location").unwrap_or("");
+    assert!(location.contains("watchdog%20policy%20saved"), "{location}");
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+
+    let checked = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/operations/integrity-check"),
+        "",
+    );
+    assert_eq!(checked.status(), 303);
+    let location = checked.header("location").unwrap_or("");
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+}
 /// Node control actions still complete when the journal insert fails, but
 /// their flashes must name the missing entry.
 #[test]

@@ -448,20 +448,19 @@ Nothing in them is open work.
   temporary name and require refusal in the first case and a regular file at
   the target with the link destination untouched in the second; a third passes
   a PermissionDenied metadata to the classifier. Reverted, all three fail.
-### Closed in the hundred and forty-eighth round
+### Closed in the two hundred and forty-sixth round
 
-* **A publish destination was checked with `Path::exists()` at publish time.**
-  `publish_one` asked `exists()` before moving an existing file aside, so a
-  symbolic link planted after `ensure_replaceable` — including a dangling one —
-  read as nothing there and was replaced, and a metadata failure could publish
-  over a name no preflight inspected. A shared classifier now reads
-  `symlink_metadata` again at publish time: a regular file is moved aside,
-  NotFound proceeds, a link or other non-file is refused as not a regular file,
-  and any other failure stops the publish with the path and reason.
-* **One test pins it**: a test stages a file, plants a dangling link at the
-  published name and requires `publish_staged` to refuse while keeping the link,
-  and another passes NotFound and PermissionDenied metadata to the classifier.
-  Reverted to `exists()`, both fail.
+* **Access key, settings and operations actions swallowed a failed journal
+  write.** Creating and deleting an API token, saving the watchdog, RPC health
+  monitor and federation monitor policies and operations actions routed
+  through the shared journal helper recorded their audit event with
+  `let _ =`, so a refused insert still produced an ordinary answer. Each now
+  logs the failure and names the missing entry in the page, flash or error
+  banner while keeping the completed action.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  access key creation still shows the secret, deletion completes, the watchdog
+  policy saves and the integrity check runs, and each answer names the missing
+  entry. Reverted to dropping the policy note, the watchdog flash fails.
 ### Closed in the two hundred and forty-fifth round
 
 * **Node control actions on the web swallowed a failed journal write.** The

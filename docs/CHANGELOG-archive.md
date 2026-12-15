@@ -401,6 +401,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   the healing, hold, rate-limit and budget refusals, discarded the result of
   their journal write, so a refused insert left the action or refusal with no
   audit trail while the model saw a plain answer. Each answer now names it.
+- **Node control actions on the web now name an audit entry they could not
+  write.** Single and batch smoke sweeps, the restart hold, runtime rebind
+  and per-node runtime preparation, grouping labels and network updates
+  discarded the result of their journal write behind a plain flash. Each now
+  keeps the completed action and appends the missing entry to its flash.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

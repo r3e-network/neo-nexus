@@ -221,9 +221,11 @@ pub async fn save_watchdog(
         )
         .with_jitter(jitter)
         .normalized();
-        let message = format!("watchdog policy saved — {}", policy.describe());
+        let mut message = format!("watchdog policy saved — {}", policy.describe());
         state.commands.save_watchdog_policy(policy)?;
-        journal_policy(&state, EventKind::WatchdogPolicyUpdated, &message);
+        if let Some(note) = journal_policy(&state, EventKind::WatchdogPolicyUpdated, &message) {
+            message.push_str(&note);
+        }
         Ok(message)
     })();
     finish(&state, outcome, watchdog_field_for, |workspace, errors| {
@@ -245,14 +247,18 @@ pub async fn save_rpc_health_monitor(
             interval_seconds: interval,
         }
         .normalized();
-        let message = format!(
+        let mut message = format!(
             "RPC health monitor saved — {}, observation {}",
             policy.describe(),
             budget.describe()
         );
         state.commands.save_rpc_health_monitor_policy(policy)?;
         state.commands.save_observation_budget(budget)?;
-        journal_policy(&state, EventKind::RpcHealthMonitorPolicyUpdated, &message);
+        if let Some(note) =
+            journal_policy(&state, EventKind::RpcHealthMonitorPolicyUpdated, &message)
+        {
+            message.push_str(&note);
+        }
         Ok(message)
     })();
     finish(&state, outcome, monitor_field_for, |workspace, errors| {
@@ -276,15 +282,17 @@ pub async fn save_federation_monitor(
             anyhow::bail!("{problem}");
         }
         let policy = policy.normalized();
-        let message = format!("federation monitor saved — {}", policy.describe());
+        let mut message = format!("federation monitor saved — {}", policy.describe());
         state
             .commands
             .save_remote_federation_monitor_policy(policy)?;
-        journal_policy(
+        if let Some(note) = journal_policy(
             &state,
             EventKind::RemoteFederationMonitorPolicyUpdated,
             &message,
-        );
+        ) {
+            message.push_str(&note);
+        }
         Ok(message)
     })();
     finish(&state, outcome, monitor_field_for, |workspace, errors| {
@@ -561,14 +569,22 @@ fn whole_number(raw: &str, field: &str) -> anyhow::Result<u64> {
         .map_err(|_| anyhow::anyhow!("{field} must be a whole number"))
 }
 
-fn journal_policy(state: &WebState, kind: EventKind, message: &str) {
-    let _ = state.commands.record_event(NewRuntimeEvent {
+fn journal_policy(state: &WebState, kind: EventKind, message: &str) -> Option<String> {
+    match state.commands.record_event(NewRuntimeEvent {
         node_id: None,
         node_name: None,
         kind,
         severity: EventSeverity::Info,
         message: message.to_string(),
-    });
+    }) {
+        Ok(_) => None,
+        Err(error) => {
+            log::warn!("settings policy save was not journalled: {error}");
+            Some(format!(
+                " — the journal entry could not be recorded: {error}"
+            ))
+        }
+    }
 }
 
 fn respond_to(path: &str, outcome: anyhow::Result<String>) -> Response {

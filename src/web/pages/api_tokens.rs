@@ -74,17 +74,29 @@ pub async fn create_token(
     // Create the token (no expiration for now)
     match state.commands.create_api_token(name, permissions, None) {
         Ok((token, secret)) => {
-            let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
-                node_id: None,
-                node_name: None,
-                kind: crate::events::EventKind::ApiTokenCreated,
-                severity: crate::events::EventSeverity::Info,
-                message: format!("created API token '{}' ({})", token.name, token.id),
-            });
+            let journal_warning = state
+                .commands
+                .record_event(crate::events::NewRuntimeEvent {
+                    node_id: None,
+                    node_name: None,
+                    kind: crate::events::EventKind::ApiTokenCreated,
+                    severity: crate::events::EventSeverity::Info,
+                    message: format!("created API token '{}' ({})", token.name, token.id),
+                })
+                .err()
+                .map(|error| {
+                    log::warn!("API token creation was not journalled: {error}");
+                    format!(
+                        "the access key was created, but the journal entry could not be recorded: {error}"
+                    )
+                });
             // The secret is shown on a full page, not a bare fragment: the copy
             // button that reads it is driven by the bundled script, and the
             // script only exists on a rendered page.
-            let body = render_with_created_token(&state.workspace, &token, &secret);
+            let mut body = render_with_created_token(&state.workspace, &token, &secret);
+            if let Some(warning) = journal_warning {
+                body = format!("{}\n{body}", html::notice("warn", &warning));
+            }
             Html(html::layout("API Tokens", "api-tokens", "", &body)).into_response()
         }
         Err(e) => render_form(
@@ -219,23 +231,32 @@ pub async fn delete_form(State(state): State<WebState>, Path(token_id): Path<Str
 
 /// POST handler for deleting a token
 pub async fn delete_token(State(state): State<WebState>, Path(token_id): Path<String>) -> Response {
-    let outcome = (|| -> anyhow::Result<usize> {
+    let outcome = (|| -> anyhow::Result<(usize, Option<String>)> {
         let deleted = state.commands.delete_api_token(&token_id)?;
+        let mut warning = None;
         if deleted > 0 {
-            let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
+            if let Err(error) = state.commands.record_event(crate::events::NewRuntimeEvent {
                 node_id: None,
                 node_name: None,
                 kind: crate::events::EventKind::ApiTokenDeleted,
                 severity: crate::events::EventSeverity::Info,
                 message: format!("deleted API token '{token_id}'"),
-            });
+            }) {
+                log::warn!("API token deletion was not journalled: {error}");
+                warning = Some(format!(
+                    " — the journal entry could not be recorded: {error}"
+                ));
+            }
         }
-        Ok(deleted)
+        Ok((deleted, warning))
     })();
 
     let flash = match outcome {
-        Ok(0) => html::Flash::danger(format!("API token {token_id} was not found")),
-        Ok(_) => html::Flash::ok(format!("API token {token_id} deleted")),
+        Ok((0, _)) => html::Flash::danger(format!("API token {token_id} was not found")),
+        Ok((_, warning)) => html::Flash::ok(format!(
+            "API token {token_id} deleted{}",
+            warning.unwrap_or_default()
+        )),
         Err(e) => html::Flash::danger(format!("failed to delete token: {e}")),
     };
 

@@ -315,7 +315,7 @@ fn journal_and_return_to(
     node_name: Option<String>,
     redirect_to: &str,
 ) -> Response {
-    let (flash, severity) = match outcome {
+    let (mut flash, severity) = match outcome {
         Ok(message) => (html::Flash::ok(message), EventSeverity::Info),
         Err(error) => {
             let sev = if matches!(kind, EventKind::WorkspaceIntegrityChecked) {
@@ -329,12 +329,17 @@ fn journal_and_return_to(
             )
         }
     };
-    let _ = state.commands.record_event(NewRuntimeEvent {
+    if let Err(error) = state.commands.record_event(NewRuntimeEvent {
         node_id,
         node_name,
         kind,
         severity,
         message: flash.message.clone(),
-    });
+    }) {
+        log::warn!("operations action was not journalled: {error}");
+        flash.message.push_str(&format!(
+            " — the journal entry could not be recorded: {error}"
+        ));
+    }
     Redirect::to(&flash.redirect(redirect_to)).into_response()
 }
