@@ -49,3 +49,20 @@ Nothing in this archive is open work; earlier closures stay in
   and a permission error into the shared check, and a CLI test passes a
   directory as the database to 13 commands and requires each to say it is not
   a regular file and never that it does not exist. Reverted, that test fails.
+
+### Closed in the hundred and twenty-eighth round
+
+* **A runtime record called a directory or unreadable path missing on disk.**
+  The table badge, the two tile counts and the removal confirmation used
+  `binary_path.is_file()`, which is false for an absent path and equally for a
+  path of the wrong kind or a failed metadata read. `RuntimeBinaryState` and
+  `RuntimeInstallation::binary_state` now separate present, missing, not a
+  regular file (directory or other) and unreadable; the badge names the state,
+  only present binaries count as installed, and the page adds a notice for
+  records it could not confirm instead of calling them gone. The removal page
+  says which case it found before the record is dropped.
+* **Two tests pin it**: a unit test checks all four states including an injected
+  permission error, and a web test records a runtime whose path is a directory
+  and requires the page to say `path is a directory` and never missing on disk,
+  and the confirmation page to explain the wrong kind. Reverted, the web test
+  fails.

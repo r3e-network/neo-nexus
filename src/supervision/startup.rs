@@ -15,7 +15,9 @@ use crate::{
 
 use super::state::EngineState;
 
-pub(super) fn reconcile_startup(state: &EngineState) {
+/// Settle stale runtime rows and answer the recovery summary when the journal
+/// refused it, so the supervision loop can retry the entry later.
+pub(super) fn reconcile_startup(state: &EngineState) -> Option<NewRuntimeEvent> {
     let mut settled = Vec::new();
     let mut recycled = Vec::new();
     let mut unsettled = Vec::new();
@@ -25,7 +27,7 @@ pub(super) fn reconcile_startup(state: &EngineState) {
             log::warn!(
                 "neo-nexus: could not read the node list to settle stale runtime state: {error}"
             );
-            return;
+            return None;
         }
     };
     for node in nodes {
@@ -86,7 +88,7 @@ pub(super) fn reconcile_startup(state: &EngineState) {
     }
     let total = settled.len() + recycled.len();
     if total == 0 && unsettled.is_empty() {
-        return;
+        return None;
     }
     let mut message = if total == 0 {
         "No stale runtime state records were recovered".to_string()
@@ -106,11 +108,18 @@ pub(super) fn reconcile_startup(state: &EngineState) {
             unsettled.join(", ")
         ));
     }
-    let _ = state.repository.record_event(NewRuntimeEvent {
+    let event = NewRuntimeEvent {
         node_id: None,
         node_name: None,
         kind: EventKind::RuntimeRecovered,
         severity: EventSeverity::Warning,
         message,
-    });
+    };
+    match state.repository.record_event(event.clone()) {
+        Ok(_) => None,
+        Err(error) => {
+            log::warn!("neo-nexus: could not journal the runtime recovery summary: {error}");
+            Some(event)
+        }
+    }
 }

@@ -7,6 +7,7 @@ use std::{
 
 use super::{
     launch::launch_node,
+    startup::reconcile_startup,
     state::{EngineState, LoopState},
     Engine,
 };
@@ -706,5 +707,72 @@ fn a_stopped_row_whose_dead_pid_cannot_be_cleared_is_retried_until_settled() -> 
     );
     loop_state.reconcile_exits(&state);
     assert_eq!(repo.node_by_name_or_id(&node.id)?.pid, None);
+    Ok(())
+}
+
+#[test]
+fn an_unrecorded_startup_recovery_is_retried_until_journalled() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let (state, node) = log_collection_state(directory.path());
+    let repo = &state.repository;
+    repo.update_node_status(&node.id, NodeStatus::Running, Some(4_294_967_290))?;
+    rusqlite::Connection::open(repo.db_path())?.execute_batch(
+        "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+    )?;
+    let pending = reconcile_startup(&state).expect("the refused recovery summary is kept");
+    assert_eq!(pending.kind, EventKind::RuntimeRecovered);
+    assert!(
+        pending
+            .message
+            .contains("Recovered 1 stale runtime state records"),
+        "{}",
+        pending.message
+    );
+    assert_eq!(
+        repo.node_by_name_or_id(&node.id)?.status,
+        NodeStatus::Stopped
+    );
+    assert!(repo
+        .list_recent_events(10)?
+        .iter()
+        .all(|event| event.kind != EventKind::RuntimeRecovered));
+
+    let mut loop_state = LoopState::with_policy(
+        RestartPolicy::with_enabled(true, 3, Duration::from_secs(1), Duration::from_secs(4)),
+        false,
+    );
+    loop_state.pending_startup_event = Some(pending);
+    loop_state.record_pending_startup_event(&state);
+    assert!(
+        loop_state.pending_startup_event.is_some(),
+        "the refused entry stays pending"
+    );
+    assert!(repo
+        .list_recent_events(10)?
+        .iter()
+        .all(|event| event.kind != EventKind::RuntimeRecovered));
+
+    rusqlite::Connection::open(repo.db_path())?.execute_batch("DROP TRIGGER refuse_journal")?;
+    loop_state.record_pending_startup_event(&state);
+    assert!(loop_state.pending_startup_event.is_none());
+    let events = repo.list_recent_events(10)?;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == EventKind::RuntimeRecovered)
+            .count(),
+        1,
+        "the retried entry lands once"
+    );
+    loop_state.record_pending_startup_event(&state);
+    let events = repo.list_recent_events(10)?;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == EventKind::RuntimeRecovered)
+            .count(),
+        1,
+        "a later tick writes no duplicate"
+    );
     Ok(())
 }

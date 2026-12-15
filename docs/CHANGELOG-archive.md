@@ -486,6 +486,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   recorded pid failed, it was dropped: the row named a dead process and could
   block launches of nodes sharing its signer key. A warning entry names the
   failure, and each sweep retries until the row settles or another moves it on.
+- **The agent configuration answer says whether the bound signer backend is
+  loaded.** `get_node_config` showed the leased backend id and key but not
+  whether that backend exists in this workbench or what it can sign. The lease
+  now carries `backend_loaded`, label, kind and Neo N3/Neo X capabilities, and
+  follows a live registry reload.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

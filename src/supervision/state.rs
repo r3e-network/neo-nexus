@@ -222,6 +222,10 @@ pub(super) struct LoopState {
     /// each tick tries again until the row settles or another controller moves
     /// it on.
     pub(super) pending_pid_clears: Vec<(String, u32)>,
+    /// The startup recovery summary when the journal refused it as the engine
+    /// started. The recovery already happened, so the entry is kept and
+    /// retried on later ticks.
+    pub(super) pending_startup_event: Option<NewRuntimeEvent>,
 }
 
 impl LoopState {
@@ -244,6 +248,7 @@ impl LoopState {
             policy_read_failing: false,
             policy_failure_journalled: false,
             pending_pid_clears: Vec::new(),
+            pending_startup_event: None,
         }
     }
 
@@ -315,7 +320,20 @@ impl LoopState {
         }
     }
 
+    /// Retry the startup recovery summary if the journal refused it when the
+    /// engine started.
+    pub(super) fn record_pending_startup_event(&mut self, state: &EngineState) {
+        let Some(event) = self.pending_startup_event.take() else {
+            return;
+        };
+        if let Err(error) = state.repository.record_event(event.clone()) {
+            log::warn!("neo-nexus: could not journal the runtime recovery summary yet: {error}");
+            self.pending_startup_event = Some(event);
+        }
+    }
+
     pub(super) fn tick(&mut self, state: &EngineState) {
+        self.record_pending_startup_event(state);
         self.sync_policy(state);
         self.reconcile_exits(state);
         self.run_due_restarts(state);

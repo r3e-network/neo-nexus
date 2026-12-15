@@ -43,7 +43,7 @@ impl Engine {
         // Before the first page can be served: a workspace reopened after a
         // crash still claims nodes are Running, and the operator should never
         // see a status the host does not back.
-        reconcile_startup(&state);
+        let pending_startup_event = reconcile_startup(&state);
 
         // The incremental log collector is owned and joined by this Engine, so a
         // shutting-down server never leaves a collector sampling files. It shares
@@ -111,6 +111,7 @@ impl Engine {
                 .name("neonexus-supervision".to_string())
                 .spawn(move || {
                     let mut loop_state = LoopState::bootstrap(&state);
+                    loop_state.pending_startup_event = pending_startup_event;
                     while !closing.load(Ordering::Relaxed) {
                         loop_state.tick(&state);
                         thread::park_timeout(TICK);

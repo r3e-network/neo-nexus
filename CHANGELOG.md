@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The agent configuration answer says whether the bound signer backend is
-  loaded.** `get_node_config` showed the leased backend id and key but not
-  whether that backend exists in this workbench or what it can sign. The lease
-  now carries `backend_loaded`, label, kind and Neo N3/Neo X capabilities, and
-  follows a live registry reload.
+- **An unrecorded startup recovery summary is retried.** When settling stale
+  runtime rows succeeded but the journal refused the `runtime-recovered`
+  summary as the engine started, the entry was dropped and the recovery went
+  unrecorded. The summary is now kept and written on a later supervision tick
+  until the journal accepts it, with no duplicate.
 
 ### Removed
 

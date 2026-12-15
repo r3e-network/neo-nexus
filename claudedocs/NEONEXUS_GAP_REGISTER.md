@@ -189,22 +189,20 @@ Nothing in them is open work.
   `plugin_installations`, uploads a second version and requires the job detail
   to name the failed record and the restored package while the file on disk is
   still version one. Reverted to the old implementation, the web test fails.
-### Closed in the hundred and twenty-eighth round
+### Closed in the two hundred and sixty-fifth round
 
-* **A runtime record called a directory or unreadable path missing on disk.**
-  The table badge, the two tile counts and the removal confirmation used
-  `binary_path.is_file()`, which is false for an absent path and equally for a
-  path of the wrong kind or a failed metadata read. `RuntimeBinaryState` and
-  `RuntimeInstallation::binary_state` now separate present, missing, not a
-  regular file (directory or other) and unreadable; the badge names the state,
-  only present binaries count as installed, and the page adds a notice for
-  records it could not confirm instead of calling them gone. The removal page
-  says which case it found before the record is dropped.
-* **Two tests pin it**: a unit test checks all four states including an injected
-  permission error, and a web test records a runtime whose path is a directory
-  and requires the page to say `path is a directory` and never missing on disk,
-  and the confirmation page to explain the wrong kind. Reverted, the web test
-  fails.
+* **A startup recovery whose summary could not be journalled lost the record.**
+  `reconcile_startup` settled stale runtime rows and then dropped the failed
+  `runtime-recovered` insert with `let _`, so a workspace whose journal was
+  briefly refusing writes showed no trace of the recovery. It now returns the
+  refused summary, the engine hands it to the supervision loop, and each tick
+  retries the entry until the journal accepts it, then stops without a
+  duplicate.
+* **One unit test pins it**: under a trigger refusing `runtime_events`, the
+  recovery settles the stale row and returns the pending summary; while the
+  trigger stands it stays pending with no entry, then dropping the trigger
+  writes exactly one entry and further ticks add none. Dropping the pending
+  entry on failure, the assertion fails.
 ### Closed in the two hundred and sixty-fourth round
 
 * **An agent could see a signer lease without knowing whether the backend
