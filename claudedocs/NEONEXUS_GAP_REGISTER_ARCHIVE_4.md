@@ -483,3 +483,26 @@ Nothing in this archive is open work; earlier closures stay in
 * **One web test pins it**: a node with no log, an empty log, a 70 KB line with
   no newline and a truncated log each answer distinctly; collapsing the checks
   back to the old output fails the test.
+
+### Closed in the two hundred and thirty-second round
+
+* **Confirmed assistant changes swallowed a failed journal write.** Creating a
+  node, toggling a NeoFS monitor and applying a node-scoped change wrote their
+  audit event with the result discarded, so a failed insert still read as an
+  ordinary confirmed change. Each now logs the error and appends a note that
+  the change took effect but the audit event could not be recorded.
+* **One web test pins it**: with a trigger refusing journal writes, confirming
+  a plugin change still applies the plugin state and the reply names the
+  missing audit event; returning the bare message fails the test.
+
+### Closed in the two hundred and thirty-third round
+
+* **Version comparison dropped malformed and overflowing core components.**
+  `core_numbers` split on non-digits and discarded parts that failed to parse,
+  so `1.x.3` compared as `1.3` and `1.99999999999999999999.0` as `1.0`,
+  reversing upgrade decisions. The core is now parsed as dotted numeric parts
+  and a version with a non-numeric or overflowing part falls back to text
+  comparison instead of a silently shortened number.
+* **Two unit tests pin it**: malformed and overflowing components compare as
+  text rather than shorter numbers, while normal dotted versions, leading `v`,
+  prereleases and build metadata keep SemVer ordering.

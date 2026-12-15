@@ -19676,3 +19676,105 @@ fn an_agent_can_read_the_runtime_inventory_and_binary_state() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_private_lab_overview() {
+    use neo_nexus::runtime::{RuntimeInstallation, RuntimePlatform};
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let binary = stub_runtime::stub_runtime_binary();
+    let (sha256, bytes) = neo_nexus::snapshots::sha256_file(&binary).expect("stub hash");
+    repo.upsert_runtime_installation(&RuntimeInstallation {
+        package_id: "lab-go".to_string(),
+        label: "neo-go".to_string(),
+        version: "0.122".to_string(),
+        node_type: NodeType::NeoGo,
+        platform: RuntimePlatform::current(),
+        binary_path: binary,
+        sha256,
+        bytes,
+        signature_verified: false,
+        signer_public_key: None,
+        installed_at_unix: 1_770_000_000,
+    })
+    .expect("installation");
+    let runtime = repo
+        .list_runtime_installations()
+        .expect("runtimes")
+        .remove(0);
+    let created = repo
+        .create_private_lab(
+            &server._home.path().join("nodes"),
+            neo_nexus::roles::PrivateNetworkTemplate::SingleValidator,
+            &runtime,
+        )
+        .expect("private lab");
+    let node_id = created[0].id.clone();
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-lab-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-lab-overview",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_private_labs","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_private_labs"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["group_count"], 1, "{answer}");
+    let group = &answer["groups"][0];
+    assert_eq!(group["member_count"], 1, "{group}");
+    assert_eq!(group["members"][0]["id"], node_id, "{group}");
+    assert_eq!(group["members"][0]["name"], created[0].name, "{group}");
+    assert_eq!(group["members"][0]["client"], "neo-go", "{group}");
+    assert_eq!(group["members"][0]["status"], "Stopped", "{group}");
+    assert_eq!(group["quorum"]["magic"], group["magic"], "{group}");
+    assert_eq!(group["quorum"]["configured"], 1, "{group}");
+    assert_eq!(group["quorum"]["running"], 0, "{group}");
+    let (status, refused_arguments) = call(&wide_secret, 3, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_private_labs"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 5, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("reads every managed private lab in the workspace"),
+        "{confined_call}"
+    );
+}

@@ -653,6 +653,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   every registered installation's client, version, digest, signature state,
   install time and live binary state (`on disk`, `missing on disk`, unreadable
   or not a regular file), with no host path; a confined credential is refused.
+- **A block-cache change whose audit entry could not be written says so.**
+  Setting or clearing the cache witness, starting or completing a historical
+  recheck, and the recheck summary dropped a failed `block-cache-policy-changed`
+  or `block-cache-reviewed` write while returning plain success. The witness
+  change and both recheck answers now append the missing-entry note while the
+  change still stands; background follow/replay/advance writes are logged.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

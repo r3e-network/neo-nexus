@@ -155,6 +155,23 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and ninety-sixth round
+
+* **An agent could not read the managed private labs or their quorum state.**
+  The labs page listed each lab, its members and validator-process condition,
+  but Hermes had no tool for them, so a copilot could not tell which network
+  a lab belongs to or how many validators are running. `get_private_labs`
+  now returns every managed lab grouped by network magic with member count,
+  members (id, name, client, version, process status, duty, RPC and P2P
+  ports) and the quorum overview from `quorum::overview`, with quorum null
+  when no report exists; no process is changed and a confined credential is
+  neither offered nor allowed to call it.
+* **One web test pins it**: a wide agent lists one neo-go lab created from a
+  stub runtime, checks member identity, client and process status, checks the
+  quorum magic, configured and running counts, has extra arguments refused
+  with -32602, and a confined credential sees neither the tool nor a
+  permitted call. Dropping the tool, the quorum or the confinement guard,
+  the assertions fail.
 ### Closed in the two hundred and ninety-fifth round
 
 * **A block-cache change whose audit entry could not be written answered plain
@@ -974,24 +991,3 @@ Nothing in them is open work.
   evaluated without 100/100 or launch-ready claims, and CLI text/JSON report
   `unrated` with `score: not evaluated`; treating an empty fleet as evaluated
   with score 100 fails both.
-### Closed in the two hundred and thirty-third round
-
-* **Version comparison dropped malformed and overflowing core components.**
-  `core_numbers` split on non-digits and discarded parts that failed to parse,
-  so `1.x.3` compared as `1.3` and `1.99999999999999999999.0` as `1.0`,
-  reversing upgrade decisions. The core is now parsed as dotted numeric parts
-  and a version with a non-numeric or overflowing part falls back to text
-  comparison instead of a silently shortened number.
-* **Two unit tests pin it**: malformed and overflowing components compare as
-  text rather than shorter numbers, while normal dotted versions, leading `v`,
-  prereleases and build metadata keep SemVer ordering.
-### Closed in the two hundred and thirty-second round
-
-* **Confirmed assistant changes swallowed a failed journal write.** Creating a
-  node, toggling a NeoFS monitor and applying a node-scoped change wrote their
-  audit event with the result discarded, so a failed insert still read as an
-  ordinary confirmed change. Each now logs the error and appends a note that
-  the change took effect but the audit event could not be recorded.
-* **One web test pins it**: with a trigger refusing journal writes, confirming
-  a plugin change still applies the plugin state and the reply names the
-  missing audit event; returning the bare message fails the test.
