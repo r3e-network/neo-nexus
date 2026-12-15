@@ -328,6 +328,10 @@ pub fn build_router(state: WebState) -> Router {
             "/signer/backends/{id}/remove",
             get(pages::signer::backend_remove_form).post(signer_control::remove_backend),
         )
+        .route(
+            "/signer/backends/{id}/route",
+            post(signer_control::set_route),
+        )
         .route("/signer/keys/generate", post(signer_control::generate))
         .route("/signer/keys/{id}", get(pages::signer::key_detail))
         .route(

@@ -45,6 +45,7 @@ define_event_kinds! {
     NodeSignerBound => "node-signer-bound",
     SignerBackendRegistered => "signer-backend-registered",
     SignerBackendRemoved => "signer-backend-removed",
+    SignerRouteChanged => "signer-route-changed",
     PluginUpdated => "plugin-updated",
     PluginInstalled => "plugin-installed",
     PluginPackageRemoved => "plugin-package-removed",

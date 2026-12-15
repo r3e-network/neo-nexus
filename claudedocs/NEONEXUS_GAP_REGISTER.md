@@ -155,6 +155,24 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and seventy-sixth round
+
+* **The console could add and remove signer backends but not choose the
+  console or relay route.** `/signer/backends` now shows Use as console, Use as
+  relay and Clear buttons for eligible profiles, edits only the top-level
+  `console_backend` / `relay_backend` key in the registry preamble while
+  keeping comments, validates and opens the staged document before replacing
+  it, rejects a local signer as console or a non-service as relay, swaps the
+  reloaded registry in without a restart, and journals
+  `signer-route-changed` or names a failed journal write in the flash.
+* **A refused document edit now names why it did not validate.** The shared
+  commit context used to say only that the edit did not validate; it now
+  carries the underlying parser or profile error so the flash is actionable.
+* **Two tests pin it**: a unit test sets, clears and refuses routes (unknown
+  backend, unknown key, local signer as console) while checking the file stays
+  unchanged on refusal; a web test clicks through the page buttons, the
+  refused relay, the clear action and the journal count. Skipping the key
+  insertion, the route assertion fails.
 ### Closed in the two hundred and seventy-fifth round
 
 * **A restored assistant confirmation still read as spent.** The refusal page
@@ -975,15 +993,3 @@ Nothing in them is open work.
 * **One web test pins it**: with 25 events the default shows the newest twenty,
   an explicit `事件记录 100` reaches the oldest, and `事件记录 101` is refused
   with the range. Reverted to a fixed twenty, the test fails.
-
-### Closed in the two hundred and eighth round
-
-* **The agent could not see the lifecycle budget the breaker enforces until it
-  hit the refusal.** The instance page showed the counted actions of the last
-  hour, but `get_node_status` omitted it. The status tool now reports
-  `Lifecycle Budget: N/5`, matching the tool description and agent API
-  reference, and says unknown with the journal read failure when the journal
-  cannot be read instead of showing zero.
-* **One web test pins it**: after five recorded lifecycle events the status
-  reports `5/5`, and dropping the journal table reports unknown rather than
-  `0/5`. Reverted to no budget line, the test fails.

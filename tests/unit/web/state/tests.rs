@@ -243,3 +243,59 @@ fn engine_reads_the_console_registry_after_a_live_reload() {
         "a directly built engine keeps the snapshot it was constructed with"
     );
 }
+
+#[test]
+fn custody_sets_and_clears_console_and_relay_routes_in_the_document() -> anyhow::Result<()> {
+    let home = tempfile::tempdir().unwrap();
+    let token = home.path().join("admin.token");
+    std::fs::write(&token, format!("{}\n", "c".repeat(48))).unwrap();
+    crate::secret_file::protect_for_test(&token)?;
+    let path = home.path().join("signers.toml");
+    std::fs::write(
+        &path,
+        format!(
+            "version = 1\n# operator comment survives\n[[backends]]\nid = \"local-a\"\nlabel = \"Local A\"\nkind = \"local-signer\"\nendpoint = \"http://127.0.0.1:9991\"\npublic_key = \"{PUBLIC_KEY}\"\nnetwork_magic = 860833102\n[[backends]]\nid = \"custody\"\nlabel = \"Custody\"\nkind = \"neo-os-service\"\nurl = \"https://signer.example\"\nadmin_token_file = \"admin.token\"\n"
+        ),
+    )
+    .unwrap();
+    let custody = Custody::from_profiles_file(path.clone()).expect("registry loads");
+    custody.set_route("console_backend", Some("custody"))?;
+    assert_eq!(custody.registry().console_backend_id(), Some("custody"));
+    custody.set_route("relay_backend", Some("custody"))?;
+    assert_eq!(custody.registry().relay_backend_id(), Some("custody"));
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("# operator comment survives"), "{saved}");
+    assert!(saved.contains("console_backend = \"custody\""), "{saved}");
+    assert!(saved.contains("relay_backend = \"custody\""), "{saved}");
+
+    let before = saved.clone();
+    let refused = custody
+        .set_route("console_backend", Some("local-a"))
+        .expect_err("a local signer cannot be the console backend");
+    assert!(
+        refused
+            .to_string()
+            .contains("NeoOS HTTP custody service or local wallet"),
+        "{refused}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    assert_eq!(custody.registry().console_backend_id(), Some("custody"));
+    let unknown = custody
+        .set_route("relay_backend", Some("missing"))
+        .expect_err("an unknown backend is refused");
+    assert!(unknown.to_string().contains("not declared"), "{unknown}");
+    let key = custody
+        .set_route("other", None)
+        .expect_err("an unknown route key is refused");
+    assert!(
+        key.to_string()
+            .contains("unsupported signer registry route"),
+        "{key}"
+    );
+    custody.set_route("console_backend", None)?;
+    assert_eq!(custody.registry().console_backend_id(), None);
+    let cleared = std::fs::read_to_string(&path).unwrap();
+    assert!(!cleared.contains("console_backend"), "{cleared}");
+    assert!(cleared.contains("relay_backend = \"custody\""), "{cleared}");
+    Ok(())
+}

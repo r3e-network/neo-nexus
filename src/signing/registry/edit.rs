@@ -132,6 +132,82 @@ pub fn remove_backend(path: &Path, id: &str) -> Result<SignerRegistry> {
     commit_registry(path, candidate, &format!("the registry without {id}"))
 }
 
+/// Set or clear one control-plane route in the registry document.
+///
+/// Only the two top-level route keys are accepted. The preamble keeps every
+/// comment and ordering choice; the candidate is parsed and opened before it
+/// replaces the document, so an invalid route (a local signer as console, an
+/// unknown backend) leaves the file and the loaded registry unchanged.
+pub fn set_route(path: &Path, key: &str, value: Option<&str>) -> Result<SignerRegistry> {
+    if !matches!(key, "console_backend" | "relay_backend") {
+        bail!("unsupported signer registry route {key:?}");
+    }
+    let value = value.map(str::trim).filter(|value| !value.is_empty());
+    let text = read_registry_text(path)?;
+    let document = parse_document(&text, path)?;
+    let line = match value {
+        Some(id) => {
+            if !id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                || !document
+                    .backends
+                    .iter()
+                    .any(|existing| existing.id.trim() == id)
+            {
+                bail!(
+                    "signer backend {id:?} is not declared in {}",
+                    path.display()
+                );
+            }
+            format!("{key} = \"{id}\"")
+        }
+        None => String::new(),
+    };
+    let mut prefix = String::new();
+    let mut body = String::new();
+    let mut in_prefix = true;
+    for text_line in text.split_inclusive('\n') {
+        if in_prefix && text_line.trim_start().starts_with('[') {
+            in_prefix = false;
+        }
+        if in_prefix {
+            prefix.push_str(text_line);
+        } else {
+            body.push_str(text_line);
+        }
+    }
+    let mut kept = Vec::new();
+    let mut replaced = false;
+    for existing in prefix.split_inclusive('\n') {
+        let trimmed = existing.trim_start();
+        let matches_key = !trimmed.starts_with('#')
+            && trimmed.contains('=')
+            && trimmed.split('=').next().map(str::trim) == Some(key);
+        if matches_key {
+            if value.is_some() && !replaced {
+                let ending = if existing.ends_with('\n') { "\n" } else { "" };
+                kept.push(format!("{line}{ending}"));
+                replaced = true;
+            }
+        } else {
+            kept.push(existing.to_string());
+        }
+    }
+    let mut updated_prefix = kept.concat();
+    if value.is_some() && !replaced {
+        if !updated_prefix.is_empty() && !updated_prefix.ends_with('\n') {
+            updated_prefix.push('\n');
+        }
+        updated_prefix.push_str(&line);
+        updated_prefix.push('\n');
+    }
+    let candidate = format!("{updated_prefix}{body}");
+    let _: RegistryDocument = toml::from_str(&candidate)
+        .context("the updated signer registry is not a valid registry entry")?;
+    commit_registry(path, candidate, &format!("the {key} route change"))
+}
+
 fn parse_document(text: &str, path: &Path) -> Result<RegistryDocument> {
     let document: RegistryDocument = toml::from_str(text)
         .with_context(|| format!("signer registry {} is not valid TOML", path.display()))?;
@@ -195,9 +271,10 @@ fn commit_registry(path: &Path, candidate: String, subject: &str) -> Result<Sign
         Ok(registry) => registry,
         Err(error) => {
             let _ = fs::remove_file(&staging);
+            let cause = format!("{error:#}");
             return Err(error).with_context(|| {
                 format!(
-                    "{subject} did not validate; {} was left unchanged",
+                    "{subject} did not validate: {cause}; {} was left unchanged",
                     path.display()
                 )
             });

@@ -25,9 +25,32 @@ pub(super) fn render(state: &WebState) -> String {
                 roles.join(" + ")
             };
             let encoded = html::urlencoding_lite(&profile.id);
-            let action = format!(
+            let route_button = |role: &str, verb: &str, label: &str| {
+                format!(
+                    r#"<form method="post" action="/signer/backends/{encoded}/route" style="display:inline"><input type="hidden" name="role" value="{role}"><input type="hidden" name="action" value="{verb}"><button class="btn small" type="submit">{label}</button></form>"#
+                )
+            };
+            let mut actions = vec![format!(
                 r#"<a class="btn small danger" href="/signer/backends/{encoded}/remove">Remove</a>"#
+            )];
+            let console_eligible = matches!(
+                profile.kind,
+                crate::signing::SignerBackendKind::LocalWallet
+                    | crate::signing::SignerBackendKind::NeoOsService
             );
+            let relay_eligible =
+                matches!(profile.kind, crate::signing::SignerBackendKind::NeoOsService);
+            if registry.console_backend_id() == Some(profile.id.as_str()) {
+                actions.push(route_button("console", "clear", "Clear console"));
+            } else if console_eligible {
+                actions.push(route_button("console", "set", "Use as console"));
+            }
+            if registry.relay_backend_id() == Some(profile.id.as_str()) {
+                actions.push(route_button("relay", "clear", "Clear relay"));
+            } else if relay_eligible {
+                actions.push(route_button("relay", "set", "Use as relay"));
+            }
+            let action = actions.join(" ");
             html::row(&[
                 html::cell(&profile.label),
                 html::cell(&profile.id),

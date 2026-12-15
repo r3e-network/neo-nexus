@@ -492,6 +492,21 @@ impl Custody {
         Ok(profile)
     }
 
+    /// Set or clear the console or public relay route in the registry document
+    /// and swap the opened registry in without a restart.
+    pub fn set_route(&self, route: &str, backend: Option<&str>) -> Result<()> {
+        let path = self
+            .profiles_file()
+            .with_context(|| {
+                format!(
+                    "this workbench was not started with {PROFILES_FILE_ENV}; set it to a signer registry document and restart before changing a route"
+                )
+            })?;
+        let registry = crate::signing::set_signer_route(path, route, backend)?;
+        *self.write() = registry;
+        Ok(())
+    }
+
     /// The client, or why there is none, in words an operator can act on.
     ///
     /// Both refusals are `Err` rather than an `Option`: a handler that forgot to

@@ -206,3 +206,15 @@ Nothing in this archive is open work; earlier closures stay in
   startup and a launch refused before spawning each refuse the status write
   and require the message to name it while the row still says starting.
   Reverted to the ignored writes, all three fail.
+
+### Closed in the two hundred and eighth round
+
+* **The agent could not see the lifecycle budget the breaker enforces until it
+  hit the refusal.** The instance page showed the counted actions of the last
+  hour, but `get_node_status` omitted it. The status tool now reports
+  `Lifecycle Budget: N/5`, matching the tool description and agent API
+  reference, and says unknown with the journal read failure when the journal
+  cannot be read instead of showing zero.
+* **One web test pins it**: after five recorded lifecycle events the status
+  reports `5/5`, and dropping the journal table reports unknown rather than
+  `0/5`. Reverted to no budget line, the test fails.

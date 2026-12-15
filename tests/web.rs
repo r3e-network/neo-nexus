@@ -18971,3 +18971,101 @@ fn a_private_lab_whose_materialized_event_fails_says_so_in_its_answer() {
         .shutdown_owned()
         .expect("shutdown");
 }
+
+#[test]
+fn console_sets_and_clears_signer_routes_from_the_backends_page() {
+    let registry_dir = tempfile::tempdir().expect("registry dir");
+    let token = registry_dir.path().join("admin.token");
+    std::fs::write(&token, format!("{}\n", "c".repeat(48))).expect("token file");
+    wallet_fixture::protect_password(&token);
+    let registry_path = registry_dir.path().join("signers.toml");
+    let key = "031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e";
+    std::fs::write(
+        &registry_path,
+        format!("version = 1\n# operator comment survives\n[[backends]]\nid = \"local-a\"\nlabel = \"Local A\"\nkind = \"local-signer\"\nendpoint = \"http://127.0.0.1:9991\"\npublic_key = \"{key}\"\nnetwork_magic = 860833102\n[[backends]]\nid = \"custody\"\nlabel = \"Custody\"\nkind = \"neo-os-service\"\nurl = \"https://signer.example\"\nadmin_token_file = \"admin.token\"\n"),
+    )
+    .expect("initial registry");
+    let server = spawn_server_custody(
+        Custody::from_profiles_file(registry_path.clone()).expect("registry loads"),
+    );
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+
+    let page = get_page(&http, &session, &format!("{base}/signer/backends"))
+        .into_string()
+        .expect("profiles page");
+    assert!(page.contains("Use as console"), "{page}");
+    assert!(page.contains("Use as relay"), "{page}");
+    assert!(page.contains("/signer/backends/custody/route"), "{page}");
+
+    let set_console = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/custody/route"),
+        "role=console&action=set",
+    );
+    assert_eq!(set_console.status(), 303);
+    let flash =
+        neo_nexus::web::html::percent_decode(set_console.header("location").expect("location"));
+    assert!(flash.contains("console route set to custody"), "{flash}");
+    assert_eq!(
+        server.state.custody().registry().console_backend_id(),
+        Some("custody")
+    );
+    let saved = std::fs::read_to_string(&registry_path).expect("registry text");
+    assert!(saved.contains("# operator comment survives"), "{saved}");
+    assert!(saved.contains("console_backend = \"custody\""), "{saved}");
+
+    let set_relay = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/custody/route"),
+        "role=relay&action=set",
+    );
+    assert_eq!(set_relay.status(), 303);
+    assert_eq!(
+        server.state.custody().registry().relay_backend_id(),
+        Some("custody")
+    );
+
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/local-a/route"),
+        "role=relay&action=set",
+    );
+    assert_eq!(refused.status(), 303);
+    let flash = neo_nexus::web::html::percent_decode(refused.header("location").expect("location"));
+    assert!(flash.contains("not a signer service"), "{flash}");
+    assert_eq!(
+        server.state.custody().registry().relay_backend_id(),
+        Some("custody")
+    );
+
+    let clear = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/signer/backends/custody/route"),
+        "role=console&action=clear",
+    );
+    assert_eq!(clear.status(), 303);
+    assert_eq!(server.state.custody().registry().console_backend_id(), None);
+    assert_eq!(
+        server.state.custody().registry().relay_backend_id(),
+        Some("custody")
+    );
+    let saved = std::fs::read_to_string(&registry_path).expect("registry text");
+    assert!(!saved.contains("console_backend"), "{saved}");
+    assert!(saved.contains("relay_backend = \"custody\""), "{saved}");
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    assert_eq!(
+        repo.list_recent_events(20)
+            .expect("events")
+            .iter()
+            .filter(|event| event.kind == neo_nexus::events::EventKind::SignerRouteChanged)
+            .count(),
+        3,
+        "the three accepted route changes are journalled; the refused one is not"
+    );
+}

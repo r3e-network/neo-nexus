@@ -33,8 +33,9 @@ pub use local_wallet::{
 };
 pub use profile::{SignerBackendKind, SignerBackendProfile, SignerKeyRef, BACKEND_ENV};
 pub use registry::{
-    add_signer_backend, remove_signer_backend, ConfiguredSignerBackend, ServiceSignerBackend,
-    SignerBackendDocument, SignerRegistry, SignerRegistrySource, PROFILES_FILE_ENV,
+    add_signer_backend, remove_signer_backend, set_signer_route, ConfiguredSignerBackend,
+    ServiceSignerBackend, SignerBackendDocument, SignerRegistry, SignerRegistrySource,
+    PROFILES_FILE_ENV,
 };
 
 #[cfg(test)]

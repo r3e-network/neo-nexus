@@ -346,3 +346,81 @@ pub async fn remove_backend(State(state): State<WebState>, Path(id): Path<String
         });
     respond("/signer/backends", outcome)
 }
+
+#[derive(Default, Deserialize)]
+pub struct RouteForm {
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub action: String,
+}
+
+fn route_blocking(state: &WebState, id: &str, form: &RouteForm) -> Result<String> {
+    let (route, label) = match form.role.trim() {
+        "console" => ("console_backend", "console"),
+        "relay" => ("relay_backend", "public relay"),
+        _ => bail!("choose console or relay"),
+    };
+    let (mut message, journal) = match form.action.trim() {
+        "set" => {
+            if !state
+                .custody()
+                .profiles()
+                .iter()
+                .any(|profile| profile.id == id)
+            {
+                bail!("signer backend {id} is not loaded");
+            }
+            state.custody().set_route(route, Some(id))?;
+            (
+                format!("{label} route set to {id} and loaded without a restart"),
+                format!("Signer {label} route set to {id}."),
+            )
+        }
+        "clear" => {
+            let registry = state.custody().registry();
+            let current = if route == "console_backend" {
+                registry.console_backend_id()
+            } else {
+                registry.relay_backend_id()
+            };
+            if current != Some(id) {
+                bail!("signer backend {id} is not the {label} route");
+            }
+            state.custody().set_route(route, None)?;
+            (
+                format!("{label} route cleared and unloaded without a restart"),
+                format!("Signer {label} route cleared."),
+            )
+        }
+        _ => bail!("choose set or clear"),
+    };
+    if let Err(error) = state.commands.record_event(NewRuntimeEvent {
+        node_id: None,
+        node_name: None,
+        kind: EventKind::SignerRouteChanged,
+        severity: EventSeverity::Info,
+        message: journal,
+    }) {
+        log::warn!("could not record the signer {label} route change: {error}");
+        message.push_str(&format!(
+            " — the journal entry could not be recorded: {error}"
+        ));
+    }
+    Ok(message)
+}
+
+pub async fn set_route(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+    Form(form): Form<RouteForm>,
+) -> Response {
+    let outcome = tokio::task::spawn_blocking(move || route_blocking(&state, &id, &form))
+        .await
+        .unwrap_or_else(|joined| {
+            Err(anyhow!(
+                "the signer route change thread did not finish: {joined}"
+            ))
+        });
+    respond("/signer/backends", outcome)
+}

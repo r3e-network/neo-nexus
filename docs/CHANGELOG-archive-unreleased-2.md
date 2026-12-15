@@ -5,6 +5,11 @@ unreleased archives stay inside the maintenance-file size limit the
 source-quality gate enforces. Newer unreleased fixes stay in
 [CHANGELOG.md](../CHANGELOG.md) and the first volume.
 
+- **A signer backend can be removed from the console after confirmation.** The
+  profile list on `/signer/backends` now links each backend to a page naming
+  what is removed, refusing console or relay routes, bound nodes and the last
+  backend. Removal cuts its `[[backends]]` table out (other comments kept),
+  reloads live and journals `signer-backend-removed`.
 - **A signer backend can be registered from the console and reloaded without
   a restart.** The registry document was read only at startup, so adding a
   backend meant editing TOML and restarting. `/signer/backends` lists the
