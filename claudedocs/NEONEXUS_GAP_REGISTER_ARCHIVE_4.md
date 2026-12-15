@@ -622,3 +622,14 @@ Nothing in this archive is open work; earlier closures stay in
   NeoFS fixture still reports the start and names the unrecorded entry and
   error, and after the trigger is dropped a stop records exactly one stop entry.
   Dropping the note or restoring the duplicate write, the assertion fails.
+### Closed in the two hundred and eighty-eighth round
+
+* **A chat proposal binding a node to an unready signer read like an ordinary
+  binding.** The assistant confirmed switching a node to a loaded NeoOS backend
+  without its restricted signing identity without saying it could not sign; the
+  proposal text now names the missing restricted signing identity and states the
+  node cannot sign until it is configured, matching the binding page and flash.
+* **One web test pins it**: asking the assistant to bind a service backend
+  without a signing identity shows the missing restricted signing identity and
+  that the node cannot sign in the proposal. Dropping the warning, the assertion
+  fails.

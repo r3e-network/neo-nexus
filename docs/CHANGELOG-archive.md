@@ -982,12 +982,10 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **Hermes could not audit the workspace API access keys.** A wide agent could
-  inspect policies and nodes but not which API keys exist, what they grant or
-  whether one had expired. The new workspace-only tool
-  `get_workspace_access_keys` lists key ids, names, grants, creation and expiry
-  times and expiry state without any secret hash or plaintext; confined
-  credentials are neither offered nor allowed to call it.
+- **Cleanup of a replaced plugin upload was silently ignored.** When a new
+  package replaced an earlier one, or a package was removed, failure to delete
+  the previous uploaded archive was dropped. The install and removal results
+  now say the previous uploaded package archive could not be removed and why.
 
 ## Released versions
 

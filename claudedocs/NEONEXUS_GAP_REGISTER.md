@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fifty-ninth round
+
+* **Configuration drift reads repeated two queries per node.** Every row
+  loaded its own duty and lab membership to build the expected configuration.
+  The page now reads both maps once and passes each node's values into the
+  expectation, keeping signer-duty drift failures intact.
+* **One web test pins it**: a consensus node without a signer binding still
+  reports Cannot check on /config, proving its stored duty reached the check.
 ### Closed in the three hundred and fifty-eighth round
 
 * **A failed plugin upload cleanup was silently swallowed.** Replacing or
@@ -986,14 +994,3 @@ Nothing in them is open work.
   reviewed transfer still succeeds and the downloaded report says the usage
   entry was not recorded with the trigger error; dropping the note, the
   assertion fails.
-### Closed in the two hundred and eighty-eighth round
-
-* **A chat proposal binding a node to an unready signer read like an ordinary
-  binding.** The assistant confirmed switching a node to a loaded NeoOS backend
-  without its restricted signing identity without saying it could not sign; the
-  proposal text now names the missing restricted signing identity and states the
-  node cannot sign until it is configured, matching the binding page and flash.
-* **One web test pins it**: asking the assistant to bind a service backend
-  without a signing identity shows the missing restricted signing identity and
-  that the node cannot sign in the proposal. Dropping the warning, the assertion
-  fails.

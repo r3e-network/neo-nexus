@@ -23186,3 +23186,21 @@ fn a_plugin_package_removal_reports_an_upload_archive_it_cannot_clean() {
     assert!(!package_dir.exists(), "the package directory is removed");
     assert!(stuck_archive.is_dir(), "the unremovable path stays on disk");
 }
+#[test]
+fn the_configuration_page_checks_a_signer_role_with_the_stored_duty() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "Config Drift Node", 32833);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.set_node_role(&node_id, Some(NodeRole::Consensus))
+        .expect("set duty");
+    let page = get_page(&http, &session, &format!("{base}/config"))
+        .into_string()
+        .expect("config page");
+    assert!(
+        page.contains("Config Drift Node") && page.contains("Cannot check"),
+        "a signer duty without a binding must fail the drift check instead of reading as in sync: {page}"
+    );
+}

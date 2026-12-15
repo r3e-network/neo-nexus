@@ -957,10 +957,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Cleanup of a replaced plugin upload was silently ignored.** When a new
-  package replaced an earlier one, or a package was removed, failure to delete
-  the previous uploaded archive was dropped. The install and removal results
-  now say the previous uploaded package archive could not be removed and why.
+- **The configuration page read each node's duty and lab membership twice.**
+  Checking drift for every row opened two extra connections per node to load
+  the same two facts the inventory can read once. The page now loads both maps
+  at the start of the pass and passes each node's values into the expectation.
 
 ### Removed
 

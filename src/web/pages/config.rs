@@ -66,7 +66,12 @@ struct ConfigRow {
 
 fn collect_rows(state: &WebState, nodes: &[NodeConfig]) -> anyhow::Result<Vec<ConfigRow>> {
     let all_plugins = state.workspace.list_all_plugin_states()?;
+    // Each node's expectation needs its duty and lab membership; reading both
+    // per node cost two connections for every row on a page that opens one for
+    // the whole inventory instead.
+    let roles = state.workspace.list_node_roles()?;
     let engine = state.engine_state();
+    let labs = engine.repository.lab_groups()?;
     let signer_registry = engine.signer_registry();
     nodes
         .iter()
@@ -77,11 +82,13 @@ fn collect_rows(state: &WebState, nodes: &[NodeConfig]) -> anyhow::Result<Vec<Co
             // The expectation is the file a launch writes, signer included. A
             // role-only context reported every signer-bound node as drifted and
             // offered to "fix" it by writing the duty off.
-            let context = crate::core::node_signer::expected_config_context(
+            let context = crate::core::node_signer::expected_config_context_with_parts(
                 &engine.repository,
                 Some(&signer_registry),
                 node,
                 &managed_path,
+                roles.get(&node.id).copied(),
+                labs.contains_key(&node.id),
             );
             // The page promised "configuration drift verification" and delivered
             // `Path::is_file()`. The real comparator hashes the rendered config

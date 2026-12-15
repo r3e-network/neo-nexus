@@ -906,3 +906,10 @@ source-quality gate enforces. Newer unreleased fixes stay in
   keeps name, grants and expiry, shows the new secret once and journals
   `api-token-rotated`; expired keys are refused.
 
+- **Hermes could not audit the workspace API access keys.** A wide agent could
+  inspect policies and nodes but not which API keys exist, what they grant or
+  whether one had expired. The new workspace-only tool
+  `get_workspace_access_keys` lists key ids, names, grants, creation and expiry
+  times and expiry state without any secret hash or plaintext; confined
+  credentials are neither offered nor allowed to call it.
+
