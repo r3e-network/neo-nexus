@@ -155,6 +155,21 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and ninety-ninth round
+
+* **An agent could not read the workspace readiness verdict.** Readiness
+  findings and resolution hints were exposed to scripts through
+  `GET /api/readiness` but not to Hermes, so a copilot could not say whether
+  the fleet was ready or which check blocked it. `get_fleet_readiness` now
+  returns the same payload (status, score, node counts, findings with
+  resolution hints and the checks of each node) computed from stored state
+  without changing anything; a confined credential is neither offered nor
+  allowed to call it.
+* **One web test pins it**: every field and the complete payload are compared
+  against the readiness endpoint builder for a workspace node, extra arguments
+  are refused with -32602, and a confined credential sees neither the tool nor
+  a permitted call. Dropping the payload parity, the argument check or the
+  confinement guard, the assertions fail.
 ### Closed in the two hundred and ninety-eighth round
 
 * **An agent could query a read route but not discover one.** `query_read_route`,
@@ -976,15 +991,3 @@ Nothing in them is open work.
   path is a directory fails naming the manifest and the restore, keeps the
   first binary with its own bytes and leaves no staging files behind. Reverted
   to the direct write, the check on the binary bytes fails.
-### Closed in the two hundred and thirty-seventh round
-
-* **Distinct runtime versions could overwrite each other on disk.** The install
-  directory used `safe_fragment(version)`, which lowercases and drops
-  punctuation, so `1.0.0-RC1` and `1.0.0-rc1` (or differently punctuated
-  package ids) resolved to one path; the second install silently replaced the
-  first binary while both records stayed registered. The version directory now
-  appends a 12-hex digest of the exact package id and version, keeping distinct
-  releases side by side while a reinstall of the same release stays stable.
-* **One domain test pins it**: installing the two case-different versions from
-  different sources keeps both binaries with their own bytes; the old path
-  collides and overwrites the first.

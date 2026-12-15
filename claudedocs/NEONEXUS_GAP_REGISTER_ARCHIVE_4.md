@@ -544,3 +544,16 @@ Nothing in this archive is open work; earlier closures stay in
 * **One web test pins it**: with a trigger refusing journal writes, a plugin
   toggle and a runtime catalogue save and delete still take effect and their
   flashes name the missing journal entry; ignoring the errors fails the test.
+
+### Closed in the two hundred and thirty-seventh round
+
+* **Distinct runtime versions could overwrite each other on disk.** The install
+  directory used `safe_fragment(version)`, which lowercases and drops
+  punctuation, so `1.0.0-RC1` and `1.0.0-rc1` (or differently punctuated
+  package ids) resolved to one path; the second install silently replaced the
+  first binary while both records stayed registered. The version directory now
+  appends a 12-hex digest of the exact package id and version, keeping distinct
+  releases side by side while a reinstall of the same release stays stable.
+* **One domain test pins it**: installing the two case-different versions from
+  different sources keeps both binaries with their own bytes; the old path
+  collides and overwrites the first.

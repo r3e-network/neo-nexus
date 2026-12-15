@@ -19992,3 +19992,94 @@ fn an_agent_can_read_the_workspace_read_routes() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_workspace_readiness_verdict() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let node_id = create_node(&server.db_path, "Readiness Node", 20332);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token(
+            "wide-readiness-agent",
+            vec![TokenPermission::AdminAll],
+            None,
+        )
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-readiness",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_fleet_readiness","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_fleet_readiness"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["node_count"], 1, "{answer}");
+    assert_eq!(answer["nodes"][0]["node_id"], node_id.as_str(), "{answer}");
+    assert_eq!(
+        answer["nodes"][0]["node_name"], "Readiness Node",
+        "{answer}"
+    );
+    assert!(answer["status"].is_string(), "{answer}");
+    assert!(answer["score"].is_number(), "{answer}");
+    assert!(answer["findings"].is_array(), "{answer}");
+    let checks = answer["nodes"][0]["checks"]
+        .as_array()
+        .expect("node checks");
+    assert!(!checks.is_empty(), "{answer}");
+    assert!(checks[0]["severity"].is_string(), "{answer}");
+    assert!(checks[0]["title"].is_string(), "{answer}");
+    let expected = neo_nexus::web::api::readiness::payload(
+        &neo_nexus::web::api::fleet_diagnostics(&server.state).expect("diagnostics"),
+    );
+    assert_eq!(
+        answer,
+        &serde_json::to_value(&expected).expect("readiness payload"),
+        "the tool matches the readiness endpoint payload"
+    );
+    let (status, refused_arguments) = call(&wide_secret, 3, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_fleet_readiness"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 5, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("reads the readiness verdict of every node in the workspace"),
+        "{confined_call}"
+    );
+}

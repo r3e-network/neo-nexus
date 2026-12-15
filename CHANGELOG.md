@@ -957,14 +957,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent could query a read route but not list them.** `query_read_route`,
-  `verify_route_view` and `plan_route_handoff` all required a route name that
-  no tool returned, so a copilot could not discover configured routes,
-  their targets or their guards. The new `get_read_routes` tool lists every
-  route with target and guard node ids and names, network id, genesis,
-  checkpoint height, block hash and state root, and unresolved incident
-  count without touching a process or a route; extra arguments are refused
-  and a confined credential is neither offered nor allowed to call it.
+- **An agent could not read the workspace readiness verdict.** Readiness
+  findings and resolution hints were available to scripts through
+  `GET /api/readiness` but not to Hermes, so a copilot could not say whether
+  the fleet was ready or which check blocked it. The new `get_fleet_readiness`
+  tool returns the same payload (status, score, counts, findings and the
+  checks of each node) from stored state without changing anything; extra
+  arguments are refused and a confined credential is neither offered nor
+  allowed to call it.
 
 ### Removed
 

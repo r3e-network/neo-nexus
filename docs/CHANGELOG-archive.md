@@ -677,6 +677,14 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   observed), restart hold and runtime version pin, with no host path; extra
   arguments are refused and a confined credential is neither offered nor
   allowed to call it.
+- **An agent could query a read route but not list them.** `query_read_route`,
+  `verify_route_view` and `plan_route_handoff` all required a route name that
+  no tool returned, so a copilot could not discover configured routes,
+  their targets or their guards. The new `get_read_routes` tool lists every
+  route with target and guard node ids and names, network id, genesis,
+  checkpoint height, block hash and state root, and unresolved incident
+  count without touching a process or a route; extra arguments are refused
+  and a confined credential is neither offered nor allowed to call it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

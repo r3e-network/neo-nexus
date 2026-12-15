@@ -335,6 +335,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_fleet_readiness",
+            "description": "Read the workspace readiness verdict (ready, review or blocked), score, node counts, findings across every node with each finding severity, title, detail and suggested resolution surface, and each node's checks. Returns the same payload as GET /api/readiness computed from stored workspace state without changing or starting anything. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -2719,6 +2724,70 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_fleet_readiness" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_fleet_readiness")
+                                    .unwrap_or("reads the readiness verdict of every node in the workspace")
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let state_for_task = state.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let diagnostics = super::fleet_diagnostics(&state_for_task)?;
+                let payload = super::readiness::payload(&diagnostics);
+                Ok(serde_json::to_value(&payload)?)
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => {
+                    read_failed(req.id.as_ref(), "the workspace readiness report", &err)
+                }
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "workspace readiness task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -2907,6 +2976,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_private_labs" => "reads every managed private lab in the workspace",
         "get_workspace_nodes" => "lists every node in the workspace",
         "get_read_routes" => "lists every read route in the workspace",
+        "get_fleet_readiness" => "reads the readiness verdict of every node in the workspace",
         _ => return None,
     })
 }
