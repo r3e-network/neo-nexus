@@ -957,11 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An operator skill write or review names a journal entry it could not
-  record.** Both handlers logged a failed audit write and still showed a plain
-  success flash, so a skill could be written or enabled with no entry saying
-  who did it. The flash now appends the missing-entry note while the skill
-  state change still stands, and the error is still logged.
+- **An unreadable RPC health history no longer announces a false change.** The
+  observation pass folded a failed read of the previous RPC health row into
+  no previous row, so a corrupt or unreadable history made the next healthy
+  sample look like a transition and write an automatic RPC health entry. The
+  read error now logs, the new sample is still recorded, and the transition
+  check is skipped for that round.
 
 ### Removed
 

@@ -208,9 +208,12 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
         record(state, node, sample, observation);
     }
     if !round.samples.is_empty() {
-        let _ = state
+        if let Err(error) = state
             .repository
-            .prune_node_samples_keep_recent_per_node(SAMPLES_KEPT_PER_NODE);
+            .prune_node_samples_keep_recent_per_node(SAMPLES_KEPT_PER_NODE)
+        {
+            log::warn!("neo-nexus: failed to prune node samples: {error}");
+        }
     }
 
     // Judged on the monitoring interval rather than on every wake, which is
@@ -326,9 +329,7 @@ fn record(
     let previous = state
         .repository
         .latest_rpc_health(&node.id)
-        .ok()
-        .flatten()
-        .map(|record| record.status);
+        .map(|record| record.map(|record| record.status));
     if let Err(error) = state.repository.record_rpc_health(node, &report) {
         log::warn!(
             "neo-nexus: failed to record rpc health for {}: {error}",
@@ -336,9 +337,25 @@ fn record(
         );
         return;
     }
-    let _ = state
+    if let Err(error) = state
         .repository
-        .prune_rpc_health_keep_recent_per_node(super::probes::RPC_HEALTH_RETAIN_PER_NODE);
+        .prune_rpc_health_keep_recent_per_node(super::probes::RPC_HEALTH_RETAIN_PER_NODE)
+    {
+        log::warn!(
+            "neo-nexus: failed to prune rpc health for {}: {error}",
+            node.id
+        );
+    }
+    let previous = match previous {
+        Ok(previous) => previous,
+        Err(error) => {
+            log::warn!(
+                "neo-nexus: could not read the previous RPC health for {}; skipping the automatic transition check: {error}",
+                node.id
+            );
+            return;
+        }
+    };
     let announced = *observation
         .announced_rpc_health
         .entry(node.id.clone())

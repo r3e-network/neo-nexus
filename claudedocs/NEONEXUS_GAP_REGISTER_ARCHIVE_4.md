@@ -409,3 +409,29 @@ Nothing in this archive is open work; earlier closures stay in
 * **One domain test pins it**: an archive whose role is replaced with an
   unknown value is refused with the node id and the value, and writes nothing;
   reverting to the fold imports it with zero duties.
+
+### Closed in the two hundred and twenty-sixth round
+
+* **An archive replaced between review and confirmation was imported anyway.**
+  The restore review page carried only the archive path and the confirmation
+  handler re-read that path and imported it, so another archive written there
+  after review was applied under the earlier approval. The review now embeds
+  the archive SHA-256 and size, and a confirmation whose fingerprint does not
+  match the file at that path (or is missing) is refused and redrawn.
+* **One web test pins it**: a second workspace archive copied over the path
+  after review is refused with the changed-archive message and imports nothing;
+  skipping the comparison imports it instead.
+
+### Closed in the two hundred and twenty-seventh round
+
+* **Federation and snapshot pages misreported filtered-empty and polling state.**
+  A filter that matched nothing rendered the unconfigured empty state on both
+  pages; the peer removal review looked only at the peer switch and promised
+  polling while the federation monitor was off; probe history showed 12 rows
+  without saying older probes exist; and an out-of-range federation interval
+  was clamped to 30 or 7200 while reporting success. Filtered-empty states now
+  name the filters, removal reads the monitor policy, probe history notes its
+  window, and the interval is validated before saving.
+* **Four tests pin it**: filtered-empty table states for both pages, the
+  polling description with the monitor off, and a web test refusing 5 and 99999
+  seconds without changing the stored 120.

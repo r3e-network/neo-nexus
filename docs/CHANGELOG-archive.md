@@ -624,6 +624,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   carries `signing_usage_recorded` and `signing_usage_error`, a refusal names it
   in its error, and a submitted transaction appends it to its result; the
   journal write is still logged.
+- **An operator skill write or review names a journal entry it could not
+  record.** Both handlers logged a failed audit write and still showed a plain
+  success flash, so a skill could be written or enabled with no entry saying
+  who did it. The flash now appends the missing-entry note while the skill
+  state change still stands, and the error is still logged.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

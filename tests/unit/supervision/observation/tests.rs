@@ -906,3 +906,40 @@ fn an_unreadable_identity_target_list_stops_the_checks_and_says_so_once() {
         "a failure after a recovery is a new failure"
     );
 }
+
+#[test]
+fn an_unreadable_previous_rpc_health_does_not_announce_a_false_transition() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let node = running_node(&state, "rpc-history", NodeType::NeoGo, 10332, 10333);
+    rusqlite::Connection::open(dir.path().join("workspace.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO rpc_health_checks
+                (checked_at_unix, node_id, node_name, endpoint, status, version, block_count, message)
+             VALUES (1, ?1, ?2, 'http://127.0.0.1:10332', 'not-a-status', NULL, NULL, 'corrupt fixture')",
+            rusqlite::params![node.id, node.name],
+        )
+        .unwrap();
+    let mut observation = ObservationState::default();
+    record(&state, &node, &answered_head(&node, 10), &mut observation);
+    let events = state
+        .repository
+        .list_all_events()
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::RpcHealthChecked)
+        .collect::<Vec<_>>();
+    assert!(
+        events.is_empty(),
+        "an unreadable baseline must not announce a false status change: {events:?}"
+    );
+    assert!(
+        state
+            .repository
+            .latest_rpc_health(&node.id)
+            .unwrap()
+            .is_some_and(|record| record.status == RpcHealthStatus::Healthy),
+        "the new health row is still written"
+    );
+}

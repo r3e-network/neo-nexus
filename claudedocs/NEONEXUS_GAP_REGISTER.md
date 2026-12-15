@@ -155,6 +155,18 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and ninety-first round
+
+* **An unreadable RPC health history announced a false status change.** The
+  observation pass folded a failed read of the previous RPC health row into no
+  previous row, so a corrupt stored status made the next healthy sample look
+  like a transition and wrote an automatic RPC health entry (or missed a real
+  outage baseline). The read error is now logged, the sample is still stored
+  and pruned, and the automatic transition check is skipped for that round;
+  prune failures are logged instead of dropped.
+* **One unit test pins it**: after inserting a row with an unreadable status,
+  recording a healthy sample writes the new row but journals no automatic RPC
+  health entry. Folding the read error to no baseline, the assertion fails.
 ### Closed in the two hundred and ninetieth round
 
 * **An operator skill write or review hid a failed audit write.** The skill
@@ -974,27 +986,3 @@ Nothing in them is open work.
 * **Two tests pin it**: with a trigger refusing journal writes, a web test
   covers backup export, snapshot save and removal and log clearing, and a CLI
   test covers both text and JSON import output.
-### Closed in the two hundred and twenty-seventh round
-
-* **Federation and snapshot pages misreported filtered-empty and polling state.**
-  A filter that matched nothing rendered the unconfigured empty state on both
-  pages; the peer removal review looked only at the peer switch and promised
-  polling while the federation monitor was off; probe history showed 12 rows
-  without saying older probes exist; and an out-of-range federation interval
-  was clamped to 30 or 7200 while reporting success. Filtered-empty states now
-  name the filters, removal reads the monitor policy, probe history notes its
-  window, and the interval is validated before saving.
-* **Four tests pin it**: filtered-empty table states for both pages, the
-  polling description with the monitor off, and a web test refusing 5 and 99999
-  seconds without changing the stored 120.
-### Closed in the two hundred and twenty-sixth round
-
-* **An archive replaced between review and confirmation was imported anyway.**
-  The restore review page carried only the archive path and the confirmation
-  handler re-read that path and imported it, so another archive written there
-  after review was applied under the earlier approval. The review now embeds
-  the archive SHA-256 and size, and a confirmation whose fingerprint does not
-  match the file at that path (or is missing) is refused and redrawn.
-* **One web test pins it**: a second workspace archive copied over the path
-  after review is refused with the changed-archive message and imports nothing;
-  skipping the comparison imports it instead.
