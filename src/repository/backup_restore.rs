@@ -22,6 +22,14 @@ pub struct RestoredHermesAgent {
     pub healing_grant_withheld: bool,
 }
 
+/// A registered NeoFS monitoring endpoint restored from an archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoredNeoFsMonitor {
+    pub name: String,
+    pub service: String,
+    pub port: u16,
+}
+
 pub struct RestoredNodeBundle {
     pub node: NodeConfig,
     pub plugins: Vec<PluginState>,
@@ -52,6 +60,7 @@ pub struct WorkspaceBackupRestore {
     pub runtime_signer_profiles: Vec<RuntimeSignerProfile>,
     pub neo_wallet_profiles: Vec<NeoWalletProfile>,
     pub fast_sync_snapshots: Vec<NewFastSyncSnapshot>,
+    pub neofs_monitors: Vec<RestoredNeoFsMonitor>,
     pub nodes: Vec<RestoredNodeBundle>,
     pub events: Vec<RestoredRuntimeEvent>,
 }
@@ -71,6 +80,7 @@ pub struct WorkspaceBackupRestoreCounts {
     pub runtime_signer_profile_count: usize,
     pub neo_wallet_profile_count: usize,
     pub fast_sync_snapshot_count: usize,
+    pub neofs_monitor_count: usize,
     pub event_count: usize,
     /// Agent associations restored, so a restore that dropped them cannot
     /// look identical to one that had none to restore.
@@ -150,6 +160,7 @@ impl Repository {
         for snapshot in &data.fast_sync_snapshots {
             Self::upsert_fast_sync_snapshot_on(&transaction, snapshot)?;
         }
+        Self::replace_neofs_monitors_tx(&transaction, &data.neofs_monitors)?;
 
         let mut created_nodes = 0;
         let mut updated_nodes = 0;
@@ -258,6 +269,7 @@ impl Repository {
             runtime_signer_profile_count: data.runtime_signer_profiles.len(),
             neo_wallet_profile_count: data.neo_wallet_profiles.len(),
             fast_sync_snapshot_count: data.fast_sync_snapshots.len(),
+            neofs_monitor_count: data.neofs_monitors.len(),
             event_count,
             agent_count,
             healing_grant_withheld_count,

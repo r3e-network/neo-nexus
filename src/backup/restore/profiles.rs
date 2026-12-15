@@ -1,7 +1,8 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::{
     federation::{validate_remote_server_profile, RemoteServerProfile},
+    repository::RestoredNeoFsMonitor,
     runtime::{
         validate_runtime_catalog_profile, validate_runtime_signer_profile, RuntimeCatalogProfile,
         RuntimeSignerProfile,
@@ -10,9 +11,21 @@ use crate::{
 };
 
 use super::super::schema::{
-    NeoWalletProfileBackup, RemoteServerProfileBackup, RuntimeCatalogProfileBackup,
-    RuntimeSignerProfileBackup,
+    NeoFsMonitorBackup, NeoWalletProfileBackup, RemoteServerProfileBackup,
+    RuntimeCatalogProfileBackup, RuntimeSignerProfileBackup,
 };
+
+pub(in crate::backup) fn restored_neofs_monitor(
+    backup: &NeoFsMonitorBackup,
+) -> Result<RestoredNeoFsMonitor> {
+    let endpoint = crate::neofs::Endpoint::new(&backup.name, &backup.service, backup.port)
+        .with_context(|| format!("backup NeoFS monitor {} is invalid", backup.name))?;
+    Ok(RestoredNeoFsMonitor {
+        name: endpoint.name,
+        service: endpoint.service,
+        port: endpoint.port,
+    })
+}
 
 pub(in crate::backup) fn restored_remote_server_profile(
     backup: &RemoteServerProfileBackup,

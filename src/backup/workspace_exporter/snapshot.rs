@@ -4,8 +4,8 @@ use crate::repository::Repository;
 
 use super::super::{
     export::{
-        event_backup, fast_sync_snapshot_backup, neo_wallet_profile_backup, node_backup,
-        remote_server_profile_backup, runtime_catalog_profile_backup,
+        event_backup, fast_sync_snapshot_backup, neo_wallet_profile_backup, neofs_monitor_backup,
+        node_backup, remote_server_profile_backup, runtime_catalog_profile_backup,
         runtime_signer_profile_backup, workspace_setting_backup,
     },
     schema::WorkspaceBackup,
@@ -104,6 +104,11 @@ fn read_workspace(
         .into_iter()
         .map(fast_sync_snapshot_backup)
         .collect();
+    let neofs_monitors = repository
+        .neofs_monitors()?
+        .into_iter()
+        .map(neofs_monitor_backup)
+        .collect();
 
     Ok(WorkspaceBackup {
         schema_version: 8,
@@ -116,6 +121,7 @@ fn read_workspace(
         runtime_signer_profiles,
         neo_wallet_profiles,
         fast_sync_snapshots,
+        neofs_monitors,
         nodes,
         events,
     })

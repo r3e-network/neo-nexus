@@ -9,6 +9,19 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and sixty-seventh round
+
+* **The unwired metrics adapters are gone.** `src/metrics/prometheus/*_adapter.rs`
+  carried a second set of five node metrics and log-parser adapters that nothing
+  constructed: hardcoded endpoints and sync-progress parsers that invented a
+  mainnet target height and peer counts, while the live registry uses
+  `src/supervisor/model/log_parsers.rs` and chain metrics come from the
+  observation layer. The five files and their re-exports were removed, and the
+  unused supervisor re-exports they had kept alive were dropped.
+* **A guard test pins it**: it scans `src/metrics` and fails if any file defines
+  a `LogParserAdapter` or `MetricsExporterAdapter` implementation. Restoring one
+  old adapter file makes it fail.
+
 ### Closed in the hundred and sixty-sixth round
 
 * **A standalone private Neo X Geth node's chain id disagreed with its own

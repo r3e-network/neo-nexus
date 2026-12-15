@@ -3,13 +3,14 @@ use anyhow::Result;
 use crate::{
     backup::{
         restore::{
-            restored_fast_sync_snapshot, restored_neo_wallet_profile,
+            restored_fast_sync_snapshot, restored_neo_wallet_profile, restored_neofs_monitor,
             restored_remote_server_profile, restored_runtime_catalog_profile,
             restored_runtime_signer_profile,
         },
         schema::WorkspaceBackup,
     },
     federation::RemoteServerProfile,
+    repository::RestoredNeoFsMonitor,
     runtime::{RuntimeCatalogProfile, RuntimeSignerProfile},
     snapshots::NewFastSyncSnapshot,
     wallet::NeoWalletProfile,
@@ -21,6 +22,7 @@ pub(super) struct PreparedProfiles {
     pub(super) runtime_signer_profiles: Vec<RuntimeSignerProfile>,
     pub(super) neo_wallet_profiles: Vec<NeoWalletProfile>,
     pub(super) fast_sync_snapshots: Vec<NewFastSyncSnapshot>,
+    pub(super) neofs_monitors: Vec<RestoredNeoFsMonitor>,
 }
 
 pub(super) fn prepare_profiles(backup: &WorkspaceBackup) -> Result<PreparedProfiles> {
@@ -49,6 +51,11 @@ pub(super) fn prepare_profiles(backup: &WorkspaceBackup) -> Result<PreparedProfi
             .fast_sync_snapshots
             .iter()
             .map(restored_fast_sync_snapshot)
+            .collect::<Result<Vec<_>>>()?,
+        neofs_monitors: backup
+            .neofs_monitors
+            .iter()
+            .map(restored_neofs_monitor)
             .collect::<Result<Vec<_>>>()?,
     })
 }

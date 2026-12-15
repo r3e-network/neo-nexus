@@ -671,6 +671,22 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and ninety-second round
+
+* **Workspace backups dropped every registered NeoFS monitor.** Monitors live
+  in `neofs_monitors`, so an archive restored a workspace whose NeoFS
+  monitoring had silently stopped watching every registered service. The
+  archive now carries a defaulted `neofs_monitors` list (legacy archives still
+  load), export reads the registered endpoints, restore adds or replaces the
+  monitors it names in the same transaction while monitors it does not name
+  stay, refusing a port held by a kept monitor, and the summaries and
+  confirmation page count them.
+* **Four domain tests pin it**: monitors survive a snapshot and import round
+  trip and are counted; monitors the archive does not name stay registered; a
+  port held by a kept monitor is refused before any write; and malformed,
+  duplicate or legacy archives are handled as documented. Reverted to skipping
+  the restore write, three tests fail.
+
 ### Closed in the hundred and ninety-first round
 
 * **Workspace backups dropped the per-node runtime pin.** The pin excluding a
@@ -980,15 +996,3 @@ Nothing in them is open work.
   regular-file metadata are classified distinctly; a directory at the cache path
   is named instead of answered as no cache; and a `CURRENT` path that cannot be
   inspected says so. Reverted to the old folding, two of them fail.
-### Closed in the hundred and sixty-seventh round
-
-* **The unwired metrics adapters are gone.** `src/metrics/prometheus/*_adapter.rs`
-  carried a second set of five node metrics and log-parser adapters that nothing
-  constructed: hardcoded endpoints and sync-progress parsers that invented a
-  mainnet target height and peer counts, while the live registry uses
-  `src/supervisor/model/log_parsers.rs` and chain metrics come from the
-  observation layer. The five files and their re-exports were removed, and the
-  unused supervisor re-exports they had kept alive were dropped.
-* **A guard test pins it**: it scans `src/metrics` and fails if any file defines
-  a `LogParserAdapter` or `MetricsExporterAdapter` implementation. Restoring one
-  old adapter file makes it fail.

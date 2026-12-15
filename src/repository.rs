@@ -58,7 +58,8 @@ mod settings_keys;
 
 pub use self::api_tokens::ApiTokenRotation;
 pub use self::backup_restore::{
-    RestoredHermesAgent, RestoredNodeBundle, WorkspaceBackupRestore, WorkspaceBackupRestoreCounts,
+    RestoredHermesAgent, RestoredNeoFsMonitor, RestoredNodeBundle, WorkspaceBackupRestore,
+    WorkspaceBackupRestoreCounts,
 };
 pub(crate) use self::events_health::outbox;
 pub(crate) use self::events_health::{SAMPLES_KEPT_PER_NODE, TRANSITIONS_KEPT_PER_NODE};

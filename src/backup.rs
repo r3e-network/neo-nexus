@@ -12,7 +12,7 @@ mod documented_tests;
 
 pub use self::restore::restored_workspace_setting;
 pub use self::schema::{
-    EventBackup, FastSyncSnapshotBackup, HermesAgentBackup, HermesSkillBackup,
+    EventBackup, FastSyncSnapshotBackup, HermesAgentBackup, HermesSkillBackup, NeoFsMonitorBackup,
     NeoWalletProfileBackup, NodeBackup, PluginBackup, PluginInstallationBackup,
     RemoteServerProfileBackup, RuntimeCatalogProfileBackup, RuntimeSignerProfileBackup,
     WorkspaceBackup, WorkspaceBackupExport, WorkspaceBackupImport, WorkspaceBackupValidation,

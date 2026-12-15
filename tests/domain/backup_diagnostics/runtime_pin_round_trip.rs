@@ -33,6 +33,7 @@ fn pin(repo: &Repository, node: &NodeConfig, reason: &str, at_unix: u64) {
         runtime_signer_profiles: Vec::new(),
         neo_wallet_profiles: Vec::new(),
         fast_sync_snapshots: Vec::new(),
+        neofs_monitors: Vec::new(),
         nodes: vec![RestoredNodeBundle {
             node: node.clone(),
             plugins: Vec::new(),

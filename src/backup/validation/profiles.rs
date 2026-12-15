@@ -5,9 +5,9 @@ use anyhow::Result;
 use super::uniqueness::insert_unique_value;
 use crate::backup::{
     restore::{
-        restored_fast_sync_snapshot, restored_neo_wallet_profile, restored_remote_server_profile,
-        restored_runtime_catalog_profile, restored_runtime_signer_profile,
-        restored_workspace_setting,
+        restored_fast_sync_snapshot, restored_neo_wallet_profile, restored_neofs_monitor,
+        restored_remote_server_profile, restored_runtime_catalog_profile,
+        restored_runtime_signer_profile, restored_workspace_setting,
     },
     schema::WorkspaceBackup,
 };
@@ -18,7 +18,8 @@ pub(super) fn validate_backup_profiles(backup: &WorkspaceBackup) -> Result<()> {
     validate_runtime_catalog_profiles(backup)?;
     validate_runtime_signer_profiles(backup)?;
     validate_neo_wallet_profiles(backup)?;
-    validate_fast_sync_snapshots(backup)
+    validate_fast_sync_snapshots(backup)?;
+    validate_neofs_monitors(backup)
 }
 
 fn validate_workspace_settings(backup: &WorkspaceBackup) -> Result<()> {
@@ -88,6 +89,32 @@ fn validate_neo_wallet_profiles(backup: &WorkspaceBackup) -> Result<()> {
             profile.id.trim(),
         )?;
         restored_neo_wallet_profile(profile)?;
+    }
+    Ok(())
+}
+
+/// An archive's NeoFS monitors must fit the table constraints before the
+/// restore transaction is opened: names are unique without regard to case and
+/// ports are unique, and the workspace holds at most sixteen.
+fn validate_neofs_monitors(backup: &WorkspaceBackup) -> Result<()> {
+    anyhow::ensure!(
+        backup.neofs_monitors.len() <= 16,
+        "backup carries more than 16 NeoFS monitors"
+    );
+    let mut names = BTreeSet::new();
+    let mut ports = BTreeSet::new();
+    for monitor in &backup.neofs_monitors {
+        let restored = restored_neofs_monitor(monitor)?;
+        anyhow::ensure!(
+            names.insert(restored.name.to_ascii_lowercase()),
+            "duplicate backup NeoFS monitor name {}",
+            restored.name
+        );
+        anyhow::ensure!(
+            ports.insert(restored.port),
+            "duplicate backup NeoFS monitor port {}",
+            restored.port
+        );
     }
     Ok(())
 }

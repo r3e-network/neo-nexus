@@ -953,13 +953,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `ws_port` independently of HTTP RPC. The row now reports the configured
   port (or `Not configured` when none), so an operator can see the listener a
   node will open.
-- **Workspace backups dropped every node's runtime pin.** A pin excludes a node
-  from scheduled upgrades and lives in `node_runtime_pins`, so a restored
-  pinned node came back eligible for the next upgrade wave while the summary
-  reported it fully restored. `NodeBackup` now carries a defaulted
-  `runtime_pin` block (legacy archives still load), export reads the stored
-  pin, restore writes or clears it in the same transaction and the summaries
-  and confirmation page count pinned nodes.
+- **Workspace backups dropped every registered NeoFS monitor.** Monitors live
+  in `neofs_monitors`, so an archive restored a workspace whose NeoFS
+  monitoring had silently stopped watching every registered service. The
+  archive now carries a defaulted `neofs_monitors` list (legacy archives still
+  load); export reads the registered endpoints, restore adds or replaces the
+  monitors it names in the same transaction while monitors it does not name
+  stay, refusing a port held by a kept monitor, and the summaries and
+  confirmation page count them.
 
 ### Removed
 

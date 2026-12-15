@@ -19,6 +19,7 @@ pub struct WorkspaceBackupExport {
     pub runtime_signer_profile_count: usize,
     pub neo_wallet_profile_count: usize,
     pub fast_sync_snapshot_count: usize,
+    pub neofs_monitor_count: usize,
     pub event_count: usize,
     /// Agent registrations the archive carries.
     pub agent_count: usize,
@@ -55,6 +56,7 @@ pub struct WorkspaceBackupImport {
     pub runtime_signer_profile_count: usize,
     pub neo_wallet_profile_count: usize,
     pub fast_sync_snapshot_count: usize,
+    pub neofs_monitor_count: usize,
     pub event_count: usize,
     /// Agent registrations restored, without the autonomous-healing grant any
     /// of them held in the archive.
@@ -92,6 +94,7 @@ pub struct WorkspaceBackupValidation {
     pub runtime_signer_profile_count: usize,
     pub neo_wallet_profile_count: usize,
     pub fast_sync_snapshot_count: usize,
+    pub neofs_monitor_count: usize,
     pub event_count: usize,
     /// Agent registrations the archive carries.
     pub agent_count: usize,

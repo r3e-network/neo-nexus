@@ -58,6 +58,18 @@ pub struct NeoWalletProfileBackup {
     pub last_used_at_unix: Option<u64>,
 }
 
+/// A registered NeoFS Prometheus endpoint.
+///
+/// Monitors live in their own table, so an archive that omitted them restored
+/// a workspace whose NeoFS monitoring had silently stopped watching every
+/// registered service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NeoFsMonitorBackup {
+    pub name: String,
+    pub service: String,
+    pub port: u16,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FastSyncSnapshotBackup {
     pub id: String,

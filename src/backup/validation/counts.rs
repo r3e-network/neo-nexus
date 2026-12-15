@@ -18,4 +18,6 @@ pub(in crate::backup) struct BackupValidationCounts {
     pub(in crate::backup) restart_hold_count: usize,
     /// Nodes pinned to their current runtime version.
     pub(in crate::backup) runtime_pin_count: usize,
+    /// Registered NeoFS monitoring endpoints carried by the archive.
+    pub(in crate::backup) neofs_monitor_count: usize,
 }

@@ -5,9 +5,19 @@ use crate::{
 };
 
 use super::super::schema::{
-    NeoWalletProfileBackup, RemoteServerProfileBackup, RuntimeCatalogProfileBackup,
-    RuntimeSignerProfileBackup,
+    NeoFsMonitorBackup, NeoWalletProfileBackup, RemoteServerProfileBackup,
+    RuntimeCatalogProfileBackup, RuntimeSignerProfileBackup,
 };
+
+pub(in crate::backup) fn neofs_monitor_backup(
+    endpoint: crate::neofs::Endpoint,
+) -> NeoFsMonitorBackup {
+    NeoFsMonitorBackup {
+        name: endpoint.name,
+        service: endpoint.service,
+        port: endpoint.port,
+    }
+}
 
 pub(in crate::backup) fn remote_server_profile_backup(
     profile: RemoteServerProfile,

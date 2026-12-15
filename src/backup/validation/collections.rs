@@ -11,5 +11,7 @@ pub(in crate::backup) fn validate_backup_collections(
 ) -> Result<BackupValidationCounts> {
     validate_backup_profiles(backup)?;
     validate_backup_events(backup)?;
-    validate_backup_nodes(backup)
+    let mut counts = validate_backup_nodes(backup)?;
+    counts.neofs_monitor_count = backup.neofs_monitors.len();
+    Ok(counts)
 }

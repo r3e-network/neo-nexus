@@ -30,6 +30,7 @@ pub(in crate::backup) fn validate_backup_summary(
         runtime_signer_profile_count: backup.runtime_signer_profiles.len(),
         neo_wallet_profile_count: backup.neo_wallet_profiles.len(),
         fast_sync_snapshot_count: backup.fast_sync_snapshots.len(),
+        neofs_monitor_count: counts.neofs_monitor_count,
         event_count: backup.events.len(),
         agent_count: counts.agent_count,
         healing_grant_withheld_count: counts.healing_grant_withheld_count,

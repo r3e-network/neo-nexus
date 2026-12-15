@@ -52,6 +52,7 @@ fn an_archive(
         runtime_signer_profiles: Vec::new(),
         neo_wallet_profiles: profiles,
         fast_sync_snapshots: Vec::new(),
+        neofs_monitors: Vec::new(),
         nodes,
         events: Vec::new(),
     }

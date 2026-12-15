@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    EventBackup, FastSyncSnapshotBackup, NeoWalletProfileBackup, NodeBackup,
+    EventBackup, FastSyncSnapshotBackup, NeoFsMonitorBackup, NeoWalletProfileBackup, NodeBackup,
     RemoteServerProfileBackup, RuntimeCatalogProfileBackup, RuntimeSignerProfileBackup,
     WorkspaceSettingBackup,
 };
@@ -24,6 +24,10 @@ pub struct WorkspaceBackup {
     pub neo_wallet_profiles: Vec<NeoWalletProfileBackup>,
     #[serde(default)]
     pub fast_sync_snapshots: Vec<FastSyncSnapshotBackup>,
+    /// Registered NeoFS monitoring endpoints. `default` keeps archives written
+    /// before this field readable.
+    #[serde(default)]
+    pub neofs_monitors: Vec<NeoFsMonitorBackup>,
     pub nodes: Vec<NodeBackup>,
     pub events: Vec<EventBackup>,
 }

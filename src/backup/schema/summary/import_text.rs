@@ -40,6 +40,7 @@ impl WorkspaceBackupImport {
             ),
             format!("neo-wallet-profiles: {}", self.neo_wallet_profile_count),
             format!("fast-sync-snapshots: {}", self.fast_sync_snapshot_count),
+            format!("neofs-monitors: {}", self.neofs_monitor_count),
             format!("events: {}", self.event_count),
             format!("agent-associations: {}", self.agent_count),
             format!("agent-procedures: {}", self.skill_count),
