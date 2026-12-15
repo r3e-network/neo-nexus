@@ -982,10 +982,10 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **The configuration page read each node's duty and lab membership twice.**
-  Checking drift for every row opened two extra connections per node to load
-  the same two facts the inventory can read once. The page now loads both maps
-  at the start of the pass and passes each node's values into the expectation.
+- **Readiness reports re-read duties and lab membership for every node.** The
+  console export, support bundle and CLI workspace diagnostics already loaded
+  the duty map but resolved each node's configuration with two extra queries.
+  All three now also load lab membership once and reuse both maps.
 
 ## Released versions
 

@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and sixty-first round
+
+* **Plugin state reads were still per node in three fleet passes.** Support
+  bundle export, CLI workspace diagnostics and CLI configuration export queried
+  each node separately. All three now read every node's plugin state in one
+  query and look each node up from that map.
+* **Existing tests pin it**: the support bundle suite and CLI export/readiness
+  tests continue to pass.
 ### Closed in the three hundred and sixtieth round
 
 * **Readiness exports re-queried duties and lab membership per node.** The web
@@ -979,14 +987,3 @@ Nothing in them is open work.
 * **One unit test pins it**: after inserting a row with an unreadable status,
   recording a healthy sample writes the new row but journals no automatic RPC
   health entry. Folding the read error to no baseline, the assertion fails.
-### Closed in the two hundred and ninetieth round
-
-* **An operator skill write or review hid a failed audit write.** The skill
-  authoring and review handlers logged a failed runtime event and still showed
-  a plain success flash, so a procedure could be written or enabled with no
-  entry saying who did it. Both flashes now append the missing-entry note while
-  the skill change still stands, and the failure is still logged.
-* **One web test pins it**: with journal inserts refused, writing a procedure
-  and then enabling it both answer success and name the unrecorded entry and
-  trigger error while the stored procedure reaches enabled. Dropping either
-  note, the assertions fail.

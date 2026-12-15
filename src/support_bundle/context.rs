@@ -45,7 +45,9 @@ impl SupportBundleContext {
         let nodes = repository
             .list_nodes()
             .with_context(|| format!("failed to load nodes from {}", database.display()))?;
-        let plugin_states = plugin_states_by_node(repository, &nodes)?;
+        let plugin_states = repository
+            .list_all_plugin_states()
+            .with_context(|| format!("failed to load plugin states from {}", database.display()))?;
         // The bundle's readiness section has to describe the same files a
         // launch writes, or the person reading it debugs a node that does not
         // exist.
@@ -122,19 +124,4 @@ impl SupportBundleContext {
             matched_event_count,
         })
     }
-}
-
-fn plugin_states_by_node(
-    repository: &Repository,
-    nodes: &[NodeConfig],
-) -> Result<BTreeMap<String, Vec<crate::catalog::PluginState>>> {
-    nodes
-        .iter()
-        .map(|node| {
-            repository
-                .list_plugin_states(&node.id)
-                .map(|states| (node.id.clone(), states))
-                .with_context(|| format!("failed to load plugin state for {}", node.name))
-        })
-        .collect()
 }

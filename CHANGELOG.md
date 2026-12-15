@@ -957,10 +957,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Readiness reports re-read duties and lab membership for every node.** The
-  console export, support bundle and CLI workspace diagnostics already loaded
-  the duty map but resolved each node's configuration with two extra queries.
-  All three now also load lab membership once and reuse both maps.
+- **Plugin state was still read once per node in three fleet passes.** Support
+  bundle export, CLI workspace diagnostics and CLI configuration export queried
+  each node's plugin state in its own connection. All three now read every
+  node's plugin state in one query and look each node up from that map.
 
 ### Removed
 

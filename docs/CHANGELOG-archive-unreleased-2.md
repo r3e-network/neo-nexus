@@ -918,3 +918,8 @@ source-quality gate enforces. Newer unreleased fixes stay in
   the previous uploaded archive was dropped. The install and removal results
   now say the previous uploaded package archive could not be removed and why.
 
+- **The configuration page read each node's duty and lab membership twice.**
+  Checking drift for every row opened two extra connections per node to load
+  the same two facts the inventory can read once. The page now loads both maps
+  at the start of the pass and passes each node's values into the expectation.
+

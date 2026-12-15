@@ -29,15 +29,16 @@ fn export_node_configs(
     let nodes = repository
         .list_nodes()
         .with_context(|| format!("failed to load nodes from {}", db_path.display()))?;
+    let mut plugins_by_node = repository
+        .list_all_plugin_states()
+        .with_context(|| format!("failed to load plugin states from {}", db_path.display()))?;
     let nodes_with_plugins = nodes
         .into_iter()
         .map(|node| {
-            let plugins = repository
-                .list_plugin_states(&node.id)
-                .with_context(|| format!("failed to load plugin state for {}", node.name))?;
-            Ok((node, plugins))
+            let plugins = plugins_by_node.remove(&node.id).unwrap_or_default();
+            (node, plugins)
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
 
     // Each exported file is the one a launch writes, so a signing node needs
     // the same signer registry a launch would use.

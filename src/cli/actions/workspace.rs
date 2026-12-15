@@ -126,14 +126,9 @@ pub(in crate::cli::actions) fn workspace_diagnostics(db_path: &Path) -> Result<F
     let nodes = repository
         .list_nodes()
         .with_context(|| format!("failed to load nodes from {}", db_path.display()))?;
-    let plugin_states = nodes
-        .iter()
-        .map(|node| {
-            repository
-                .list_plugin_states(&node.id)
-                .map(|states| (node.id.clone(), states))
-        })
-        .collect::<Result<BTreeMap<_, _>>>()?;
+    let plugin_states = repository
+        .list_all_plugin_states()
+        .with_context(|| format!("failed to load plugin states from {}", db_path.display()))?;
     // The readiness report describes the files a launch writes, so it needs
     // the signer route a signing node would resolve - and none at all when no
     // node in the workspace signs.
