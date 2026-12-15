@@ -962,6 +962,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   calls the files starter manifests, replaces the image with a
   `registry.example.invalid` placeholder, drops `?format=cli`, and renames the
   JSON `iam_signer_lease` field to `signer_binding`; one web test pins it.
+- **Unknown monitor checkbox filters were silently ignored.** A `high_cpu` or
+  `high_memory` value outside the accepted on/off spellings read as unchecked
+  and listed unfiltered processes; both now warn and list no process.
 
 ### Removed
 

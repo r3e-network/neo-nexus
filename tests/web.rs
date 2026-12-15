@@ -23576,3 +23576,44 @@ fn the_iac_tab_and_export_do_not_invent_a_cli_or_published_images() {
         "{body}"
     );
 }
+
+#[test]
+fn unknown_monitor_checkbox_filters_are_reported() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    for (query, expected) in [
+        (
+            "high_cpu=maybe",
+            "The high_cpu filter &#39;maybe&#39; is not one this build knows (1/on/yes or 0/off/no), so no process is listed.",
+        ),
+        (
+            "high_memory=2",
+            "The high_memory filter &#39;2&#39; is not one this build knows (1/on/yes or 0/off/no), so no process is listed.",
+        ),
+    ] {
+        let page = get_page(&http, &session, &format!("{base}/monitor?{query}"))
+            .into_string()
+            .expect("monitor page");
+        assert!(
+            page.contains(expected),
+            "an unknown checkbox filter must be reported, not ignored: {page}"
+        );
+        assert!(
+            page.contains("No matching processes"),
+            "an unknown checkbox filter must not list every managed process: {page}"
+        );
+    }
+    let accepted = get_page(
+        &http,
+        &session,
+        &format!("{base}/monitor?high_cpu=1&high_memory=no"),
+    )
+    .into_string()
+    .expect("monitor page");
+    assert!(
+        !accepted.contains("is not one this build knows"),
+        "accepted checkbox values must not warn: {accepted}"
+    );
+}

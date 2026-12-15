@@ -181,6 +181,15 @@ Nothing in them is open work.
 * **One web test pins it**: the tab lacks those claims, names the placeholder
   and format=cli answers 400.
 
+### Closed in the three hundred and seventy-fourth round
+
+* **Unknown monitor checkbox filters were silently ignored.** A non-empty
+  `high_cpu` or `high_memory` value outside the accepted on/off spellings read
+  as unchecked and listed unfiltered processes; both now warn naming the value
+  and list no process.
+* **One web test pins it**: high_cpu=maybe and high_memory=2 both warn, while
+  written on/off values do not.
+
 ### Closed in the three hundred and seventy-first round
 
 * **The CLI could not create an API token with an expiry.** --create-api-token
@@ -978,18 +987,3 @@ Nothing in them is open work.
   are refused with -32602, and a confined credential sees neither the tool nor
   a permitted call. Dropping the payload parity, the argument check or the
   confinement guard, the assertions fail.
-### Closed in the two hundred and ninety-eighth round
-
-* **An agent could query a read route but not discover one.** `query_read_route`,
-  `verify_route_view` and `plan_route_handoff` all required a route name that
-  no tool returned, so a copilot could not list configured routes, their
-  targets or their guards. `get_read_routes` now returns every route with
-  target and guard node ids and names, network id, genesis, checkpoint height,
-  block hash and state root, and unresolved incident count; a confined
-  credential is neither offered nor allowed to call it.
-* **One web test pins it**: a route with a guard and one recorded incident is
-  stored in a workspace fixture and read by a wide agent, checking target and
-  witness names, network id, genesis, checkpoint fields, null standby and the
-  incident count, has extra arguments refused with -32602, and a confined
-  credential sees neither the tool nor a permitted call. Dropping the fields,
-  the guard or the confinement guard, the assertions fail.

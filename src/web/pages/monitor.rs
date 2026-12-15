@@ -83,7 +83,7 @@ pub async fn monitor(
             // the operator asked to narrow the table and would otherwise be
             // shown every managed process with nothing saying the filter was
             // ignored.
-            let rows = if state_filter_problem(&params).is_some() || unknown_node.is_some() {
+            let rows = if !filter_problems(&params).is_empty() || unknown_node.is_some() {
                 Vec::new()
             } else {
                 filter_process_rows(
@@ -131,17 +131,30 @@ fn process_state(raw: &str) -> Option<ProcessStateFilter> {
     }
 }
 
-/// Why the state filter selected nothing, when the value is not one this
-/// build knows. Without this an unknown value was treated as "all states" and
-/// the table listed everything as though no filter had been asked for.
-fn state_filter_problem(params: &MonitorQuery) -> Option<String> {
-    let raw = params.state.trim();
-    if raw.is_empty() || process_state(raw).is_some() {
-        return None;
+/// Why the filters selected nothing, when a value is not one this build
+/// knows. Without this an unknown state read as "all states" and an unknown
+/// checkbox value read as unchecked, so the table listed everything as though
+/// no filter had been asked for.
+fn filter_problems(params: &MonitorQuery) -> Vec<String> {
+    let mut problems = Vec::new();
+    let state = params.state.trim();
+    if !state.is_empty() && process_state(state).is_none() {
+        problems.push(format!(
+            "The process state filter '{state}' is not one this build knows (observed, missing), so no process is listed."
+        ));
     }
-    Some(format!(
-        "The process state filter '{raw}' is not one this build knows (observed, missing), so no process is listed."
-    ))
+    for (name, raw) in [
+        ("high_cpu", &params.high_cpu),
+        ("high_memory", &params.high_memory),
+    ] {
+        let raw = raw.trim();
+        if !raw.is_empty() && checkbox_filter(raw).is_none() {
+            problems.push(format!(
+                "The {name} filter '{raw}' is not one this build knows (1/on/yes or 0/off/no), so no process is listed."
+            ));
+        }
+    }
+    problems
 }
 
 fn process_filter(params: &MonitorQuery) -> ProcessFilter {
@@ -153,8 +166,23 @@ fn process_filter(params: &MonitorQuery) -> ProcessFilter {
     )
 }
 
+/// A checkbox filter is off when omitted, and accepts the usual on/off
+/// spellings so hand-written links work. Anything else is `None`, which the
+/// caller reports rather than silently treating as unchecked.
+fn checkbox_filter(raw: &str) -> Option<bool> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Some(false);
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "1" | "on" | "true" | "yes" => Some(true),
+        "0" | "off" | "false" | "no" => Some(false),
+        _ => None,
+    }
+}
+
 fn is_on(raw: &str) -> bool {
-    matches!(raw.trim().to_ascii_lowercase().as_str(), "on" | "1" | "yes")
+    checkbox_filter(raw).unwrap_or(false)
 }
 
 fn render_body(
@@ -246,8 +274,14 @@ fn render_body(
             ),
         )
     });
-    let state_banner = state_filter_problem(params)
-        .map_or_else(String::new, |problem| html::notice("warn", &problem));
+    let filter_banner = {
+        let problems = filter_problems(params);
+        if problems.is_empty() {
+            String::new()
+        } else {
+            html::notice("warn", &problems.join(" "))
+        }
+    };
     let hidden_node: Vec<(&str, &str)> = if params.node.trim().is_empty() {
         Vec::new()
     } else {
@@ -263,7 +297,7 @@ fn render_body(
 {node_banner}
 {unknown_banner}
 {unreadable_banner}
-{state_banner}
+{filter_banner}
 {filters}
 {table}"#,
         breadcrumb = breadcrumb,
@@ -273,7 +307,7 @@ fn render_body(
         node_banner = node_banner,
         unknown_banner = unknown_banner,
         unreadable_banner = unreadable_banner,
-        state_banner = state_banner,
+        filter_banner = filter_banner,
         filters = html::typed_filter_form(
             "/monitor",
             &hidden_node,

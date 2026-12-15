@@ -756,3 +756,18 @@ Nothing in this archive is open work; earlier closures stay in
   -32602, and a confined credential sees neither the tool nor a permitted
   call. Dropping the fields, the confinement guard or the argument check,
   the assertions fail.
+### Closed in the two hundred and ninety-eighth round
+
+* **An agent could query a read route but not discover one.** `query_read_route`,
+  `verify_route_view` and `plan_route_handoff` all required a route name that
+  no tool returned, so a copilot could not list configured routes, their
+  targets or their guards. `get_read_routes` now returns every route with
+  target and guard node ids and names, network id, genesis, checkpoint height,
+  block hash and state root, and unresolved incident count; a confined
+  credential is neither offered nor allowed to call it.
+* **One web test pins it**: a route with a guard and one recorded incident is
+  stored in a workspace fixture and read by a wide agent, checking target and
+  witness names, network id, genesis, checkpoint fields, null standby and the
+  incident count, has extra arguments refused with -32602, and a confined
+  credential sees neither the tool nor a permitted call. Dropping the fields,
+  the guard or the confinement guard, the assertions fail.
