@@ -545,6 +545,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   confirmation had expired and the restore check could not tell whether it was
   kept. The page now states the confirmation stays valid only when the flow was
   actually restored, and names why when it could not be.
+- **The fleet API says whether a bound signer backend is loaded.** Each node
+  carried only the `backend/key` binding, so a monitor could not tell a usable
+  binding from one whose backend was removed or replaced until signing failed.
+  Fleet nodes now also carry `signer_backend_loaded`, label and kind from the
+  live registry, and both OpenAPI and agent API docs describe them.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

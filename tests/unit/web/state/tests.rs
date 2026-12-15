@@ -200,6 +200,45 @@ fn custody_removes_a_backend_from_the_registry_document_and_refuses_the_last() {
 }
 
 #[test]
+fn a_console_registry_edit_waits_for_the_lock_so_a_concurrent_change_is_not_lost() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("signers.toml");
+    std::fs::write(&path, registry_with(&[("local-a", "Local A", 9991)])).unwrap();
+    let custody = Custody::from_profiles_file(path.clone()).expect("registry loads");
+    let guard = custody.write();
+    let worker = custody.clone();
+    let target = path.clone();
+    let handle = std::thread::spawn(move || {
+        worker.register_backend(local_signer_document("local-b", "Local B", 9992))
+    });
+    // A console change has to exist in the document before it takes the
+    // lock, so a second change reads the same old text and its edit is lost.
+    // Holding the lock must stop the worker before it touches the file.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(400);
+    loop {
+        let text = std::fs::read_to_string(&target).unwrap();
+        assert!(
+            !text.contains("id = \"local-b\""),
+            "the document was edited while another console change held the registry lock: {text}"
+        );
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    drop(guard);
+    let profile = handle
+        .join()
+        .expect("worker thread finished")
+        .expect("second backend registered");
+    assert_eq!(profile.id, "local-b");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("id = \"local-a\""), "{saved}");
+    assert!(saved.contains("id = \"local-b\""), "{saved}");
+    assert_eq!(custody.profiles().len(), 2);
+}
+
+#[test]
 fn engine_reads_the_console_registry_after_a_live_reload() {
     use crate::repository::Repository;
     use crate::signing::SignerRegistry;

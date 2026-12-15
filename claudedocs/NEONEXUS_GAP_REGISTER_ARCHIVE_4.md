@@ -230,3 +230,13 @@ Nothing in this archive is open work; earlier closures stay in
 * **One web test pins it**: with 25 events the default shows the newest twenty,
   an explicit `事件记录 100` reaches the oldest, and `事件记录 101` is refused
   with the range. Reverted to a fixed twenty, the test fails.
+
+### Closed in the two hundred and tenth round
+
+* **The console log command stopped at two hundred lines.** The assistant
+  refused more than 200 lines while the agent log tool accepted 1 to 500, so
+  the same request succeeded or failed depending which entry asked. Both now
+  read one shared constant and the console names 1 to 500 when asked for more.
+* **One web test pins it**: asking for 500 lines returns log output and asking
+  for 501 is refused with the 1 to 500 range. Reverted to the 200 bound, the
+  test fails.

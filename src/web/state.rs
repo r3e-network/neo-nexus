@@ -442,8 +442,12 @@ impl Custody {
                 "this workbench was not started with {PROFILES_FILE_ENV}, so there is no registry document to reload"
             )
         })?;
+        // File edits and the swap happen under the write lock so two
+        // console changes cannot both read the old document and let the
+        // second replace the first one's edit.
+        let mut guard = self.write();
         let registry = SignerRegistry::from_file(path)?;
-        *self.write() = registry;
+        *guard = registry;
         Ok(())
     }
 
@@ -459,13 +463,14 @@ impl Custody {
             })?
             .to_path_buf();
         let id = backend.id.trim().to_string();
+        let mut guard = self.write();
         let registry = crate::signing::add_signer_backend(&path, backend)?;
         let profile = registry
             .profiles()
             .find(|profile| profile.id == id)
             .cloned()
             .with_context(|| format!("signer backend {id} is missing from {}", path.display()))?;
-        *self.write() = registry;
+        *guard = registry;
         Ok(profile)
     }
 
@@ -481,14 +486,14 @@ impl Custody {
                 )
             })?
             .to_path_buf();
-        let profile = self
-            .registry()
+        let mut guard = self.write();
+        let profile = guard
             .profiles()
             .find(|profile| profile.id == id)
             .cloned()
             .with_context(|| format!("signer backend {id} is not loaded"))?;
         let registry = crate::signing::remove_signer_backend(&path, id)?;
-        *self.write() = registry;
+        *guard = registry;
         Ok(profile)
     }
 
@@ -502,8 +507,9 @@ impl Custody {
                     "this workbench was not started with {PROFILES_FILE_ENV}; set it to a signer registry document and restart before changing a route"
                 )
             })?;
+        let mut guard = self.write();
         let registry = crate::signing::set_signer_route(path, route, backend)?;
-        *self.write() = registry;
+        *guard = registry;
         Ok(())
     }
 

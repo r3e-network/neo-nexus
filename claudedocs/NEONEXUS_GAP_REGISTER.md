@@ -8,8 +8,8 @@ The entries below are kept as written, as the record of what was found. **Status
 
 ## Status
 
-**Closed — 42 of 47.** The five still open are listed below with what
-remains; most of them are partly closed, and the register used to describe them
+**Closed — 43 of 47.** The four still open are listed below with what
+remains; two of them are partly closed, and the register used to describe them
 as if nothing had moved.
 
 | Theme | Closed | Open |
@@ -17,11 +17,11 @@ as if nothing had moved.
 | 1 — Fabricated state | G1–G10 | — |
 | 2 — No chain observation | G11, G12, G13, G14, G15, G16, G17 | — |
 | 3 — Unusable configs | G18, G19, G21, G22, G24 | G20, G23 (each partly) |
-| 4 — Unreachable capability | G25, G26, G27, G29, G30, G31, G32, G33 | G28 (partly) |
+| 4 — Unreachable capability | G25, G26, G27, G28, G29, G30, G31, G32, G33 | — |
 | 5 — Data model | G35, G36, G37, G38, G39, G41 | G34, G40 |
 | 6 — IA and terminology | G42, G43, G44, G45, G46, G47 | — |
 
-G12, G13, G30 and G46 closed since the last revision; G29 was already closed. The
+G28 closed since the last revision; G12, G13, G29, G30 and G46 were already closed. The
 per-item entries further down cite a pre-restructure tree — `web/pages/nodes/detail_tabs.rs`
 is now `web/pages/nodes/detail_tabs/`, `src/supervisor/*` is `src/supervision/*`,
 and the observation logic lives in `src/observe/` — so read their paths and line
@@ -69,13 +69,13 @@ is the fourth: *core capability ⇒ declared surfaces*.
   links a confirmation page and POST that copy the runtime tree beside the
   binary into the node's working directory, refuse links, missing plugin
   assemblies and conflicting runtime files, and repoint the node at its copy.
-* **G28** — partly. Backends load from a registry document, key ids are shown,
-  and single-key backends fill themselves in. What remains is registering a
-  backend from the console: no route creates a `SignerBackendProfile`, and the
-  registry is still read only at startup. The two places that used to dead-end on
-  this — the node's signer binding and `/signer` itself — now say that the
-  console cannot add a backend and name `NEONEXUS_SIGNER_PROFILES_FILE` as the
-  setting that declares one.
+* **G28** — closed in the two hundred and seventy-eighth round: `/signer/backends`
+  lists loaded profiles, adds a validated local-wallet, local-signer or NeoOS
+  service backend to the registry document, removes one after confirmation and
+  switches the console or relay route while keeping comments. Each edit opens
+  the staged document before replacing it, reloads the registry live for the
+  background engine, and `/api/fleet`, `get_node_config`, `get_node_status` and
+  `diagnose_node` report whether a bound backend is loaded.
 * **G39** — closed in the hundred and seventy-ninth round: each node now stores
   optional environment, owner and tags in a new `node_labels` table (schema
   version 24, migrated on open), edited on the Tags tab through
@@ -155,6 +155,20 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and seventy-eighth round
+
+* **Two console edits of the signer registry could lose one of them.** Adding,
+  removing, reloading or rerouting a backend read the document and then swapped
+  the opened registry without holding the registry lock across the file edit, so
+  two simultaneous changes could both start from the same text and the second
+  silently overwrite the first. Each edit now holds the write lock from the read
+  through the swap, so concurrent changes queue.
+* **The gap register records G28 as closed**: backend registration, removal,
+  route selection, live reload and the fleet/agent loaded-state fields closed it.
+* **One unit test pins it**: a worker registering a backend while another console
+  change holds the registry lock leaves the document untouched until the lock is
+  released, and the file ends holding both backends. Dropping the lock around
+  the file edit, the assertion fails.
 ### Closed in the two hundred and seventy-seventh round
 
 * **The fleet API could not tell whether a bound signer backend was loaded.**
@@ -983,14 +997,4 @@ Nothing in them is open work.
 * **Two tests pin it**: a unit test checks the busy, full and unavailable
   mappings, and a web test fills 64 sessions and requires the 503 full-table
   sentence instead of busy. Reverted to the conflict-only mapping, the web
-  test fails.
-
-### Closed in the two hundred and tenth round
-
-* **The console log command stopped at two hundred lines.** The assistant
-  refused more than 200 lines while the agent log tool accepted 1 to 500, so
-  the same request succeeded or failed depending which entry asked. Both now
-  read one shared constant and the console names 1 to 500 when asked for more.
-* **One web test pins it**: asking for 500 lines returns log output and asking
-  for 501 is refused with the 1 to 500 range. Reverted to the 200 bound, the
   test fails.

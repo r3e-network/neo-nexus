@@ -957,11 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The fleet API says whether a bound signer backend is loaded.** Each node
-  carried only the `backend/key` binding, so a monitor could not tell a usable
-  binding from one whose backend was removed or replaced until signing failed.
-  Fleet nodes now also carry `signer_backend_loaded`, label and kind from the
-  live registry, and both OpenAPI and agent API docs describe them.
+- **Two console edits of the signer registry can no longer lose one of them.**
+  Adding, removing, reloading or rerouting a backend read the document and then
+  swapped the opened registry without holding the registry lock across the file
+  edit, so two simultaneous changes could both start from the same text and the
+  second silently overwrite the first. Each edit now holds the write lock from
+  the read through the swap, so concurrent changes queue instead of racing.
 
 ### Removed
 
