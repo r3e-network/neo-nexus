@@ -586,6 +586,13 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   with the form gone and forced the operator to start the transfer over. A
   failed preview now keeps the same form and nonce while the request is still
   valid, says the form was kept, and accepts a corrected submission.
+- **A loaded signer backend without a signing identity read as ready.** A NeoOS
+  service profile with no restricted signing identity could not dispatch any
+  signing request, yet status, configuration, profiles, diagnosis and the
+  assistant listed it as loaded with every capability. They now report whether
+  a signing identity is ready: status says the signing identity is missing,
+  agent fields carry `signing_ready`, diagnosis reports `signer_backend_ready`
+  with a next check, and the chat and profile outputs gate capabilities on it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

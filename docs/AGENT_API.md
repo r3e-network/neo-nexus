@@ -280,6 +280,7 @@ Returns real-time inventory and status of all configured nodes across Neo N3 and
       "rpc_health": "healthy",
       "signer_binding": "local-wallet/wallet-N123",
       "signer_backend_loaded": true,
+      "signer_backend_ready": true,
       "signer_backend_label": "Local encrypted wallet",
       "signer_backend_kind": "local-wallet",
       "hermes_connected": false
@@ -297,6 +298,7 @@ Returns real-time inventory and status of all configured nodes across Neo N3 and
       "rpc_health": "healthy",
       "signer_binding": null,
       "signer_backend_loaded": null,
+      "signer_backend_ready": null,
       "signer_backend_label": null,
       "signer_backend_kind": null,
       "hermes_connected": false

@@ -957,13 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A loaded signer backend without a signing identity read as ready.** A NeoOS
-  service profile with no restricted signing identity could not dispatch any
-  signing request, yet status, configuration, profiles, diagnosis and the
-  assistant listed it as loaded with every capability. They now report whether
-  a signing identity is ready: status says the signing identity is missing,
-  agent fields carry `signing_ready`, diagnosis reports `signer_backend_ready`
-  with a next check, and the chat and profile outputs gate capabilities on it.
+- **The fleet API and signer pages say whether a backend can sign.** A bound
+  backend that was loaded but lacked its restricted signing identity still read
+  as usable in `/api/fleet`, on `/signer` and on `/signer/backends`. Fleet
+  nodes now carry `signer_backend_ready`, the profiles table has a Ready column
+  naming a missing signing identity, and both signer pages warn which loaded
+  profiles cannot sign yet; the OpenAPI schema and agent API example name it.
 
 ### Removed
 

@@ -18775,6 +18775,7 @@ fn agent_configuration_reports_whether_the_bound_signer_backend_is_loaded() {
     let loaded = fleet_row();
     assert_eq!(loaded["signer_binding"], format!("local-signer/{key}"));
     assert_eq!(loaded["signer_backend_loaded"], true, "{loaded}");
+    assert_eq!(loaded["signer_backend_ready"], true, "{loaded}");
     assert_eq!(loaded["signer_backend_label"], "Local signer", "{loaded}");
     assert_eq!(loaded["signer_backend_kind"], "local-signer", "{loaded}");
 
@@ -18823,6 +18824,7 @@ fn agent_configuration_reports_whether_the_bound_signer_backend_is_loaded() {
     let missing = fleet_row();
     assert_eq!(missing["signer_binding"], format!("local-signer/{key}"));
     assert_eq!(missing["signer_backend_loaded"], false, "{missing}");
+    assert_eq!(missing["signer_backend_ready"], false, "{missing}");
     assert_eq!(
         missing["signer_backend_label"],
         serde_json::Value::Null,
@@ -19331,4 +19333,30 @@ fn agent_status_and_diagnosis_name_a_loaded_signer_backend_without_a_signing_ide
         checks.contains("缺少受限签名身份") && checks.contains("custody"),
         "{checks}"
     );
+    let session = signed_in(&http, base);
+    let fleet = get_page(&http, &session, &format!("{base}/api/fleet"))
+        .into_string()
+        .expect("fleet answer");
+    let fleet: serde_json::Value = serde_json::from_str(&fleet).expect("fleet json");
+    let row = fleet["nodes"]
+        .as_array()
+        .expect("fleet nodes")
+        .iter()
+        .find(|row| row["id"] == node_id)
+        .cloned()
+        .expect("this node in the fleet");
+    assert_eq!(row["signer_backend_loaded"], true, "{row}");
+    assert_eq!(row["signer_backend_ready"], false, "{row}");
+    let profiles_page = get_page(&http, &session, &format!("{base}/signer/backends"))
+        .into_string()
+        .expect("profiles page");
+    assert!(
+        profiles_page.contains("signing identity missing")
+            && profiles_page.contains("Not ready to sign"),
+        "{profiles_page}"
+    );
+    let overview = get_page(&http, &session, &format!("{base}/signer"))
+        .into_string()
+        .expect("signer overview");
+    assert!(overview.contains("signing identity missing"), "{overview}");
 }

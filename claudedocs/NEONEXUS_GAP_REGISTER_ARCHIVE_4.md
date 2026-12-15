@@ -327,3 +327,26 @@ Nothing in this archive is open work; earlier closures stay in
   page now renders the token and its shown-once notice beside the read error.
 * **One web test pins it**: with every inventory route refused, create and rotate
   still return the new token with `no-store`; reverting the call fails the test.
+
+### Closed in the two hundred and nineteenth round
+
+* **A local wallet password changed after startup was accepted for native
+  node configuration.** `native_service_wallet` re-read the password file and
+  returned it without proving it still unlocked the pinned NEP-6 account, so a
+  wrong or stale password was written into a node's config and only failed
+  when the node started; the neo-rs path already re-decrypted and compared the
+  key. Both paths now decrypt the pinned account and require the same key,
+  and the password must not contain a character a node config cannot carry.
+* **One unit test pins it**: after the password file is changed the handoff is
+  refused with the reason; restoring the password makes it succeed again.
+
+### Closed in the two hundred and twentieth round
+
+* **A Neo X mempool probe failed instead of asking txpool_status.** When
+  eth_getBlockTransactionCountByNumber answered null or a value that was not a
+  count, the probe returned Unexpected and never tried txpool_status, while the
+  Neo N3 path already fell back for an unreadable detailed reply. Both a failed
+  call and an unreadable reply now reach the fallback.
+* **One unit test pins it**: a stub node answering the pending count with null
+  and txpool_status with 500 pending and 200 queued reports 700 and elevated;
+  reverting the fallback fails the probe.

@@ -131,6 +131,12 @@ FleetNode:
       description: Whether the bound signer backend is loaded in this workbench, or null when no signer is bound
       example: true
 
+    signer_backend_ready:
+      type: boolean
+      nullable: true
+      description: Whether the bound signer backend can dispatch signing right now, or null when no signer is bound; a NeoOS service needs its restricted signing identity
+      example: true
+
     signer_backend_label:
       type: string
       nullable: true

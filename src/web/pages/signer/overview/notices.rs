@@ -106,22 +106,49 @@ fn registry_notice(custody: &Custody) -> String {
             } else {
                 roles.join(" + ")
             };
-            let sole_suffix = registry
-                .backend(&profile.id)
-                .ok()
+            let backend = registry.backend(&profile.id).ok();
+            let ready = backend.is_some_and(|backend| backend.signing_ready());
+            let sole_suffix = backend
                 .and_then(|backend| backend.sole_key_id())
                 .map_or_else(String::new, |sole| format!(" · key {sole}"));
+            let ready_suffix = if ready {
+                String::new()
+            } else {
+                " · signing identity missing".to_string()
+            };
             format!(
-                "<li><strong>{}</strong><span>{} · {}{}</span></li>",
+                "<li><strong>{}</strong><span>{} · {}{}{}</span></li>",
                 html::escape(&profile.label),
                 html::escape(profile.kind.slug()),
                 html::escape(&roles),
                 html::escape(&sole_suffix),
+                html::escape(&ready_suffix),
             )
         })
         .collect::<String>();
+    let unready = profiles
+        .iter()
+        .filter(|profile| {
+            !registry
+                .backend(&profile.id)
+                .map(|backend| backend.signing_ready())
+                .unwrap_or(false)
+        })
+        .map(|profile| profile.id.as_str())
+        .collect::<Vec<_>>();
+    let warning = if unready.is_empty() {
+        String::new()
+    } else {
+        html::notice(
+            "warn",
+            &format!(
+                "Loaded but not ready to sign (restricted signing identity missing): {}",
+                unready.join(", ")
+            ),
+        )
+    };
     format!(
-        r#"<section class="surface"><div class="section-head"><h2>Signer profiles</h2><span class="muted">{} loaded; every route is explicit and has no fallback.</span><a class="btn small" href="/signer/backends">Signer profiles</a></div><ul class="summary-list">{rows}</ul></section>"#,
+        r#"<section class="surface"><div class="section-head"><h2>Signer profiles</h2><span class="muted">{} loaded; every route is explicit and has no fallback.</span><a class="btn small" href="/signer/backends">Signer profiles</a></div><ul class="summary-list">{rows}</ul>{warning}</section>"#,
         profiles.len()
     )
 }

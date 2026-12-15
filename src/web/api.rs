@@ -135,6 +135,7 @@ pub struct FleetNode {
     pub wallet_binding: Option<String>,
     pub signer_binding: Option<String>,
     pub signer_backend_loaded: Option<bool>,
+    pub signer_backend_ready: Option<bool>,
     pub signer_backend_label: Option<String>,
     pub signer_backend_kind: Option<&'static str>,
     pub hermes_connected: bool,
@@ -226,6 +227,8 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                     let backend = binding
                         .and_then(|binding| signer_registry.backend(&binding.backend_id).ok());
                     let signer_backend_loaded = binding.map(|_| backend.is_some());
+                    let signer_backend_ready =
+                        binding.map(|_| backend.is_some_and(|backend| backend.signing_ready()));
                     let signer_backend_label =
                         backend.map(|backend| backend.profile().label.clone());
                     let signer_backend_kind = backend.map(|backend| backend.profile().kind.slug());
@@ -264,6 +267,7 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                         wallet_binding,
                         signer_binding: signer,
                         signer_backend_loaded,
+                        signer_backend_ready,
                         signer_backend_label,
                         signer_backend_kind,
                         hermes_connected,

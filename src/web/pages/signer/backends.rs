@@ -9,6 +9,7 @@ pub(super) fn render(state: &WebState) -> String {
     let custody = state.custody();
     let profiles = custody.profiles();
     let registry = custody.registry();
+    let mut unready = Vec::new();
     let rows = profiles
         .iter()
         .map(|profile| {
@@ -50,11 +51,19 @@ pub(super) fn render(state: &WebState) -> String {
             } else if relay_eligible {
                 actions.push(route_button("relay", "set", "Use as relay"));
             }
+            let ready = registry
+                .backend(&profile.id)
+                .map(|backend| backend.signing_ready())
+                .unwrap_or(false);
+            if !ready {
+                unready.push(profile.id.clone());
+            }
             let action = actions.join(" ");
             html::row(&[
                 html::cell(&profile.label),
                 html::cell(&profile.id),
                 html::cell(profile.kind.slug()),
+                html::cell(if ready { "ready" } else { "signing identity missing" }),
                 html::cell(&route),
                 html::raw_cell(&action),
             ])
@@ -66,7 +75,18 @@ pub(super) fn render(state: &WebState) -> String {
             "No signer backend is loaded. Signing duties stay blocked until a backend is declared.",
         )
     } else {
-        html::table(&["Label", "Id", "Kind", "Route", "Action"], &rows)
+        html::table(&["Label", "Id", "Kind", "Ready", "Route", "Action"], &rows)
+    };
+    let unready_notice = if unready.is_empty() {
+        String::new()
+    } else {
+        html::notice(
+            "warn",
+            &format!(
+                "Not ready to sign (restricted signing identity missing): {}",
+                unready.join(", ")
+            ),
+        )
     };
     let header = format!(
         "{}{}",
@@ -90,7 +110,7 @@ pub(super) fn render(state: &WebState) -> String {
     let reload = r#"<section class="surface"><div class="section-head"><h2>Registry document</h2></div><p class="muted">Reloading reads the document again. A document that no longer parses or opens is refused and the loaded backends stay in place.</p><form method="post" action="/signer/backends/reload"><button type="submit" class="btn">Reload registry</button></form></section>"#;
     let forms = [wallet_form(), local_signer_form(), service_form()].join("");
     format!(
-        r#"{header}<p class="muted">Registry document: <code>{document}</code>. Relative paths in a profile resolve against the folder that holds this document.</p>{table}{reload}{forms}"#
+        r#"{header}<p class="muted">Registry document: <code>{document}</code>. Relative paths in a profile resolve against the folder that holds this document.</p>{unready_notice}{table}{reload}{forms}"#
     )
 }
 
