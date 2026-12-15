@@ -155,6 +155,23 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and thirteenth round
+
+* **An agent could not read the runtime catalog profiles.** Registered
+  runtime catalogs, whether signed and when last loaded were visible only on
+  the Runtimes page, so a copilot could not explain where runtime packages
+  come from or why an install had no catalogue.
+  `get_runtime_catalog_profiles` now lists each profile with id, label,
+  enabled state, source kind and remote URL or local file name, signature
+  state, public key, size limit and last load result, with no full local
+  path; extra arguments are refused and a confined credential is neither
+  offered nor allowed to call it.
+* **One web test pins it**: a remote signed catalog and a disabled local
+  catalog are reported with remote URL versus file-name source, signature
+  fields, public key, limits and last load result, the full local path is
+  absent, extra arguments are refused with -32602, and a confined credential
+  sees neither the tool nor a permitted call. Dropping the fields or guard
+  fails the assertions.
 ### Closed in the three hundred and twelfth round
 
 * **An agent could not say which duties a node client can run.** Supported
@@ -977,17 +994,3 @@ Nothing in them is open work.
   then a trigger refusing `runtime_events` inserts requires each command to
   keep its report files and name the missing entry. Reverted to dropping the
   write, the integrity journal assertion fails.
-### Closed in the two hundred and fifty-third round
-
-* **Supervision node start, stop and failed start swallowed a failed journal
-  write.** `launch_node`, `stop_node` and `operator_launch` recorded their
-  `node-started`, `node-restarted`, `node-stopped` and `node-start-failed`
-  events through `EngineState::journal`, whose failed write was dropped, so a
-  node page flash reported a launched, stopped or refused node with nothing in
-  the journal and no hint the entry was missing. A new `journal_note` helper
-  logs the failure and answers the note those callers append to their returned
-  message or error, which still carries the action outcome.
-* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
-  starting and stopping a stub node and a refused start with a missing binary
-  all behave the same and their flashes name the missing entry. Reverted to
-  returning nothing from the helper, the start flash assertion fails.

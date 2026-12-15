@@ -623,3 +623,13 @@ source-quality gate enforces. Newer unreleased fixes stay in
   `Start-Process -ArgumentList $Args` joins an array with spaces and quotes
   nothing, so a `--config` path under `C:\Users\First Last` reached the node as
   two arguments. The script now passes one pre-quoted command line.
+- **A signer that declares a sidecar command but no argv plan is no longer
+  reported as "no sidecars".** `--launch-pack-sidecars[-json]` dropped such a
+  signer and answered `status: empty` with exit code 0, while
+  `--validate-launch-pack` fails the very same state. The report now refuses and
+  names the signer.
+- **A failing provisioning check no longer asserts what it just failed.**
+  `wallet-provisioning-entries` printed "entries match committee signer
+  references" on its FAIL line, so the common mismatch — the same number of
+  entries, a different number of wallet references — looked like a pass. Both
+  checks now state what differs.

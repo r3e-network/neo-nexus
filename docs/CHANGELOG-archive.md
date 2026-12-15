@@ -777,6 +777,14 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   archive row also offers a Review restore form that posts the exact listed
   path to the existing confirmation flow, which still changes nothing until
   the review page is confirmed.
+- **An agent could not say which duties a node client can run.** Supported
+  roles and why a duty cannot launch were visible only through the
+  assistant console query and Roles page, so a copilot could not answer
+  whether its node could serve as a notary or validator. The new
+  `get_role_capabilities` tool lists each role with its label, description,
+  signer requirement, client support and launchability with reasons, plus
+  the node current duty; no duty is changed and extra arguments are
+  refused.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -977,16 +985,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   into four pack files that claim to hold references only, and an inline
   `--password` or `--token` was flagged only after the fact. Such a command is now
   refused when the roster is built and when a plan is read back from a manifest.
-- **A signer that declares a sidecar command but no argv plan is no longer
-  reported as "no sidecars".** `--launch-pack-sidecars[-json]` dropped such a
-  signer and answered `status: empty` with exit code 0, while
-  `--validate-launch-pack` fails the very same state. The report now refuses and
-  names the signer.
-- **A failing provisioning check no longer asserts what it just failed.**
-  `wallet-provisioning-entries` printed "entries match committee signer
-  references" on its FAIL line, so the common mismatch — the same number of
-  entries, a different number of wallet references — looked like a pass. Both
-  checks now state what differs.
 
 ## Released versions
 

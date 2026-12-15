@@ -957,14 +957,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent could not say which duties a node client can run.** Supported
-  roles and why a duty cannot launch were visible only through the
-  assistant console query and Roles page, so a copilot could not answer
-  whether its node could serve as a notary or validator. The new
-  `get_role_capabilities` tool lists each role with its label, description,
-  signer requirement, client support and launchability with reasons, plus
-  the node current duty; no duty is changed and extra arguments are
-  refused.
+- **An agent could not read the runtime catalog profiles.** Registered
+  runtime catalogs, whether signed and when last loaded were visible only on
+  the Runtimes page, so a copilot could not explain where runtime packages
+  come from or why an install had no catalogue. The new
+  `get_runtime_catalog_profiles` tool lists each profile with id, label,
+  enabled state, source kind and remote URL or local file name, signature
+  state, public key, size limit and last load result, with no full local
+  path; extra arguments are refused and a confined credential is neither
+  offered nor allowed to call it.
 
 ### Removed
 

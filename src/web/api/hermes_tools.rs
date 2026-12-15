@@ -385,6 +385,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_runtime_catalog_profiles",
+            "description": "Read every runtime catalog profile registered in this workspace with id, label, enabled flag, source kind (remote or local) with the remote URL or local file name only, signature source kind and detail, whether a signature public key is configured, the Ed25519 public key, size limit, last load time, last signature verification state and last loaded bytes. Full local paths are not returned. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -3696,6 +3701,116 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_runtime_catalog_profiles" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_runtime_catalog_profiles").unwrap_or(
+                                    "lists every runtime catalog profile in the workspace"
+                                )
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let describe = |source: &str| {
+                    let trimmed = source.trim();
+                    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                        ("remote", Some(trimmed.to_string()), None)
+                    } else {
+                        (
+                            "local",
+                            None,
+                            std::path::Path::new(trimmed)
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .map(str::to_string),
+                        )
+                    }
+                };
+                let mut profiles = Vec::new();
+                for profile in workspace.list_runtime_catalog_profiles()? {
+                    let (source_kind, source, source_file_name) = describe(&profile.source);
+                    let (signature_source_kind, signature_source, signature_source_file_name) =
+                        match profile.signature_source.as_deref() {
+                            None => (None, None, None),
+                            Some(signature) => {
+                                let (kind, remote, file_name) = describe(signature);
+                                (Some(kind), remote, file_name)
+                            }
+                        };
+                    profiles.push(json!({
+                        "id": profile.id,
+                        "label": profile.label,
+                        "enabled": profile.enabled,
+                        "source_kind": source_kind,
+                        "source": source,
+                        "source_file_name": source_file_name,
+                        "signature_source_kind": signature_source_kind,
+                        "signature_source": signature_source,
+                        "signature_source_file_name": signature_source_file_name,
+                        "signed": profile.ed25519_public_key.is_some() || profile.signature_source.is_some(),
+                        "ed25519_public_key": profile.ed25519_public_key,
+                        "max_bytes": profile.max_bytes,
+                        "last_loaded_at_unix": profile.last_loaded_at_unix,
+                        "last_signature_verified": profile.last_signature_verified,
+                        "last_bytes": profile.last_bytes,
+                    }));
+                }
+                Ok(json!({
+                    "profile_count": profiles.len(),
+                    "profiles": profiles,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text = serde_json::to_string_pretty(&payload)
+                        .unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => {
+                    read_failed(req.id.as_ref(), "the runtime catalog profiles", &err)
+                }
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "runtime catalog profile task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -3899,6 +4014,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_workspace_backups" => "lists workspace backup archives written on this host",
         "get_workspace_jobs" => "reads the workspace background jobs and progress",
         "get_workspace_logs" => "lists every node log file state in the workspace",
+        "get_runtime_catalog_profiles" => "lists every runtime catalog profile in the workspace",
         _ => return None,
     })
 }

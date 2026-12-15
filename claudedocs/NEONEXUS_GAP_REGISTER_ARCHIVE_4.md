@@ -765,3 +765,18 @@ Nothing in this archive is open work; earlier closures stay in
   entry to exist after a successful run, and a new test under a trigger
   refusing `runtime_events` inserts requires both report files and the warning
   line. Reverted to the plain return, the warning assertion fails.
+
+### Closed in the two hundred and fifty-third round
+
+* **Supervision node start, stop and failed start swallowed a failed journal
+  write.** `launch_node`, `stop_node` and `operator_launch` recorded their
+  `node-started`, `node-restarted`, `node-stopped` and `node-start-failed`
+  events through `EngineState::journal`, whose failed write was dropped, so a
+  node page flash reported a launched, stopped or refused node with nothing in
+  the journal and no hint the entry was missing. A new `journal_note` helper
+  logs the failure and answers the note those callers append to their returned
+  message or error, which still carries the action outcome.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  starting and stopping a stub node and a refused start with a missing binary
+  all behave the same and their flashes name the missing entry. Reverted to
+  returning nothing from the helper, the start flash assertion fails.

@@ -21413,3 +21413,138 @@ fn an_agent_can_read_the_duty_capabilities_for_a_node() {
     assert_eq!(current["slug"], "validator", "{current}");
     assert_eq!(current["label"], "Consensus", "{current}");
 }
+
+#[test]
+fn an_agent_can_read_the_runtime_catalog_profiles() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let node_id = create_node(&server.db_path, "Catalog Node", 20332);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.upsert_runtime_catalog_profile(&neo_nexus::runtime::RuntimeCatalogProfile {
+        id: "cat-remote".to_string(),
+        label: "Remote Catalog".to_string(),
+        source: "https://example.com/catalog.json".to_string(),
+        signature_source: Some("https://example.com/catalog.json.sig".to_string()),
+        ed25519_public_key: Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_string()),
+        max_bytes: 2048,
+        enabled: true,
+        last_loaded_at_unix: Some(1_770_000_000),
+        last_signature_verified: Some(true),
+        last_bytes: Some(1234),
+    })
+    .expect("remote catalog");
+    repo.upsert_runtime_catalog_profile(&neo_nexus::runtime::RuntimeCatalogProfile {
+        id: "cat-local".to_string(),
+        label: "Local Catalog".to_string(),
+        source: "catalogs/main.json".to_string(),
+        signature_source: None,
+        ed25519_public_key: None,
+        max_bytes: 512,
+        enabled: false,
+        last_loaded_at_unix: None,
+        last_signature_verified: None,
+        last_bytes: None,
+    })
+    .expect("local catalog");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-catalog-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-catalog-reader",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_runtime_catalog_profiles","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_runtime_catalog_profiles"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["profile_count"], 2, "{answer}");
+    let profiles = answer["profiles"].as_array().expect("profiles");
+    let find = |id: &str| {
+        profiles
+            .iter()
+            .find(|profile| profile["id"] == id)
+            .expect("profile missing")
+    };
+    let remote = find("cat-remote");
+    assert_eq!(remote["label"], "Remote Catalog", "{remote}");
+    assert_eq!(remote["enabled"], true, "{remote}");
+    assert_eq!(remote["source_kind"], "remote", "{remote}");
+    assert_eq!(
+        remote["source"], "https://example.com/catalog.json",
+        "{remote}"
+    );
+    assert!(remote["source_file_name"].is_null(), "{remote}");
+    assert_eq!(remote["signature_source_kind"], "remote", "{remote}");
+    assert_eq!(
+        remote["signature_source"], "https://example.com/catalog.json.sig",
+        "{remote}"
+    );
+    assert_eq!(remote["signed"], true, "{remote}");
+    assert_eq!(
+        remote["ed25519_public_key"], "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "{remote}"
+    );
+    assert_eq!(remote["max_bytes"], 2048, "{remote}");
+    assert_eq!(remote["last_loaded_at_unix"], 1_770_000_000, "{remote}");
+    assert_eq!(remote["last_signature_verified"], true, "{remote}");
+    assert_eq!(remote["last_bytes"], 1234, "{remote}");
+    let local = find("cat-local");
+    assert_eq!(local["label"], "Local Catalog", "{local}");
+    assert_eq!(local["enabled"], false, "{local}");
+    assert_eq!(local["source_kind"], "local", "{local}");
+    assert!(local["source"].is_null(), "{local}");
+    assert_eq!(local["source_file_name"], "main.json", "{local}");
+    assert!(local["signature_source_kind"].is_null(), "{local}");
+    assert!(local["signature_source"].is_null(), "{local}");
+    assert_eq!(local["signed"], false, "{local}");
+    assert!(local["ed25519_public_key"].is_null(), "{local}");
+    assert_eq!(local["max_bytes"], 512, "{local}");
+    assert!(local["last_loaded_at_unix"].is_null(), "{local}");
+    assert!(local["last_bytes"].is_null(), "{local}");
+    assert!(!body.contains("catalogs/main.json"), "{body}");
+    let (status, refused_arguments) = call(&wide_secret, 3, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_runtime_catalog_profiles"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 5, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("lists every runtime catalog profile in the workspace"),
+        "{confined_call}"
+    );
+}
