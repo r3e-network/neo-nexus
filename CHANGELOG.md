@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Hermes tool answers now name an audit entry they could not write.** The
-  restart, start, stop, safety snapshot, smoke test and node RPC tools, plus
-  the healing, hold, rate-limit and budget refusals, discarded the result of
-  their journal write, so a refused insert left the action or refusal with no
-  audit trail while the model saw a plain answer. Each answer now names it.
+- **Node control actions on the web now name an audit entry they could not
+  write.** Single and batch smoke sweeps, the restart hold, runtime rebind
+  and per-node runtime preparation, grouping labels and network updates
+  discarded the result of their journal write behind a plain flash. Each now
+  keeps the completed action and appends the missing entry to its flash.
 
 ### Removed
 

@@ -9,6 +9,20 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and forty-ninth round
+
+* **A configuration reconciliation could skip the pre-overwrite backup when
+  the config could not be inspected.** The backup branch asked
+  `Path::exists()` about the config, so a metadata failure other than absence
+  read as nothing to copy and the reconcile replaced the file without saving
+  it. A helper now inspects the file with `fs::metadata`: an existing file is
+  backed up, NotFound means there is nothing to copy, and any other failure
+  stops the reconcile with the path and reason.
+* **One test pins it**: a unit test passes NotFound, PermissionDenied with
+  backups disabled, and PermissionDenied with backups enabled to the helper and
+  requires the skip, the skip and the error naming the path and reason.
+  Reverted, the last case returns false.
+
 ### Closed in the hundred and fiftieth round
 
 * **A release package input whose metadata could not be read was reported as a

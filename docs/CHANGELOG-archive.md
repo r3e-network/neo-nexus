@@ -396,6 +396,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   node answered was written with the result discarded, so a refused insert
   left an accepted, refused or unknown outcome unrecorded and an ordinary
   answer. The reply now keeps the node outcome and names the missing entry.
+- **Hermes tool answers now name an audit entry they could not write.** The
+  restart, start, stop, safety snapshot, smoke test and node RPC tools, plus
+  the healing, hold, rate-limit and budget refusals, discarded the result of
+  their journal write, so a refused insert left the action or refusal with no
+  audit trail while the model saw a plain answer. Each answer now names it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

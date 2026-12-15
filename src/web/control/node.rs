@@ -54,6 +54,21 @@ where
     super::blocking(work).await
 }
 
+/// Record an audit entry for a node control action, answering the note to
+/// append to its answer when it could not be written. The action itself has
+/// already happened; the answer names the missing entry instead of dropping it.
+fn journal_note(state: &WebState, event: NewRuntimeEvent) -> Option<String> {
+    match state.commands.record_event(event) {
+        Ok(_) => None,
+        Err(error) => {
+            log::warn!("node control action was not journalled: {error}");
+            Some(format!(
+                " — the journal entry could not be recorded: {error}"
+            ))
+        }
+    }
+}
+
 pub async fn smoke_test_node(State(state): State<WebState>, Path(id): Path<String>) -> Response {
     // First load the node synchronously
     let node = match load_node(&state.workspace, &id) {
@@ -83,19 +98,24 @@ pub async fn smoke_test_node(State(state): State<WebState>, Path(id): Path<Strin
         }
     };
 
-    let message = format!(
+    let mut message = format!(
         "runtime smoke test {} — {}",
         report.status.label(),
         report.message
     );
 
-    let _ = state.commands.record_event(NewRuntimeEvent {
-        node_id: Some(id.clone()),
-        node_name: Some(node.name.clone()),
-        kind: EventKind::RuntimeSmokeTested,
-        severity: report.status.journal_severity(),
-        message: message.clone(),
-    });
+    if let Some(note) = journal_note(
+        &state,
+        NewRuntimeEvent {
+            node_id: Some(id.clone()),
+            node_name: Some(node.name.clone()),
+            kind: EventKind::RuntimeSmokeTested,
+            severity: report.status.journal_severity(),
+            message: message.clone(),
+        },
+    ) {
+        message.push_str(&note);
+    }
 
     let flash = match report.status {
         RuntimeSmokeStatus::Passed => html::Flash::ok(message),
@@ -191,6 +211,7 @@ pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): Raw
     let mut successes = 0;
     let mut reviews = 0;
     let mut failures = 0;
+    let mut journal_suffix = String::new();
     for id in &node_ids {
         let node = match nodes_by_id.get(id).cloned() {
             Some(node) => node,
@@ -231,17 +252,24 @@ pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): Raw
                 .map_err(|e| anyhow::anyhow!("smoke test task failed: {e}"));
                 match report_res {
                     Ok(report) => {
-                        let _ = state.commands.record_event(NewRuntimeEvent {
-                            node_id: Some(id.clone()),
-                            node_name: Some(node_name),
-                            kind: EventKind::RuntimeSmokeTested,
-                            severity: report.status.journal_severity(),
-                            message: format!(
-                                "Batch smoke test: {} — {}",
-                                report.status.label(),
-                                report.message
-                            ),
-                        });
+                        if let Some(note) = journal_note(
+                            &state,
+                            NewRuntimeEvent {
+                                node_id: Some(id.clone()),
+                                node_name: Some(node_name),
+                                kind: EventKind::RuntimeSmokeTested,
+                                severity: report.status.journal_severity(),
+                                message: format!(
+                                    "Batch smoke test: {} — {}",
+                                    report.status.label(),
+                                    report.message
+                                ),
+                            },
+                        ) {
+                            if journal_suffix.is_empty() {
+                                journal_suffix = note;
+                            }
+                        }
                         // A sweep that answered without identifying the
                         // runtime is neither a success nor a failure, and
                         // counting it as either hides it in the tally.
@@ -288,7 +316,7 @@ pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): Raw
         String::new()
     };
     let msg = format!(
-        "Batch action '{action_slug}' executed on {} instances: {successes} succeeded{review_clause}, {failures} failed",
+        "Batch action '{action_slug}' executed on {} instances: {successes} succeeded{review_clause}, {failures} failed{journal_suffix}",
         node_ids.len()
     );
     // A batch that failed on any instance is a batch that partly failed, and
@@ -450,7 +478,7 @@ pub async fn toggle_restart_hold(
                 "held from the node page",
                 crate::web::time::now_unix(),
             )?;
-            journal_hold(
+            let note = journal_hold(
                 &state,
                 &node,
                 format!(
@@ -458,17 +486,22 @@ pub async fn toggle_restart_hold(
                     node.name
                 ),
             );
-            Ok(format!("{} will not be restarted automatically", node.name))
+            Ok(format!(
+                "{} will not be restarted automatically{}",
+                node.name,
+                note.unwrap_or_default()
+            ))
         } else {
             state.commands.release_node_restarts(&node.id)?;
-            journal_hold(
+            let note = journal_hold(
                 &state,
                 &node,
                 format!("automatic restart resumed for {}", node.name),
             );
             Ok(format!(
-                "{} follows the workspace restart policy again",
-                node.name
+                "{} follows the workspace restart policy again{}",
+                node.name,
+                note.unwrap_or_default()
             ))
         }
     })();
@@ -479,14 +512,21 @@ pub async fn toggle_restart_hold(
     back_to_node(&node_id, &flash)
 }
 
-fn journal_hold(state: &WebState, node: &crate::types::NodeConfig, message: String) {
-    let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
-        node_id: Some(node.id.clone()),
-        node_name: Some(node.name.clone()),
-        kind: crate::events::EventKind::WatchdogPolicyUpdated,
-        severity: crate::events::EventSeverity::Info,
-        message,
-    });
+fn journal_hold(
+    state: &WebState,
+    node: &crate::types::NodeConfig,
+    message: String,
+) -> Option<String> {
+    journal_note(
+        state,
+        crate::events::NewRuntimeEvent {
+            node_id: Some(node.id.clone()),
+            node_name: Some(node.name.clone()),
+            kind: crate::events::EventKind::WatchdogPolicyUpdated,
+            severity: crate::events::EventSeverity::Info,
+            message,
+        },
+    )
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -531,19 +571,24 @@ pub async fn rebind_node_runtime(
                 .engine_state()
                 .repository
                 .bind_installation(&node, &inst)?;
-            let message = format!(
+            let mut message = format!(
                 "{} rebound to {} ({})",
                 node.name,
                 inst.version,
                 inst.binary_path.display()
             );
-            let _ = state.commands.record_event(NewRuntimeEvent {
-                node_id: Some(node.id.clone()),
-                node_name: Some(node.name.clone()),
-                kind: EventKind::NodeUpdated,
-                severity: EventSeverity::Info,
-                message: message.clone(),
-            });
+            if let Some(note) = journal_note(
+                &state,
+                NewRuntimeEvent {
+                    node_id: Some(node.id.clone()),
+                    node_name: Some(node.name.clone()),
+                    kind: EventKind::NodeUpdated,
+                    severity: EventSeverity::Info,
+                    message: message.clone(),
+                },
+            ) {
+                message.push_str(&note);
+            }
             Ok(message)
         })();
         let flash = match outcome {
@@ -611,7 +656,7 @@ pub async fn prepare_node_runtime_root(
                     node.binary_path.display()
                 );
             }
-            let message = format!(
+            let mut message = format!(
                 "{} now uses a per-node neo-cli runtime at {} ({} files copied, {} bytes; {} existing files reused, {} kept untouched)",
                 node.name,
                 updated.binary_path.display(),
@@ -620,13 +665,18 @@ pub async fn prepare_node_runtime_root(
                 receipt.reused_files,
                 receipt.preserved_files
             );
-            let _ = state.commands.record_event(NewRuntimeEvent {
-                node_id: Some(node.id.clone()),
-                node_name: Some(node.name.clone()),
-                kind: EventKind::NodeUpdated,
-                severity: EventSeverity::Info,
-                message: message.clone(),
-            });
+            if let Some(note) = journal_note(
+                &state,
+                NewRuntimeEvent {
+                    node_id: Some(node.id.clone()),
+                    node_name: Some(node.name.clone()),
+                    kind: EventKind::NodeUpdated,
+                    severity: EventSeverity::Info,
+                    message: message.clone(),
+                },
+            ) {
+                message.push_str(&note);
+            }
             Ok(message)
         })();
         let flash = match outcome {
@@ -666,7 +716,7 @@ pub async fn update_node_labels(
             let labels =
                 crate::types::NodeLabels::parse(&input.environment, &input.owner, &input.tags)?;
             state.commands.save_node_labels(&node.id, &labels)?;
-            let message = if labels.is_empty() {
+            let mut message = if labels.is_empty() {
                 format!("Cleared grouping labels for {}.", node.name)
             } else {
                 format!(
@@ -689,13 +739,18 @@ pub async fn update_node_labels(
                     }
                 )
             };
-            let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
-                node_id: Some(node.id.clone()),
-                node_name: Some(node.name.clone()),
-                kind: crate::events::EventKind::NodeUpdated,
-                severity: crate::events::EventSeverity::Info,
-                message: message.clone(),
-            });
+            if let Some(note) = journal_note(
+                &state,
+                crate::events::NewRuntimeEvent {
+                    node_id: Some(node.id.clone()),
+                    node_name: Some(node.name.clone()),
+                    kind: crate::events::EventKind::NodeUpdated,
+                    severity: crate::events::EventSeverity::Info,
+                    message: message.clone(),
+                },
+            ) {
+                message.push_str(&note);
+            }
             Ok(message)
         })();
         let target = format!("/nodes/{}?tab=tab-tags", html::urlencoding_lite(&node_id));
@@ -772,17 +827,22 @@ pub async fn update_node_network(
             } else {
                 format!("RPC :{}", validated.rpc_port)
             };
-            let message = format!(
+            let mut message = format!(
                 "{} network updated — {}, P2P :{}, {}",
                 node.name, validated.network, validated.p2p_port, rpc_desc
             );
-            let _ = state.commands.record_event(NewRuntimeEvent {
-                node_id: Some(node.id.clone()),
-                node_name: Some(node.name.clone()),
-                kind: EventKind::NodeUpdated,
-                severity: EventSeverity::Info,
-                message: message.clone(),
-            });
+            if let Some(note) = journal_note(
+                &state,
+                NewRuntimeEvent {
+                    node_id: Some(node.id.clone()),
+                    node_name: Some(node.name.clone()),
+                    kind: EventKind::NodeUpdated,
+                    severity: EventSeverity::Info,
+                    message: message.clone(),
+                },
+            ) {
+                message.push_str(&note);
+            }
             Ok(message)
         })();
         let flash = match outcome {

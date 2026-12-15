@@ -11424,6 +11424,85 @@ fn a_wallet_delete_against_an_unreadable_workspace_is_not_a_404() {
     let response = post_form_as(&http, &session, &format!("{base}/wallets/ops/delete"), "");
     assert_eq!(response.status(), 500);
 }
+/// Node control actions still complete when the journal insert fails, but
+/// their flashes must name the missing entry.
+#[test]
+fn node_control_actions_name_a_missing_journal_entry() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let id = create_node(&server.db_path, "journal-control", 33932);
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+
+    let labels = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{id}/labels"),
+        "environment=Production&owner=alice&tags=validator",
+    );
+    assert_eq!(labels.status(), 303);
+    let location = labels.header("location").unwrap_or("");
+    assert!(location.contains("Saved%20grouping%20labels"), "{location}");
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    assert_eq!(repo.load_node_labels(&id).expect("labels").owner, "alice");
+
+    let hold = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{id}/restart-hold"),
+        "hold=yes",
+    );
+    assert_eq!(hold.status(), 303);
+    let location = hold.header("location").unwrap_or("");
+    assert!(
+        location.contains("will%20not%20be%20restarted%20automatically"),
+        "{location}"
+    );
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+    assert!(repo.node_restart_hold(&id).expect("hold").is_some());
+
+    let network = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{id}/network"),
+        "network=testnet&p2p_port=33943&rpc_configured=1&enable_rpc=1&rpc_port=33942&ws_port=",
+    );
+    assert_eq!(network.status(), 303);
+    let location = network.header("location").unwrap_or("");
+    assert!(location.contains("network%20updated"), "{location}");
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+
+    let smoke = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{id}/smoke-test"),
+        "",
+    );
+    assert_eq!(smoke.status(), 303);
+    let location = smoke.header("location").unwrap_or("");
+    assert!(location.contains("runtime%20smoke%20test"), "{location}");
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+}
 /// A wallet import, wallet delete and config export still complete when the
 /// journal insert fails, but their flashes must name the missing entry.
 #[test]

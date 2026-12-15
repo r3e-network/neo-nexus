@@ -462,19 +462,19 @@ Nothing in them is open work.
   published name and requires `publish_staged` to refuse while keeping the link,
   and another passes NotFound and PermissionDenied metadata to the classifier.
   Reverted to `exists()`, both fail.
-### Closed in the hundred and forty-ninth round
+### Closed in the two hundred and forty-fifth round
 
-* **A configuration reconciliation could skip the pre-overwrite backup when
-  the config could not be inspected.** The backup branch asked
-  `Path::exists()` about the config, so a metadata failure other than absence
-  read as nothing to copy and the reconcile replaced the file without saving
-  it. A helper now inspects the file with `fs::metadata`: an existing file is
-  backed up, NotFound means there is nothing to copy, and any other failure
-  stops the reconcile with the path and reason.
-* **One test pins it**: a unit test passes NotFound, PermissionDenied with
-  backups disabled, and PermissionDenied with backups enabled to the helper and
-  requires the skip, the skip and the error naming the path and reason.
-  Reverted, the last case returns false.
+* **Node control actions on the web swallowed a failed journal write.** The
+  single and batch smoke sweeps, the restart hold toggle, runtime rebind,
+  per-node runtime preparation, grouping label saves and network updates
+  recorded their audit event with `let _ =`, so a refused insert still showed
+  a plain success flash with nothing in the journal. Each now logs the error
+  and appends the missing entry to its flash while keeping the completed
+  action.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  label saving, the restart hold, a network update and a smoke sweep all
+  complete and name the missing entry in their flashes. Replaced by a helper
+  that returns nothing, the label flash assertion fails.
 ### Closed in the two hundred and forty-fourth round
 
 * **Hermes tool answers swallowed a failed journal write.** Restart, start,
