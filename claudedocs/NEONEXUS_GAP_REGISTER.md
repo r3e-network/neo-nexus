@@ -671,6 +671,21 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundredth round
+
+* **The agent configuration tool did not report identity bindings or watches.**
+  `get_node_config` showed labels, signer lease, hold and pin but not the
+  node's inspection source, identity witness or identity watch list, so a
+  copilot could not explain who verifies identity for this node. All three are
+  now returned: the source and witness report configured state, chain magic and
+  liveness, with the other instance's id and name hidden from a confined
+  credential, and identity watches list duty and fingerprint; a failed read is
+  an error and the tool description and agent API docs name the fields.
+* **One web test pins it**: a node with both bindings and a watch is read
+  through confined and operator callers; the confined answer hides the other
+  instances' ids and names while the operator answer carries them. Reverted to
+  hiding the fields, the test fails.
+
 ### Closed in the hundred and ninety-ninth round
 
 * **The fleet API did not report a node's restart hold or runtime pin.** The
@@ -979,13 +994,3 @@ Nothing in them is open work.
   `data_directory: null` and `data_directory_known: true` with no
   `Data_LevelDB_` path, while the operator answer carries the resolved path.
   Reverted, the test fails.
-### Closed in the hundred and seventy-seventh round
-
-* **A historical backfill diagnostic hid why its snapshot was unavailable.**
-  `diagnostic` folded `snapshot` into `None` with `.ok()`, so an uninspectable
-  cache path, a missing network cache or a mismatched target all read as the
-  same generic notice. It now distinguishes the snapshot error or target
-  mismatch and includes that reason in the notice and action shown to the
-  operator and agent.
-* **One unit test pins it**: a job whose shared cache path is a directory
-  reports "共享区块库路径不是普通文件" in its diagnostic. Reverted, the test fails.

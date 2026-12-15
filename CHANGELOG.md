@@ -953,12 +953,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `ws_port` independently of HTTP RPC. The row now reports the configured
   port (or `Not configured` when none), so an operator can see the listener a
   node will open.
-- **The fleet API did not report a node's restart hold or runtime pin.** The
-  node page and agent configuration tool exposed both guardrails, while
-  `/api/fleet` returned only labels and signer binding, so external monitors
-  could not tell a held or pinned node from a free one. Fleet nodes now carry
-  `restart_hold` and `version_pin` (null when unset), a failed read answers 500
-  instead of nulls, and the OpenAPI schema describes both fields.
+- **The agent configuration tool did not report identity bindings or watches.**
+  `get_node_config` showed labels, signer lease, hold and pin but not the
+  node's inspection source, identity witness or identity watch list, so a
+  copilot could not explain who verifies identity for this node. All three are
+  now returned: the source and witness report configured state, chain magic and
+  liveness, with the other instance's id and name hidden from a confined
+  credential, and identity watches list duty and fingerprint; a failed read is
+  an error and the tool description names the fields.
 
 ### Removed
 

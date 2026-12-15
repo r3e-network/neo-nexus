@@ -11877,6 +11877,53 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
             rusqlite::params![node.id, "rollback", 1_700_000_100_i64, "pin-rev"],
         )
         .expect("pin runtime");
+    let inspection = repository
+        .create_node(NewNode {
+            name: "identity-inspection".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-go"),
+            args: Vec::new(),
+            runtime_version: "3.9.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32742,
+            p2p_port: 32743,
+            ws_port: None,
+        })
+        .expect("inspection node");
+    let witness = repository
+        .create_node(NewNode {
+            name: "identity-witness".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-go"),
+            args: Vec::new(),
+            runtime_version: "3.9.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32752,
+            p2p_port: 32753,
+            ws_port: None,
+        })
+        .expect("witness node");
+    let guard_db = rusqlite::Connection::open(&server.db_path).expect("workspace database");
+    guard_db
+        .execute(
+            "INSERT INTO inspection_sources(node_id, source_id, magic, genesis, generation) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![node.id, inspection.id, 1_234_567_i64, "0xabc123", "gen-1"],
+        )
+        .expect("inspection source");
+    guard_db
+        .execute(
+            "INSERT INTO identity_witnesses(node_id, source_id, magic, genesis, generation) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![node.id, witness.id, 1_234_567_i64, "0xabc123", "gen-2"],
+        )
+        .expect("identity witness");
+    guard_db
+        .execute(
+            "INSERT INTO identity_watches(node_id, duty, fingerprint) VALUES (?1, ?2, ?3)",
+            rusqlite::params![node.id, "committee", "0123456789abcdef0123456789abcdef"],
+        )
+        .expect("identity watch");
     let secret = repository
         .create_api_token(
             "agent-path-probe",
@@ -11943,6 +11990,31 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
         confined_config["version_pin"]["at_unix"],
         serde_json::json!(1_700_000_100_u64)
     );
+    assert_eq!(confined_config["inspection_source"]["configured"], true);
+    assert!(
+        confined_config["inspection_source"]["source_id"].is_null()
+            && confined_config["inspection_source"]["source_name"].is_null(),
+        "a confined credential must not be told the other instance serving as inspection source: {body}"
+    );
+    assert_eq!(
+        confined_config["inspection_source"]["network_magic"],
+        serde_json::json!(1_234_567_u64)
+    );
+    assert_eq!(confined_config["inspection_source"]["running"], false);
+    assert_eq!(confined_config["identity_witness"]["configured"], true);
+    assert!(
+        confined_config["identity_witness"]["source_id"].is_null()
+            && confined_config["identity_witness"]["source_name"].is_null(),
+        "a confined credential must not be told the other instance serving as identity witness: {body}"
+    );
+    assert_eq!(
+        confined_config["identity_watches"],
+        serde_json::json!([{
+            "duty": "committee",
+            "fingerprint": "0123456789abcdef0123456789abcdef"
+        }]),
+        "the node's own identity watch list must reach the agent: {body}"
+    );
     assert!(
         !body.contains("Data_LevelDB_"),
         "a confined credential was told the host data directory: {body}"
@@ -11987,6 +12059,20 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
         "operator inspection"
     );
     assert_eq!(operator_config["version_pin"]["reason"], "rollback");
+    assert_eq!(
+        operator_config["inspection_source"]["source_id"],
+        inspection.id
+    );
+    assert_eq!(
+        operator_config["inspection_source"]["source_name"],
+        "identity-inspection"
+    );
+    assert_eq!(operator_config["identity_witness"]["source_id"], witness.id);
+    assert_eq!(
+        operator_config["identity_witness"]["source_name"],
+        "identity-witness"
+    );
+    assert_eq!(operator_config["identity_watches"][0]["duty"], "committee");
 }
 
 /// The configuration object a `get_node_config` answer carries.

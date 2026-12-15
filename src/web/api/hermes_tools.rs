@@ -70,7 +70,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name": "get_node_config",
-            "description": "Inspect declarative configuration, role, ports, network, storage engine, chain data directory when resolvable, grouping labels, signer lease, automatic-restart hold and runtime version pin for this node, with the copilot enrolment, the last heartbeat this console recorded and whether the agent still counts as alive. A credential confined to one instance receives the binary's file name and no host paths.",
+            "description": "Inspect declarative configuration, role, ports, network, storage engine, chain data directory when resolvable, grouping labels, signer lease, automatic-restart hold, runtime version pin, inspection source, identity witness and identity watches for this node, with the copilot enrolment, the last heartbeat this console recorded and whether the agent still counts as alive. A credential confined to one instance receives the binary's file name and no host paths, and is not told the id or name of another instance serving as an inspection source or identity witness.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -349,6 +349,36 @@ const BUDGETED_TOOLS: &[&str] = &[
     "propose_skill",
     "record_skill_outcome",
 ];
+
+/// What an agent may learn about an inspection source or identity witness.
+///
+/// A confined credential belongs to one instance; naming the other instance a
+/// check depends on would leak a node the credential may not address. It still
+/// learns whether a binding exists, its chain magic and whether the source is
+/// currently running, which is what the checks need to be explained.
+fn identity_source_view(
+    source: Option<&crate::core::inspection::Source>,
+    confined: bool,
+) -> serde_json::Value {
+    let Some(source) = source else {
+        return serde_json::Value::Null;
+    };
+    serde_json::json!({
+        "configured": true,
+        "source_id": if confined {
+            serde_json::Value::Null
+        } else {
+            serde_json::Value::String(source.id.clone())
+        },
+        "source_name": if confined {
+            serde_json::Value::Null
+        } else {
+            serde_json::Value::String(source.name.clone())
+        },
+        "network_magic": source.magic,
+        "running": source.running,
+    })
+}
 
 /// `tools/call`: run one tool by name.
 ///
@@ -740,9 +770,22 @@ pub(super) async fn call(
                 Ok(hold) => hold,
                 Err(err) => return read_failed(req.id.as_ref(), "the restart hold", &err),
             };
-            let version_pin = match state.engine_state().repository.runtime_pin(&node.id) {
+            let engine = state.engine_state();
+            let version_pin = match engine.repository.runtime_pin(&node.id) {
                 Ok(pin) => pin,
                 Err(err) => return read_failed(req.id.as_ref(), "the runtime pin", &err),
+            };
+            let inspection_source = match engine.repository.inspection_source(&node.id) {
+                Ok(source) => source,
+                Err(err) => return read_failed(req.id.as_ref(), "the inspection source", &err),
+            };
+            let identity_witness = match engine.repository.identity_witness(&node.id) {
+                Ok(witness) => witness,
+                Err(err) => return read_failed(req.id.as_ref(), "the identity witness", &err),
+            };
+            let identity_watches = match engine.repository.identity_watches(&node.id) {
+                Ok(watches) => watches,
+                Err(err) => return read_failed(req.id.as_ref(), "the identity watches", &err),
             };
             let (data_directory_known, data_directory_path) =
                 match crate::types::node_workspace_path(
@@ -803,6 +846,17 @@ pub(super) async fn call(
                         "at_unix": pin.at_unix,
                     })
                 }),
+                "inspection_source": identity_source_view(inspection_source.as_ref(), confined),
+                "identity_witness": identity_source_view(identity_witness.as_ref(), confined),
+                "identity_watches": identity_watches
+                    .iter()
+                    .map(|watch| {
+                        serde_json::json!({
+                            "duty": watch.duty.slug(),
+                            "fingerprint": watch.fingerprint,
+                        })
+                    })
+                    .collect::<Vec<_>>(),
                 "hermes_copilot": assoc.map(|a| {
                     // The console already decides whether this agent counts as
                     // alive — the instance page, the fleet list and the agent

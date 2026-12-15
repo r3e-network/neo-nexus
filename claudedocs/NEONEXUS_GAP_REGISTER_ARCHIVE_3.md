@@ -9,6 +9,17 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and seventy-seventh round
+
+* **A historical backfill diagnostic hid why its snapshot was unavailable.**
+  `diagnostic` folded `snapshot` into `None` with `.ok()`, so an uninspectable
+  cache path, a missing network cache or a mismatched target all read as the
+  same generic notice. It now distinguishes the snapshot error or target
+  mismatch and includes that reason in the notice and action shown to the
+  operator and agent.
+* **One unit test pins it**: a job whose shared cache path is a directory
+  reports "共享区块库路径不是普通文件" in its diagnostic. Reverted, the test fails.
+
 ### Closed in the hundred and seventy-sixth round
 
 * **The instance details did not show which chain data directory a node uses.**

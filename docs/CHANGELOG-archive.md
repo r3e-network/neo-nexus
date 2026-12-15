@@ -173,6 +173,12 @@ limit; the newest unreleased entries stay in that file.
   returned (`restart_hold` with time and reason, `version_pin` with reason and
   time) for confined and operator callers, a failed read is an error rather
   than null, and the tool description names them.
+- **The fleet API did not report a node's restart hold or runtime pin.** The
+  node page and agent configuration tool exposed both guardrails, while
+  `/api/fleet` returned only labels and signer binding, so external monitors
+  could not tell a held or pinned node from a free one. Fleet nodes now carry
+  `restart_hold` and `version_pin` (null when unset), a failed read answers 500
+  instead of nulls, and the OpenAPI schema describes both fields.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
