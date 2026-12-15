@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::core::operations::NewRuntimeEvent;
+
 pub(in crate::cli::actions) fn export_event_journal_text(args: &[String]) -> Result<String> {
     if args.len() < 4 {
         anyhow::bail!("usage: neo-nexus --export-event-journal <neonexus.db> <output-dir> [limit] [info|warning|critical|all] [query...]");
@@ -16,15 +18,55 @@ pub(in crate::cli::actions) fn export_event_journal_text(args: &[String]) -> Res
     let events = repository
         .list_events(filter.clone())
         .with_context(|| format!("failed to export runtime events from {}", db_path.display()))?;
-    let export = EventJournalReporter::write(
+    let result = EventJournalReporter::write(
         output_dir,
         &db_path,
         events,
         matched_event_count,
         &filter,
         env!("CARGO_PKG_VERSION"),
-    )?;
-    Ok(export.to_cli_text())
+    );
+    // The Web export already journals its own run. The CLI export took a copy
+    // of the audit trail and left no mark in it; now both outcomes are
+    // recorded, and a failed write is named instead of hiding the export.
+    match result {
+        Ok(export) => {
+            let mut text = export.to_cli_text();
+            if let Err(error) = repository.record_event(NewRuntimeEvent {
+                node_id: None,
+                node_name: None,
+                kind: EventKind::EventJournalExported,
+                severity: EventSeverity::Info,
+                message: format!(
+                    "journal exported — {} of {} matched events written to {}",
+                    export.report.exported_event_count,
+                    export.report.matched_event_count,
+                    export.json_path.display()
+                ),
+            }) {
+                log::warn!("event journal export was not journalled: {error}");
+                text.push_str(&format!(
+                    "warning: the journal entry could not be recorded: {error}\n"
+                ));
+            }
+            Ok(text)
+        }
+        Err(error) => {
+            if let Err(write_error) = repository.record_event(NewRuntimeEvent {
+                node_id: None,
+                node_name: None,
+                kind: EventKind::EventJournalExported,
+                severity: EventSeverity::Warning,
+                message: format!("journal export failed: {error:#}"),
+            }) {
+                log::warn!("failed event journal export was not journalled: {write_error}");
+                return Err(error.context(format!(
+                    "warning: the journal entry could not be recorded: {write_error}"
+                )));
+            }
+            Err(error)
+        }
+    }
 }
 
 pub(in crate::cli::actions) fn export_support_bundle_text(args: &[String]) -> Result<String> {

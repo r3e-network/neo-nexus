@@ -368,18 +368,20 @@ Nothing in them is open work.
   directory that cannot be inspected and requires an error that names the path
   and says it could not be inspected. Reverted, the allocator returns the first
   candidate.
-### Closed in the hundred and forty-second round
+### Closed in the two hundred and fifty-second round
 
-* **A CI workflow path whose check failed was reported as missing.**
-  `CiPolicyChecker::check_at` asked `Path::is_file()` about the workflow path,
-  so a permission refusal or malformed path printed the same does not exist
-  message as a typo, and a directory was called absent too. It now reads the
-  metadata once: a file proceeds, another kind says it is not a regular file,
-  NotFound keeps the does-not-exist wording, and any other failure names the
-  inspection error.
-* **One test pins it**: an acceptance test checks a NUL path, a directory and a
-  missing path and requires the three distinct messages. Reverted, the NUL
-  path says does not exist.
+* **The CLI event journal export left no mark in the audit trail.** The Web
+  export recorded `event-journal-exported` for both outcomes after it was
+  fixed, but `--export-event-journal` still wrote its report files and
+  returned without journalling. The CLI now records the export (exported and
+  matched counts with the JSON path) once the files are written, records a
+  failed export with its error, and when the journal write itself fails it
+  appends the missing entry to the output or names it in the returned error
+  while keeping the report files.
+* **Two unit tests pin it**: the existing export test requires the journal
+  entry to exist after a successful run, and a new test under a trigger
+  refusing `runtime_events` inserts requires both report files and the warning
+  line. Reverted to the plain return, the warning assertion fails.
 ### Closed in the two hundred and fifty-first round
 
 * **The instance list silently ignored filter values it could not decode.**

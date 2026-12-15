@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The instance list no longer ignores a filter value it cannot decode.**
-  Unknown status, network or client query values were dropped while the URL
-  still carried the filter, so the list showed the whole fleet as if it had
-  matched. Such a value now warns with the accepted choices and lists no
-  instance until the filter is corrected.
+- **The CLI event journal export now journals its own run.**
+  `--export-event-journal` took a copy of the audit trail and left no mark in
+  it, while the Web export already recorded `event-journal-exported`. The CLI
+  now records the export (success or failure) and names a failed journal write
+  in its output or error without losing the report files.
 
 ### Removed
 

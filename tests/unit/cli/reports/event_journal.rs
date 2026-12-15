@@ -1,5 +1,44 @@
 use super::super::*;
 
+/// A CLI export whose journal entry cannot be written still writes both report
+/// files and names the missing entry in its output.
+#[test]
+fn event_journal_cli_reports_a_missing_journal_entry() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let report_dir = temp_dir.path().join("events");
+    let repository = Repository::open(&db_path)?;
+    repository.record_event_at(
+        NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::NodeStarted,
+            severity: EventSeverity::Info,
+            message: "node started".to_string(),
+        },
+        1_800_000_001,
+    )?;
+    drop(repository);
+    rusqlite::Connection::open(&db_path)?.execute(
+        "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        [],
+    )?;
+    let db_arg = db_path.display().to_string();
+    let report_arg = report_dir.display().to_string();
+    let action = action_from_args(["neo-nexus", "--export-event-journal", &db_arg, &report_arg])?;
+    let CliAction::Print(text) = action else {
+        anyhow::bail!("expected a printed export report");
+    };
+    assert!(text.contains("event-journal-report: ok"), "{text}");
+    assert!(
+        text.contains("warning: the journal entry could not be recorded"),
+        "{text}"
+    );
+    assert!(text.contains("journal unavailable test"), "{text}");
+    assert_eq!(std::fs::read_dir(&report_dir)?.count(), 2);
+    Ok(())
+}
+
 #[test]
 fn event_journal_report_cli_writes_text_and_json_evidence() -> Result<()> {
     let temp_dir = tempfile::tempdir()?;
@@ -43,6 +82,13 @@ fn event_journal_report_cli_writes_text_and_json_evidence() -> Result<()> {
 
     assert!(
         matches!(action, CliAction::Print(text) if text.contains("event-journal-report: ok") && text.contains("filter-severity: warning") && text.contains("filter-query: restart") && text.contains("matched-events: 1") && text.contains("exported-events: 1") && text.contains("report-text:") && text.contains("report-json:"))
+    );
+    let journalled = Repository::open(&db_path)?.list_recent_events(10)?;
+    assert!(
+        journalled
+            .iter()
+            .any(|event| event.kind == EventKind::EventJournalExported),
+        "the CLI export must journal its own run"
     );
     let report_files = std::fs::read_dir(&report_dir)?
         .map(|entry| entry.map(|entry| entry.path()))
