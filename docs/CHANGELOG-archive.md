@@ -476,6 +476,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   was also refused, the failure was marked as announced anyway, so the outage
   went unrecorded until the policy could be read again. The entry is now
   retried on each tick until the journal accepts it, logging each attempt.
+- **A rejected verified replica names an unrecorded rejection.** When a
+  replica build failed and the `replica-rejected` journal write was refused,
+  the refusal was discarded and the operator saw only the build error. The
+  error now keeps that reason and states that the rejection was not recorded,
+  while the replica stays unpublished either way.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

@@ -217,6 +217,11 @@ pub(super) struct LoopState {
     /// Whether the outage entry for this failure was actually written. A
     /// failed journal write leaves it false so the next tick retries.
     policy_failure_journalled: bool,
+    /// Stopped rows whose recorded process identity could not be cleared after
+    /// the process exited. The exit was reaped, so nothing else would retry;
+    /// each tick tries again until the row settles or another controller moves
+    /// it on.
+    pub(super) pending_pid_clears: Vec<(String, u32)>,
 }
 
 impl LoopState {
@@ -238,6 +243,7 @@ impl LoopState {
             policy_never_read,
             policy_read_failing: false,
             policy_failure_journalled: false,
+            pending_pid_clears: Vec::new(),
         }
     }
 

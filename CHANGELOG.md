@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A rejected verified replica names an unrecorded rejection.** When a
-  replica build failed and the `replica-rejected` journal write was refused,
-  the refusal was discarded and the operator saw only the build error. The
-  error now keeps that reason and states that the rejection was not recorded,
-  while the replica stays unpublished either way.
+- **A stopped row whose dead pid could not be cleared is retried and named.**
+  When a process exited after a stop request and the write clearing its
+  recorded pid failed, it was dropped: the row named a dead process and could
+  block launches of nodes sharing its signer key. A warning entry names the
+  failure, and each sweep retries until the row settles or another moves it on.
 
 ### Removed
 

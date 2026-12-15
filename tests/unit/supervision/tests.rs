@@ -630,3 +630,81 @@ fn an_unreported_policy_read_failure_is_retried_until_journalled() -> anyhow::Re
     assert_eq!(count(), 1, "one entry per outage");
     Ok(())
 }
+
+#[test]
+fn a_stopped_row_whose_dead_pid_cannot_be_cleared_is_retried_until_settled() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let (state, node) = log_collection_state(directory.path());
+    let repo = &state.repository;
+    let binary = crate::stub_runtime::clean_late_runtime_binary();
+    let node = repo.rebind_node_runtime(&node.id, binary, vec![])?;
+    launch_node(&state, &node, LaunchAction::Start)?;
+    let running = repo.node_by_name_or_id(&node.id)?;
+    let pid = running.pid.expect("a launched node records its process");
+    // Another controller asked for a stop; the process has not exited yet.
+    repo.update_node_status(&node.id, NodeStatus::Stopped, Some(pid))?;
+    rusqlite::Connection::open(repo.db_path())?.execute_batch(
+        "CREATE TRIGGER refuse_pid_clear BEFORE UPDATE ON nodes WHEN NEW.status = 'stopped' AND NEW.pid IS NULL BEGIN SELECT RAISE(ABORT, 'pid clear unavailable test'); END",
+    )?;
+    let mut loop_state = LoopState::with_policy(
+        RestartPolicy::with_enabled(true, 3, Duration::from_secs(1), Duration::from_secs(4)),
+        false,
+    );
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let mut reaped = false;
+    while Instant::now() < deadline {
+        loop_state.reconcile_exits(&state);
+        let node_now = repo.node_by_name_or_id(&node.id)?;
+        if !state.supervisor().is_managing(&node.id) && node_now.pid == Some(pid) {
+            reaped = true;
+        }
+        if reaped
+            && repo.list_recent_events(30)?.iter().any(|event| {
+                event.kind == EventKind::NodeExited
+                    && event
+                        .message
+                        .contains("could not clear its recorded process identity")
+            })
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert!(reaped, "the process should have exited and been reaped");
+    let events = repo.list_recent_events(30)?;
+    let warning = events
+        .iter()
+        .find(|event| {
+            event.kind == EventKind::NodeExited
+                && event
+                    .message
+                    .contains("could not clear its recorded process identity")
+        })
+        .expect("the refusal is journalled");
+    assert!(
+        warning.message.contains("pid clear unavailable test"),
+        "{}",
+        warning.message
+    );
+    assert!(
+        warning.message.contains("will retry"),
+        "{}",
+        warning.message
+    );
+    assert_eq!(
+        repo.node_by_name_or_id(&node.id)?.pid,
+        Some(pid),
+        "the refused clear leaves the stale pid while the trigger stands"
+    );
+    rusqlite::Connection::open(repo.db_path())?.execute_batch("DROP TRIGGER refuse_pid_clear")?;
+    loop_state.reconcile_exits(&state);
+    let settled = repo.node_by_name_or_id(&node.id)?;
+    assert_eq!(settled.status, NodeStatus::Stopped);
+    assert_eq!(
+        settled.pid, None,
+        "the retry clears the recorded identity once the workspace accepts it"
+    );
+    loop_state.reconcile_exits(&state);
+    assert_eq!(repo.node_by_name_or_id(&node.id)?.pid, None);
+    Ok(())
+}

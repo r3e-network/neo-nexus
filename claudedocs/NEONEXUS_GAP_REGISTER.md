@@ -143,14 +143,16 @@ package is installed, and the caller adds what would happen to it.
 
 ### Closed in the thirty-second through one hundred and tenth rounds
 
-Those entries are kept verbatim in three archives:
+Those entries are kept verbatim in four archives:
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) holds the
 thirty-second through seventy-sixth rounds,
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md) holds the
-seventy-seventh through one hundred and twenty-third rounds, and
+seventy-seventh through one hundred and twenty-third rounds,
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_3.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_3.md) holds the
-hundred and twenty-fourth round onwards, so this file stays inside the
-maintenance-file line limit the source-quality gate enforces.
+hundred and twenty-fourth round onwards, and
+[`NEONEXUS_GAP_REGISTER_ARCHIVE_4.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_4.md) receives
+closures moved out once the third volume reached that limit, so this file stays
+inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
 ### Closed in the hundred and twenty-sixth round
@@ -230,18 +232,19 @@ Nothing in them is open work.
   and a permission error into the classifier, and a web test writes a file at
   the export path and requires the page to name the wrong kind and never say
   no archive was generated. Reverted, that test fails.
-### Closed in the hundred and thirty-first round
+### Closed in the two hundred and sixty-second round
 
-* **A transaction intent path of the wrong kind was called missing.** The CLI
-  transaction commands asked `is_file()` on the intent file, which is false for
-  an absent file, a directory and an unreadable path alike, so pointing one at
-  a folder asked for an existing file. `node_transaction_action` now calls the
-  shared `ensure_existing_file`, which names absence, a path that is not a
-  regular file and a failed inspection separately.
-* **One test pins it**: a CLI test binds a signer to a node, passes a directory
-  as the intent file to `--node-tx-preview-json` and requires the refusal to
-  say it is not a regular file and never that it does not exist. Reverted, it
-  fails.
+* **A stopped row whose dead pid could not be cleared was left that way.** When
+  a process exited after a stop request and the write clearing its recorded pid
+  failed, the transition result was dropped with `let _`: the row still named a
+  dead process, and a peer sharing its signer binding could be refused a
+  launch on that stale pid. A warning entry now names the refused clear and
+  why, the row is queued, and every sweep retries the clear until it lands or
+  another controller moves the row on.
+* **One unit test pins it**: a real child exits after its row was marked
+  stopped under a trigger refusing the pid clear; the warning names the
+  trigger and the row keeps its pid, then dropping the trigger lets the next
+  sweep clear it. Reverted to no retry, the final assertion fails.
 ### Closed in the two hundred and sixty-first round
 
 * **Signer backends could not be added from the console, and the registry was

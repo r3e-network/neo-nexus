@@ -48,6 +48,7 @@ impl LoopState {
     /// Take every process the supervisor was watching that has now finished,
     /// and decide what it means.
     pub(super) fn reconcile_exits(&mut self, state: &EngineState) {
+        self.retry_pending_pid_clears(state);
         // The fleet is read before anything is reaped. `reap_finished` consumes
         // the exits, and a failed read used to become an empty fleet: every exit
         // then matched no node and was dropped, so a crash was neither journalled
@@ -88,13 +89,35 @@ impl LoopState {
             if !node.status.is_active() {
                 self.watchdog.clear(&node.id);
                 if node.status == NodeStatus::Stopped {
-                    let _ = state.repository.transition_node_status(
+                    match state.repository.transition_node_status(
                         &node.id,
                         NodeStatus::Stopped,
                         Some(exit.pid),
                         NodeStatus::Stopped,
                         None,
-                    );
+                    ) {
+                        Ok(true) | Ok(false) => {}
+                        // The exit was reaped, so nothing else will notice this
+                        // row still names a dead process. A peer sharing its
+                        // signer binding would then be refused a launch on that
+                        // stale pid, so keep retrying and say why.
+                        Err(error) => {
+                            warn!(
+                                "neo-nexus: could not clear the recorded process identity of stopped node {} (pid {}): {error}",
+                                node.id, exit.pid
+                            );
+                            self.pending_pid_clears.push((node.id.clone(), exit.pid));
+                            state.journal_checked(
+                                node,
+                                EventKind::NodeExited,
+                                EventSeverity::Warning,
+                                format!(
+                                    "{} exited after a stop request, but the workspace could not clear its recorded process identity (pid {}); the row still names that process and a later sweep will retry ({error})",
+                                    node.name, exit.pid
+                                ),
+                            );
+                        }
+                    }
                 }
                 continue;
             }
@@ -294,6 +317,40 @@ impl LoopState {
                 },
             ),
         }
+    }
+
+    /// Retry the stopped rows whose process identity could not be cleared when
+    /// their exit was reaped.
+    fn retry_pending_pid_clears(&mut self, state: &EngineState) {
+        if self.pending_pid_clears.is_empty() {
+            return;
+        }
+        let mut remaining = Vec::new();
+        for (node_id, pid) in std::mem::take(&mut self.pending_pid_clears) {
+            match state.repository.transition_node_status(
+                &node_id,
+                NodeStatus::Stopped,
+                Some(pid),
+                NodeStatus::Stopped,
+                None,
+            ) {
+                Ok(true) => {
+                    log::info!(
+                        "neo-nexus: cleared the recorded process identity of stopped node {node_id} (pid {pid}) after an earlier failure"
+                    );
+                }
+                // Another controller relaunched or edited the row: its state
+                // stands and there is nothing left to clear.
+                Ok(false) => {}
+                Err(error) => {
+                    log::warn!(
+                        "neo-nexus: could not clear the recorded process identity of stopped node {node_id} (pid {pid}) yet: {error}"
+                    );
+                    remaining.push((node_id, pid));
+                }
+            }
+        }
+        self.pending_pid_clears = remaining;
     }
 
     pub(super) fn run_due_restarts(&mut self, state: &EngineState) {
