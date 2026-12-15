@@ -738,3 +738,10 @@ source-quality gate enforces. Newer unreleased fixes stay in
   had been done from a browser. Both `--import-backup` and
   `--import-backup-json` now record the same entry, carrying the counts the
   import reported.
+- **A plugin package record whose files are gone no longer reads as
+  installed.** The record is written once, at install time, and nothing
+  re-checked it, so a directory removed by hand left a row saying `installed`
+  over files this host no longer has — the same gap the runtime table closed
+  with its own on-disk column. The Plugins page and the node's configuration
+  tab now check the files the record names and say `record only — files
+  missing` when they are not there.

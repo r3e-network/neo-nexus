@@ -892,6 +892,13 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   every stored review with its detail and groups each pending review with
   the subject and the other nodes on the same client, network and lab scope
   it holds, reading the reviews once instead of per node.
+- **A missing node read as an unenrolled one on the agent status endpoint.**
+  `GET /api/nodes/{id}/agent` returned `200` with `enrolled: false` for an
+  instance id that does not exist, while the node page and the other
+  per-instance API routes answer `404`. It now checks that the instance is
+  registered and answers `404` when it is not, and the node configuration
+  and agent status endpoints build their enrolment summary through the same
+  `HermesAgentSummary` as the fleet API.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -980,13 +987,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   instead, which is where a procedure this build cannot run belongs, and the
   validation summary, the import summary, the CLI text and the restore
   confirmation page all report how many were restored that way.
-- **A plugin package record whose files are gone no longer reads as
-  installed.** The record is written once, at install time, and nothing
-  re-checked it, so a directory removed by hand left a row saying `installed`
-  over files this host no longer has — the same gap the runtime table closed
-  with its own on-disk column. The Plugins page and the node's configuration
-  tab now check the files the record names and say `record only — files
-  missing` when they are not there.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

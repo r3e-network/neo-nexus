@@ -249,6 +249,24 @@ pub async fn agent_heartbeat(
     if !check_node_authorization(auth, &id) {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
+    match state.workspace.list_nodes() {
+        Ok(nodes) if !nodes.iter().any(|node| node.id == id) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "node_id": id, "error": format!("node {id} was not found") })),
+            )
+                .into_response();
+        }
+        Ok(_) => {}
+        Err(err) => {
+            log::error!("Could not list nodes for the heartbeat of {id}: {err:#}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the node list could not be read",
+            )
+                .into_response();
+        }
+    }
     let agent_version = match validate_agent_version(payload.agent_version.as_deref()) {
         Ok(version) => version,
         Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),

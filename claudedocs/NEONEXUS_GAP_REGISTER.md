@@ -143,18 +143,31 @@ package is installed, and the caller adds what would happen to it.
 
 ### Closed in the thirty-second through one hundred and tenth rounds
 
-Those entries are kept verbatim in four archives:
+Those entries are kept verbatim in five archives:
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) holds the
 thirty-second through seventy-sixth rounds,
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md) holds the
 seventy-seventh through one hundred and twenty-third rounds,
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_3.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_3.md) holds the
-hundred and twenty-fourth round onwards, and
-[`NEONEXUS_GAP_REGISTER_ARCHIVE_4.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_4.md) receives
-closures moved out once the third volume reached that limit, so this file stays
-inside the maintenance-file line limit the source-quality gate enforces.
+hundred and twenty-fourth round onwards,
+[`NEONEXUS_GAP_REGISTER_ARCHIVE_4.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_4.md) holds
+closures moved out once the third volume reached that limit, and
+[`NEONEXUS_GAP_REGISTER_ARCHIVE_5.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_5.md) receives
+closures moved out once the fourth volume reached it, so this file stays inside
+the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and thirtieth round
+
+* **A heartbeat for a missing node read as a disabled agent.** The heartbeat
+  endpoint answered 403 saying the guest agent is not enabled for an instance
+  id that does not exist, because the update matched no row and the false
+  result was reported as an absent enrolment. The endpoint now checks that the
+  instance is registered and answers 404 when it is not, while a registered
+  node with no agent keeps its refusal.
+* **One web test pins it**: a heartbeat for a missing node answers 404, while
+  the same heartbeat for a registered node with no agent stays 403. Dropping
+  the existence check fails the assertion.
 ### Closed in the three hundred and twenty-ninth round
 
 * **A missing node read as an unenrolled one on the agent status endpoint.**
@@ -980,17 +993,3 @@ Nothing in them is open work.
   makes the pending journal hold the event with nothing recorded; after the
   trigger drops the next flush writes exactly one entry and a further flush
   adds none. Dropping the retained event on failure, the assertion fails.
-### Closed in the two hundred and sixty-ninth round
-
-* **A live-pair refusal whose critical block-cache entry could not be written
-  lost the record.** The historical backfill path wrote
-  `block-cache-reviewed` with critical severity inside an error observer and
-  discarded the write result, so a journal refusal left the operator seeing
-  only the refusal. The refusal is now recorded through a helper that keeps
-  the original refusal text and appends that the audit entry could not be
-  recorded when the journal refuses it, while the batch stays refused.
-* **One unit test pins it**: a live-pair refusal writes a critical event named
-  for the node when the journal accepts it, keeps its typed error unchanged,
-  and under a trigger refusing inserts carries the refusal text, the missing
-  entry note and the trigger message; a plain failure writes nothing.
-  Dropping the note, the assertion fails.

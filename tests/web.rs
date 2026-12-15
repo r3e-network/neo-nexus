@@ -22284,3 +22284,38 @@ fn the_agent_status_endpoint_distinguishes_a_missing_node_from_an_unenrolled_one
     assert_eq!(status["enabled"], false, "{body}");
     assert_eq!(status["is_alive"], false, "{body}");
 }
+
+#[test]
+fn the_agent_heartbeat_endpoint_reports_a_missing_node_as_not_found() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let existing = create_node(&server.db_path, "Heartbeat Node", 33043);
+    let secret = repo
+        .create_api_token("wide-heartbeat", vec![TokenPermission::AdminAll], None)
+        .expect("token")
+        .1;
+    let missing = into_response(
+        http.post(&format!("{base}/api/nodes/node-missing/agent/heartbeat"))
+            .set("authorization", &format!("Bearer {secret}"))
+            .set("content-type", "application/json")
+            .send_string("{}"),
+    );
+    assert_eq!(
+        missing.status(),
+        404,
+        "a heartbeat for a missing node is not found"
+    );
+    let disabled = into_response(
+        http.post(&format!("{base}/api/nodes/{existing}/agent/heartbeat"))
+            .set("authorization", &format!("Bearer {secret}"))
+            .set("content-type", "application/json")
+            .send_string("{}"),
+    );
+    assert_eq!(
+        disabled.status(),
+        403,
+        "a registered node with no agent stays refused"
+    );
+}
