@@ -376,3 +376,13 @@ Nothing in this archive is open work; earlier closures stay in
   canonical path.
 * **One web unit test follows the moved helper**: the unresolved-path message is
   now tested at the shared wallet module.
+
+### Closed in the two hundred and twenty-third round
+
+* **Mempool capacity use counted an unread unverified depth as zero.** The
+  derivation used `unwrap_or(0)` when the unverified count had never been
+  sampled, so a pool whose reply carried only verified transactions showed a
+  percentage computed from half the pool; the ratio now requires both counts
+  and stays unknown until both are sampled.
+* **One unit test pins it**: a sample with capacity and verified count but an
+  unread unverified count derives no utilisation; reverting to zero fails it.

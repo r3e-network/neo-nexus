@@ -957,12 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A NeoFS action whose event could not be written says so, and stops record
-  once.** Starting, stopping or restarting a NeoFS service dropped a failed
-  `neofs-health-changed` write and still answered success, and a stop wrote its
-  entry twice (once in the action and once in the finish step). A failed write
-  now appends the missing-entry note to the success or error answer while the
-  process still changes state, and a stop records one entry.
+- **A chat proposal binding a node to an unready signer says it cannot sign.**
+  The assistant proposed switching a node to a loaded NeoOS backend without its
+  restricted signing identity as an ordinary binding, so the operator confirmed
+  it and only later found nothing could sign. The proposal text now names the
+  missing restricted signing identity and states the node cannot sign until it
+  is configured, matching the binding page and save flash.
 
 ### Removed
 

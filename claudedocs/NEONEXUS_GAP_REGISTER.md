@@ -155,6 +155,17 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and eighty-eighth round
+
+* **A chat proposal binding a node to an unready signer read like an ordinary
+  binding.** The assistant confirmed switching a node to a loaded NeoOS backend
+  without its restricted signing identity without saying it could not sign; the
+  proposal text now names the missing restricted signing identity and states the
+  node cannot sign until it is configured, matching the binding page and flash.
+* **One web test pins it**: asking the assistant to bind a service backend
+  without a signing identity shows the missing restricted signing identity and
+  that the node cannot sign in the proposal. Dropping the warning, the assertion
+  fails.
 ### Closed in the two hundred and eighty-seventh round
 
 * **A NeoFS action whose event could not be written answered plain success, and
@@ -984,12 +995,3 @@ Nothing in them is open work.
 * **Two web tests pin it**: with a trigger refusing journal writes, a role
   change flashes a warning naming the journal while the duty still changes, and
   an export answer names the missing journal entry.
-### Closed in the two hundred and twenty-third round
-
-* **Mempool capacity use counted an unread unverified depth as zero.** The
-  derivation used `unwrap_or(0)` when the unverified count had never been
-  sampled, so a pool whose reply carried only verified transactions showed a
-  percentage computed from half the pool; the ratio now requires both counts
-  and stays unknown until both are sampled.
-* **One unit test pins it**: a sample with capacity and verified count but an
-  unread unverified count derives no utilisation; reverting to zero fails it.

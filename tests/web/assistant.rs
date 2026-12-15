@@ -148,6 +148,11 @@ fn chat_signers_name_route_roles_and_a_missing_signing_identity() {
     assert!(answer.contains("控制台"), "{answer}");
     assert!(answer.contains("N3 共识 false"), "{answer}");
     assert!(answer.contains("签名身份未就绪"), "{answer}");
+    let proposed = chat.ask("绑定签名器 custody key-1");
+    assert!(
+        proposed.contains("缺少受限签名身份") && proposed.contains("无法签名"),
+        "a proposal binding to an unready backend must say it cannot sign: {proposed}"
+    );
 }
 
 /// A confirmed change whose audit event cannot be written must say so while

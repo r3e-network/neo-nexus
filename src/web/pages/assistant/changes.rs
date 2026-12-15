@@ -560,11 +560,22 @@ pub(super) fn prepare(
                     |s| format!("{} / {}", s.backend_id, s.key_id),
                 )
             };
-            let text = format!(
+            let mut text = format!(
                 "签名器由 {} 改为 {}。请核对密钥所属网络与签名权限。此操作不会签名。",
                 label(snapshot.signer.as_ref()),
                 label(key.as_ref())
             );
+            if let Some(key) = key.as_ref() {
+                let ready = state
+                    .custody()
+                    .registry()
+                    .backend(&key.backend_id)
+                    .map(|backend| backend.signing_ready())
+                    .unwrap_or(true);
+                if !ready {
+                    text.push_str(" 该后端已加载但缺少受限签名身份，补齐配置前节点无法签名。");
+                }
+            }
             (Operation::Signer(key), text)
         }
         BindWallet | UnbindWallet => {

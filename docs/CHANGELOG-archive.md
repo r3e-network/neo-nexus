@@ -605,6 +605,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   backend. Both pickers now mark those profiles `signing identity missing`, the
   node page appends it to the bound backend, and saving such a binding keeps the
   success flash while saying the node cannot sign until one is configured.
+- **A NeoFS action whose event could not be written says so, and stops record
+  once.** Starting, stopping or restarting a NeoFS service dropped a failed
+  `neofs-health-changed` write and still answered success, and a stop wrote its
+  entry twice (once in the action and once in the finish step). A failed write
+  now appends the missing-entry note to the success or error answer while the
+  process still changes state, and a stop records one entry.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
