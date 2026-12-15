@@ -331,7 +331,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         }));
         tools.push(json!({
             "name": "get_workspace_nodes",
-            "description": "Read every node registered in this workspace with id, name, recorded duty label (null when none), client, version, process status, network, RPC, P2P and WebSocket ports, private lab magic when it belongs to a lab, grouping labels (environment, owner, tags), stored observation health label (null when never observed), restart hold and runtime version pin. Stored records do not prove a live process or listener. No host path is returned. A confined credential is not offered it.",
+            "description": "Read every node registered in this workspace with id, name, recorded duty label and slug (null when none), wallet profile id, signer binding (backend id, key id, whether the backend is loaded and whether its signing identity is ready), client, version, process status, network, RPC, P2P and WebSocket ports, private lab magic when it belongs to a lab, grouping labels (environment, owner, tags), stored observation health label (null when never observed), restart hold and runtime version pin. Stored records do not prove a live process or listener. No host path is returned. A confined credential is not offered it.",
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
@@ -2653,10 +2653,19 @@ pub(super) async fn call(
             }
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
+            let registry = state.custody().registry();
             let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
                 let labs = repository.lab_groups()?;
                 let roles = workspace.list_node_roles()?;
                 let labels = workspace.list_node_labels()?;
+                let wallets = workspace
+                    .list_all_node_wallets()?
+                    .into_iter()
+                    .collect::<std::collections::BTreeMap<_, _>>();
+                let signers = workspace
+                    .list_all_signer_bindings()?
+                    .into_iter()
+                    .collect::<std::collections::BTreeMap<_, _>>();
                 let health = workspace
                     .list_node_health()?
                     .into_iter()
@@ -2686,10 +2695,23 @@ pub(super) async fn call(
                     let version_pin = pins
                         .get(&node.id)
                         .map(|(reason, at_unix)| json!({"reason": reason, "at_unix": at_unix}));
+                    let role = roles.get(&node.id);
+                    let signer_binding = signers.get(&node.id).map(|binding| {
+                        let backend = registry.backend(&binding.backend_id).ok();
+                        json!({
+                            "backend_id": binding.backend_id,
+                            "key_id": binding.key_id,
+                            "backend_loaded": backend.is_some(),
+                            "signing_ready": backend.map(|backend| backend.signing_ready()),
+                        })
+                    });
                     rows.push(json!({
                         "id": node.id,
                         "name": node.name,
-                        "role": roles.get(&node.id).map(|role| role.label()),
+                        "role": role.map(|role| role.label()),
+                        "role_slug": role.map(|role| role.slug()),
+                        "wallet_profile_id": wallets.get(&node.id),
+                        "signer_binding": signer_binding,
                         "client": node.node_type.to_string(),
                         "version": node.runtime_version,
                         "status": node.status.label(),

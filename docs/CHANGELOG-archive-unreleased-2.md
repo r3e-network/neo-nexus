@@ -637,3 +637,19 @@ source-quality gate enforces. Newer unreleased fixes stay in
   into four pack files that claim to hold references only, and an inline
   `--password` or `--token` was flagged only after the fact. Such a command is now
   refused when the roster is built and when a plan is read back from a manifest.
+- **A workspace export is owner-only on Windows too.** The archive is plaintext
+  JSON — node inventory, wallet profile records and event text — and on Windows
+  it inherited the export directory's ACL, which under a default user profile
+  lets other local accounts read it. It is now created with the same owner-only
+  protection the workspace gives a config that holds a wallet unlock password,
+  before anything is written, and the documentation gate measures that rather
+  than asserting it.
+- **`--import-backup` says when it created the workspace it imported into.**
+  Opening a database creates it, so a mistyped path imported into a workspace
+  nothing reads and still reported success. Rebuilding a workspace elsewhere is
+  legitimate — the CI acceptance job does exactly that — so the import is not
+  refused; both outputs now say that the target did not exist.
+- **Every member of a launch pack now gets its own health-check budget.** One
+  deadline for the whole run let the first member consume the entire timeout and
+  failed every later one at its first check. Each wait now starts its own budget,
+  and the failure message is true.

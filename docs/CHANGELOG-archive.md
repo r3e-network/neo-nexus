@@ -794,6 +794,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   state, public key, size limit and last load result, with no full local
   path; extra arguments are refused and a confined credential is neither
   offered nor allowed to call it.
+- **The workspace plugin inventory read the database twice per node.** Each
+  node plugin states and installation records were fetched with their own
+  connections, so a fleet of N nodes cost 2N+2 reads for one answer. Both
+  tables are now read once as grouped maps and the tool answers from those,
+  keeping the same output.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -974,22 +979,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   judged a second ago hid a node nobody had judged for hours — on the one
   screen whose whole job is to say that nothing needs doing. It now names the
   oldest verdict.
-- **A workspace export is owner-only on Windows too.** The archive is plaintext
-  JSON — node inventory, wallet profile records and event text — and on Windows
-  it inherited the export directory's ACL, which under a default user profile
-  lets other local accounts read it. It is now created with the same owner-only
-  protection the workspace gives a config that holds a wallet unlock password,
-  before anything is written, and the documentation gate measures that rather
-  than asserting it.
-- **`--import-backup` says when it created the workspace it imported into.**
-  Opening a database creates it, so a mistyped path imported into a workspace
-  nothing reads and still reported success. Rebuilding a workspace elsewhere is
-  legitimate — the CI acceptance job does exactly that — so the import is not
-  refused; both outputs now say that the target did not exist.
-- **Every member of a launch pack now gets its own health-check budget.** One
-  deadline for the whole run let the first member consume the entire timeout and
-  failed every later one at its first check. Each wait now starts its own budget,
-  and the failure message is true.
 
 ## Released versions
 

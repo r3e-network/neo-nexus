@@ -155,6 +155,18 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fifteenth round
+
+* **The workspace node inventory omitted bindings and the duty slug.** A
+  copilot could see a node duty label but not its stable slug, wallet lease
+  or signer binding, so it could not tell which node signs with which backend
+  or whether that backend was ready. Each node row now carries role_slug,
+  wallet_profile_id and signer_binding with loaded and signing_ready flags
+  read from the shared node wallets and signer bindings maps and the loaded
+  signer registry.
+* **One web test pins it**: a node with a Consensus duty reports the label
+  and validator slug with null bindings, and a node without a duty reports
+  null role and slug. Dropping the fields fails the assertions.
 ### Closed in the three hundred and fourteenth round
 
 * **The workspace plugin inventory read the database twice per node.** The
@@ -976,17 +988,3 @@ Nothing in them is open work.
   entry to exist, and a new test under a trigger refusing `runtime_events`
   inserts requires the archive and the warning line for text and a valid JSON
   report for JSON. Reverted to dropping the write, the warning assertion fails.
-### Closed in the two hundred and fifty-fifth round
-
-* **CLI config export and reconcile left no audit entry.** The Web config page
-  records `config-exported` when it exports every node config and
-  `config-applied` when a drifted config is reconciled, while
-  `--export-node-configs` (text and JSON) and `--reconcile-node-config` (text
-  and JSON) wrote the same files and recorded nothing. Both now record their
-  event with the same wording as the console, and a failed journal write is
-  named in text output or on stderr for JSON while the files stay written.
-* **One unit test pins it**: a workspace with a node and its managed config
-  checks the export and reconcile success entries, then under a trigger
-  refusing `runtime_events` inserts requires both commands to keep their files
-  and name the missing entry. Reverted to dropping the write, the export
-  journal assertion fails.

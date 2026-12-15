@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The workspace plugin inventory read the database twice per node.** Each
-  node plugin states and installation records were fetched with their own
-  connections, so a fleet of N nodes cost 2N+2 reads for one answer. Both
-  tables are now read once as grouped maps and the tool answers from those,
-  keeping the same output.
+- **The workspace node inventory omitted bindings and the duty slug.** A
+  copilot could see a node duty label but not its stable slug, wallet profile
+  lease or signer binding, so it could not tell which node signs with which
+  backend or whether that backend was ready. Each node row now carries
+  role_slug, wallet_profile_id and signer_binding with loaded and ready flags.
 
 ### Removed
 

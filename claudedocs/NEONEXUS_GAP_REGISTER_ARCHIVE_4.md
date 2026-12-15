@@ -796,3 +796,18 @@ Nothing in this archive is open work; earlier closures stay in
   then a trigger refusing `runtime_events` inserts requires each command to
   keep its report files and name the missing entry. Reverted to dropping the
   write, the integrity journal assertion fails.
+
+### Closed in the two hundred and fifty-fifth round
+
+* **CLI config export and reconcile left no audit entry.** The Web config page
+  records `config-exported` when it exports every node config and
+  `config-applied` when a drifted config is reconciled, while
+  `--export-node-configs` (text and JSON) and `--reconcile-node-config` (text
+  and JSON) wrote the same files and recorded nothing. Both now record their
+  event with the same wording as the console, and a failed journal write is
+  named in text output or on stderr for JSON while the files stay written.
+* **One unit test pins it**: a workspace with a node and its managed config
+  checks the export and reconcile success entries, then under a trigger
+  refusing `runtime_events` inserts requires both commands to keep their files
+  and name the missing entry. Reverted to dropping the write, the export
+  journal assertion fails.

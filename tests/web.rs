@@ -19843,6 +19843,9 @@ fn an_agent_can_read_the_workspace_node_inventory() {
         .expect("alpha missing");
     assert_eq!(first["name"], "Fleet Alpha", "{first}");
     assert_eq!(first["role"], "Consensus", "{first}");
+    assert_eq!(first["role_slug"], "validator", "{first}");
+    assert!(first["wallet_profile_id"].is_null(), "{first}");
+    assert!(first["signer_binding"].is_null(), "{first}");
     assert_eq!(first["client"], "neo-rs", "{first}");
     assert_eq!(first["version"], "v0.8.0", "{first}");
     assert_eq!(first["status"], "Stopped", "{first}");
@@ -19864,6 +19867,9 @@ fn an_agent_can_read_the_workspace_node_inventory() {
         .expect("beta missing");
     assert_eq!(second["name"], "Fleet Beta", "{second}");
     assert!(second["role"].is_null(), "{second}");
+    assert!(second["role_slug"].is_null(), "{second}");
+    assert!(second["wallet_profile_id"].is_null(), "{second}");
+    assert!(second["signer_binding"].is_null(), "{second}");
     assert!(second["labels"]["environment"].is_null(), "{second}");
     assert!(second["labels"]["owner"].is_null(), "{second}");
     assert_eq!(second["labels"]["tags"], serde_json::json!([]), "{second}");
