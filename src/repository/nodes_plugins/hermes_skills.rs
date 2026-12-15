@@ -103,6 +103,27 @@ impl Repository {
         Ok(HermesSkillSave::Saved)
     }
 
+    /// Every stored skill across the workspace, grouped by node and ordered
+    /// by name within each node, for workspace inventories that need them
+    /// without one connection per node.
+    pub fn list_all_hermes_skills(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, Vec<HermesSkill>>> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(&format!(
+            "SELECT {SKILL_COLUMNS} FROM hermes_skills
+              ORDER BY node_id ASC, name COLLATE NOCASE ASC"
+        ))?;
+        let rows = statement.query_map([], row_to_skill)?;
+        let mut skills: std::collections::BTreeMap<String, Vec<HermesSkill>> =
+            std::collections::BTreeMap::new();
+        for row in rows {
+            let skill = row?;
+            skills.entry(skill.node_id.clone()).or_default().push(skill);
+        }
+        Ok(skills)
+    }
+
     pub fn list_hermes_skills(&self, node_id: &str) -> Result<Vec<HermesSkill>> {
         crate::types::validate_node_id(node_id)?;
         let connection = self.connection()?;

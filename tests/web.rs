@@ -21754,3 +21754,150 @@ fn the_fleet_api_reports_hermes_enrolment_and_liveness() {
     assert_eq!(plain_row["hermes_connected"], false, "{plain_row}");
     assert!(plain_row["hermes_agent"].is_null(), "{plain_row}");
 }
+
+#[test]
+fn an_agent_can_read_the_workspace_agent_skills() {
+    use neo_nexus::agents::{HermesSkill, HermesSkillOrigin, HermesSkillState, HermesSkillStep};
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let target = create_node(&server.db_path, "Skills Target", 32533);
+    let second = create_node(&server.db_path, "Skills Second", 32543);
+    let plain = create_node(&server.db_path, "Skills Plain", 32553);
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &target,
+    ))
+    .expect("enrol the target agent");
+    let skill =
+        |node_id: &str, id: &str, name: &str, tool: &str, state: HermesSkillState| HermesSkill {
+            id: id.to_string(),
+            node_id: node_id.to_string(),
+            name: name.to_string(),
+            description: format!("{name} description"),
+            steps: vec![HermesSkillStep {
+                tool: tool.to_string(),
+                arguments: serde_json::json!({}),
+                note: "step note".to_string(),
+            }],
+            origin: HermesSkillOrigin::Agent,
+            state,
+            rationale: "why".to_string(),
+            created_at_unix: 1_800_000_000,
+            updated_at_unix: 1_800_000_010,
+            use_count: 0,
+            helped_count: 0,
+            last_used_at_unix: None,
+        };
+    repo.save_hermes_skill(&skill(
+        &target,
+        "skill-a",
+        "Zulu Procedure",
+        "get_node_status",
+        HermesSkillState::Proposed,
+    ))
+    .expect("save proposed skill");
+    let mut used = skill(
+        &target,
+        "skill-b",
+        "Alpha Procedure",
+        "get_node_status",
+        HermesSkillState::Enabled,
+    );
+    used.use_count = 4;
+    used.helped_count = 3;
+    used.last_used_at_unix = Some(1_800_000_020);
+    repo.save_hermes_skill(&used).expect("save enabled skill");
+    repo.save_hermes_skill(&skill(
+        &second,
+        "skill-c",
+        "Stale Procedure",
+        "removed_tool",
+        HermesSkillState::Enabled,
+    ))
+    .expect("save blocked skill");
+    let wide_secret = repo
+        .create_api_token("wide-skills-view", vec![TokenPermission::AdminAll], None)
+        .expect("wide token")
+        .1;
+    let secret = repo
+        .create_api_token(
+            "agent-skills-view",
+            vec![TokenPermission::HermesAgent(target.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_workspace_skills","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &target, token, &body)
+    };
+    let (status, body) = call(&wide_secret, 1, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json envelope");
+    let payload = &envelope["result"]["structuredContent"];
+    assert_eq!(payload["node_count"], 3, "{payload}");
+    assert_eq!(payload["skill_count"], 3, "{payload}");
+    assert_eq!(payload["summary"]["proposed"], 1, "{payload}");
+    assert_eq!(payload["summary"]["enabled"], 2, "{payload}");
+    assert_eq!(payload["summary"]["runnable"], 2, "{payload}");
+    assert_eq!(payload["summary"]["blocked"], 1, "{payload}");
+    let find = |id: &str| {
+        payload["nodes"]
+            .as_array()
+            .expect("node rows")
+            .iter()
+            .find(|row| row["node_id"] == id)
+            .cloned()
+            .expect("node row")
+    };
+    let first = find(&target);
+    let skills = first["skills"].as_array().expect("skills");
+    assert_eq!(skills.len(), 2, "{first}");
+    assert_eq!(skills[0]["name"], "Alpha Procedure", "{first}");
+    assert_eq!(skills[0]["state"], "enabled", "{first}");
+    assert_eq!(skills[0]["origin"], "agent", "{first}");
+    assert_eq!(skills[0]["runnable"], true, "{first}");
+    assert!(skills[0]["blocked_reason"].is_null(), "{first}");
+    assert_eq!(skills[0]["use_count"], 4, "{first}");
+    assert_eq!(skills[0]["helped_count"], 3, "{first}");
+    assert_eq!(skills[0]["last_used_at_unix"], 1_800_000_020, "{first}");
+    assert_eq!(skills[0]["step_count"], 1, "{first}");
+    assert_eq!(skills[0]["steps"][0]["tool"], "get_node_status", "{first}");
+    assert_eq!(skills[0]["steps"][0]["note"], "step note", "{first}");
+    assert_eq!(skills[1]["name"], "Zulu Procedure", "{first}");
+    let second_row = find(&second);
+    assert_eq!(second_row["skills"][0]["runnable"], false, "{second_row}");
+    assert!(
+        second_row["skills"][0]["blocked_reason"]
+            .as_str()
+            .expect("blocked reason")
+            .contains("removed_tool"),
+        "{second_row}"
+    );
+    let plain_row = find(&plain);
+    assert_eq!(plain_row["skills"], serde_json::json!([]), "{plain_row}");
+    let (status, refused_arguments) = call(&wide_secret, 2, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &target,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_workspace_skills"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 4, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("reads every node's stored agent skills"),
+        "{confined_call}"
+    );
+}

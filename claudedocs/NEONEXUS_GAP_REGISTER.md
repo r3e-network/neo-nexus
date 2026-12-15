@@ -155,6 +155,22 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and twentieth round
+
+* **A workspace credential could not see every node's agent skills.** The
+  list_skills tool is node-scoped, so a wide copilot could propose procedures
+  but could not survey what other instances hold, which proposals wait for
+  review, or which enabled procedures no longer run on this build. The new
+  get_workspace_skills tool groups every stored procedure by node with origin,
+  state, runnable and blocked reason judged against the instance catalogue,
+  step tools, rationale and use counts, reading the table once instead of per
+  node.
+* **One web test pins it**: two nodes hold an enabled and a proposed skill
+  while a third holds an enabled skill naming a tool this build no longer
+  offers; the answer orders skills by name, marks the stale one blocked with
+  its reason, reports use counts and summary totals, keeps an empty node
+  list, refuses extra arguments with -32602, and neither offers nor allows
+  the tool to a confined credential. Dropping any of these fails.
 ### Closed in the three hundred and nineteenth round
 
 * **Fleet listings read the latest RPC health once per node.** Every instance
@@ -978,17 +994,3 @@ Nothing in them is open work.
   the loaded registry across a broken reload and swaps in a repaired document;
   a web test walks the page, a refused journal write, a mismatched field, a
   duplicate, a broken reload and a repaired reload, then checks the journal.
-### Closed in the two hundred and sixtieth round
-
-* **A rejected verified replica lost the record that it was rejected.** When
-  the replica build failed, the `replica-rejected` warning write was dropped
-  with `let _`, so an operator whose journal refused the insert saw only the
-  build error and could not tell the rejection was never recorded. The error
-  returned by `Replica::execute` now keeps the original refusal and appends
-  that the audit entry could not be recorded, while the replica stays
-  unpublished either way.
-* **One unit test pins it**: under a trigger rejecting `runtime_events`
-  inserts, `execute` on an installation with a missing binary names the
-  journal failure and the trigger message; after dropping the trigger the
-  same call returns the baseline error and records `replica-rejected`.
-  Dropping the write again, the naming assertion fails.

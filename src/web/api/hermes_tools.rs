@@ -340,6 +340,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_workspace_skills",
+            "description": "Read every stored agent skill procedure in this workspace grouped by node with node id and name: each skill reports id, name, description, origin (operator or agent), state (proposed, enabled, disabled or rejected), whether the procedure can still be followed on this build (runnable and blocked_reason judged against the instance credential catalogue), step count, the tool and note of each step, rationale, created and updated times, and self-reported use and helped counts with last use time. Skills are procedures, not grants, and reading one changes nothing. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "get_read_routes",
             "description": "Read every read route configured in this workspace with its name, current target node id and name, network id, genesis, saved checkpoint (height, block hash, state root), optional guard witness and standby node ids and names, and unresolved query incident count. This does not verify the route live: use verify_route_view or query_read_route. No process or route is changed. A confined credential is not offered it.",
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
@@ -2883,6 +2888,136 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_workspace_skills" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_workspace_skills")
+                                    .unwrap_or("reads every node's stored agent skills")
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let nodes = workspace.list_nodes()?;
+                let mut stored = workspace.list_all_hermes_skills()?;
+                let catalogue = catalogue(true);
+                let mut proposed = 0usize;
+                let mut enabled = 0usize;
+                let mut disabled = 0usize;
+                let mut rejected = 0usize;
+                let mut runnable = 0usize;
+                let mut blocked = 0usize;
+                let mut skill_count = 0usize;
+                let mut rows = Vec::new();
+                for node in nodes {
+                    let mut entries = Vec::new();
+                    for skill in stored.remove(&node.id).unwrap_or_default() {
+                        skill_count += 1;
+                        match skill.state {
+                            crate::agents::HermesSkillState::Proposed => proposed += 1,
+                            crate::agents::HermesSkillState::Enabled => enabled += 1,
+                            crate::agents::HermesSkillState::Disabled => disabled += 1,
+                            crate::agents::HermesSkillState::Rejected => rejected += 1,
+                        }
+                        let blocked_reason =
+                            super::hermes_skills::blocked_reason(&catalogue, &skill);
+                        if blocked_reason.is_none() {
+                            runnable += 1;
+                        } else {
+                            blocked += 1;
+                        }
+                        entries.push(json!({
+                            "id": skill.id,
+                            "name": skill.name,
+                            "description": skill.description,
+                            "origin": skill.origin.as_str(),
+                            "state": skill.state.as_str(),
+                            "runnable": blocked_reason.is_none(),
+                            "blocked_reason": blocked_reason,
+                            "step_count": skill.steps.len(),
+                            "steps": skill.steps.iter().map(|step| json!({
+                                "tool": step.tool,
+                                "note": step.note,
+                            })).collect::<Vec<_>>(),
+                            "rationale": skill.rationale,
+                            "created_at_unix": skill.created_at_unix,
+                            "updated_at_unix": skill.updated_at_unix,
+                            "use_count": skill.use_count,
+                            "helped_count": skill.helped_count,
+                            "last_used_at_unix": skill.last_used_at_unix,
+                        }));
+                    }
+                    rows.push(json!({
+                        "node_id": node.id,
+                        "node_name": node.name,
+                        "skill_count": entries.len(),
+                        "skills": entries,
+                    }));
+                }
+                Ok(json!({
+                    "node_count": rows.len(),
+                    "skill_count": skill_count,
+                    "summary": {
+                        "proposed": proposed,
+                        "enabled": enabled,
+                        "disabled": disabled,
+                        "rejected": rejected,
+                        "runnable": runnable,
+                        "blocked": blocked,
+                    },
+                    "nodes": rows,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text = serde_json::to_string_pretty(&payload)
+                        .unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => {
+                    read_failed(req.id.as_ref(), "the workspace agent skills", &err)
+                }
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "workspace agent skills read task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_read_routes" => {
             if confined {
                 return (
@@ -4143,6 +4278,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_private_labs" => "reads every managed private lab in the workspace",
         "get_workspace_nodes" => "lists every node in the workspace",
         "get_workspace_identity" => "reads every node identity binding and watch in the workspace",
+        "get_workspace_skills" => "reads every node's stored agent skills",
         "get_read_routes" => "lists every read route in the workspace",
         "get_fleet_readiness" => "reads the readiness verdict of every node in the workspace",
         "get_plugin_inventory" => {

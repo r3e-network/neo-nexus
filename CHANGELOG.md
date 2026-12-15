@@ -957,13 +957,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Fleet listings read the latest RPC health once per node.** Every
-  instance list and `/api/fleet` call fetched each node's newest RPC probe
-  with its own database connection, so a fleet of N nodes cost N extra reads
-  for one listing, and a failed per-node read was folded into a "probe read
-  failed" label. One indexed query now returns the newest probe per node
-  keyed by node id, ordered by checked time and row id, and a read failure
-  fails the listing instead of printing a label for every node.
+- **A workspace credential could not see every node's agent skills.** The
+  `list_skills` tool is node-scoped, so a wide copilot could propose
+  procedures but could not survey what other instances hold, which proposals
+  wait for review, or which enabled procedures no longer run on this build.
+  The new `get_workspace_skills` tool groups every stored procedure by node
+  with origin, state, runnable and blocked reason judged against the
+  instance catalogue, step tools, rationale and use counts, reading the table
+  once instead of per node.
 
 ### Removed
 

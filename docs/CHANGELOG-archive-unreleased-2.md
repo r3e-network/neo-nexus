@@ -668,3 +668,10 @@ source-quality gate enforces. Newer unreleased fixes stay in
   node an operator had parked while editing it could be relaunched. The read
   now fails loudly: exits stay for the next tick, schedules stay pending, the
   observation pass is skipped, and an unreadable hold is treated as a hold.
+- **A console install can no longer take over a registered package id.** The
+  catalogue id is the installation's primary key, so a release published under an
+  id that is already registered — from another catalogue, or republished with a
+  different file — silently rewrote that record and broke every node whose
+  version history points at it. The install is now refused before anything is
+  downloaded, and the refusal names the record in the way and how to replace it.
+  The scheduled upgrade path already refused this.

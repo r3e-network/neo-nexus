@@ -867,3 +867,18 @@ Nothing in this archive is open work; earlier closures stay in
   second call writes exactly one outage entry and a third write no duplicate.
   Marking the failure as recorded on the failed insert, the retry assertion
   fails.
+
+### Closed in the two hundred and sixtieth round
+
+* **A rejected verified replica lost the record that it was rejected.** When
+  the replica build failed, the `replica-rejected` warning write was dropped
+  with `let _`, so an operator whose journal refused the insert saw only the
+  build error and could not tell the rejection was never recorded. The error
+  returned by `Replica::execute` now keeps the original refusal and appends
+  that the audit entry could not be recorded, while the replica stays
+  unpublished either way.
+* **One unit test pins it**: under a trigger rejecting `runtime_events`
+  inserts, `execute` on an installation with a missing binary names the
+  journal failure and the trigger message; after dropping the trigger the
+  same call returns the baseline error and records `replica-rejected`.
+  Dropping the write again, the naming assertion fails.

@@ -374,6 +374,14 @@ impl WorkspaceQueries {
         self.repository.list_hermes_skills(node_id)
     }
 
+    /// Every stored agent skill grouped by node id, newest workspace read in one pass.
+    pub fn list_all_hermes_skills(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, Vec<crate::agents::hermes_skill::HermesSkill>>>
+    {
+        self.repository.list_all_hermes_skills()
+    }
+
     pub fn load_hermes_skill(
         &self,
         node_id: &str,

@@ -823,6 +823,13 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   enabled, autonomous_healing, last_heartbeat_unix, agent_version when
   reported and is_alive, or null when unenrolled; the fleet API and the
   workspace node tool build it from one shared summary.
+- **Fleet listings read the latest RPC health once per node.** Every
+  instance list and `/api/fleet` call fetched each node's newest RPC probe
+  with its own database connection, so a fleet of N nodes cost N extra reads
+  for one listing, and a failed per-node read was folded into a "probe read
+  failed" label. One indexed query now returns the newest probe per node
+  keyed by node id, ordered by checked time and row id, and a read failure
+  fails the listing instead of printing a label for every node.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -981,13 +988,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   re-registered, and the page offers the package. Scheduled, rollback and
   recovery plans keep the old rule, because nothing may re-bind a node to its own
   slot by itself.
-- **A console install can no longer take over a registered package id.** The
-  catalogue id is the installation's primary key, so a release published under an
-  id that is already registered — from another catalogue, or republished with a
-  different file — silently rewrote that record and broke every node whose
-  version history points at it. The install is now refused before anything is
-  downloaded, and the refusal names the record in the way and how to replace it.
-  The scheduled upgrade path already refused this.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to
