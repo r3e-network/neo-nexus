@@ -155,6 +155,19 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and seventy-fourth round
+
+* **A mistyped assistant fee or approval consumed the reviewed preview.** The
+  signing endpoint took and removed the single-use confirmation before
+  validating the posted approval and fee, so one typo returned a generic
+  refusal and forced a fresh preview. Validation now runs before any signer is
+  asked; on refusal the flow is restored to the conversation and the page
+  shows the redacted reason, while an actual sign or submit failure still
+  spends the confirmation. Both refusal paths share one failure page.
+* **One web test pins it**: signing a reviewed vote with the wrong fee answers
+  conflict with the fee mismatch named, and the assistant page still offers
+  the same nonce and approval for a corrected retry. Not restoring the flow,
+  the page assertion fails.
 ### Closed in the two hundred and seventy-third round
 
 * **A signer registry hot reload did not reach the background engine.** The
@@ -975,17 +988,3 @@ Nothing in them is open work.
   startup and a launch refused before spawning each refuse the status write
   and require the message to name it while the row still says starting.
   Reverted to the ignored writes, all three fail.
-
-### Closed in the two hundred and sixth round
-
-* **An unreadable sample history was judged as a node with no samples.** When
-  the fleet history snapshot failed, the per-node fallback filtered failed
-  reads out with `.ok()` and then judged those nodes from an empty window,
-  replacing their stored verdict with one derived from missing rows. A node
-  whose history cannot be read is now skipped for that round, its stored
-  verdict is left alone, and the failure is journalled once per node as
-  `node-history-unreadable` with its cause; it is judged again once readable.
-* **One unit test pins it**: a corrupt sample row on one node while another
-  node still loads leaves the first node's verdict and judgement time
-  unchanged, the second judged, and one entry recorded. Reverted to the empty
-  window, the test fails.

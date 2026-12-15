@@ -178,3 +178,17 @@ Nothing in this archive is open work; earlier closures stay in
   each journal one entry naming the cause (not once per round, and again after
   recovery), and a blocked timeline insert is named on the state change.
   Reverted to the swallowed writes, all three fail.
+
+### Closed in the two hundred and sixth round
+
+* **An unreadable sample history was judged as a node with no samples.** When
+  the fleet history snapshot failed, the per-node fallback filtered failed
+  reads out with `.ok()` and then judged those nodes from an empty window,
+  replacing their stored verdict with one derived from missing rows. A node
+  whose history cannot be read is now skipped for that round, its stored
+  verdict is left alone, and the failure is journalled once per node as
+  `node-history-unreadable` with its cause; it is judged again once readable.
+* **One unit test pins it**: a corrupt sample row on one node while another
+  node still loads leaves the first node's verdict and judgement time
+  unchanged, the second judged, and one entry recorded. Reverted to the empty
+  window, the test fails.

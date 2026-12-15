@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A signer registry reload reaches the background engine.** The supervision,
-  observation and upgrade loops kept the registry snapshot taken at startup,
-  so a backend registered in the console was invisible to a watchdog restart
-  until NeoNexus restarted. The console now shares its reloadable registry with
-  every engine snapshot, and each check reads the current one.
+- **A mistyped assistant fee no longer spends the reviewed plan.** The signing
+  endpoint consumed its single-use confirmation before checking the approval
+  and fee, so one typo forced a fresh preview. Validation now runs before any
+  signer is asked; a refused plan is put back with the reason on the page,
+  while an actual sign or submit failure still spends it.
 
 ### Removed
 

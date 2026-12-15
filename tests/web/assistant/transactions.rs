@@ -198,6 +198,11 @@ fn sign_only_the_reviewed_native_call_and_keep_the_download_out_of_chat() {
         refusal.contains("签名未完成") && refusal.contains("手续费不匹配"),
         "the refusal page must state why signing failed: {refusal}"
     );
+    // A mistyped fee must not cost the reviewed plan: the same single-use
+    // confirmation is still offered to the operator who corrects it.
+    let kept = chat.page();
+    assert_eq!(hidden(&kept, "nonce"), hidden(&vote, "nonce"));
+    assert_eq!(hidden(&kept, "approval"), hidden(&vote, "approval"));
     let own_key = "candidate=031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e";
     let register = review("注册候选人", own_key);
     assert!(register.contains("注册候选人") && register.contains("注册价格"));

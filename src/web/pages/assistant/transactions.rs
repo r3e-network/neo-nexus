@@ -341,6 +341,14 @@ fn back(node: &str) -> Response {
     Redirect::to(&format!("/assistant?node={}", html::urlencoding_lite(node))).into_response()
 }
 
+fn sign_refused_body(reason: &str) -> String {
+    format!(
+        r#"<h2>签名请求未完成</h2>{}<p>本次确认已失效。请核对工作台令牌、手续费和完整交易 ID 或签名摘要，检查节点、核验记录与签名策略。</p>
+            <p>如果选择了提交，请先用交易 ID 查回执和事件记录，避免重复转账。</p><a class="btn" href="/assistant">返回助手</a>"#,
+        html::notice("danger", &format!("签名未完成：{reason}"))
+    )
+}
+
 fn denied() -> Response {
     (StatusCode::CONFLICT, Html(html::layout("AI assistant", "assistant", "",
         r#"<h2>登录令牌验证失败</h2><p>预演没有被消耗。请返回助手重新输入令牌；超过两分钟，或节点与签名绑定发生变化后，需要重新提问。</p>
@@ -482,11 +490,36 @@ pub(crate) async fn sign(
         return failure();
     };
     let _reservation = super::Reservation(&state.conversations, &key);
+    // A mistyped fee or approval is caught before any signer is asked, so it
+    // must not cost the operator the plan they already reviewed. The flow is
+    // put back and the page shows why it was refused.
+    let validation = match flow.quote.as_ref() {
+        Some(quote) => quote.check(&input.approval, &input.fee),
+        None => Err(anyhow::anyhow!("缺少预演。")),
+    };
+    if let Err(error) = validation {
+        let restored = state.conversations.with(&key, |chat| {
+            if chat.busy && chat.transaction.is_none() {
+                chat.transaction = Some(flow);
+            }
+            Ok(())
+        });
+        let mut message = format!("{error}");
+        if restored.is_err() {
+            message.push_str("（助手会话已关闭或过期，预演无法保留，请重新预演）");
+        }
+        let reason = crate::redaction::redact_sensitive_text(&message);
+        let body = sign_refused_body(&reason);
+        return (
+            StatusCode::CONFLICT,
+            Html(html::layout("AI assistant", "assistant", "", &body)),
+        )
+            .into_response();
+    }
     let worker = state.clone();
     let node = input.node.clone();
     let outcome = tokio::task::spawn_blocking(move || -> Result<Delivery> {
         let quote = flow.quote.as_ref().context("缺少预演。")?;
-        quote.check(&input.approval, &input.fee)?;
         flow.check(&worker)?;
         let engine = worker.engine_state();
         let repo = &engine.repository;
@@ -553,11 +586,7 @@ pub(crate) async fn sign(
                 Ok(Ok(_)) => "签名请求没有返回结果。".to_string(),
             };
             let reason = crate::redaction::redact_sensitive_text(&reason);
-            let body = format!(
-                r#"<h2>签名请求未完成</h2>{}<p>本次确认已失效。请核对工作台令牌、手续费和完整交易 ID 或签名摘要，检查节点、核验记录与签名策略。</p>
-            <p>如果选择了提交，请先用交易 ID 查回执和事件记录，避免重复转账。</p><a class="btn" href="/assistant">返回助手</a>"#,
-                html::notice("danger", &format!("签名未完成：{reason}"))
-            );
+            let body = sign_refused_body(&reason);
             (
                 StatusCode::CONFLICT,
                 Html(html::layout("AI assistant", "assistant", "", &body)),
