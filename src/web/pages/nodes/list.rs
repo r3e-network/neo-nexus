@@ -100,21 +100,58 @@ fn list_body(
         .iter()
         .map(|row| row.node.clone())
         .collect::<Vec<_>>();
-    let visible = filter_nodes(
-        &all,
-        &NodeInventoryFilter::new(status_filter(&params.status), params.q.trim()),
-    );
-    let wanted_type = params
-        .node_type
-        .trim()
-        .parse::<crate::types::NodeType>()
-        .ok();
-    let wanted_network = params.network.trim().parse::<crate::types::Network>().ok();
-    let visible: Vec<_> = visible
-        .into_iter()
-        .filter(|node| wanted_type.is_none_or(|nt| node.node_type == nt))
-        .filter(|node| wanted_network.is_none_or(|net| node.network == net))
-        .collect();
+    // A filter value this build cannot decode is not "every node". Leaving
+    // it out filtered nothing while the URL claimed a filter, so the list
+    // showed a full fleet under a filter it had silently ignored.
+    let mut filter_problems = Vec::new();
+    let status = match params.status.trim() {
+        "" => None,
+        raw => match status_filter(raw) {
+            Some(status) => Some(status),
+            None => {
+                filter_problems.push(format!(
+                    "The status filter '{}' is not one this build knows (running, starting, stopped, error), so no instance is listed.",
+                    raw
+                ));
+                None
+            }
+        },
+    };
+    let wanted_type = match params.node_type.trim() {
+        "" => None,
+        raw => match raw.parse::<crate::types::NodeType>() {
+            Ok(kind) => Some(kind),
+            Err(_) => {
+                filter_problems.push(format!(
+                    "The client filter '{}' is not one this build knows (neo-cli, neo-go, neo-rs, neox-geth, neox-rs), so no instance is listed.",
+                    raw
+                ));
+                None
+            }
+        },
+    };
+    let wanted_network = match params.network.trim() {
+        "" => None,
+        raw => match raw.parse::<crate::types::Network>() {
+            Ok(network) => Some(network),
+            Err(_) => {
+                filter_problems.push(format!(
+                    "The network filter '{}' is not one this build knows (mainnet, testnet, private), so no instance is listed.",
+                    raw
+                ));
+                None
+            }
+        },
+    };
+    let visible: Vec<_> = if filter_problems.is_empty() {
+        filter_nodes(&all, &NodeInventoryFilter::new(status, params.q.trim()))
+            .into_iter()
+            .filter(|node| wanted_type.is_none_or(|nt| node.node_type == nt))
+            .filter(|node| wanted_network.is_none_or(|net| node.network == net))
+            .collect()
+    } else {
+        Vec::new()
+    };
     // Every cell below states something about the fleet — "no duty",
     // "Unbound", "0 consensus nodes" — so a read that failed cannot be
     // rendered as an empty one. `/api/fleet` returns 500 for exactly these
@@ -332,8 +369,13 @@ fn list_body(
     } else {
         master_detail_drawer(&visible, &all_roles, &all_signers)
     };
+    let problems = if filter_problems.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", html::notice("warn", &filter_problems.join(" ")))
+    };
     format!(
-        "{breadcrumb}\n{head}\n{}\n{filters}\n{table}\n{drawer}",
+        "{breadcrumb}\n{head}\n{problems}{}\n{filters}\n{table}\n{drawer}",
         status_tiles(fleet, &all_roles, &all_hermes),
         table = table,
         drawer = drawer,

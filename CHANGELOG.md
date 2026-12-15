@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Event journal export and release verification now name a failed journal
-  write.** The export recorded its own journal entry with the result
-  discarded, and the release verifier did the same, so a refused insert left
-  no trace that either happened. An export now carries a journal-warning
-  response header, and a verified package page shows a warning notice.
+- **The instance list no longer ignores a filter value it cannot decode.**
+  Unknown status, network or client query values were dropped while the URL
+  still carried the filter, so the list showed the whole fleet as if it had
+  matched. Such a value now warns with the accepted choices and lists no
+  instance until the filter is corrected.
 
 ### Removed
 

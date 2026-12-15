@@ -11424,6 +11424,42 @@ fn a_wallet_delete_against_an_unreadable_workspace_is_not_a_404() {
     let response = post_form_as(&http, &session, &format!("{base}/wallets/ops/delete"), "");
     assert_eq!(response.status(), 500);
 }
+/// A filter value the build cannot decode is refused with a warning instead
+/// of silently listing the whole fleet under a filter URL.
+#[test]
+fn node_list_refuses_unknown_filter_values() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    create_node(&server.db_path, "filter-node", 33982);
+
+    for (query, label) in [
+        ("status=paused", "status"),
+        ("node_type=unknown-client", "client"),
+        ("network=devnet", "network"),
+    ] {
+        let page = get_page(&http, &session, &format!("{base}/nodes?{query}"))
+            .into_string()
+            .expect("html");
+        assert!(
+            page.contains(&format!("The {label} filter")),
+            "unknown {query} must be reported: {page}"
+        );
+        assert!(
+            page.contains("is not one this build knows"),
+            "the valid choices must be named: {page}"
+        );
+        assert!(
+            !page.contains("filter-node"),
+            "an unknown filter must not list the fleet: {page}"
+        );
+    }
+    let valid = get_page(&http, &session, &format!("{base}/nodes?network=testnet"))
+        .into_string()
+        .expect("html");
+    assert!(valid.contains("filter-node"), "{valid}");
+}
 /// Event export and release verification still complete when the journal
 /// insert fails, and name the missing entry.
 #[test]

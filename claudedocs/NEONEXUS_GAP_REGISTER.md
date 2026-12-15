@@ -380,20 +380,18 @@ Nothing in them is open work.
 * **One test pins it**: an acceptance test checks a NUL path, a directory and a
   missing path and requires the three distinct messages. Reverted, the NUL
   path says does not exist.
-### Closed in the hundred and forty-third round
+### Closed in the two hundred and fifty-first round
 
-* **A support bundle name whose occupancy could not be checked was treated as
-  free.** `next_bundle_paths` asked `Path::exists()` about the candidate
-  directory and archive for the base name and every sequence number, so a
-  metadata failure other than NotFound, or a dangling link, read as an empty
-  slot and the export could pick a name already referenced by another bundle.
-  It now reads `symlink_metadata` once per candidate: any entry counts as taken,
-  NotFound as free, and any other failure stops the export with the path and
-  reason.
-* **One test pins it**: a unit test calls the allocator with an uninspectable
-  output directory and requires an error naming the path and reason, then checks
-  an occupied name still shifts to the next sequence. Reverted, the first case
-  returns the base name.
+* **The instance list silently ignored filter values it could not decode.**
+  `/nodes?status=paused`, an unknown network or an unknown client parsed to
+  `None`, which the filters treated as no filter, so the page listed the
+  whole fleet under a URL that claimed a filter. Each filter is now decoded
+  first: an unknown value produces a warning naming the accepted choices and
+  the list shows no instance until it is cleared, while a valid filter still
+  narrows the fleet.
+* **One web test pins it**: unknown status, client and network queries each
+  warn and hide the registered node, and a valid network filter still lists
+  it. With the notice removed, the warning assertion fails.
 ### Closed in the two hundred and fiftieth round
 
 * **Event journal export and release verification swallowed a failed journal

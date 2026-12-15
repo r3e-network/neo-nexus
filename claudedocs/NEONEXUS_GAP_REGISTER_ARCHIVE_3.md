@@ -9,6 +9,21 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and forty-third round
+
+* **A support bundle name whose occupancy could not be checked was treated as
+  free.** `next_bundle_paths` asked `Path::exists()` about the candidate
+  directory and archive for the base name and every sequence number, so a
+  metadata failure other than NotFound, or a dangling link, read as an empty
+  slot and the export could pick a name already referenced by another bundle.
+  It now reads `symlink_metadata` once per candidate: any entry counts as taken,
+  NotFound as free, and any other failure stops the export with the path and
+  reason.
+* **One test pins it**: a unit test calls the allocator with an uninspectable
+  output directory and requires an error naming the path and reason, then checks
+  an occupied name still shifts to the next sequence. Reverted, the first case
+  returns the base name.
+
 ### Closed in the hundred and forty-fourth round
 
 * **A workspace backup name whose occupancy could not be checked was treated as

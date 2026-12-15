@@ -426,6 +426,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   `--http.api` and, when a ws port was configured, the `--ws` listener flags,
   so an operator could not tell what would listen. The header now matches the
   plan, and the gap register no longer claims reth lacks those flags.
+- **Event journal export and release verification now name a failed journal
+  write.** The export recorded its own journal entry with the result
+  discarded, and the release verifier did the same, so a refused insert left
+  no trace that either happened. An export now carries a journal-warning
+  response header, and a verified package page shows a warning notice.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
