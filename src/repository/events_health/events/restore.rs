@@ -13,10 +13,25 @@ impl Repository {
         transaction: &rusqlite::Transaction<'_>,
         events: &[RestoredRuntimeEvent],
     ) -> Result<usize> {
-        let mut restored = 0;
-
+        // How many rows already here each archived event occurrence is accounted
+        // for by. Counting them before any insert keeps an archive's own
+        // duplicate occurrences: the first matching ones are the entries this
+        // workspace already had, later ones are history the archive really
+        // carried twice and must be restored too.
+        let mut remaining = std::collections::HashMap::new();
         for restored_event in events {
-            if restored_runtime_event_exists(transaction, restored_event)? {
+            let key = restored_event_key(restored_event);
+            if let std::collections::hash_map::Entry::Vacant(slot) = remaining.entry(key) {
+                slot.insert(restored_runtime_event_matches(transaction, restored_event)?);
+            }
+        }
+
+        let mut restored = 0;
+        for restored_event in events {
+            let key = restored_event_key(restored_event);
+            let slots = remaining.entry(key).or_insert(0);
+            if *slots > 0 {
+                *slots -= 1;
                 continue;
             }
 
@@ -33,10 +48,23 @@ impl Repository {
     }
 }
 
-fn restored_runtime_event_exists(
+type RestoredEventKey = (u64, Option<String>, Option<String>, String, String, String);
+
+fn restored_event_key(event: &RestoredRuntimeEvent) -> RestoredEventKey {
+    (
+        event.occurred_at_unix,
+        event.event.node_id.clone(),
+        event.event.node_name.clone(),
+        event.event.kind.to_string(),
+        event.event.severity.to_string(),
+        event.event.message.clone(),
+    )
+}
+
+fn restored_runtime_event_matches(
     transaction: &rusqlite::Transaction<'_>,
     restored_event: &RestoredRuntimeEvent,
-) -> Result<bool> {
+) -> Result<usize> {
     // An archive carries the redacted message, so an entry whose stored text was
     // redacted on the way out never matched itself on the way back in: restoring
     // a workspace's own backup duplicated every event that mentioned a secret,
@@ -64,10 +92,13 @@ fn restored_runtime_event_exists(
             |row| row.get::<_, String>(0),
         )?
         .collect::<rusqlite::Result<Vec<String>>>()?;
-    Ok(candidates.iter().any(|stored| {
-        stored == &restored_event.event.message
-            || crate::redaction::redact_sensitive_text(stored) == restored_event.event.message
-    }))
+    Ok(candidates
+        .iter()
+        .filter(|stored| {
+            stored.as_str() == restored_event.event.message
+                || crate::redaction::redact_sensitive_text(stored) == restored_event.event.message
+        })
+        .count())
 }
 
 fn insert_restored_runtime_event(

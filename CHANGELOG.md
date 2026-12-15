@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Backup, snapshot and log operations now report an audit entry they could
-  not write.** Export, import, validation, snapshot save, cache, verify and
-  removal, and log clearing wrote their journal event with the result
-  discarded, so a failed insert still looked like plain success. Each now logs
-  the failure and names the missing entry in its web flash or CLI warning.
+- **Restoring an archive keeps the duplicate events inside it.** Deduplication
+  checked only whether a matching row existed at all, so two identical events
+  in one archive restored once and the count was short. A restore now counts
+  matching rows already here before inserting and consumes one per archived
+  occurrence, so duplicates restore and re-importing the same archive adds none.
 
 ### Removed
 

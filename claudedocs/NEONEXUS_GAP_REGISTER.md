@@ -639,24 +639,17 @@ Nothing in them is open work.
   fields in exported settings with no stored URL, round-trip them to a target
   that previously had a webhook (which ends blank and warns), and refuse a
   setting that carries a webhook URL. Reverted, all three fail.
-### Closed in the hundred and sixty-third round
+### Closed in the two hundred and twenty-ninth round
 
-* **Private lab launch-pack export had no production path and dropped the
-  lab's actual network identity.** The exporter existed but nothing called it,
-  the lab template was not persisted, and the launch pack context always
-  derived the network magic from the template instead of the magic stored in
-  `lab_members`. `PrivateNetworkDeploymentRequest` now carries an optional
-  persisted magic, lab creation stores its template beside that magic, and the
-  Private labs page exports a pack from the stored members, roles, actual ports
-  and committee keys into the workspace `private-networks` directory. Running
-  members are refused by the existing validation.
-* **Both audit events are now emitted**: lab creation journals
-  `private-network-materialized`, and a successful export journals
-  `private-network-launch-pack-exported` with the manifest path and node count.
-* **One web test pins it**: it creates a single-validator lab, exports from the
-  page and requires the manifest magic to equal the lab's stored magic, the
-  member and seed to match, and both events to exist. Reverted, the export
-  action fails as an unknown lab action.
+* **Duplicate events inside one archive restored only once.** The event restore
+  checked whether any matching row existed before each insert, so the first
+  occurrence inserted during the same restore made the second look already
+  present; the second was skipped and the restored count was short. The restore
+  now counts pre-existing matches before inserting and consumes one match per
+  archived occurrence, so archive duplicates restore and a re-import adds none.
+* **One repository test pins it**: restoring two identical events inserts both
+  and a second restore of the same pair adds nothing; checking existence per
+  insert restores only one.
 ### Closed in the two hundred and twenty-eighth round
 
 * **Backup, snapshot and log actions swallowed a failed journal write.** The

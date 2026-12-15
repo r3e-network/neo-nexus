@@ -9,6 +9,25 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and sixty-third round
+
+* **Private lab launch-pack export had no production path and dropped the
+  lab's actual network identity.** The exporter existed but nothing called it,
+  the lab template was not persisted, and the launch pack context always
+  derived the network magic from the template instead of the magic stored in
+  `lab_members`. `PrivateNetworkDeploymentRequest` now carries an optional
+  persisted magic, lab creation stores its template beside that magic, and the
+  Private labs page exports a pack from the stored members, roles, actual ports
+  and committee keys into the workspace `private-networks` directory. Running
+  members are refused by the existing validation.
+* **Both audit events are now emitted**: lab creation journals
+  `private-network-materialized`, and a successful export journals
+  `private-network-launch-pack-exported` with the manifest path and node count.
+* **One web test pins it**: it creates a single-validator lab, exports from the
+  page and requires the manifest magic to equal the lab's stored magic, the
+  member and seed to match, and both events to exist. Reverted, the export
+  action fails as an unknown lab action.
+
 ### Closed in the hundred and sixty-fourth round
 
 * **A console lab launch-pack export dropped validator duties from the managed

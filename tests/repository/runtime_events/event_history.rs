@@ -157,3 +157,34 @@ fn a_restored_event_matches_the_stored_one_it_was_redacted_from() {
         "a restore of a workspace's own backup must not duplicate its journal"
     );
 }
+
+/// Two identical events inside one archive are two occurrences; the first
+/// must not make the second look like a duplicate of something already here.
+#[test]
+fn a_restore_keeps_duplicate_events_within_the_archive() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let repository = Repository::open(temp_dir.path().join("neonexus.db")).unwrap();
+    let event = || neo_nexus::repository::RestoredRuntimeEvent {
+        occurred_at_unix: 500,
+        event: NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::NodeStarted,
+            severity: EventSeverity::Info,
+            message: "restored duplicate".to_string(),
+        },
+    };
+    let restored = repository
+        .restore_runtime_events(&[event(), event()])
+        .unwrap();
+    assert_eq!(
+        restored, 2,
+        "both archived occurrences belong in the journal"
+    );
+    assert_eq!(repository.list_all_events().unwrap().len(), 2);
+    let again = repository
+        .restore_runtime_events(&[event(), event()])
+        .unwrap();
+    assert_eq!(again, 0, "re-importing the same archive adds nothing");
+    assert_eq!(repository.list_all_events().unwrap().len(), 2);
+}

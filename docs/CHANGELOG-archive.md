@@ -316,6 +316,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   the peer removal review promised polling while the monitor was off. Filtered
   empty states now say nothing matched, probe history notes its 12-row window,
   and a federation interval outside 30 to 7200 seconds is refused, not clamped.
+- **Backup, snapshot and log operations now report an audit entry they could
+  not write.** Export, import, validation, snapshot save, cache, verify and
+  removal, and log clearing wrote their journal event with the result
+  discarded, so a failed insert still looked like plain success. Each now logs
+  the failure and names the missing entry in its web flash or CLI warning.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
