@@ -155,6 +155,19 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and seventy-fifth round
+
+* **A restored assistant confirmation still read as spent.** The refusal page
+  always said the confirmation had expired even when the flow had just been put
+  back for a mistyped fee or approval, and the restore closure always answered
+  success even when the conversation no longer held the plan. The restore now
+  answers whether the flow was kept, the page says the confirmation stays valid
+  only in that case, and otherwise names the closed or expired session and the
+  reason the plan was not restored.
+* **One web test pins it**: a wrong fee answers conflict with the fee mismatch,
+  states the confirmation remains valid and never calls it expired, and the
+  assistant page still offers the same nonce and approval. Rendering the kept
+  refusal as spent, the assertion fails.
 ### Closed in the two hundred and seventy-fourth round
 
 * **A mistyped assistant fee or approval consumed the reviewed preview.** The
@@ -974,17 +987,3 @@ Nothing in them is open work.
 * **One web test pins it**: after five recorded lifecycle events the status
   reports `5/5`, and dropping the journal table reports unknown rather than
   `0/5`. Reverted to no budget line, the test fails.
-
-### Closed in the two hundred and seventh round
-
-* **A failed launch whose status write was refused still looked like it was
-  still starting.** The launch pipeline dropped failed `transition_node_status`
-  writes when recording `Error`, restoring the prior status after an early
-  refusal, or cleaning up a failed child. The returned failure message named
-  only the original error while the row kept a lease nothing would release.
-  Every such path now appends that the status write failed, its cause, and that
-  the row may still show its old status.
-* **Three unit tests pin it**: a missing runtime, a runtime that dies during
-  startup and a launch refused before spawning each refuse the status write
-  and require the message to name it while the row still says starting.
-  Reverted to the ignored writes, all three fail.

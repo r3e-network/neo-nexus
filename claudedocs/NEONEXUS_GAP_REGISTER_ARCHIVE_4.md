@@ -192,3 +192,17 @@ Nothing in this archive is open work; earlier closures stay in
   node still loads leaves the first node's verdict and judgement time
   unchanged, the second judged, and one entry recorded. Reverted to the empty
   window, the test fails.
+
+### Closed in the two hundred and seventh round
+
+* **A failed launch whose status write was refused still looked like it was
+  still starting.** The launch pipeline dropped failed `transition_node_status`
+  writes when recording `Error`, restoring the prior status after an early
+  refusal, or cleaning up a failed child. The returned failure message named
+  only the original error while the row kept a lease nothing would release.
+  Every such path now appends that the status write failed, its cause, and that
+  the row may still show its old status.
+* **Three unit tests pin it**: a missing runtime, a runtime that dies during
+  startup and a launch refused before spawning each refuse the status write
+  and require the message to name it while the row still says starting.
+  Reverted to the ignored writes, all three fail.

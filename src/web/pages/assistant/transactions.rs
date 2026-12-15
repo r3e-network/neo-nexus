@@ -341,11 +341,19 @@ fn back(node: &str) -> Response {
     Redirect::to(&format!("/assistant?node={}", html::urlencoding_lite(node))).into_response()
 }
 
-fn sign_refused_body(reason: &str) -> String {
+fn sign_refused_body(reason: &str, kept: bool) -> String {
+    let follow_up = if kept {
+        "<p>本次确认仍然有效，请核对上述内容后在原表单中重新提交；预演仍受原有时间限制。</p>"
+            .to_string()
+    } else {
+        r#"<p>本次确认已失效。请核对工作台令牌、手续费和完整交易 ID 或签名摘要，检查节点、核验记录与签名策略。</p>
+            <p>如果选择了提交，请先用交易 ID 查回执和事件记录，避免重复转账。</p>"#
+            .to_string()
+    };
     format!(
-        r#"<h2>签名请求未完成</h2>{}<p>本次确认已失效。请核对工作台令牌、手续费和完整交易 ID 或签名摘要，检查节点、核验记录与签名策略。</p>
-            <p>如果选择了提交，请先用交易 ID 查回执和事件记录，避免重复转账。</p><a class="btn" href="/assistant">返回助手</a>"#,
-        html::notice("danger", &format!("签名未完成：{reason}"))
+        r#"<h2>签名请求未完成</h2>{}{}<a class="btn" href="/assistant">返回助手</a>"#,
+        html::notice("danger", &format!("签名未完成：{reason}")),
+        follow_up
     )
 }
 
@@ -498,18 +506,22 @@ pub(crate) async fn sign(
         None => Err(anyhow::anyhow!("缺少预演。")),
     };
     if let Err(error) = validation {
-        let restored = state.conversations.with(&key, |chat| {
-            if chat.busy && chat.transaction.is_none() {
-                chat.transaction = Some(flow);
-            }
-            Ok(())
-        });
+        let restored = state
+            .conversations
+            .with(&key, |chat| {
+                let kept = chat.busy && chat.transaction.is_none();
+                if kept {
+                    chat.transaction = Some(flow);
+                }
+                Ok(kept)
+            })
+            .unwrap_or(false);
         let mut message = format!("{error}");
-        if restored.is_err() {
+        if !restored {
             message.push_str("（助手会话已关闭或过期，预演无法保留，请重新预演）");
         }
         let reason = crate::redaction::redact_sensitive_text(&message);
-        let body = sign_refused_body(&reason);
+        let body = sign_refused_body(&reason, restored);
         return (
             StatusCode::CONFLICT,
             Html(html::layout("AI assistant", "assistant", "", &body)),
@@ -586,7 +598,7 @@ pub(crate) async fn sign(
                 Ok(Ok(_)) => "签名请求没有返回结果。".to_string(),
             };
             let reason = crate::redaction::redact_sensitive_text(&reason);
-            let body = sign_refused_body(&reason);
+            let body = sign_refused_body(&reason, false);
             (
                 StatusCode::CONFLICT,
                 Html(html::layout("AI assistant", "assistant", "", &body)),

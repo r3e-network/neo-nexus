@@ -535,6 +535,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   so a backend registered in the console was invisible to a watchdog restart
   until NeoNexus restarted. The console now shares its reloadable registry with
   every engine snapshot, and each check reads the current one.
+- **A mistyped assistant fee no longer spends the reviewed plan.** The signing
+  endpoint consumed its single-use confirmation before checking the approval
+  and fee, so one typo forced a fresh preview. Validation now runs before any
+  signer is asked; a refused plan is put back with the reason on the page,
+  while an actual sign or submit failure still spends it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

@@ -198,6 +198,10 @@ fn sign_only_the_reviewed_native_call_and_keep_the_download_out_of_chat() {
         refusal.contains("签名未完成") && refusal.contains("手续费不匹配"),
         "the refusal page must state why signing failed: {refusal}"
     );
+    assert!(
+        refusal.contains("本次确认仍然有效") && !refusal.contains("本次确认已失效"),
+        "the page must not call a kept confirmation spent: {refusal}"
+    );
     // A mistyped fee must not cost the reviewed plan: the same single-use
     // confirmation is still offered to the operator who corrects it.
     let kept = chat.page();

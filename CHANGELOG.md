@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A mistyped assistant fee no longer spends the reviewed plan.** The signing
-  endpoint consumed its single-use confirmation before checking the approval
-  and fee, so one typo forced a fresh preview. Validation now runs before any
-  signer is asked; a refused plan is put back with the reason on the page,
-  while an actual sign or submit failure still spends it.
+- **A kept assistant confirmation no longer reads as spent.** After a mistyped
+  fee or approval the plan is put back, but the refusal page still said the
+  confirmation had expired and the restore check could not tell whether it was
+  kept. The page now states the confirmation stays valid only when the flow was
+  actually restored, and names why when it could not be.
 
 ### Removed
 
