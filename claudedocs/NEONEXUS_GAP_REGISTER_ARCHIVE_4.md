@@ -639,3 +639,17 @@ Nothing in this archive is open work; earlier closures stay in
   the approval, the refusal reply names the missing entry and the journal
   holds only the approval. Reverted to the discarded write, the reply lacks
   the warning and the test fails.
+
+### Closed in the two hundred and forty-fourth round
+
+* **Hermes tool answers swallowed a failed journal write.** Restart, start,
+  stop, safety snapshot, smoke test and the node RPC query recorded their
+  attribution or console entry with `let _ =`, and the healing, restart-hold,
+  rate-limit and export-budget refusals did the same, so a refused insert
+  left the action or refusal with no audit trail while the model and operator
+  saw a plain answer. Each now logs the failure and appends the missing entry
+  to the tool text or JSON error message while keeping the outcome.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  a healing refusal still answers forbidden and a safety snapshot still
+  reports success, and both answers name the missing entry. Reverted to the
+  discarded writes, the refusal lacks the warning and the test fails.

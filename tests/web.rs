@@ -20716,3 +20716,198 @@ fn an_agent_can_read_the_workspace_federation_status() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_workspace_snapshot_inventory() {
+    use neo_nexus::snapshots::{NewFastSyncSnapshot, SnapshotCache};
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let node_id = create_node(&server.db_path, "Snapshot Node", 20332);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let upsert = |id: &str, label: &str, runtime: NodeType, source: &str| {
+        repo.upsert_fast_sync_snapshot(NewFastSyncSnapshot {
+            id: id.to_string(),
+            label: label.to_string(),
+            network: Network::Testnet,
+            node_type: runtime,
+            source_path: PathBuf::from(source),
+            source_url: Some("https://example.com/snap.tar.gz".to_string()),
+            download_file_name: Some("snap.tar.gz".to_string()),
+            download_max_bytes: 1024,
+            expected_sha256: "aa".repeat(32),
+        })
+        .expect("declared snapshot")
+    };
+    let declared = upsert(
+        "snap-declared",
+        "Declared Archive",
+        NodeType::NeoRs,
+        "declared.tar.gz",
+    );
+    let cached = repo
+        .upsert_fast_sync_snapshot(NewFastSyncSnapshot {
+            id: "snap-cached".to_string(),
+            label: "Cached Archive".to_string(),
+            network: Network::Testnet,
+            node_type: NodeType::NeoRs,
+            source_path: PathBuf::from("cached.tar.gz"),
+            source_url: None,
+            download_file_name: None,
+            download_max_bytes: 2048,
+            expected_sha256: "cc".repeat(32),
+        })
+        .expect("cached snapshot");
+    let cached_path = server._home.path().join("cache.tar.gz");
+    std::fs::write(&cached_path, b"data").expect("cached file");
+    repo.mark_fast_sync_snapshot_cached(
+        &cached.id,
+        &SnapshotCache {
+            path: cached_path.clone(),
+            sha256: "cc".repeat(32),
+            bytes: 4,
+            cached_at_unix: 1_770_000_000,
+        },
+    )
+    .expect("mark cached");
+    let missing = repo
+        .upsert_fast_sync_snapshot(NewFastSyncSnapshot {
+            id: "snap-missing".to_string(),
+            label: "Missing Archive".to_string(),
+            network: Network::Testnet,
+            node_type: NodeType::NeoGo,
+            source_path: PathBuf::from("missing.zip"),
+            source_url: None,
+            download_file_name: None,
+            download_max_bytes: 512,
+            expected_sha256: "dd".repeat(32),
+        })
+        .expect("missing snapshot");
+    repo.mark_fast_sync_snapshot_cached(
+        &missing.id,
+        &SnapshotCache {
+            path: server._home.path().join("gone.zip"),
+            sha256: "ee".repeat(32),
+            bytes: 99,
+            cached_at_unix: 1_770_000_100,
+        },
+    )
+    .expect("mark missing cached");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-snapshot-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-snapshot-reader",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_workspace_snapshots","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_workspace_snapshots"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["snapshot_count"], 3, "{answer}");
+    let rows = answer["snapshots"].as_array().expect("snapshots");
+    let find = |id: &str| {
+        rows.iter()
+            .find(|row| row["id"] == id)
+            .expect("snapshot missing")
+    };
+    let declared_row = find(&declared.id);
+    assert_eq!(declared_row["label"], "Declared Archive", "{declared_row}");
+    assert_eq!(declared_row["network"], "testnet", "{declared_row}");
+    assert_eq!(declared_row["runtime"], "neo-rs", "{declared_row}");
+    assert_eq!(declared_row["stage"], "downloadable", "{declared_row}");
+    assert_eq!(declared_row["has_download_url"], true, "{declared_row}");
+    assert_eq!(declared_row["download_max_bytes"], 1024, "{declared_row}");
+    assert_eq!(
+        declared_row["expected_sha256"],
+        "aa".repeat(32),
+        "{declared_row}"
+    );
+    assert!(declared_row["verified_sha256"].is_null(), "{declared_row}");
+    assert!(declared_row["bytes"].is_null(), "{declared_row}");
+    assert_eq!(
+        declared_row["cached_file_state"], "no_path",
+        "{declared_row}"
+    );
+    assert_eq!(declared_row["cached_file_present"], false, "{declared_row}");
+    let compatible = declared_row["compatible_nodes"]
+        .as_array()
+        .expect("compatible nodes");
+    assert_eq!(compatible.len(), 1, "{declared_row}");
+    assert_eq!(compatible[0]["id"], node_id.as_str(), "{declared_row}");
+    assert_eq!(compatible[0]["name"], "Snapshot Node", "{declared_row}");
+    assert_eq!(compatible[0]["status"], "Stopped", "{declared_row}");
+    assert_eq!(compatible[0]["data_dir_known"], true, "{declared_row}");
+    let cached_row = find(&cached.id);
+    assert_eq!(cached_row["stage"], "verified", "{cached_row}");
+    assert_eq!(
+        cached_row["verified_sha256"],
+        "cc".repeat(32),
+        "{cached_row}"
+    );
+    assert_eq!(cached_row["bytes"], 4, "{cached_row}");
+    assert_eq!(cached_row["cached_file_state"], "file", "{cached_row}");
+    assert_eq!(cached_row["cached_file_present"], true, "{cached_row}");
+    assert_eq!(cached_row["import_mode"], "tar.gz archive", "{cached_row}");
+    assert_eq!(cached_row["applicable"], true, "{cached_row}");
+    let missing_row = find(&missing.id);
+    assert_eq!(missing_row["runtime"], "neo-go", "{missing_row}");
+    assert_eq!(missing_row["cached_file_state"], "missing", "{missing_row}");
+    assert_eq!(missing_row["cached_file_present"], false, "{missing_row}");
+    assert_eq!(
+        missing_row["compatible_nodes"],
+        serde_json::json!([]),
+        "{missing_row}"
+    );
+    assert!(!body.contains("example.com"), "{body}");
+    assert!(!body.contains("declared.tar.gz"), "{body}");
+    assert!(
+        !body.contains(&server._home.path().display().to_string()),
+        "{body}"
+    );
+    let (status, refused_arguments) = call(&wide_secret, 3, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_workspace_snapshots"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 5, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call
+            .contains("lists every fast-sync snapshot and cached file state in the workspace"),
+        "{confined_call}"
+    );
+}

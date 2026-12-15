@@ -24,8 +24,8 @@ pub use self::import::{
 pub use self::io::{sha256_bytes, sha256_file};
 pub use self::manager::FastSyncSnapshotManager;
 pub use self::model::{
-    FastSyncSnapshot, NewFastSyncSnapshot, SnapshotCache, SnapshotCatalogLoad,
-    SnapshotCatalogLoadRequest, SnapshotDownloadRequest, SnapshotVerification,
+    cached_file_state, CachedFileState, FastSyncSnapshot, NewFastSyncSnapshot, SnapshotCache,
+    SnapshotCatalogLoad, SnapshotCatalogLoadRequest, SnapshotDownloadRequest, SnapshotVerification,
 };
 pub use self::validation::{
     normalize_sha256, validate_snapshot_catalog_entry, validate_snapshot_catalog_load_request,

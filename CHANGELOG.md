@@ -957,14 +957,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent could not read the federation monitor or peer probes.** Remote
-  NeoNexus servers and their latest probe records were visible only on the
-  Federation page, so a copilot could not say which peers were healthy, stale
-  or no longer polled. The new `get_federation_status` tool returns the
-  monitor policy and every server with its probe reading, whether it still
-  describes the peer now and the reason when it does not, with no host path;
-  extra arguments are refused and a confined credential is neither offered
-  nor allowed to call it.
+- **An agent could not read the fast-sync snapshot inventory.** Registered
+  snapshots, their stage and whether the cached archive was still usable were
+  visible only on the Snapshots page, so a copilot could not tell which
+  archive was ready to apply or which cached file had gone. The new
+  `get_workspace_snapshots` tool lists each snapshot with digest, sizes,
+  stage, import mode, cached file state and compatible nodes, with no host
+  path or URL; extra arguments are refused and a confined credential is
+  neither offered nor allowed to call it.
 
 ### Removed
 

@@ -155,6 +155,22 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fifth round
+
+* **An agent could not read the fast-sync snapshot inventory.** Registered
+  snapshots, their stage, import mode, cached file state and compatible
+  nodes were visible only on the Snapshots page, so a copilot could not say
+  which archive was ready to apply or whether a cached file had gone.
+  `get_workspace_snapshots` now reports each snapshot without host paths or
+  URLs, sharing stage and cache-state classification with the page through
+  `FastSyncSnapshot::stage_label`, `cached_file_state` and `CachedFileState`;
+  a confined credential is neither offered nor allowed to call it.
+* **One web test pins it**: declared, cached-with-file and cached-missing
+  snapshots are reported with the expected stage, import mode, cache state,
+  digest, sizes and compatible nodes, host paths and URLs are absent, extra
+  arguments are refused with -32602, and a confined credential sees neither
+  the tool nor a permitted call. Dropping the fields, the shared
+  classification or the confinement guard fails the assertions.
 ### Closed in the three hundred and fourth round
 
 * **An agent could not read the federation monitor or peer probes.** Remote
@@ -981,16 +997,3 @@ Nothing in them is open work.
   label saving, the restart hold, a network update and a smoke sweep all
   complete and name the missing entry in their flashes. Replaced by a helper
   that returns nothing, the label flash assertion fails.
-### Closed in the two hundred and forty-fourth round
-
-* **Hermes tool answers swallowed a failed journal write.** Restart, start,
-  stop, safety snapshot, smoke test and the node RPC query recorded their
-  attribution or console entry with `let _ =`, and the healing, restart-hold,
-  rate-limit and export-budget refusals did the same, so a refused insert
-  left the action or refusal with no audit trail while the model and operator
-  saw a plain answer. Each now logs the failure and appends the missing entry
-  to the tool text or JSON error message while keeping the outcome.
-* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
-  a healing refusal still answers forbidden and a safety snapshot still
-  reports success, and both answers name the missing entry. Reverted to the
-  discarded writes, the refusal lacks the warning and the test fails.

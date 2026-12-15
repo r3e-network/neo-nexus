@@ -723,6 +723,14 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   included, though workspace events are not routed by such a policy. It now
   treats a workspace event as outside a node-scoped route, names why and
   leaves coverage false while the listed node keeps its enabled view.
+- **An agent could not read the federation monitor or peer probes.** Remote
+  NeoNexus servers and their latest probe records were visible only on the
+  Federation page, so a copilot could not say which peers were healthy, stale
+  or no longer polled. The new `get_federation_status` tool returns the
+  monitor policy and every server with its probe reading, whether it still
+  describes the peer now and the reason when it does not, with no host path;
+  extra arguments are refused and a confined credential is neither offered
+  nor allowed to call it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -974,17 +982,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   now one step per node, held from before the count is read until the action has
   finished. Nodes never wait on each other and the read-only tools never take
   the lock.
-- **A workspace backup can no longer contradict itself.** The export reads a
-  workspace through many separate connections — six per node plus eight more
-  — so a writer could commit between two of those reads and leave an archive
-  holding a node whose wallet it does not carry, or an event naming a node it
-  does not hold. The restore is transactional, so that surfaced as a restore
-  that refuses, on the one artefact whose whole purpose is to restore. The
-  export now brackets the whole read with a `PRAGMA data_version` fence and
-  re-reads when another connection committed underneath it; after four
-  overtaken attempts it holds a read transaction, so writers wait behind the
-  read rather than racing it. Nothing blocks during the ordinary attempts:
-  the fence holds no lock, so the supervisor keeps writing exactly as before.
 
 ## Released versions
 

@@ -571,3 +571,14 @@ source-quality gate enforces. Newer unreleased fixes stay in
   console's user and install layout to the one credential designed to be handed
   to a third-party model. A confined credential now receives the file name; a
   session or `admin_all` token still sees where the file lives.
+- **A workspace backup can no longer contradict itself.** The export reads a
+  workspace through many separate connections — six per node plus eight more
+  — so a writer could commit between two of those reads and leave an archive
+  holding a node whose wallet it does not carry, or an event naming a node it
+  does not hold. The restore is transactional, so that surfaced as a restore
+  that refuses, on the one artefact whose whole purpose is to restore. The
+  export now brackets the whole read with a `PRAGMA data_version` fence and
+  re-reads when another connection committed underneath it; after four
+  overtaken attempts it holds a read transaction, so writers wait behind the
+  read rather than racing it. Nothing blocks during the ordinary attempts:
+  the fence holds no lock, so the supervisor keeps writing exactly as before.

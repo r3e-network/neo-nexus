@@ -54,6 +54,88 @@ impl FastSyncSnapshot {
             max_bytes: self.download_max_bytes,
         })
     }
+
+    /// The most advanced stage this snapshot has reached.
+    pub fn stage_label(&self) -> &'static str {
+        if self.verified_sha256.is_some() {
+            "verified"
+        } else if self.cached_path.is_some() {
+            "cached"
+        } else if self.source_url.is_some() {
+            "downloadable"
+        } else {
+            "declared"
+        }
+    }
+
+    /// What the filesystem says about the cached archive this record names.
+    pub fn cached_file_state(&self) -> CachedFileState {
+        cached_file_state(self.cached_path.as_deref().map(std::fs::metadata))
+    }
+}
+
+/// What the filesystem says about the archive a snapshot record points at.
+///
+/// A record that says cached only names a path. Whether that path is a
+/// regular file, is gone, holds something else, or cannot be inspected at all
+/// are different answers, and folding the last two into no longer on disk
+/// sends the operator looking for a missing file that is sitting where the
+/// record says it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CachedFileState {
+    /// The record carries no cached path at all.
+    NoPath,
+    /// The path names a regular file.
+    File,
+    /// The path does not exist.
+    Missing,
+    /// The path exists and is not a regular file (a directory, for one).
+    NotAFile,
+    /// The path could not be inspected for a reason other than absence.
+    Unreadable(String),
+}
+
+impl CachedFileState {
+    pub fn is_regular_file(&self) -> bool {
+        matches!(self, Self::File)
+    }
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NoPath => "no_path",
+            Self::File => "file",
+            Self::Missing => "missing",
+            Self::NotAFile => "not_a_file",
+            Self::Unreadable(_) => "unreadable",
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Self::NoPath => "no cached path".to_string(),
+            Self::File => "regular file".to_string(),
+            Self::Missing => "missing".to_string(),
+            Self::NotAFile => "not a regular file".to_string(),
+            Self::Unreadable(error) => format!("could not be read ({error})"),
+        }
+    }
+}
+
+/// Classify the result of inspecting a snapshot's cached path.
+///
+/// Takes the metadata result rather than a path so every branch — including an
+/// error other than NotFound, which a test cannot reliably produce on every
+/// platform — is reachable in a unit test.
+pub fn cached_file_state(metadata: Option<std::io::Result<std::fs::Metadata>>) -> CachedFileState {
+    match metadata {
+        None => CachedFileState::NoPath,
+        Some(Ok(metadata)) if metadata.is_file() => CachedFileState::File,
+        Some(Ok(_)) => CachedFileState::NotAFile,
+        Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            CachedFileState::Missing
+        }
+        Some(Err(error)) => CachedFileState::Unreadable(error.to_string()),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

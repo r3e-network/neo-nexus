@@ -13,6 +13,7 @@ use crate::core::{
     operations::format_bytes,
     runtime::{filter_snapshots, FastSyncSnapshot, SnapshotFilter},
 };
+use crate::snapshots::CachedFileState;
 use crate::types::{Network, NodeConfig, NodeType};
 
 use super::super::{
@@ -388,7 +389,7 @@ fn snapshot_table(
             // or be unreadable for another reason. Offering Apply on any of
             // those sends the operator to a page that fails after they have
             // read it, so the row says which of them it found.
-            let cached_state = snapshot_cached_file_state(snapshot);
+            let cached_state = snapshot.cached_file_state();
 
             // Build apply controls for compatible nodes
             let apply_actions = if compatible_nodes.is_empty() {
@@ -487,15 +488,7 @@ fn snapshot_table(
 /// The most advanced stage a snapshot has reached. Order matters: a cached file
 /// that has not been hashed is not the same as one that has.
 fn stage(snapshot: &FastSyncSnapshot) -> &'static str {
-    if snapshot.verified_sha256.is_some() {
-        "verified"
-    } else if snapshot.cached_path.is_some() {
-        "cached"
-    } else if snapshot.source_url.is_some() {
-        "downloadable"
-    } else {
-        "declared"
-    }
+    snapshot.stage_label()
 }
 
 /// The stage-advancing controls for one row, shown only where they can do
@@ -564,48 +557,6 @@ fn remove_link(snapshot: &FastSyncSnapshot) -> String {
 /// one NeoNexus had a hand in writing — the cache file is named after the
 /// source, and a download whose URL carries no file name is given one. So the
 /// sentence asserted a fact about the file's content that nothing had read.
-/// What the filesystem says about the archive a snapshot record points at.
-///
-/// A record that says "cached" only names a path. Whether that path is a
-/// regular file, is gone, holds something else, or cannot be inspected at all
-/// are different answers, and folding the last two into "no longer on disk"
-/// sends the operator looking for a missing file that is sitting where the
-/// record says it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum CachedFileState {
-    /// The record carries no cached path at all.
-    NoPath,
-    /// The path names a regular file.
-    File,
-    /// The path does not exist.
-    Missing,
-    /// The path exists and is not a regular file (a directory, for one).
-    NotAFile,
-    /// The path could not be inspected for a reason other than absence.
-    Unreadable(String),
-}
-
-/// Classify the result of inspecting a snapshot's cached path.
-///
-/// Takes the metadata result rather than a path so every branch — including an
-/// error other than NotFound, which a test cannot reliably produce on every
-/// platform — is reachable in a unit test.
-fn cached_file_state(metadata: Option<std::io::Result<std::fs::Metadata>>) -> CachedFileState {
-    match metadata {
-        None => CachedFileState::NoPath,
-        Some(Ok(metadata)) if metadata.is_file() => CachedFileState::File,
-        Some(Ok(_)) => CachedFileState::NotAFile,
-        Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-            CachedFileState::Missing
-        }
-        Some(Err(error)) => CachedFileState::Unreadable(error.to_string()),
-    }
-}
-
-fn snapshot_cached_file_state(snapshot: &FastSyncSnapshot) -> CachedFileState {
-    cached_file_state(snapshot.cached_path.as_deref().map(std::fs::metadata))
-}
-
 /// The inventory row's sentence for a cached path that cannot be applied as it
 /// stands, or None when the path is a regular file or absent from the record.
 fn cached_file_inventory_note(state: &CachedFileState) -> Option<String> {
@@ -649,7 +600,7 @@ fn cached_file_refusal(state: &CachedFileState) -> Option<String> {
 }
 
 fn unapplicable_reason(snapshot: &FastSyncSnapshot) -> String {
-    match snapshot_cached_file_state(snapshot) {
+    match snapshot.cached_file_state() {
         CachedFileState::File => {
             "The cached file does not begin with a tar, tar.gz or zip signature and its name does not \
              identify one, so NeoNexus cannot apply it to a node."
@@ -728,7 +679,7 @@ pub async fn apply_confirmation(
     };
 
     let mode = crate::snapshots::snapshot_apply_mode(&snapshot);
-    let cached_state = snapshot_cached_file_state(&snapshot);
+    let cached_state = snapshot.cached_file_state();
     let refusal = if node.status.is_active() || node.pid.is_some() {
         Some(format!(
             "{} is running. Stop it first: a node reading its chain data directory cannot have it \

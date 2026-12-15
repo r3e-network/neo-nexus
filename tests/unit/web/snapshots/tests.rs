@@ -1,4 +1,5 @@
 use super::*;
+use crate::snapshots::cached_file_state;
 use std::io::{Error, ErrorKind};
 
 /// An inspection that failed for a reason other than absence used to be

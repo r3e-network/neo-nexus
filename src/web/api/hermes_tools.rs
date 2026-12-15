@@ -360,6 +360,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_workspace_snapshots",
+            "description": "Read every fast-sync snapshot registered in this workspace with id, label, network, runtime, expected and verified SHA-256, verification time, recorded size, download size cap, whether a download URL is recorded, stage (declared, downloadable, cached or verified), import mode, whether the archive can be applied, cached file state and label, and compatible nodes with whether their data directory is known. No host path or URL is returned. A stored record does not prove the cached file is usable now. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -3226,6 +3231,110 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_workspace_snapshots" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_workspace_snapshots").unwrap_or(
+                                    "lists every fast-sync snapshot and cached file state in the workspace"
+                                )
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let nodes = workspace.list_nodes()?;
+                let snapshots = workspace.list_fast_sync_snapshots()?;
+                let mut rows = Vec::new();
+                for snapshot in &snapshots {
+                    let cached_state = snapshot.cached_file_state();
+                    let mode = crate::snapshots::snapshot_apply_mode(snapshot);
+                    let compatible_nodes = nodes
+                        .iter()
+                        .filter(|node| {
+                            node.node_type == snapshot.node_type && node.network == snapshot.network
+                        })
+                        .map(|node| {
+                            json!({
+                                "id": node.id,
+                                "name": node.name,
+                                "status": node.status.label(),
+                                "data_dir_known": crate::snapshots::node_data_dir_is_known(node),
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    rows.push(json!({
+                        "id": snapshot.id.clone(),
+                        "label": snapshot.label.clone(),
+                        "network": snapshot.network.to_string(),
+                        "runtime": snapshot.node_type.to_string(),
+                        "expected_sha256": snapshot.expected_sha256.clone(),
+                        "verified_sha256": snapshot.verified_sha256.clone(),
+                        "verified_at_unix": snapshot.verified_at_unix,
+                        "bytes": snapshot.bytes,
+                        "download_max_bytes": snapshot.download_max_bytes,
+                        "has_download_url": snapshot.source_url.is_some(),
+                        "stage": snapshot.stage_label(),
+                        "import_mode": mode.label(),
+                        "applicable": mode != crate::snapshots::SnapshotImportMode::RawFile,
+                        "cached_file_state": cached_state.code(),
+                        "cached_file_label": cached_state.label(),
+                        "cached_file_present": cached_state.is_regular_file(),
+                        "compatible_nodes": compatible_nodes,
+                    }));
+                }
+                Ok(json!({
+                    "snapshot_count": rows.len(),
+                    "snapshots": rows,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the snapshot inventory", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "snapshot inventory task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -3422,6 +3531,9 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_workspace_policies" => "reads the workspace operational policies",
         "get_federation_status" => {
             "reads the federation monitor policy and server probes in the workspace"
+        }
+        "get_workspace_snapshots" => {
+            "lists every fast-sync snapshot and cached file state in the workspace"
         }
         _ => return None,
     })
