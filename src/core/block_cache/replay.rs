@@ -242,7 +242,7 @@ pub(crate) fn restore(repo: &Repository, plan: &Plan) -> Result<Tip> {
         fs::rename(&data, &target)?;
         Ok(())
     })?;
-    journal(
+    let _ = journal(
         repo,
         &plan.node,
         EventKind::BlockCacheReplayed,

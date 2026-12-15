@@ -472,3 +472,14 @@ Nothing in this archive is open work; earlier closures stay in
 * **One unit test pins it**: dropping `active_upgrade_by_network` and recreating
   it without `WHERE pending=1` makes the integrity check report the index
   missing; comparing only the first two fields still reports it present.
+
+### Closed in the two hundred and thirty-first round
+
+* **The chat log command reported missing, empty and windowless logs as zero
+  matches.** It rendered the 64 KiB snapshot without checking whether the file
+  existed, was empty or held no complete line, and read failures lost their
+  cause. Each case now has its own sentence, a truncated file states that only
+  its tail was searched, and a read error names the error.
+* **One web test pins it**: a node with no log, an empty log, a 70 KB line with
+  no newline and a truncated log each answer distinctly; collapsing the checks
+  back to the old output fails the test.

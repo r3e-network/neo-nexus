@@ -67,7 +67,16 @@ fn paired_cache_detects_a_transient_fork_and_rejects_stale_publication() -> Resu
     mode.store(0, Ordering::SeqCst);
     let old = PolicyChange::prepare(&repo, &b, Some(1))?;
     let change = Change::prepare(&repo, &a, Some(&b.id))?;
-    change.apply(&repo, &a)?;
+    db.execute_batch(
+        "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+    )?;
+    let journaled = change.apply(&repo, &a)?;
+    assert!(
+        journaled.contains("journal entry could not be recorded")
+            && journaled.contains("journal unavailable test"),
+        "a witness change whose audit entry was refused must say so: {journaled}"
+    );
+    db.execute_batch("DROP TRIGGER refuse_journal")?;
     assert!(old.apply(&repo, &b).is_err());
     assert!(change.apply(&repo, &a).is_err());
     assert!(PolicyChange::prepare(&repo, &b, Some(1)).is_err());

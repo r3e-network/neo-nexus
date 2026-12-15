@@ -290,15 +290,24 @@ fn cached_header(db: &Connection, tip: &Tip) -> Result<Header> {
     Ok(header)
 }
 
-fn journal(repo: &Repository, node: &NodeConfig, kind: EventKind, message: String) {
-    if let Err(e) = repo.record_event(NewRuntimeEvent {
+fn journal(
+    repo: &Repository,
+    node: &NodeConfig,
+    kind: EventKind,
+    message: String,
+) -> Option<String> {
+    match repo.record_event(NewRuntimeEvent {
         node_id: Some(node.id.clone()),
         node_name: Some(node.name.clone()),
         kind,
         severity: EventSeverity::Info,
         message,
     }) {
-        log::warn!("Unable to record block cache operation: {e}")
+        Ok(_) => None,
+        Err(e) => {
+            log::warn!("Unable to record block cache operation: {e}");
+            Some(format!(" — the journal entry could not be recorded: {e}"))
+        }
     }
 }
 
@@ -562,7 +571,7 @@ fn append_inner(
         }
     }
     if added > 0 && follow.is_none() {
-        journal(
+        let _ = journal(
             repo,
             node,
             EventKind::BlockCacheAdvanced,

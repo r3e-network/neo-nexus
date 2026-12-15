@@ -957,12 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent can read the runtime inventory and binary state.** A copilot could
-  see compatible packages only for its own node client and never whether a
-  recorded runtime binary was still on disk. `get_runtime_inventory` now lists
-  every registered installation's client, version, digest, signature state,
-  install time and live binary state (`on disk`, `missing on disk`, unreadable
-  or not a regular file), with no host path; a confined credential is refused.
+- **A block-cache change whose audit entry could not be written says so.**
+  Setting or clearing the cache witness, starting or completing a historical
+  recheck, and the recheck summary dropped a failed `block-cache-policy-changed`
+  or `block-cache-reviewed` write while returning plain success. The witness
+  change and both recheck answers now append the missing-entry note while the
+  change still stands; background follow/replay/advance writes are logged.
 
 ### Removed
 

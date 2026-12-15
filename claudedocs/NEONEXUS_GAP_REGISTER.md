@@ -155,6 +155,17 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and ninety-fifth round
+
+* **A block-cache change whose audit entry could not be written answered plain
+  success.** Setting or clearing the cache witness, starting or completing a
+  historical recheck, and the recheck result dropped a failed
+  `block-cache-policy-changed` or `block-cache-reviewed` write. The witness
+  change and both recheck answers now append the missing-entry note while the
+  change still stands; background follow/replay/advance writes are logged.
+* **One unit test pins it**: with journal inserts refused, applying a prepared
+  witness change still sets the witness and its answer names the unrecorded
+  entry and trigger error. Dropping the note, the assertion fails.
 ### Closed in the two hundred and ninety-fourth round
 
 * **An agent could not read the whole runtime inventory or binary presence.**
@@ -984,13 +995,3 @@ Nothing in them is open work.
 * **One web test pins it**: with a trigger refusing journal writes, confirming
   a plugin change still applies the plugin state and the reply names the
   missing audit event; returning the bare message fails the test.
-### Closed in the two hundred and thirty-first round
-
-* **The chat log command reported missing, empty and windowless logs as zero
-  matches.** It rendered the 64 KiB snapshot without checking whether the file
-  existed, was empty or held no complete line, and read failures lost their
-  cause. Each case now has its own sentence, a truncated file states that only
-  its tail was searched, and a read error names the error.
-* **One web test pins it**: a node with no log, an empty log, a 70 KB line with
-  no newline and a truncated log each answer distinctly; collapsing the checks
-  back to the old output fails the test.

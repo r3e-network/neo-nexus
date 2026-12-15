@@ -647,6 +647,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   `get_neofs_status` tool reports each registered endpoint's kind, port,
   lifecycle state, reachability, health, epoch and placement flags, naming a
   failed sample as unreachable with its error; a confined credential is refused.
+- **An agent can read the runtime inventory and binary state.** A copilot could
+  see compatible packages only for its own node client and never whether a
+  recorded runtime binary was still on disk. `get_runtime_inventory` now lists
+  every registered installation's client, version, digest, signature state,
+  install time and live binary state (`on disk`, `missing on disk`, unreadable
+  or not a regular file), with no host path; a confined credential is refused.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

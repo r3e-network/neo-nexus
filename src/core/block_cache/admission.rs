@@ -86,8 +86,10 @@ impl Change {
             self.before.as_ref(),
             self.after.as_ref().map(|(p, g)| (p, g.as_str())),
         )?;
-        let text = self.summary(node);
-        journal(repo, node, EventKind::BlockCachePolicyChanged, text.clone());
+        let mut text = self.summary(node);
+        if let Some(note) = journal(repo, node, EventKind::BlockCachePolicyChanged, text.clone()) {
+            text.push_str(&note);
+        }
         Ok(text)
     }
 }

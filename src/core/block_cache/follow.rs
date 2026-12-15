@@ -112,7 +112,7 @@ impl PolicyChange {
             self.after.as_ref(),
             self.witness.as_ref(),
         )?;
-        journal(
+        let _ = journal(
             repo,
             node,
             EventKind::BlockCachePolicyChanged,

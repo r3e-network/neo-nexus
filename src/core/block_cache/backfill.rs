@@ -323,7 +323,7 @@ impl Plan {
     }
 
     pub fn apply(&self, repo: &Repository, node: &NodeConfig) -> Result<Value> {
-        let summary = self.summary(node);
+        let mut summary = self.summary(node);
         if let Some(job) = &self.before {
             ensure!(repo.finish_backfill(job)?, "补验任务已变化。");
         } else {
@@ -354,19 +354,24 @@ impl Plan {
                 if let Some(pin) = &pending {
                     text.push_str(&format!("\n{}", pin.summary()));
                 }
-                journal(repo, node, EventKind::BlockCacheReviewed, text.clone());
+                if let Some(note) = journal(repo, node, EventKind::BlockCacheReviewed, text.clone())
+                {
+                    text.push_str(&note);
+                }
                 return Ok(
                     json!({"from":through+1,"through":end,"target":job.target,"remaining":job.target-end,"blocked":pending.is_some(),"first_conflict":pending,"summary":text}),
                 );
             }
             repo.start_backfill(&job, node, &self.witness, &self.peer)?;
         }
-        journal(
+        if let Some(note) = journal(
             repo,
             node,
             EventKind::BlockCachePolicyChanged,
             summary.clone(),
-        );
+        ) {
+            summary.push_str(&note);
+        }
         Ok(
             json!({"summary":summary,"active":self.action==Action::Start,"target":self.target.height}),
         )
@@ -644,7 +649,7 @@ fn step(
         return Err(anyhow::Error::msg(issue));
     }
     if cleared > 0 {
-        journal(repo,node,EventKind::BlockCacheReviewed,format!("网络 {magic} 高度 {from} 至 {last} 双节点补验通过，解除 {cleared} 处历史冲突限制。"));
+        let _ = journal(repo,node,EventKind::BlockCacheReviewed,format!("网络 {magic} 高度 {from} 至 {last} 双节点补验通过，解除 {cleared} 处历史冲突限制。"));
     }
     Ok(last)
 }
