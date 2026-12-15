@@ -83,7 +83,7 @@ pub async fn apply_snapshot(
             } else {
                 EventSeverity::Info
             };
-            let message = match &application.manifest_error {
+            let mut message = match &application.manifest_error {
                 None => format!(
                     "snapshot '{}' applied to node '{}' ({}) — {} files, {} decompressed",
                     snapshot.label,
@@ -105,14 +105,19 @@ pub async fn apply_snapshot(
             };
 
             // The apply already happened; a journal failure must not be reported as
-            // if the apply itself had failed.
-            let _ = state_for_task.commands.record_event(NewRuntimeEvent {
+            // if the apply itself had failed, but the answer must not hide it either.
+            if let Err(error) = state_for_task.commands.record_event(NewRuntimeEvent {
                 node_id: Some(node.id.clone()),
                 node_name: Some(node.name.clone()),
                 kind: EventKind::SnapshotApplied,
                 severity,
                 message: message.clone(),
-            });
+            }) {
+                log::warn!("snapshot apply was not journalled: {error}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error}"
+                ));
+            }
 
             Ok(message)
         })();
@@ -144,7 +149,7 @@ pub async fn handle_backup_export(State(state): State<WebState>) -> Response {
                 + export.runtime_signer_profile_count
                 + export.neo_wallet_profile_count;
 
-            let message = format!(
+            let mut message = format!(
                 "workspace backup exported — {} nodes ({} labelled, {} restart holds, {} version pins, {} inspection sources, {} identity witnesses, {} identity watches), {} profiles, {} snapshots, {} NeoFS monitors, {} automatic cache sources, {} events, {} agent registrations, {} agent procedures → {}",
                 export.node_count,
                 export.label_count,
@@ -162,13 +167,18 @@ pub async fn handle_backup_export(State(state): State<WebState>) -> Response {
                 export.skill_count,
                 export.path.display(),
             );
-            let _ = state_for_task.commands.record_event(NewRuntimeEvent {
+            if let Err(error) = state_for_task.commands.record_event(NewRuntimeEvent {
                 node_id: None,
                 node_name: None,
                 kind: EventKind::BackupExported,
                 severity: EventSeverity::Info,
                 message: message.clone(),
-            });
+            }) {
+                log::warn!("backup export was not journalled: {error}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error}"
+                ));
+            }
             Ok(message)
         })();
 
@@ -221,7 +231,7 @@ pub async fn clear_logs(
                     report.failed
                 ));
             }
-            let _ = state_for_task.commands.record_event(NewRuntimeEvent {
+            if let Err(error) = state_for_task.commands.record_event(NewRuntimeEvent {
                 node_id: None,
                 node_name: None,
                 kind: EventKind::LogCleared,
@@ -231,7 +241,12 @@ pub async fn clear_logs(
                     EventSeverity::Info
                 },
                 message: message.clone(),
-            });
+            }) {
+                log::warn!("log clear was not journalled: {error}");
+                message.push_str(&format!(
+                    "; the journal entry could not be recorded: {error}"
+                ));
+            }
             anyhow::ensure!(report.failed == 0, "{message}");
             Ok(message)
         })();
@@ -267,14 +282,19 @@ pub async fn clear_node_logs(
             let log_path =
                 crate::supervisor::log_path_for(state_for_task.workspace_child_dir("logs"), &node);
             crate::logs::LogReader::clear(&log_path)?;
-            let message = format!("cleared log file for {}", node.name);
-            let _ = state_for_task.commands.record_event(NewRuntimeEvent {
+            let mut message = format!("cleared log file for {}", node.name);
+            if let Err(error) = state_for_task.commands.record_event(NewRuntimeEvent {
                 node_id: Some(node.id.clone()),
                 node_name: Some(node.name.clone()),
                 kind: EventKind::LogCleared,
                 severity: EventSeverity::Info,
                 message: message.clone(),
-            });
+            }) {
+                log::warn!("node log clear was not journalled: {error}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error}"
+                ));
+            }
             Ok((node.id, message))
         })();
 
@@ -358,7 +378,15 @@ pub async fn handle_backup_import(
                 // Validation is the one step that changes nothing, and it is
                 // exactly the step worth recording: it says what an operator was
                 // about to restore over.
-                let _ = state_for_task.commands.record_event(NewRuntimeEvent {
+                let mut message = format!(
+                    "archive is readable — schema v{}, written by {}, holding {} nodes, {} signer bindings, {} events",
+                    validation.schema_version,
+                    validation.application_version,
+                    validation.node_count,
+                    validation.signer_binding_count,
+                    validation.event_count,
+                );
+                if let Err(error) = state_for_task.commands.record_event(NewRuntimeEvent {
                     node_id: None,
                     node_name: None,
                     kind: EventKind::BackupValidated,
@@ -367,15 +395,13 @@ pub async fn handle_backup_import(
                         "archive at {path} checked — schema v{}, {} nodes, {} events",
                         validation.schema_version, validation.node_count, validation.event_count,
                     ),
-                });
-                return Ok(ImportOutcome::Message(format!(
-                    "archive is readable — schema v{}, written by {}, holding {} nodes, {} signer bindings, {} events",
-                    validation.schema_version,
-                    validation.application_version,
-                    validation.node_count,
-                    validation.signer_binding_count,
-                    validation.event_count,
-                )));
+                }) {
+                    log::warn!("backup validation was not journalled: {error}");
+                    message.push_str(&format!(
+                        " — the journal entry could not be recorded: {error}"
+                    ));
+                }
+                return Ok(ImportOutcome::Message(message));
             }
             // The CLI has always refused a workspace with a node running; the
             // console did not, so the same archive could be applied over live
@@ -404,7 +430,7 @@ pub async fn handle_backup_import(
                 "the archive at {path} changed after it was reviewed; review it again before importing"
             );
             let imported = state_for_task.commands.import_backup(&path)?;
-            let message = format!(
+            let mut message = format!(
                 "workspace backup imported — {} nodes created, {} updated, {} duties, {} labelled nodes, {} restart holds, {} version pins, {} inspection sources, {} identity witnesses, {} identity watches, {} signer bindings, {} runtime records, {} NeoFS monitors, {} automatic cache sources, {} events, {} agent registrations, {} agent procedures ({} healing grants not restored, {} procedures restored proposed because this build cannot run them)",
                 imported.created_nodes,
                 imported.updated_nodes,
@@ -427,13 +453,18 @@ pub async fn handle_backup_import(
             );
             // `--import-backup` mutated the workspace with no audit entry at all,
             // which made the one operation most worth recording invisible.
-            let _ = state_for_task.commands.record_event(NewRuntimeEvent {
+            if let Err(error) = state_for_task.commands.record_event(NewRuntimeEvent {
                 node_id: None,
                 node_name: None,
                 kind: EventKind::BackupImported,
                 severity: EventSeverity::Warning,
                 message: message.clone(),
-            });
+            }) {
+                log::warn!("backup import was not journalled: {error}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error}"
+                ));
+            }
             Ok(ImportOutcome::Message(message))
         })();
 

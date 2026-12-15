@@ -12931,6 +12931,74 @@ fn an_import_refuses_an_archive_replaced_after_review() {
     );
 }
 
+/// Backup export, snapshot save/removal and log clearing still complete when the
+/// journal insert fails, but their answers must say the audit entry is missing.
+#[test]
+fn maintenance_answers_name_a_missing_journal_entry() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+
+    let exported = post_form_as(&http, &session, &format!("{base}/backup"), "");
+    assert_eq!(exported.status(), 303);
+    let location = exported.header("location").unwrap_or("");
+    assert!(
+        location.contains("workspace%20backup%20exported"),
+        "{location}"
+    );
+    assert!(location.contains("journal"), "{location}");
+
+    let source_dir = tempfile::tempdir().expect("snapshot source dir");
+    let source_path = source_dir.path().join("journal-snap.acc");
+    std::fs::write(&source_path, "fast sync snapshot payload").expect("write snapshot");
+    let (sha256, _) = neo_nexus::snapshots::sha256_file(&source_path).expect("hash snapshot");
+    let saved = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/save"),
+        &format!(
+            "id=journal-snap&label=Journal+Snapshot&network=testnet&node_type=neo-rs\
+             &source_path={}&source_url=&download_file_name=&download_max_bytes=&expected_sha256={}",
+            html::urlencoding_lite(&source_path.display().to_string()),
+            sha256,
+        ),
+    );
+    assert_eq!(saved.status(), 303);
+    let location = saved.header("location").unwrap_or("");
+    assert!(location.contains("journal"), "{location}");
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    assert!(repo
+        .list_fast_sync_snapshots()
+        .expect("snapshots")
+        .iter()
+        .any(|snapshot| snapshot.id == "journal-snap"));
+
+    let removed = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/snapshots/journal-snap/remove"),
+        "",
+    );
+    assert_eq!(removed.status(), 303);
+    let location = removed.header("location").unwrap_or("");
+    assert!(location.contains("removed"), "{location}");
+    assert!(location.contains("journal"), "{location}");
+
+    let cleared = post_form_as(&http, &session, &format!("{base}/logs"), "");
+    assert_eq!(cleared.status(), 303);
+    let location = cleared.header("location").unwrap_or("");
+    assert!(location.contains("cleared"), "{location}");
+    assert!(location.contains("journal"), "{location}");
+}
+
 /// The CLI has always refused to restore over a workspace with a node
 /// running; the console did not, so the same archive could be applied over
 /// live nodes from a browser — rewriting the binary path, arguments and ports

@@ -9,6 +9,20 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and sixty-fourth round
+
+* **A console lab launch-pack export dropped validator duties from the managed
+  configs it rewrote.** The exporter rendered each node config with the routing
+  profile alone, so for a neo-go validator the Consensus service section and its
+  lab wallet disappeared. `PrivateNetworkDeploymentRequest` now carries
+  per-node lab wallets, and the export renders configs with the planned role
+  and that wallet. The Private labs export reads each consensus node's wallet
+  through `lab_wallet` (digest-checked) before rendering.
+* **The web test now also pins it**: after export it parses the member's
+  managed config and requires `ApplicationConfiguration.Consensus.Enabled`
+  true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
+  exported config has no enabled duty.
+
 ### Closed in the hundred and ninety-ninth round
 
 * **The fleet API did not report a node's restart hold or runtime pin.** The

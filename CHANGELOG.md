@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Federation and snapshot pages stop misstating what is configured.** A
-  filter matching nothing claimed no snapshots or peers were registered, and
-  the peer removal review promised polling while the monitor was off. Filtered
-  empty states now say nothing matched, probe history notes its 12-row window,
-  and a federation interval outside 30 to 7200 seconds is refused, not clamped.
+- **Backup, snapshot and log operations now report an audit entry they could
+  not write.** Export, import, validation, snapshot save, cache, verify and
+  removal, and log clearing wrote their journal event with the result
+  discarded, so a failed insert still looked like plain success. Each now logs
+  the failure and names the missing entry in its web flash or CLI warning.
 
 ### Removed
 

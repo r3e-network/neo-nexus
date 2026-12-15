@@ -657,20 +657,18 @@ Nothing in them is open work.
   page and requires the manifest magic to equal the lab's stored magic, the
   member and seed to match, and both events to exist. Reverted, the export
   action fails as an unknown lab action.
-### Closed in the hundred and sixty-fourth round
+### Closed in the two hundred and twenty-eighth round
 
-* **A console lab launch-pack export dropped validator duties from the managed
-  configs it rewrote.** The exporter rendered each node config with the routing
-  profile alone, so for a neo-go validator the Consensus service section and its
-  lab wallet disappeared. `PrivateNetworkDeploymentRequest` now carries
-  per-node lab wallets, and the export renders configs with the planned role
-  and that wallet. The Private labs export reads each consensus node's wallet
-  through `lab_wallet` (digest-checked) before rendering.
-* **The web test now also pins it**: after export it parses the member's
-  managed config and requires `ApplicationConfiguration.Consensus.Enabled`
-  true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
-  exported config has no enabled duty.
-
+* **Backup, snapshot and log actions swallowed a failed journal write.** The
+  backup export, import and validation handlers, the snapshot save, cache,
+  verify and removal handlers, and both log-clearing handlers wrote their
+  audit event with the result discarded, so a failed insert still answered
+  with plain success. Each now logs the error and appends the missing entry
+  to its web flash; `--import-backup` reports it in its text warning and the
+  JSON report carries an optional `journal_warning`.
+* **Two tests pin it**: with a trigger refusing journal writes, a web test
+  covers backup export, snapshot save and removal and log clearing, and a CLI
+  test covers both text and JSON import output.
 ### Closed in the two hundred and twenty-seventh round
 
 * **Federation and snapshot pages misreported filtered-empty and polling state.**

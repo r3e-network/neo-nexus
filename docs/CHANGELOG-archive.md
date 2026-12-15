@@ -311,6 +311,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   between review and confirmation applied a different archive under the
   earlier approval. The review embeds a SHA-256 and size fingerprint, and a
   confirmation without a matching fingerprint is refused and must be reviewed.
+- **Federation and snapshot pages stop misstating what is configured.** A
+  filter matching nothing claimed no snapshots or peers were registered, and
+  the peer removal review promised polling while the monitor was off. Filtered
+  empty states now say nothing matched, probe history notes its 12-row window,
+  and a federation interval outside 30 to 7200 seconds is refused, not clamped.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

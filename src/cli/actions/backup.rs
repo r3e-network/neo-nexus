@@ -25,7 +25,8 @@ pub(in crate::cli::actions) fn export_backup_json_text(args: &[String]) -> Resul
 }
 
 pub(in crate::cli::actions) fn import_backup_text(args: &[String]) -> Result<String> {
-    let (db_path, import, created_database) = import_backup(args, "--import-backup")?;
+    let (db_path, import, created_database, journal_warning) =
+        import_backup(args, "--import-backup")?;
     let mut text = import.to_cli_text_with_target(Some(&db_path));
     if created_database {
         text.push_str(&format!(
@@ -33,12 +34,21 @@ pub(in crate::cli::actions) fn import_backup_text(args: &[String]) -> Result<Str
             db_path.display()
         ));
     }
+    if let Some(warning) = journal_warning {
+        text.push_str(&format!("warning: {warning}\n"));
+    }
     Ok(text)
 }
 
 pub(in crate::cli::actions) fn import_backup_json_text(args: &[String]) -> Result<String> {
-    let (db_path, import, created_database) = import_backup(args, "--import-backup-json")?;
-    backup_import_json_text(&db_path, &import, created_database)
+    let (db_path, import, created_database, journal_warning) =
+        import_backup(args, "--import-backup-json")?;
+    backup_import_json_text(
+        &db_path,
+        &import,
+        created_database,
+        journal_warning.as_deref(),
+    )
 }
 
 fn export_backup(args: &[String], option: &str) -> Result<WorkspaceBackupExport> {
@@ -54,7 +64,10 @@ fn export_backup(args: &[String], option: &str) -> Result<WorkspaceBackupExport>
     )
 }
 
-fn import_backup(args: &[String], option: &str) -> Result<(PathBuf, WorkspaceBackupImport, bool)> {
+fn import_backup(
+    args: &[String],
+    option: &str,
+) -> Result<(PathBuf, WorkspaceBackupImport, bool, Option<String>)> {
     require_arg_count(args, 4, option)?;
     let db_path = PathBuf::from(&args[2]);
     let backup_path = PathBuf::from(&args[3]);
@@ -85,7 +98,7 @@ fn import_backup(args: &[String], option: &str) -> Result<(PathBuf, WorkspaceBac
     // made the one operation most worth recording invisible from the CLI: an
     // operator asking what replaced their fleet got an answer only if the
     // restore had been done from a browser.
-    let _ = repository.record_event(NewRuntimeEvent {
+    let journal_warning = match repository.record_event(NewRuntimeEvent {
         node_id: None,
         node_name: None,
         kind: EventKind::BackupImported,
@@ -107,6 +120,14 @@ fn import_backup(args: &[String], option: &str) -> Result<(PathBuf, WorkspaceBac
             import.n3_cache_source_count,
             import.event_count
         ),
-    });
-    Ok((db_path, import, created_database))
+    }) {
+        Ok(_) => None,
+        Err(error) => {
+            log::warn!("backup import was not journalled: {error}");
+            Some(format!(
+                "the workspace backup was imported, but the journal entry could not be recorded: {error}"
+            ))
+        }
+    };
+    Ok((db_path, import, created_database, journal_warning))
 }

@@ -67,14 +67,15 @@ fn verify_blocking(state: &WebState, snapshot_id: &str) -> anyhow::Result<String
     state
         .commands
         .mark_fast_sync_snapshot_verified(&snapshot.id, &verification)?;
-    let message = format!(
+    let mut message = format!(
         "snapshot '{}' verified — {} (sha256 {}, {})",
         snapshot.label,
         verification.path.display(),
         short_hash(&verification.sha256),
         format_bytes(verification.bytes),
     );
-    record(state, EventKind::SnapshotVerified, message.clone());
+    let note = record(state, EventKind::SnapshotVerified, &message);
+    append_journal_note(&mut message, note);
     Ok(message)
 }
 
@@ -106,14 +107,15 @@ fn download_blocking(state: &WebState, snapshot_id: &str) -> anyhow::Result<Stri
     state
         .commands
         .mark_fast_sync_snapshot_cached(&snapshot.id, &cache)?;
-    let message = format!(
+    let mut message = format!(
         "snapshot '{}' downloaded and cached — {} ({})",
         snapshot.label,
         cache.path.display(),
         format_bytes(cache.bytes),
     );
-    record(state, EventKind::SnapshotDownloaded, message.clone());
-    record(state, EventKind::SnapshotCached, message.clone());
+    let note = record(state, EventKind::SnapshotDownloaded, &message)
+        .or_else(|| record(state, EventKind::SnapshotCached, &message));
+    append_journal_note(&mut message, note);
     Ok(message)
 }
 
@@ -139,13 +141,14 @@ fn cache_blocking(state: &WebState, snapshot_id: &str) -> anyhow::Result<String>
     state
         .commands
         .mark_fast_sync_snapshot_cached(&snapshot.id, &cache)?;
-    let message = format!(
+    let mut message = format!(
         "snapshot '{}' cached — {} ({})",
         snapshot.label,
         cache.path.display(),
         format_bytes(cache.bytes),
     );
-    record(state, EventKind::SnapshotCached, message.clone());
+    let note = record(state, EventKind::SnapshotCached, &message);
+    append_journal_note(&mut message, note);
     Ok(message)
 }
 
@@ -230,8 +233,9 @@ pub async fn save_snapshot(
         .commands
         .upsert_fast_sync_snapshot(snapshot)
         .map(|snapshot| {
-            let message = format!("snapshot '{}' saved", snapshot.label);
-            record(&state, EventKind::SnapshotSaved, message.clone());
+            let mut message = format!("snapshot '{}' saved", snapshot.label);
+            let note = record(&state, EventKind::SnapshotSaved, &message);
+            append_journal_note(&mut message, note);
             message
         });
     match outcome {
@@ -282,11 +286,12 @@ pub async fn remove_snapshot(
         let snapshot = load_snapshot(&state, &snapshot_id)?;
         let removed = state.commands.delete_fast_sync_snapshot(&snapshot.id)?;
         anyhow::ensure!(removed, "snapshot {} was not found", snapshot.id);
-        let message = format!(
+        let mut message = format!(
             "snapshot '{}' removed from the workspace; its files stay on disk",
             snapshot.label
         );
-        record(&state, EventKind::SnapshotRemoved, message.clone());
+        let note = record(&state, EventKind::SnapshotRemoved, &message);
+        append_journal_note(&mut message, note);
         Ok(message)
     })();
     respond(outcome)
@@ -309,15 +314,30 @@ fn short_hash(hash: &str) -> String {
 }
 
 /// Journal a snapshot stage transition. The change already happened, so a failed
-/// write must not be reported as if the operation itself had failed.
-fn record(state: &WebState, kind: EventKind, message: String) {
-    let _ = state.commands.record_event(NewRuntimeEvent {
+/// write must not be reported as if the operation itself had failed — but the
+/// answer has to say the audit entry is missing instead of claiming success.
+fn record(state: &WebState, kind: EventKind, message: &str) -> Option<String> {
+    match state.commands.record_event(NewRuntimeEvent {
         node_id: None,
         node_name: None,
         kind,
         severity: EventSeverity::Info,
-        message,
-    });
+        message: message.to_string(),
+    }) {
+        Ok(_) => None,
+        Err(error) => {
+            log::warn!("snapshot event {kind:?} could not be recorded: {error}");
+            Some(format!(
+                " — the journal entry could not be recorded: {error}"
+            ))
+        }
+    }
+}
+
+fn append_journal_note(message: &mut String, note: Option<String>) {
+    if let Some(note) = note {
+        message.push_str(&note);
+    }
 }
 
 /// The shared tail of every snapshot control: describe the outcome and send the

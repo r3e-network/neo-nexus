@@ -30,6 +30,9 @@ struct BackupImportJsonReport<'a> {
     target_database: String,
     /// Whether the target path did not exist and this import created it.
     created_database: bool,
+    /// Set when the import succeeded but its journal entry could not be written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    journal_warning: Option<&'a str>,
     import: &'a WorkspaceBackupImport,
 }
 
@@ -55,11 +58,13 @@ pub(in crate::cli) fn backup_import_json_text(
     db_path: &Path,
     import: &WorkspaceBackupImport,
     created_database: bool,
+    journal_warning: Option<&str>,
 ) -> Result<String> {
     json_text(&BackupImportJsonReport {
         schema_version: 1,
         status: "ok",
         target_database: db_path.display().to_string(),
+        journal_warning,
         created_database,
         import,
     })
