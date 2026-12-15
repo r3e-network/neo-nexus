@@ -9,6 +9,19 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and eighty-fifth round
+
+* **The ports tab claimed RPC and WebSocket listeners a disabled neo-cli
+  RpcServer plugin never opens.** With RpcServer turned off in the plugin
+  state, no sidecar is written, yet the networking table said loopback
+  reachable and the endpoint card offered the URLs. The detail page passes the
+  RpcServer plugin state into `NetworkingFacts`; the table and card now mark
+  the ports reserved-only and say the plugin is disabled, and show the
+  requested listeners again once enabled.
+* **One web test pins it**: a neo-cli node with RpcServer disabled, then
+  enabled, is checked for both messages and endpoint text. Reverted to
+  ignoring the plugin state, the disabled assertions fail.
+
 ### Closed in the hundred and eighty-fourth round
 
 * **The health tab re-read restart hold and restored quarantine state.** Both

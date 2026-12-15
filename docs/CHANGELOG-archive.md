@@ -211,6 +211,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   whose history could not be read and judged it from an empty window, replacing
   its stored verdict. That node is now skipped and journalled once as
   `node-history-unreadable` with its cause; it is judged again once readable.
+- **A failed launch could leave its row saying Starting without a word.** When
+  the error or restored status could not be written, the failure message named
+  only the original error while the row kept a lease nothing would release.
+  Each such failure, and failed-child cleanup, now says the status write was
+  refused, names the cause, and warns the row may still show its old status.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

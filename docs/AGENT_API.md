@@ -580,7 +580,7 @@ Nous Hermes AI Copilot Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for au
   Autonomous healing is a separate grant made on the instance page; neither the
   node editor nor this control grants it.
 - **Available Autonomous Tools**:
-  - `get_node_status`: Inspect process status, chain health verdict, restart hold, ports, signer lease and the block height the RPC probe returned. Peer count and sync progress are **not** measured by this tool — an absent reading is named as absent rather than reported as zero. Use `get_peer_health` for live peer connectivity and `diagnose_node` for block progress
+  - `get_node_status`: Inspect process status, chain health verdict, restart hold, ports, signer lease, the lifecycle action budget the circuit breaker enforces (counted over the last hour, or unknown when the journal cannot be read) and the block height the RPC probe returned. Peer count and sync progress are **not** measured by this tool — an absent reading is named as absent rather than reported as zero. Use `get_peer_health` for live peer connectivity and `diagnose_node` for block progress
   - `get_node_config`: Inspect declarative role, network, grouping labels (environment, owner, tags), wallet binding, signer lease, automatic-restart hold, runtime version pin, inspection source, identity witness and identity watches. A confined credential is not told the id or name of another instance serving as an inspection source or identity witness
   - `get_node_logs`: Stream recent log observation tail. A log file that
     cannot be read is an error, not output

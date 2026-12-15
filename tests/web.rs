@@ -8813,6 +8813,85 @@ fn the_node_page_reports_the_breaker_the_tools_enforce() {
     );
 }
 
+/// The circuit breaker refuses the sixth lifecycle action, and the agent had
+/// no way to see how many of its five were spent until it hit the refusal. The
+/// status it reads first now carries the same budget the tools enforce, and a
+/// journal that cannot be read is named as unknown rather than shown as zero.
+#[test]
+fn the_agent_status_reports_the_lifecycle_budget_the_breaker_enforces() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+            &node_a,
+        ))
+        .expect("enrol the agent");
+
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_node_status"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("Lifecycle Budget: 0/5"),
+        "the status does not report the unused budget: {body}"
+    );
+
+    for kind in [
+        neo_nexus::events::EventKind::NodeRestarted,
+        neo_nexus::events::EventKind::NodeStarted,
+        neo_nexus::events::EventKind::NodeStopped,
+        neo_nexus::events::EventKind::NodeStarted,
+        neo_nexus::events::EventKind::NodeRestarted,
+    ] {
+        repository
+            .record_event(neo_nexus::events::NewRuntimeEvent {
+                node_id: Some(node_a.clone()),
+                node_name: Some("alpha".to_string()),
+                kind,
+                severity: neo_nexus::events::EventSeverity::Info,
+                message: "lifecycle action".to_string(),
+            })
+            .expect("record lifecycle event");
+    }
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_node_status"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("Lifecycle Budget: 5/5"),
+        "the status does not report a spent budget: {body}"
+    );
+
+    // The journal the breaker counts is unreadable. The tools refuse to act,
+    // so the status has to say unknown rather than that none was spent.
+    let db = rusqlite::Connection::open(&server.db_path).expect("sqlite");
+    db.execute_batch("DROP TABLE runtime_events")
+        .expect("drop the journal");
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_node_status"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("Lifecycle Budget: unknown (the journal could not be read"),
+        "an unreadable journal read as a budget: {body}"
+    );
+    assert!(!body.contains("Lifecycle Budget: 0/5"), "{body}");
+}
+
 /// A window that ends inside a line is not a node that wrote nothing.
 ///
 /// The CLI, the page and the diagnosis all separate the two. The agent's log

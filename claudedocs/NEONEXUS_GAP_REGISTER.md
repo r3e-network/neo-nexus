@@ -671,6 +671,18 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and eighth round
+
+* **The agent could not see the lifecycle budget the breaker enforces until it
+  hit the refusal.** The instance page showed the counted actions of the last
+  hour, but `get_node_status` omitted it. The status tool now reports
+  `Lifecycle Budget: N/5`, matching the tool description and agent API
+  reference, and says unknown with the journal read failure when the journal
+  cannot be read instead of showing zero.
+* **One web test pins it**: after five recorded lifecycle events the status
+  reports `5/5`, and dropping the journal table reports unknown rather than
+  `0/5`. Reverted to no budget line, the test fails.
+
 ### Closed in the two hundred and seventh round
 
 * **A failed launch whose status write was refused still looked like it was
@@ -976,16 +988,3 @@ Nothing in them is open work.
 * **One web test pins it**: a Neo X Geth node with RPC disabled and a
   WebSocket port set renders that port in the details table. Reverted to the
   RPC-derived branch, the row reads Disabled and the test fails.
-
-### Closed in the hundred and eighty-fifth round
-
-* **The ports tab claimed RPC and WebSocket listeners a disabled neo-cli
-  RpcServer plugin never opens.** With RpcServer turned off in the plugin
-  state, no sidecar is written, yet the networking table said loopback
-  reachable and the endpoint card offered the URLs. The detail page passes the
-  RpcServer plugin state into `NetworkingFacts`; the table and card now mark
-  the ports reserved-only and say the plugin is disabled, and show the
-  requested listeners again once enabled.
-* **One web test pins it**: a neo-cli node with RpcServer disabled, then
-  enabled, is checked for both messages and endpoint text. Reverted to
-  ignoring the plugin state, the disabled assertions fail.

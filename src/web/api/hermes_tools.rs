@@ -65,7 +65,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name": "get_node_status",
-            "description": "Inspect process status, chain health verdict, restart hold, ports, signer lease and RPC health for this node, with the block height the RPC probe returned. Peer count and sync progress are not measured by this tool: use get_peer_health and diagnose_node.",
+            "description": "Inspect process status, chain health verdict, restart hold, ports, signer lease, RPC health and the lifecycle action budget the circuit breaker enforces for this node, with the block height the RPC probe returned. Peer count and sync progress are not measured by this tool: use get_peer_health and diagnose_node.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -724,8 +724,19 @@ pub(super) async fn call(
                 Ok(hold) => hold.is_some(),
                 Err(err) => return read_failed(req.id.as_ref(), "the restart hold", &err),
             };
+            let lifecycle_line = match lifecycle_budget(state, node) {
+                LifecycleBudget::Counted { recent, limit } => {
+                    format!("{recent}/{limit} used in the last hour")
+                }
+                // The same answer the lifecycle tools act on: a journal that
+                // cannot be read makes them refuse, so it is not a zero.
+                LifecycleBudget::Unknown => {
+                    "unknown (the journal could not be read; lifecycle action tools refuse to act)"
+                        .to_string()
+                }
+            };
             let status_text = format!(
-                "Node: {}\nStatus: {}\nChain Health: {}\nRestart Held: {}\nClient: {}\nNetwork: {}\nP2P Port: {}\nRPC Port: {}\nRPC Health: {}\nBlock Height: {}\nPeers / Sync: not measured by this tool; call get_peer_health for live peer connectivity and diagnose_node for block progress\nPID: {:?}\nSigner Lease: {}\nAutonomous Self-Healing: {}",
+                "Node: {}\nStatus: {}\nChain Health: {}\nRestart Held: {}\nClient: {}\nNetwork: {}\nP2P Port: {}\nRPC Port: {}\nRPC Health: {}\nBlock Height: {}\nPeers / Sync: not measured by this tool; call get_peer_health for live peer connectivity and diagnose_node for block progress\nPID: {:?}\nSigner Lease: {}\nAutonomous Self-Healing: {}\nLifecycle Budget: {}",
                 node.name,
                 node.status.label(),
                 chain_health,
@@ -739,6 +750,7 @@ pub(super) async fn call(
                 node.pid,
                 signer_desc,
                 healing_status,
+                lifecycle_line,
             );
             Json(json!({
                 "jsonrpc": "2.0",
