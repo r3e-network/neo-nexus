@@ -341,20 +341,10 @@ impl Plan {
                 id: uuid::Uuid::new_v4().to_string(),
             };
             if self.action == Action::Run {
-                let end = step(repo, node, &job, false, Some(self)).inspect_err(|err| {
-                    if let Some(issue) = err
-                        .downcast_ref::<admission::Refusal>()
-                        .filter(|r| r.evidence["live_pair_agrees"] == true)
-                    {
-                        let _ = repo.record_event(NewRuntimeEvent {
-                            node_id: Some(node.id.clone()),
-                            node_name: Some(node.name.clone()),
-                            kind: EventKind::BlockCacheReviewed,
-                            severity: EventSeverity::Critical,
-                            message: issue.to_string(),
-                        });
-                    }
-                })?;
+                let end = match step(repo, node, &job, false, Some(self)) {
+                    Ok(end) => end,
+                    Err(error) => return Err(record_critical_refusal(repo, node, error)),
+                };
                 let pending = repo.cache_conflict(job.magic)?;
                 let mut text = format!(
                     "历史补验通过 · 高度 {} 至 {end} · 目标 {}。",
@@ -380,6 +370,44 @@ impl Plan {
         Ok(
             json!({"summary":summary,"active":self.action==Action::Start,"target":self.target.height}),
         )
+    }
+}
+
+/// Journal a live-pair refusal before the error is returned to the operator.
+///
+/// The refusal stopped the whole batch; that fact belongs in the critical
+/// journal. When the journal itself refuses the write, the returned error
+/// keeps the refusal and says the entry is missing rather than looking as
+/// though the record exists.
+fn record_critical_refusal(
+    repo: &Repository,
+    node: &NodeConfig,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    let Some(message) = error
+        .downcast_ref::<admission::Refusal>()
+        .filter(|refusal| refusal.evidence["live_pair_agrees"] == true)
+        .map(ToString::to_string)
+    else {
+        return error;
+    };
+    match repo.record_event(NewRuntimeEvent {
+        node_id: Some(node.id.clone()),
+        node_name: Some(node.name.clone()),
+        kind: EventKind::BlockCacheReviewed,
+        severity: EventSeverity::Critical,
+        message,
+    }) {
+        Ok(_) => error,
+        Err(write_error) => {
+            log::warn!(
+                "could not record the critical block cache refusal for {}: {write_error}",
+                node.id
+            );
+            anyhow::anyhow!(
+                "{error}\n审计事件未能记录：区块库补验拒绝原因未能写入事件日志（{write_error}）。"
+            )
+        }
     }
 }
 

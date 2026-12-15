@@ -506,6 +506,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   shutdown could answer success with no entry saying the service had stopped.
   The refusal is now part of the error shutdown returns, naming the service
   and the write error while the process is still stopped.
+- **A private lab creation whose event could not be written says so.** Creating
+  a private lab dropped the failed `private-network-materialized` write, so a
+  green flash claimed success with no journal entry. The database helper now
+  answers the warning and the lab page appends it to its success or failure
+  message while the lab and its members stay created.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

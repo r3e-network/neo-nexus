@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A private lab creation whose event could not be written says so.** Creating
-  a private lab dropped the failed `private-network-materialized` write, so a
-  green flash claimed success with no journal entry. The database helper now
-  answers the warning and the lab page appends it to its success or failure
-  message while the lab and its members stay created.
+- **A refused block-cache backfill names a missing critical entry.** When two
+  live nodes agreed on a conflicting height and the `block-cache-reviewed`
+  write was refused, the critical entry was dropped and the operator saw only
+  the refusal. The error now keeps the refusal text and states the audit entry
+  was not recorded, while the batch stays refused.
 
 ### Removed
 

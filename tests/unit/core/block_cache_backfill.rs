@@ -65,3 +65,68 @@ fn a_backfill_diagnostic_names_the_cache_inspection_failure() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_refused_backfill_review_names_a_failed_journal_write() -> Result<()> {
+    use crate::core::block_cache::admission::Refusal;
+    use crate::events::{EventKind, EventSeverity};
+    use crate::types::{NewNode, NodeType, StorageEngine};
+    let dir = tempfile::tempdir()?;
+    let workspace_db = dir.path().join("workspace.db");
+    let repo = Repository::open(&workspace_db)?;
+    let node = repo.create_node(NewNode {
+        name: "backfill review".into(),
+        node_type: NodeType::NeoGo,
+        network: Network::Testnet,
+        binary_path: "neo-go".into(),
+        args: vec![],
+        runtime_version: "test".into(),
+        storage_engine: StorageEngine::LevelDb,
+        rpc_port: 20332,
+        p2p_port: 20333,
+        ws_port: None,
+    })?;
+    let tip = Tip {
+        magic: 7,
+        height: 8,
+        genesis: format!("0x{:064x}", 0),
+        hash: format!("0x{:064x}", 8),
+        bytes: 0,
+        transactions: 0,
+    };
+    let refusal = || anyhow::Error::msg(Refusal::local(&tip, true, true, true));
+    let error = record_critical_refusal(&repo, &node, refusal());
+    assert!(
+        error.downcast_ref::<Refusal>().is_some(),
+        "an accepted journal write keeps the typed refusal"
+    );
+    let events = repo.list_recent_events(10)?;
+    assert!(events.iter().any(|event| {
+        event.kind == EventKind::BlockCacheReviewed
+            && event.severity == EventSeverity::Critical
+            && event.node_id.as_deref() == Some(node.id.as_str())
+    }));
+
+    rusqlite::Connection::open(&workspace_db)?.execute_batch(
+        "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+    )?;
+    let original = refusal().to_string();
+    let error = record_critical_refusal(&repo, &node, refusal());
+    let text = error.to_string();
+    assert!(text.contains(&original), "the refusal text stays: {text}");
+    assert!(text.contains("审计事件未能记录"), "{text}");
+    assert!(text.contains("journal unavailable test"), "{text}");
+
+    rusqlite::Connection::open(&workspace_db)?.execute_batch("DROP TRIGGER refuse_journal")?;
+    let plain = record_critical_refusal(&repo, &node, anyhow::anyhow!("ordinary failure"));
+    assert_eq!(plain.to_string(), "ordinary failure");
+    assert_eq!(
+        repo.list_recent_events(20)?
+            .iter()
+            .filter(|event| event.kind == EventKind::BlockCacheReviewed)
+            .count(),
+        1,
+        "a failure that is not a live-pair refusal writes nothing"
+    );
+    Ok(())
+}

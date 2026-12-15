@@ -102,3 +102,18 @@ Nothing in this archive is open work; earlier closures stay in
   marks the node running once staging appears and requires the job to fail with
   `nothing was published`, no installation row and no `Plugins/RpcServer`.
   Reverted to the old implementation, the web test fails.
+
+### Closed in the two hundredth round
+
+* **The agent configuration tool did not report identity bindings or watches.**
+  `get_node_config` showed labels, signer lease, hold and pin but not the
+  node's inspection source, identity witness or identity watch list, so a
+  copilot could not explain who verifies identity for this node. All three are
+  now returned: the source and witness report configured state, chain magic and
+  liveness, with the other instance's id and name hidden from a confined
+  credential, and identity watches list duty and fingerprint; a failed read is
+  an error and the tool description and agent API docs name the fields.
+* **One web test pins it**: a node with both bindings and a watch is read
+  through confined and operator callers; the confined answer hides the other
+  instances' ids and names while the operator answer carries them. Reverted to
+  hiding the fields, the test fails.

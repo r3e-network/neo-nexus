@@ -155,6 +155,20 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and sixty-ninth round
+
+* **A live-pair refusal whose critical block-cache entry could not be written
+  lost the record.** The historical backfill path wrote
+  `block-cache-reviewed` with critical severity inside an error observer and
+  discarded the write result, so a journal refusal left the operator seeing
+  only the refusal. The refusal is now recorded through a helper that keeps
+  the original refusal text and appends that the audit entry could not be
+  recorded when the journal refuses it, while the batch stays refused.
+* **One unit test pins it**: a live-pair refusal writes a critical event named
+  for the node when the journal accepts it, keeps its typed error unchanged,
+  and under a trigger refusing inserts carries the refusal text, the missing
+  entry note and the trigger message; a plain failure writes nothing.
+  Dropping the note, the assertion fails.
 ### Closed in the two hundred and sixty-eighth round
 
 * **Creating a private lab dropped a failed materialized event.** The
@@ -983,18 +997,3 @@ Nothing in them is open work.
   held running node's skip entry carries both the hold reason and the refused
   write, and the row stays as it was. Reverted to ignoring the write, the test
   fails.
-
-### Closed in the two hundredth round
-
-* **The agent configuration tool did not report identity bindings or watches.**
-  `get_node_config` showed labels, signer lease, hold and pin but not the
-  node's inspection source, identity witness or identity watch list, so a
-  copilot could not explain who verifies identity for this node. All three are
-  now returned: the source and witness report configured state, chain magic and
-  liveness, with the other instance's id and name hidden from a confined
-  credential, and identity watches list duty and fingerprint; a failed read is
-  an error and the tool description and agent API docs name the fields.
-* **One web test pins it**: a node with both bindings and a watch is read
-  through confined and operator callers; the confined answer hides the other
-  instances' ids and names while the operator answer carries them. Reverted to
-  hiding the fields, the test fails.
