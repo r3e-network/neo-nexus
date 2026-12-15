@@ -785,6 +785,16 @@ fn render_detail(
     let activity = super::activity::instance_activity_card(state, node);
 
     let active_tab = resolve_active_tab(requested_tab);
+    let tab_notice = if !requested_tab.trim().is_empty() && requested_tab != active_tab {
+        html::notice(
+            "warn",
+            &format!(
+                "The tab '{requested_tab}' is not one this build knows (tab-details, tab-status, tab-monitoring, tab-networking, tab-security, tab-storage, tab-tags, tab-iac), so the Details tab is shown."
+            ),
+        )
+    } else {
+        String::new()
+    };
     let tab_buttons = [
         ("tab-details", "Details"),
         ("tab-status", "Health"),
@@ -850,6 +860,7 @@ fn render_detail(
 {head}
 {controls}
 {summary}
+{tab_notice}
 {tab_container}
 {activity}"#,
         breadcrumb = html::breadcrumb(&[("Nodes", "/nodes"), (&node.name, "")]),
@@ -865,6 +876,7 @@ fn render_detail(
         ),
         controls = control_bar(node),
         summary = summary,
+        tab_notice = tab_notice,
         tab_container = tab_container,
         activity = activity,
     ))

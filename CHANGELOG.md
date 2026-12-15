@@ -957,10 +957,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An expired API token still offered a Rotate button.** The rotate action was
-  refused by the repository, but the inventory led operators to a confirmation
-  page that could only fail. Expired keys now hide the Rotate action, and
-  opening the old rotate URL redirects with a message to create a new key.
+- **An unknown tab on the node page silently showed Details.** Opening
+  `/nodes/{id}?tab=` with a value this build does not know now warns naming the
+  requested tab and the accepted labels while still showing Details.
 
 ### Removed
 

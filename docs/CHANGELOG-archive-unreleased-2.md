@@ -938,3 +938,9 @@ source-quality gate enforces. Newer unreleased fixes stay in
   title and Event journal link. It now keeps the page frame around the same
   warning, matching logs and configuration.
 
+- **Hermes could not read host health.** A wide agent could inspect node
+  status and monitoring reads but not this host's CPU, memory, supervised
+  processes or watchdog budget. The new workspace-only tool `get_host_health`
+  returns the current metrics snapshot with supervised and missing processes,
+  plus watchdog policy and exhausted nodes; confined credentials are refused.
+

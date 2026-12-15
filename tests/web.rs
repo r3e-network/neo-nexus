@@ -23249,6 +23249,41 @@ fn an_expired_api_token_is_not_offered_rotation() {
         "{flash}"
     );
 }
+#[test]
+fn an_unknown_node_detail_tab_is_reported() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "Tab Notice Node", 34133);
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}?tab=tab-bogus"),
+    )
+    .into_string()
+    .expect("detail page");
+    assert!(
+        page.contains("tab &#39;tab-bogus&#39; is not one this build knows"),
+        "an unknown tab must be reported: {page}"
+    );
+    assert!(
+        page.contains("so the Details tab is shown")
+            && page.contains(r#"data-tab-panel="tab-details""#),
+        "the page falls back to Details and says so: {page}"
+    );
+    let known = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}?tab=tab-status"),
+    )
+    .into_string()
+    .expect("detail page");
+    assert!(
+        !known.contains("is not one this build knows"),
+        "a known tab must not warn: {known}"
+    );
+}
 
 #[test]
 fn a_plugin_package_removal_reports_an_upload_archive_it_cannot_clean() {

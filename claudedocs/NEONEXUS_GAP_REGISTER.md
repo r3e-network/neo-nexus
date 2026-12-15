@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and sixty-fifth round
+
+* **An unknown node tab silently fell back to Details.** A tab value outside
+  the eight known tabs showed Details with nothing saying the link was stale
+  or mistyped. The page now warns naming the requested tab and the accepted
+  labels while still showing Details.
+* **One web test pins it**: a bogus tab warns and shows the Details panel,
+  while a known tab shows no warning.
 ### Closed in the three hundred and sixty-fourth round
 
 * **Expired API tokens still advertised rotation.** The repository refused a

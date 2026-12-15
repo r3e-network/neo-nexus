@@ -982,11 +982,10 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **Hermes could not read host health.** A wide agent could inspect node
-  status and monitoring reads but not this host's CPU, memory, supervised
-  processes or watchdog budget. The new workspace-only tool `get_host_health`
-  returns the current metrics snapshot with supervised and missing processes,
-  plus watchdog policy and exhausted nodes; confined credentials are refused.
+- **An expired API token still offered a Rotate button.** The rotate action was
+  refused by the repository, but the inventory led operators to a confirmation
+  page that could only fail. Expired keys now hide the Rotate action, and
+  opening the old rotate URL redirects with a message to create a new key.
 
 ## Released versions
 
