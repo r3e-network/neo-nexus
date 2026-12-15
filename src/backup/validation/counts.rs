@@ -14,4 +14,6 @@ pub(in crate::backup) struct BackupValidationCounts {
     pub(in crate::backup) skill_demoted_count: usize,
     /// Nodes carrying grouping labels (environment, owner or tags).
     pub(in crate::backup) label_count: usize,
+    /// Nodes whose automatic restart is held.
+    pub(in crate::backup) restart_hold_count: usize,
 }

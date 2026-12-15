@@ -953,14 +953,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `ws_port` independently of HTTP RPC. The row now reports the configured
   port (or `Not configured` when none), so an operator can see the listener a
   node will open.
-- **Workspace backups dropped every node's grouping labels.** Labels live in the
-  separate `node_labels` table, so `NodeBackup` carried none and an archive
-  restored a fleet with every environment, owner and tag erased while the
-  summary reported the nodes as fully restored. The archive now carries a
-  defaulted `labels` block (archives written before it still load), export
-  reads the stored labels, restore validates them and writes or clears them
-  in the same transaction, and export, validation, import and the console
-  confirmation page count the labelled nodes.
+- **Workspace backups dropped every node's restart hold.** The per-node
+  exemption from automatic restart lives in `node_restart_holds`, so an archive
+  restored a held node eligible for the watchdog while the summary reported it
+  fully restored — the opposite of the operator's decision. `NodeBackup` now
+  carries a defaulted `restart_hold` (legacy archives still load), export reads
+  it, restore writes or clears it in the same transaction and the summary,
+  validation and confirmation page count held nodes.
 
 ### Removed
 

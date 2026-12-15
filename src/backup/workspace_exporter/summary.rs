@@ -53,5 +53,10 @@ pub(super) fn backup_export_summary(
                     || node.labels.tags.iter().any(|tag| !tag.trim().is_empty())
             })
             .count(),
+        restart_hold_count: backup
+            .nodes
+            .iter()
+            .filter(|node| node.restart_hold.is_some())
+            .count(),
     }
 }

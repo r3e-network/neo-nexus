@@ -9,6 +9,26 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and sixty-fifth round
+
+* **The neo-cli signing runtime-root refusal had no in-console remedy.** A
+  neo-cli node with a signing duty refused to launch when its binary lived in a
+  shared runtime directory, because plugins load beside the binary while
+  NeoNexus writes isolated plugin config under the node working directory. The
+  node security tab now links to a confirmation page that previews the copy, and
+  the POST copies the runtime tree beside the binary into the node directory,
+  refusing symbolic links, missing role plugin assemblies and conflicting
+  runtime files while leaving existing non-runtime files untouched, then points
+  the node at the copy and journals `node-updated`. A running node or a node
+  with a managed runtime change on record is refused. The shared runtime stays
+  intact.
+* **One core test and two web tests pin it**: the plan copies nested files,
+  reuses identical files, preserves operator config, refuses conflicting
+  plugins and missing assemblies, and rolls back only what it created; the web
+  flow checks the security link, the confirmation, the copied tree, the updated
+  binary path, the cleared finding, and the running-node and conflict refusals.
+  Reverted, the conflict test and the security link fail.
+
 ### Closed in the hundred and twenty-fifth round
 
 * **A failed workspace integrity check hid which check failed.** The web

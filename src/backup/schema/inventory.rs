@@ -49,6 +49,24 @@ pub struct NodeBackup {
     /// labels and restores none, exactly as it has no duty.
     #[serde(default)]
     pub labels: NodeLabelsBackup,
+    /// The operator's per-node exemption from automatic restart, if it was
+    /// held when the archive was taken.
+    ///
+    /// A hold restricts automation rather than granting it, so restoring it
+    /// keeps the operator's decision: a node held while it was being inspected
+    /// must not come back eligible for the watchdog to relaunch. An archive
+    /// that carries none clears any hold the overwritten node had, matching
+    /// how the archive replaces the node's other settings.
+    #[serde(default)]
+    pub restart_hold: Option<NodeRestartHoldBackup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeRestartHoldBackup {
+    #[serde(default)]
+    pub held_at_unix: u64,
+    #[serde(default)]
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

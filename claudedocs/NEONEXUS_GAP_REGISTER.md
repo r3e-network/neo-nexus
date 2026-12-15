@@ -671,6 +671,19 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and ninetieth round
+
+* **Workspace backups dropped the per-node restart hold.** The hold lives in
+  `node_restart_holds`, so a restore brought a held node back eligible for the
+  watchdog while the summary reported the node fully restored. `NodeBackup` now
+  carries a defaulted `restart_hold` block (legacy archives still load), export
+  reads the stored hold, restore writes or clears it in the same transaction,
+  and export, validation, import and the console confirmation count held nodes.
+* **Three domain tests pin it**: a hold survives a snapshot and import round
+  trip with its timestamp and reason and is counted; an archive without the
+  field validates and clears the overwritten node's hold; and labels and holds
+  round-trip together. Reverted to skipping the restore write, all three fail.
+
 ### Closed in the hundred and eighty-ninth round
 
 * **Workspace backups dropped every node's grouping labels.** Labels live in the
@@ -979,22 +992,3 @@ Nothing in them is open work.
   `NetworkId = 99999` for a node with `--networkid 99999`; the validator passes
   that config and a public node still writes its published id. Reverted, all
   three fail.
-### Closed in the hundred and sixty-fifth round
-
-* **The neo-cli signing runtime-root refusal had no in-console remedy.** A
-  neo-cli node with a signing duty refused to launch when its binary lived in a
-  shared runtime directory, because plugins load beside the binary while
-  NeoNexus writes isolated plugin config under the node working directory. The
-  node security tab now links to a confirmation page that previews the copy, and
-  the POST copies the runtime tree beside the binary into the node directory,
-  refusing symbolic links, missing role plugin assemblies and conflicting
-  runtime files while leaving existing non-runtime files untouched, then points
-  the node at the copy and journals `node-updated`. A running node or a node
-  with a managed runtime change on record is refused. The shared runtime stays
-  intact.
-* **One core test and two web tests pin it**: the plan copies nested files,
-  reuses identical files, preserves operator config, refuses conflicting
-  plugins and missing assemblies, and rolls back only what it created; the web
-  flow checks the security link, the confirmation, the copied tree, the updated
-  binary path, the cleared finding, and the running-node and conflict refusals.
-  Reverted, the conflict test and the security link fail.

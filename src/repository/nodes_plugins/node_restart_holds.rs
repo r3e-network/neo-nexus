@@ -59,6 +59,44 @@ impl Repository {
             .context("failed to read the restart hold")
     }
 
+    /// Apply a restored node's restart hold inside the workspace-restore
+    /// transaction, clearing any hold the overwritten node carried when the
+    /// archive recorded none.
+    pub(in crate::repository) fn replace_node_restart_hold_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        node_id: &str,
+        hold: Option<&(u64, String)>,
+    ) -> Result<()> {
+        crate::types::validate_node_id(node_id)?;
+        match hold {
+            Some((held_at_unix, reason)) => {
+                transaction
+                    .execute(
+                        "INSERT INTO node_restart_holds (node_id, held_at_unix, reason)
+                         VALUES (?1, ?2, ?3)
+                         ON CONFLICT(node_id) DO UPDATE SET
+                            held_at_unix = excluded.held_at_unix,
+                            reason = excluded.reason",
+                        rusqlite::params![node_id, held_at_unix, reason],
+                    )
+                    .with_context(|| {
+                        format!("failed to restore the restart hold for node {node_id}")
+                    })?;
+            }
+            None => {
+                transaction
+                    .execute(
+                        "DELETE FROM node_restart_holds WHERE node_id = ?1",
+                        rusqlite::params![node_id],
+                    )
+                    .with_context(|| {
+                        format!("failed to clear the restart hold for node {node_id}")
+                    })?;
+            }
+        }
+        Ok(())
+    }
+
     /// Every held node, so the supervision tick can ask once per pass rather
     /// than once per node.
     pub fn held_node_ids(&self) -> Result<std::collections::BTreeSet<String>> {

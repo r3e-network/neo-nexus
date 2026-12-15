@@ -94,6 +94,14 @@ limit; the newest unreleased entries stay in that file.
   could send automation rotating a valid key. The middleware now logs the
   failure and answers 500 `internal server error` for a token verification
   error, keeping 401 only for an unknown or expired token.
+- **Workspace backups dropped every node's grouping labels.** Labels live in the
+  separate `node_labels` table, so `NodeBackup` carried none and an archive
+  restored a fleet with every environment, owner and tag erased while the
+  summary reported the nodes as fully restored. The archive now carries a
+  defaulted `labels` block (archives written before it still load), export
+  reads the stored labels, restore validates them and writes or clears them
+  in the same transaction, and export, validation, import and the console
+  confirmation page count the labelled nodes.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

@@ -29,6 +29,8 @@ pub struct WorkspaceBackupExport {
     pub skill_count: usize,
     /// Nodes carrying grouping labels (environment, owner or tags).
     pub label_count: usize,
+    /// Nodes whose automatic restart is held.
+    pub restart_hold_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -64,6 +66,8 @@ pub struct WorkspaceBackupImport {
     pub skill_demoted_count: usize,
     /// Nodes restored with grouping labels.
     pub label_count: usize,
+    /// Nodes restored with automatic restart held.
+    pub restart_hold_count: usize,
     pub schema_version: u16,
     pub exported_at_unix: u64,
 }
@@ -97,4 +101,6 @@ pub struct WorkspaceBackupValidation {
     pub skill_demoted_count: usize,
     /// Nodes carrying grouping labels in the archive.
     pub label_count: usize,
+    /// Nodes whose automatic restart is held in the archive.
+    pub restart_hold_count: usize,
 }

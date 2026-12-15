@@ -11,3 +11,5 @@ mod hermes_round_trip;
 mod import;
 #[path = "backup_diagnostics/labels_round_trip.rs"]
 mod labels_round_trip;
+#[path = "backup_diagnostics/restart_hold_round_trip.rs"]
+mod restart_hold_round_trip;

@@ -50,6 +50,8 @@ pub(in crate::backup) struct RestoredNode {
     pub(in crate::backup) bindings: RestoredNodeBindings,
     pub(in crate::backup) hermes: RestoredNodeHermes,
     pub(in crate::backup) labels: NodeLabels,
+    /// The per-node restart hold, as `(held_at_unix, reason)`.
+    pub(in crate::backup) restart_hold: Option<(u64, String)>,
 }
 
 pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNode> {
@@ -116,6 +118,10 @@ pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNo
         &backup.labels.tags,
     )
     .with_context(|| format!("backup node {} has invalid grouping labels", backup.id))?;
+    let restart_hold = backup
+        .restart_hold
+        .as_ref()
+        .map(|hold| (hold.held_at_unix, hold.reason.clone()));
 
     Ok(RestoredNode {
         node,
@@ -124,6 +130,7 @@ pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNo
         bindings,
         hermes,
         labels,
+        restart_hold,
     })
 }
 

@@ -11,6 +11,7 @@ impl WorkspaceBackupExport {
             format!("bytes-written: {}", self.bytes_written),
             format!("nodes: {}", self.node_count),
             format!("grouped-labels: {}", self.label_count),
+            format!("restart-holds: {}", self.restart_hold_count),
             format!("plugin-states: {}", self.plugin_state_count),
             format!("plugin-installations: {}", self.plugin_installation_count),
             format!("signer-bindings: {}", self.signer_binding_count),
