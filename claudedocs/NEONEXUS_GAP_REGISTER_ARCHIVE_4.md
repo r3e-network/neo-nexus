@@ -436,3 +436,17 @@ Nothing in this archive is open work; earlier closures stay in
   conflict with the fee mismatch named, and the assistant page still offers
   the same nonce and approval for a corrected retry. Not restoring the flow,
   the page assertion fails.
+
+### Closed in the two hundred and seventy-fifth round
+
+* **A restored assistant confirmation still read as spent.** The refusal page
+  always said the confirmation had expired even when the flow had just been put
+  back for a mistyped fee or approval, and the restore closure always answered
+  success even when the conversation no longer held the plan. The restore now
+  answers whether the flow was kept, the page says the confirmation stays valid
+  only in that case, and otherwise names the closed or expired session and the
+  reason the plan was not restored.
+* **One web test pins it**: a wrong fee answers conflict with the fee mismatch,
+  states the confirmation remains valid and never calls it expired, and the
+  assistant page still offers the same nonce and approval. Rendering the kept
+  refusal as spent, the assertion fails.

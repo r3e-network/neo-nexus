@@ -157,6 +157,16 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and thirty-seventh round
+
+* **Unknown snapshot filters were silently ignored.** The Fast-sync archives
+  page parsed network, runtime, verified and cached with fallible helpers and
+  discarded any unparseable value, so a mistyped URL showed the whole
+  inventory under a filter the form could not display. Each unknown filter now
+  renders a warning naming the value and the accepted forms and lists no
+  snapshot.
+* **One web test pins it**: bogus network and verified filters both report
+  their warning with the accepted values.
 ### Closed in the three hundred and thirty-sixth round
 
 * **An unknown federation enabled filter was silently ignored.** The
@@ -976,16 +986,3 @@ Nothing in them is open work.
   unchanged on refusal; a web test clicks through the page buttons, the
   refused relay, the clear action and the journal count. Skipping the key
   insertion, the route assertion fails.
-### Closed in the two hundred and seventy-fifth round
-
-* **A restored assistant confirmation still read as spent.** The refusal page
-  always said the confirmation had expired even when the flow had just been put
-  back for a mistyped fee or approval, and the restore closure always answered
-  success even when the conversation no longer held the plan. The restore now
-  answers whether the flow was kept, the page says the confirmation stays valid
-  only in that case, and otherwise names the closed or expired session and the
-  reason the plan was not restored.
-* **One web test pins it**: a wrong fee answers conflict with the fee mismatch,
-  states the confirmation remains valid and never calls it expired, and the
-  assistant page still offers the same nonce and approval. Rendering the kept
-  refusal as spent, the assertion fails.

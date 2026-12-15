@@ -957,12 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An unknown federation enabled filter was silently ignored.** The
-  Federation page turned any `?enabled=` value other than yes/true/no/false
-  into no filter, showing every server while the select showed no chosen
-  value. An unknown value now renders a warning naming it and the accepted
-  forms, and lists no server, matching the instance list, Alerts and Wallets
-  pages.
+- **Unknown snapshot filters were silently ignored.** The Fast-sync archives
+  page parsed `network`, `runtime`, `verified` and `cached` with fallible
+  helpers and discarded any unparseable value, so a mistyped URL showed the
+  whole inventory under a filter the form could not display. Each unknown
+  filter now renders a warning naming the value and the accepted forms and
+  lists no snapshot.
 
 ### Removed
 

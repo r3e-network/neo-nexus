@@ -22380,3 +22380,27 @@ fn an_unknown_federation_enabled_filter_is_reported() {
         "{page}"
     );
 }
+#[test]
+fn unknown_snapshot_filters_are_reported() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/snapshots?network=bogus&verified=bogus"),
+    )
+    .into_string()
+    .expect("snapshots page");
+    assert!(
+        page.contains("network filter &#39;bogus&#39; is not one this build knows (mainnet, testnet, private)"),
+        "an unknown network filter must be reported: {page}"
+    );
+    assert!(
+        page.contains(
+            "verified filter &#39;bogus&#39; is not one this build knows (yes/true or no/false)"
+        ),
+        "an unknown verified filter must be reported: {page}"
+    );
+}

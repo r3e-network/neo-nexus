@@ -207,8 +207,9 @@ fn effective_params(params: &SnapshotQuery, focused_node: Option<&NodeConfig>) -
     }
 }
 
-/// An unparseable narrowing is simply no narrowing: the page should still show
-/// the inventory rather than refuse to render.
+/// The filter built from the parseable fields. Callers report every
+/// unparseable field through [`snapshot_filter_problems`] instead of acting
+/// as if the operator had not asked for a filter at all.
 fn snapshot_filter(params: &SnapshotQuery) -> SnapshotFilter {
     SnapshotFilter::new(
         params.network.trim().parse().ok(),
@@ -217,6 +218,31 @@ fn snapshot_filter(params: &SnapshotQuery) -> SnapshotFilter {
         tri_state(&params.cached),
         params.q.trim(),
     )
+}
+
+fn snapshot_filter_problems(params: &SnapshotQuery) -> Vec<String> {
+    let mut problems = Vec::new();
+    let network = params.network.trim();
+    if !network.is_empty() && network.parse::<crate::types::Network>().is_err() {
+        problems.push(format!(
+            "The network filter '{network}' is not one this build knows (mainnet, testnet, private), so no snapshot is listed."
+        ));
+    }
+    let runtime = params.runtime.trim();
+    if !runtime.is_empty() && runtime.parse::<crate::types::NodeType>().is_err() {
+        problems.push(format!(
+            "The runtime filter '{runtime}' is not one this build knows (neo-cli, neo-go, neo-rs, neox-geth, neox-rs), so no snapshot is listed."
+        ));
+    }
+    for (name, raw) in [("verified", &params.verified), ("cached", &params.cached)] {
+        let raw = raw.trim();
+        if !raw.is_empty() && tri_state(raw).is_none() {
+            problems.push(format!(
+                "The {name} filter '{raw}' is not one this build knows (yes/true or no/false), so no snapshot is listed."
+            ));
+        }
+    }
+    problems
 }
 
 fn tri_state(raw: &str) -> Option<bool> {
@@ -236,6 +262,13 @@ fn render_body(
     refused: Option<(&SnapshotDraft, &FieldErrors)>,
     catalog: Option<(&SnapshotCatalogDraft, &SnapshotCatalogOutcome)>,
 ) -> String {
+    let problems = snapshot_filter_problems(params);
+    let filter_problem = if problems.is_empty() {
+        String::new()
+    } else {
+        html::notice("warn", &problems.join(" "))
+    };
+    let visible: &[FastSyncSnapshot] = if problems.is_empty() { visible } else { &[] };
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Fast-sync archives", "")]);
     let head = html::page_head(
         "Fast-sync archives",
@@ -263,12 +296,14 @@ fn render_body(
 {register}
 {catalog}
 {node_banner}
+{filter_problem}
 {filters}
 <h2>Snapshot inventory</h2>
 {table}"#,
         breadcrumb = breadcrumb,
         head = head,
         node_banner = node_banner,
+        filter_problem = filter_problem,
         tiles = html::cards(&[
             ("Known Snapshots", all.len().to_string()),
             (

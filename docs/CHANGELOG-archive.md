@@ -935,6 +935,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   now returns the latest probe per server keyed by server id, ordered like
   the single-server query so a time tie picks the newer row, and both
   callers read from that map.
+- **An unknown federation enabled filter was silently ignored.** The
+  Federation page turned any `?enabled=` value other than yes/true/no/false
+  into no filter, showing every server while the select showed no chosen
+  value. An unknown value now renders a warning naming it and the accepted
+  forms, and lists no server, matching the instance list, Alerts and Wallets
+  pages.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
