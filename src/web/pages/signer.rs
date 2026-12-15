@@ -116,7 +116,7 @@ async fn render_tab(
         Some(signer) => overview::render_local_wallet(&banner, signer, tab),
         None => match state.custody().ask(overview::inventory).await {
             Ok(inventory) => overview::render_body(&banner, &inventory, secret, tab, audit_filter),
-            Err(error) => overview::closed_page(&banner, &error, tab),
+            Err(error) => overview::closed_page(&banner, &error, secret, tab),
         },
     };
     let mut response = Html(html::layout("Signing keys", "signer", flash, &body)).into_response();

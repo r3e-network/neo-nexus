@@ -4490,6 +4490,61 @@ fn a_new_caller_token_is_shown_once_and_never_in_a_url() {
 }
 
 #[test]
+fn a_minted_caller_token_survives_an_inventory_read_failure() {
+    const NEW_TOKEN: &str = "nsk1_fresh_caller_confirm_10c3";
+    const ROTATED: &str = "nsk1_rotated_caller_confirm_20d4";
+    let stub = StubService::start();
+    // Only the creation route is scripted; the three inventory reads after it
+    // are refused by the stub, so the page cannot list keys or callers.
+    stub.on(
+        "POST /signer/api/v1/callers",
+        200,
+        &format!(r#"{{"allowed":true,"caller":{CALLER_ROW},"token":"{NEW_TOKEN}"}}"#),
+    );
+    let server = spawn_custody_server(&stub);
+    let http = agent();
+    let session = signed_in(&http, &server.base_url);
+
+    let created = post_form_as(
+        &http,
+        &session,
+        &format!("{}/signer/callers", server.base_url),
+        "label=relayer&grant=any&capability=sign&origins=",
+    );
+    assert_eq!(created.status(), 200);
+    assert_eq!(created.header("cache-control"), Some("no-store"));
+    let page = created.into_string().expect("utf-8 body");
+    assert!(
+        page.contains(NEW_TOKEN),
+        "the one-time token disappeared because the inventory read failed: {page}"
+    );
+    assert!(page.contains("shown once"), "{page}");
+    assert!(page.contains("Custody inventory unavailable"), "{page}");
+
+    // A rotation kills the previous token immediately, so losing this one
+    // leaves the caller with no credential at all.
+    stub.on(
+        &format!("POST /signer/api/v1/callers/{CALLER_ID}/rotate"),
+        200,
+        &format!(r#"{{"allowed":true,"caller_id":"{CALLER_ID}","token":"{ROTATED}"}}"#),
+    );
+    let rotated = post_form_as(
+        &http,
+        &session,
+        &format!("{}/signer/callers/{CALLER_ID}/rotate", server.base_url),
+        "",
+    );
+    assert_eq!(rotated.status(), 200);
+    assert_eq!(rotated.header("cache-control"), Some("no-store"));
+    let page = rotated.into_string().expect("utf-8 body");
+    assert!(
+        page.contains(ROTATED),
+        "rotation lost its new token when the inventory could not be read: {page}"
+    );
+    assert!(page.contains("Custody inventory unavailable"), "{page}");
+}
+
+#[test]
 fn a_workload_identity_is_registered_without_secret_ingress_or_token_rotation() {
     let stub = StubService::start();
     stub.on(

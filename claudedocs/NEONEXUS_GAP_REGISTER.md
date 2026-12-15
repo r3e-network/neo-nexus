@@ -671,6 +671,15 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and eighteenth round
+
+* **A minted or rotated caller token disappeared when the inventory read failed.**
+  `closed_page` replaced the whole signer page on an inventory failure and
+  dropped the one-time token, while the success flash still announced the
+  change; after a rotation the previous token was already dead. The failure
+  page now renders the token and its shown-once notice beside the read error.
+* **One web test pins it**: with every inventory route refused, create and rotate
+  still return the new token with `no-store`; reverting the call fails the test.
 ### Closed in the two hundred and seventeenth round
 
 * **Nine agent tools were missing from the protocol reference.** The catalogue

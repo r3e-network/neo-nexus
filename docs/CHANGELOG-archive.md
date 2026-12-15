@@ -261,6 +261,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   script read the result as the window it asked for. Out-of-range values are
   now refused with the accepted 1 to 2000 range, matching the agent and
   console surfaces.
+- **Nine agent tools were undocumented.** The protocol reference omitted the
+  guarded route, replica and chain-monitoring tools the catalogue offers, so
+  an operator reading the contracts could not know they exist. All are now
+  described in `docs/AGENT_API.md`, and a parity test fails when the catalogue
+  offers a tool the reference does not name.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

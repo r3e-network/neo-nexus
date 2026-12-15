@@ -21,12 +21,34 @@ use super::{tabs, SignerTab};
 use model::AUDIT_ROWS;
 use panels::{key_table, new_key_form, overview_panel, page_head};
 
-pub fn closed_page(banner: &str, error: &anyhow::Error, tab: SignerTab) -> String {
+/// The one-time caller token notice, shared by the ordinary page and the
+/// page that renders when the inventory read fails after a token was minted.
+///
+/// A minted or rotated token is shown exactly once. When the inventory read
+/// that followed failed, this page used to drop the token and show only the
+/// failure: after a rotation the previous token was already dead, so the
+/// operator lost the caller's only credential with no way to recover it.
+fn secret_notice(secret: Option<&str>) -> String {
+    secret.map_or_else(String::new, |token| {
+        format!(
+            r#"<div class="notice warn" role="status"><strong>New caller token — shown once, not recoverable afterwards.</strong><code class="secret-value">{}</code></div>"#,
+            html::escape(token)
+        )
+    })
+}
+
+pub fn closed_page(
+    banner: &str,
+    error: &anyhow::Error,
+    secret: Option<&str>,
+    tab: SignerTab,
+) -> String {
     format!(
-        "{}{}{}{}",
+        "{}{}{}{}{}",
         page_head(),
         tabs(tab),
         banner,
+        secret_notice(secret),
         html::empty_state(
             "Custody inventory unavailable",
             &format!("No inventory is shown because none could be read: {error}"),
@@ -66,18 +88,12 @@ pub fn render_body(
             audit::audit_panel(audit, keys, callers, audit_filter)
         ),
     };
-    let secret = secret.map_or_else(String::new, |token| {
-        format!(
-            r#"<div class="notice warn" role="status"><strong>New caller token — shown once, not recoverable afterwards.</strong><code class="secret-value">{}</code></div>"#,
-            html::escape(token)
-        )
-    });
     format!(
         "{}{}{}{}{}",
         page_head(),
         tabs(tab),
         banner,
-        secret,
+        secret_notice(secret),
         content
     )
 }

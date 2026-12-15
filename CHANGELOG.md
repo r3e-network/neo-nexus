@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Nine agent tools were undocumented.** The protocol reference omitted the
-  guarded route, replica and chain-monitoring tools the catalogue offers, so
-  an operator reading the contracts could not know they exist. All are now
-  described in `docs/AGENT_API.md`, and a parity test fails when the catalogue
-  offers a tool the reference does not name.
+- **A minted caller token now survives a failed inventory read.** Creating or
+  rotating a caller answered with a one-time token; when the inventory read
+  that followed failed, the page dropped the token and showed only the failure
+  — after a rotation the previous token was already dead, losing the caller's
+  only credential. The failure page now keeps the token and shown-once notice.
 
 ### Removed
 
