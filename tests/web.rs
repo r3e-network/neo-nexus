@@ -21201,3 +21201,110 @@ fn an_agent_can_read_the_workspace_background_jobs() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_workspace_log_states() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let first_id = create_node(&server.db_path, "Log Node One", 20332);
+    let second_id = create_node(&server.db_path, "Log Node Two", 20334);
+    let third_id = create_node(&server.db_path, "Log Node Three", 20336);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let logs_dir = server.state.workspace_child_dir("logs");
+    std::fs::create_dir_all(&logs_dir).expect("logs dir");
+    let nodes = repo.list_nodes().expect("nodes");
+    let first = nodes
+        .iter()
+        .find(|node| node.id == first_id)
+        .expect("first node");
+    let third = nodes
+        .iter()
+        .find(|node| node.id == third_id)
+        .expect("third node");
+    std::fs::write(
+        neo_nexus::supervisor::log_path_for(&logs_dir, first),
+        b"hello",
+    )
+    .expect("first log");
+    std::fs::create_dir_all(neo_nexus::supervisor::log_path_for(&logs_dir, third))
+        .expect("third log directory");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &first_id,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-logs-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-logs-reader",
+            vec![TokenPermission::HermesAgent(first_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_workspace_logs","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &first_id, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &first_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_workspace_logs"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["node_count"], 3, "{answer}");
+    let rows = answer["logs"].as_array().expect("logs");
+    let find = |id: &str| {
+        rows.iter()
+            .find(|row| row["node_id"] == id)
+            .expect("log row missing")
+    };
+    let first_row = find(&first_id);
+    assert_eq!(first_row["node_name"], "Log Node One", "{first_row}");
+    assert_eq!(first_row["log_state"], "file", "{first_row}");
+    assert_eq!(first_row["size_bytes"], 5, "{first_row}");
+    assert!(first_row["modified_at_unix"].is_number(), "{first_row}");
+    assert!(first_row["error"].is_null(), "{first_row}");
+    let second_row = find(&second_id);
+    assert_eq!(second_row["log_state"], "missing", "{second_row}");
+    assert!(second_row["size_bytes"].is_null(), "{second_row}");
+    assert!(second_row["modified_at_unix"].is_null(), "{second_row}");
+    assert!(second_row["error"].is_null(), "{second_row}");
+    let third_row = find(&third_id);
+    assert_eq!(third_row["log_state"], "not_a_file", "{third_row}");
+    assert!(third_row["size_bytes"].is_null(), "{third_row}");
+    assert!(third_row["error"].is_null(), "{third_row}");
+    assert!(!body.contains(&logs_dir.display().to_string()), "{body}");
+    let (status, refused_arguments) = call(&wide_secret, 3, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &first_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_workspace_logs"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 5, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("lists every node log file state in the workspace"),
+        "{confined_call}"
+    );
+}

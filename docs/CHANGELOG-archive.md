@@ -757,6 +757,14 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   now has a Check archive form that submits the exact listed path to the
   existing read-only validation route, so the archive can be checked before
   any restore review starts.
+- **An agent could not read background job progress.** Runtime installs and
+  other long work reported their stage and outcome only through the jobs
+  page and GET /api/jobs, so a copilot asked to wait for an install could
+  not tell whether it was running, stuck or failed. The new
+  `get_workspace_jobs` tool returns the same job list newest first with
+  stage, counts, percent, result or failure detail and status counts;
+  reading starts nothing, extra arguments are refused and a confined
+  credential is neither offered nor allowed to call it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -979,15 +987,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   remote verdict asked only whether *one* node was running. A peer is healthy
   only when every node it publishes is running, none is catching up and none is
   in error; the message names how many are syncing.
-- **A confirmed `Stop lab` is checked against the members the review page
-  listed.** The second post stopped whatever the lab happened to contain when
-  the click arrived, so a stale tab could take out a lab that had gained or lost
-  a member. The review page pins the members it showed and the confirmation
-  refuses if the lab no longer matches them.
-- **An unreadable stored lab profile is no longer reported as a non-signer.** The
-  security tab read a failure to resolve a validator key as "this lab member does
-  not sign blocks". The tab, the banner and the health tab now say the signing
-  identity could not be read and that the stored lab profile has to be fixed.
 
 ## Released versions
 

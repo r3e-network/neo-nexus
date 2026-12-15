@@ -375,6 +375,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_workspace_logs",
+            "description": "Read every node log file state in the workspace (file, missing, not_a_file or unreadable) with node id, name, client, process status, byte size and modification time when regular, and the inspection error when unreadable. Paths are not returned and log contents are not read; use get_node_logs for this node tail. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -3516,6 +3521,103 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_workspace_logs" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_workspace_logs").unwrap_or(
+                                    "lists every node log file state in the workspace"
+                                )
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let logs_dir = state.workspace_child_dir("logs");
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let mut rows = Vec::new();
+                for node in workspace.list_nodes()? {
+                    let path = crate::supervisor::log_path_for(&logs_dir, &node);
+                    let (log_state, size_bytes, modified_at_unix, error) =
+                        match std::fs::metadata(&path) {
+                            Ok(metadata) if metadata.is_file() => {
+                                let modified_at_unix = metadata
+                                    .modified()
+                                    .ok()
+                                    .and_then(|time| {
+                                        time.duration_since(std::time::UNIX_EPOCH).ok()
+                                    })
+                                    .map(|duration| duration.as_secs());
+                                ("file", Some(metadata.len()), modified_at_unix, None)
+                            }
+                            Ok(_) => ("not_a_file", None, None, None),
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                                ("missing", None, None, None)
+                            }
+                            Err(error) => ("unreadable", None, None, Some(error.to_string())),
+                        };
+                    rows.push(json!({
+                        "node_id": node.id,
+                        "node_name": node.name,
+                        "client": node.node_type.to_string(),
+                        "status": node.status.label(),
+                        "log_state": log_state,
+                        "size_bytes": size_bytes,
+                        "modified_at_unix": modified_at_unix,
+                        "error": error,
+                    }));
+                }
+                Ok(json!({
+                    "node_count": rows.len(),
+                    "logs": rows,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the workspace log states", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "workspace log state task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -3718,6 +3820,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         }
         "get_workspace_backups" => "lists workspace backup archives written on this host",
         "get_workspace_jobs" => "reads the workspace background jobs and progress",
+        "get_workspace_logs" => "lists every node log file state in the workspace",
         _ => return None,
     })
 }

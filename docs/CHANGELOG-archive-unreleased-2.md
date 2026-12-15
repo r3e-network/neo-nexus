@@ -602,3 +602,12 @@ source-quality gate enforces. Newer unreleased fixes stay in
 - **A busy database no longer blocks starting, stopping or restarting a node
   from the browser.** The external-process sweep held the supervisor lock across
   its database read on every tick; the read now happens before the lock is taken.
+- **A confirmed `Stop lab` is checked against the members the review page
+  listed.** The second post stopped whatever the lab happened to contain when
+  the click arrived, so a stale tab could take out a lab that had gained or lost
+  a member. The review page pins the members it showed and the confirmation
+  refuses if the lab no longer matches them.
+- **An unreadable stored lab profile is no longer reported as a non-signer.** The
+  security tab read a failure to resolve a validator key as "this lab member does
+  not sign blocks". The tab, the banner and the health tab now say the signing
+  identity could not be read and that the stored lab profile has to be fixed.

@@ -722,3 +722,18 @@ Nothing in this archive is open work; earlier closures stay in
 * **One unit test pins it**: a node with a ws port renders the ws flag and both
   API lists, and one without renders none. Reverted to omitting the ws lines,
   the test fails.
+
+### Closed in the two hundred and fiftieth round
+
+* **Event journal export and release verification swallowed a failed journal
+  write.** Exporting the journal recorded its own `event-journal-exported`
+  entry with `let _ =`, so a refused insert left no trace that a copy of the
+  audit trail had been taken; the release package verifier did the same for
+  `release-package-verified`. An export now logs the failure and, when the
+  audit write fails, adds an `X-NeoNexus-Journal-Warning` response header (or
+  appends the note to the failure body); a verified package page prepends a
+  warning notice naming the missing entry.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  the export still returns the JSON archive with the warning header and the
+  release verification still reports what it found beside the notice. Removed
+  from the export response, the header assertion fails.

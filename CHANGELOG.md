@@ -957,14 +957,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent could not read background job progress.** Runtime installs and
-  other long work reported their stage and outcome only through the jobs
-  page and GET /api/jobs, so a copilot asked to wait for an install could
-  not tell whether it was running, stuck or failed. The new
-  `get_workspace_jobs` tool returns the same job list newest first with
-  stage, counts, percent, result or failure detail and status counts;
-  reading starts nothing, extra arguments are refused and a confined
-  credential is neither offered nor allowed to call it.
+- **An agent could not see which node logs existed.** Log files and their
+  sizes were visible only on the logs page, so a copilot could not say which
+  nodes had written a log or whether a log path had gone. The new
+  `get_workspace_logs` tool reports each node log state (file, missing,
+  not_a_file or unreadable) with size and modification time when regular, an
+  inspection error when unreadable and no host path; extra arguments are
+  refused and a confined credential is neither offered nor allowed to call
+  it.
 
 ### Removed
 

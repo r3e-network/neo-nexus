@@ -155,6 +155,22 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and tenth round
+
+* **An agent could not see which node logs existed.** Log files and their
+  sizes were visible only on the logs page, so a copilot could not say which
+  nodes had written a log or whether a log path had gone.
+  `get_workspace_logs` now reports each node log state (file, missing,
+  not_a_file or unreadable) with size, modification time when regular, the
+  inspection error when unreadable and no host path; log contents stay in
+  get_node_logs and a confined credential is neither offered nor allowed to
+  call it.
+* **One web test pins it**: nodes with a written log file, no log and a
+  directory at the log path report file, missing and not_a_file with the
+  expected size and timestamps, host paths are absent, extra arguments are
+  refused with -32602, and a confined credential sees neither the tool nor a
+  permitted call. Dropping the states or the confinement guard fails the
+  assertions.
 ### Closed in the three hundred and ninth round
 
 * **An agent could not read background job progress.** Runtime installs and
@@ -974,17 +990,3 @@ Nothing in them is open work.
 * **One web test pins it**: unknown status, client and network queries each
   warn and hide the registered node, and a valid network filter still lists
   it. With the notice removed, the warning assertion fails.
-### Closed in the two hundred and fiftieth round
-
-* **Event journal export and release verification swallowed a failed journal
-  write.** Exporting the journal recorded its own `event-journal-exported`
-  entry with `let _ =`, so a refused insert left no trace that a copy of the
-  audit trail had been taken; the release package verifier did the same for
-  `release-package-verified`. An export now logs the failure and, when the
-  audit write fails, adds an `X-NeoNexus-Journal-Warning` response header (or
-  appends the note to the failure body); a verified package page prepends a
-  warning notice naming the missing entry.
-* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
-  the export still returns the JSON archive with the warning header and the
-  release verification still reports what it found beside the notice. Removed
-  from the export response, the header assertion fails.
