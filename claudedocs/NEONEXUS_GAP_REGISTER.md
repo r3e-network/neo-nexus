@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and forty-eighth round
+
+* **An unusable log line limit was silently replaced.** A non-numeric lines
+  value fell back to the default and an out-of-range value was clamped without
+  saying so. The log page now warns naming the value and what is shown instead,
+  and downloading with such a value returns 400.
+* **One web test pins it**: lines=abc and lines=0 both warn and a download
+  with abc, 0 or 999999 answers 400.
 ### Closed in the three hundred and forty-seventh round
 
 * **Alerts, logs and host health answered an unknown node differently.** Alerts
@@ -976,18 +984,3 @@ Nothing in them is open work.
   corrected preview with that nonce; a successful preview still refuses a
   repeated old body while a failed one fails again. Dropping the restored flow,
   the assertion fails.
-### Closed in the two hundred and eighty-second round
-
-* **A mistyped submission confirmation consumed a reviewed transaction plan.**
-  The assistant checked only the approval and fee before taking the single-use
-  confirmation: a wrong transaction ID, a wrong Neo X signing digest or a stray
-  `broadcast_txid` on a download form failed inside the signing worker after the
-  plan had been taken, forcing a fresh preview for a request that never signed.
-  Those values are now validated before any signer is asked; on refusal the
-  flow is restored and the page reports the confirmation still valid.
-* **Two tests pin it**: the N3 test retries a wrong transaction ID, checks the
-  refusal says the confirmation remains valid and the same nonce and approval
-  are offered, then refuses a download carrying a stray `broadcast_txid` and
-  completes the download; the Neo X test checks a wrong signing digest keeps
-  the reviewed plan the same way. Validating after taking the flow, the
-  assertions fail.

@@ -982,11 +982,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **An unreadable backup or support bundle archive was reported as missing.** Both
-  download routes answered 404 for every failure, so a permission error or a
-  failed read told an operator the archive was gone while it sat on disk.
-  Wrong names, directories and symlinks still answer 404, while an archive that
-  exists but cannot be inspected or read now answers 500.
+- **Unknown node filters on alerts, logs and host health spoke differently.**
+  Alerts and logs did not name the instance asked for and host health fell
+  back to listing every managed process. All three now warn naming the
+  missing instance and list no row, matching the configuration and snapshot
+  pages.
 
 ## Released versions
 

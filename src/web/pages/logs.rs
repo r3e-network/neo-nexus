@@ -78,6 +78,9 @@ pub async fn download_logs(
     if let Some(problem) = level_problem(&params.level) {
         return (StatusCode::BAD_REQUEST, problem).into_response();
     }
+    if let Some(problem) = lines_problem(&params.lines) {
+        return (StatusCode::BAD_REQUEST, problem).into_response();
+    }
     let log_path = log_path_for(state.workspace_child_dir("logs"), selected);
     let snapshot = match LogReader::snapshot_with_file_positions(&log_path, READ_BUDGET_BYTES) {
         Ok(snapshot) => snapshot,
@@ -470,6 +473,28 @@ fn visible_lines(raw: &str) -> usize {
         .clamp(1, MAX_VISIBLE_LINES)
 }
 
+/// Why a requested line limit could not be used as asked, if it could not.
+///
+/// A non-numeric value used to fall back to the default and an out-of-range
+/// value was silently clamped, so the page showed a different number of lines
+/// than the URL asked for with nothing saying so.
+fn lines_problem(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match trimmed.parse::<usize>() {
+        Ok(value) if (1..=MAX_VISIBLE_LINES).contains(&value) => None,
+        Ok(_) => Some(format!(
+            "The max lines value '{trimmed}' is outside 1 to {MAX_VISIBLE_LINES}; showing {} line(s) instead.",
+            visible_lines(trimmed)
+        )),
+        Err(_) => Some(format!(
+            "The max lines value '{trimmed}' is not a whole number; showing the last {DEFAULT_VISIBLE_LINES} lines instead."
+        )),
+    }
+}
+
 fn level_problem(level: &str) -> Option<String> {
     let trimmed = level.trim();
     if trimmed.is_empty() || matches!(trimmed.to_ascii_lowercase().as_str(), "warn" | "error") {
@@ -531,14 +556,19 @@ fn render_log(
     let level_warning = level_problem(&params.level)
         .map(|message| html::notice("warn", &message))
         .unwrap_or_default();
+    let lines_warning = lines_problem(&params.lines)
+        .map(|message| html::notice("warn", &message))
+        .unwrap_or_default();
     format!(
         r#"{stream_header}
 {level_warning}
+{lines_warning}
 {tiles}
 {diagnosis}
 {body}"#,
         stream_header = stream_header,
         level_warning = level_warning,
+        lines_warning = lines_warning,
         tiles = html::cards(&[
             ("Size", format_bytes(snapshot.bytes)),
             ("Lines", snapshot.lines.len().to_string()),

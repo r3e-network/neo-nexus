@@ -22702,3 +22702,51 @@ fn unknown_node_filters_name_the_instance_on_alerts_logs_and_health() {
         "an unknown node must not list the host's processes: {monitor}"
     );
 }
+#[test]
+fn an_invalid_log_lines_filter_is_reported_and_refused_on_download() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "Lines Filter Node", 33633);
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/logs?node={node_id}&lines=abc"),
+    )
+    .into_string()
+    .expect("logs page");
+    assert!(
+        page.contains("max lines value &#39;abc&#39; is not a whole number"),
+        "a non-numeric line limit must be reported: {page}"
+    );
+    let overflow = get_page(
+        &http,
+        &session,
+        &format!("{base}/logs?node={node_id}&lines=0"),
+    )
+    .into_string()
+    .expect("logs page");
+    assert!(
+        overflow.contains("max lines value &#39;0&#39; is outside 1 to 2000"),
+        "an out-of-range line limit must be reported: {overflow}"
+    );
+    assert!(
+        overflow.contains("showing 1 line(s) instead"),
+        "the warning names what is shown instead: {overflow}"
+    );
+    for lines in ["abc", "0", "999999"] {
+        let refused = into_response(
+            http.get(&format!(
+                "{base}/nodes/{node_id}/logs/download?lines={lines}"
+            ))
+            .set("cookie", &session)
+            .call(),
+        );
+        assert_eq!(
+            refused.status(),
+            400,
+            "lines={lines} is refused on download"
+        );
+    }
+}

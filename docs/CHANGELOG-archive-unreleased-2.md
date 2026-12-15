@@ -845,3 +845,9 @@ source-quality gate enforces. Newer unreleased fixes stay in
   and the accepted outcomes, lists no entry for it, and still filters history
   for a key that was deleted.
 
+- **An unreadable backup or support bundle archive was reported as missing.** Both
+  download routes answered 404 for every failure, so a permission error or a
+  failed read told an operator the archive was gone while it sat on disk.
+  Wrong names, directories and symlinks still answer 404, while an archive that
+  exists but cannot be inspected or read now answers 500.
+

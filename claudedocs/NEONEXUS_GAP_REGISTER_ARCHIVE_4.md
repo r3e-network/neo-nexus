@@ -538,3 +538,18 @@ Nothing in this archive is open work; earlier closures stay in
   excludes the other client, leaks no path, and can then pass the listed id to
   `plan_runtime_change`. Dropping the list or the client filter, the assertion
   fails.
+### Closed in the two hundred and eighty-second round
+
+* **A mistyped submission confirmation consumed a reviewed transaction plan.**
+  The assistant checked only the approval and fee before taking the single-use
+  confirmation: a wrong transaction ID, a wrong Neo X signing digest or a stray
+  `broadcast_txid` on a download form failed inside the signing worker after the
+  plan had been taken, forcing a fresh preview for a request that never signed.
+  Those values are now validated before any signer is asked; on refusal the
+  flow is restored and the page reports the confirmation still valid.
+* **Two tests pin it**: the N3 test retries a wrong transaction ID, checks the
+  refusal says the confirmation remains valid and the same nonce and approval
+  are offered, then refuses a download carrying a stray `broadcast_txid` and
+  completes the download; the Neo X test checks a wrong signing digest keeps
+  the reviewed plan the same way. Validating after taking the flow, the
+  assertions fail.
