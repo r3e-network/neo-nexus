@@ -982,10 +982,10 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **Plugin state was still read once per node in three fleet passes.** Support
-  bundle export, CLI workspace diagnostics and CLI configuration export queried
-  each node's plugin state in its own connection. All three now read every
-  node's plugin state in one query and look each node up from that map.
+- **An unknown node filter on alerts dropped the page header.** The alerts page
+  answered an unregistered node with only a warning, losing its breadcrumb,
+  title and Event journal link. It now keeps the page frame around the same
+  warning, matching logs and configuration.
 
 ## Released versions
 

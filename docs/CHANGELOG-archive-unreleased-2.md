@@ -928,3 +928,8 @@ source-quality gate enforces. Newer unreleased fixes stay in
   the duty map but resolved each node's configuration with two extra queries.
   All three now also load lab membership once and reuse both maps.
 
+- **Plugin state was still read once per node in three fleet passes.** Support
+  bundle export, CLI workspace diagnostics and CLI configuration export queried
+  each node's plugin state in its own connection. All three now read every
+  node's plugin state in one query and look each node up from that map.
+

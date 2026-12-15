@@ -23127,6 +23127,88 @@ fn an_agent_can_read_workspace_access_key_metadata() {
     );
 }
 #[test]
+fn an_agent_can_read_the_host_health_snapshot() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node_id = create_node(&server.db_path, "Host Health Node", 34033);
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let wide_secret = repo
+        .create_api_token("wide-host-health", vec![TokenPermission::AdminAll], None)
+        .expect("wide key")
+        .1;
+    let confined_secret = repo
+        .create_api_token(
+            "agent-host-health",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("confined key")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_host_health","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, body) = call(&wide_secret, 1, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json envelope");
+    let payload = &envelope["result"]["structuredContent"];
+    assert!(payload["captured_at_unix"].as_u64().is_some(), "{payload}");
+    assert!(
+        payload["system"]["cpu_usage_percent"].is_number(),
+        "{payload}"
+    );
+    assert!(
+        payload["system"]["memory_usage_percent"].is_number(),
+        "{payload}"
+    );
+    assert!(
+        payload["system"]["process_count"].as_u64().is_some(),
+        "{payload}"
+    );
+    assert!(payload["node_processes"].is_array(), "{payload}");
+    assert!(payload["missing_processes"].is_array(), "{payload}");
+    assert!(payload["watchdog"]["enabled"].is_boolean(), "{payload}");
+    assert!(
+        payload["watchdog"]["max_restart_attempts"]
+            .as_u64()
+            .is_some(),
+        "{payload}"
+    );
+    assert!(
+        payload["watchdog"]["exhausted_nodes"].is_array(),
+        "{payload}"
+    );
+    let (status, refused_arguments) = call(&wide_secret, 2, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &confined_secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_host_health"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&confined_secret, 4, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("reads this host") && confined_call.contains("watchdog state"),
+        "{confined_call}"
+    );
+}
+
+#[test]
 fn a_plugin_package_removal_reports_an_upload_archive_it_cannot_clean() {
     let server = spawn_server();
     let http = agent();

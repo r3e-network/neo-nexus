@@ -405,6 +405,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_host_health",
+            "description": "Read this host's current health snapshot: capture time, CPU and memory usage percentages, total, used and available memory bytes, host process count, and each supervised node process (node id and name, pid, status, CPU and memory) plus missing processes. Also reports the watchdog policy (enabled, maximum restart attempts) and nodes whose automatic restart budget is exhausted. A failed read is an error, not a zero reading. No host path is returned. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "get_workspace_access_keys",
             "description": "Read every API access key registered in this workspace with id, display id, name, permission grants, creation and expiry times and whether the key has expired. Secret hashes and plaintext secrets are never returned. Reading changes nothing. A confined credential is not offered it.",
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
@@ -4133,6 +4138,85 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_host_health" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_host_health").unwrap_or(
+                                    "reads this host's CPU, memory, process and watchdog state"
+                                )
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let metrics = state.metrics().clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let nodes = workspace.list_nodes()?;
+                let snapshot = metrics.snapshot(&nodes);
+                let watchdog = workspace.load_watchdog_policy()?;
+                let exhausted = workspace.nodes_the_watchdog_gave_up_on()?;
+                Ok(json!({
+                    "captured_at_unix": snapshot.captured_at_unix,
+                    "system": snapshot.system,
+                    "node_processes": snapshot.node_processes,
+                    "missing_processes": snapshot.missing_processes,
+                    "watchdog": {
+                        "enabled": watchdog.enabled,
+                        "max_restart_attempts": watchdog.max_restart_attempts,
+                        "exhausted_nodes": exhausted
+                            .iter()
+                            .map(|node| json!({"id": node.id, "name": node.name}))
+                            .collect::<Vec<_>>(),
+                    },
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the host health snapshot", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "host health task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_workspace_access_keys" => {
             if confined {
                 return (
@@ -4426,6 +4510,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_workspace_logs" => "lists every node log file state in the workspace",
         "get_runtime_catalog_profiles" => "lists every runtime catalog profile in the workspace",
         "get_workspace_access_keys" => "lists every API access key in the workspace",
+        "get_host_health" => "reads this host's CPU, memory, process and watchdog state",
         _ => return None,
     })
 }

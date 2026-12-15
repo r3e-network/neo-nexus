@@ -157,6 +157,15 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and sixty-third round
+
+* **Hermes could not read this host health.** Workspace-only get_host_health
+  now returns the metrics snapshot (capture time, CPU and memory percentages
+  and bytes, process count, supervised and missing processes) plus the watchdog
+  policy and nodes whose restart budget is exhausted, with failed reads as
+  errors; confined credentials are neither offered nor allowed it.
+* **One web test pins it**: a wide key reads the snapshot, refuses arguments,
+  and a confined key cannot see or call the tool.
 ### Closed in the three hundred and sixty-second round
 
 * **Alert routing dropped its page frame on an unknown node.** An unregistered
@@ -983,15 +992,3 @@ Nothing in them is open work.
   node on one and null on the other, leaks no source path, has extra arguments
   refused with -32602, and a confined credential sees neither the tool nor a
   permitted call. Hiding the tool or leaking the path, the assertions fail.
-### Closed in the two hundred and ninety-first round
-
-* **An unreadable RPC health history announced a false status change.** The
-  observation pass folded a failed read of the previous RPC health row into no
-  previous row, so a corrupt stored status made the next healthy sample look
-  like a transition and wrote an automatic RPC health entry (or missed a real
-  outage baseline). The read error is now logged, the sample is still stored
-  and pruned, and the automatic transition check is skipped for that round;
-  prune failures are logged instead of dropped.
-* **One unit test pins it**: after inserting a row with an unreadable status,
-  recording a healthy sample writes the new row but journals no automatic RPC
-  health entry. Folding the read error to no baseline, the assertion fails.

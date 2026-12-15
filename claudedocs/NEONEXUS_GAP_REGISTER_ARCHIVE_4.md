@@ -657,3 +657,15 @@ Nothing in this archive is open work; earlier closures stay in
   and then enabling it both answer success and name the unrecorded entry and
   trigger error while the stored procedure reaches enabled. Dropping either
   note, the assertions fail.
+### Closed in the two hundred and ninety-first round
+
+* **An unreadable RPC health history announced a false status change.** The
+  observation pass folded a failed read of the previous RPC health row into no
+  previous row, so a corrupt stored status made the next healthy sample look
+  like a transition and wrote an automatic RPC health entry (or missed a real
+  outage baseline). The read error is now logged, the sample is still stored
+  and pruned, and the automatic transition check is skipped for that round;
+  prune failures are logged instead of dropped.
+* **One unit test pins it**: after inserting a row with an unreadable status,
+  recording a healthy sample writes the new row but journals no automatic RPC
+  health entry. Folding the read error to no baseline, the assertion fails.
