@@ -59,6 +59,7 @@ pub(in crate::repository::schema) fn apply_migrations(connection: &Connection) -
         "TEXT",
     )?;
     enforce_signer_lease_exclusivity(connection)?;
+    enforce_wallet_lease_exclusivity(connection)?;
     enforce_unique_node_names(connection)?;
     record_node_timestamps(connection)?;
     clear_unreported_agent_versions(connection)?;
@@ -175,6 +176,58 @@ fn record_node_timestamps(connection: &Connection) -> Result<()> {
         "nodes",
         "updated_at_unix",
         &format!("INTEGER NOT NULL DEFAULT {now}"),
+    )?;
+    Ok(())
+}
+
+/// Make "one wallet profile, one instance" a property of the database.
+///
+/// `set_node_wallet_tx` refuses a second claim, and backup validation refuses
+/// an archive that names one wallet twice, but neither speaks for a workspace
+/// edited by hand or restored from an older release. Two nodes rendered with
+/// the same NEP-6 wallet are two nodes able to sign with one key, the same
+/// hazard the signer-key index exists to prevent. Conflicting rows are released
+/// from every claimant and journalled: there is no safe way to guess which node
+/// was meant to keep the lease.
+fn enforce_wallet_lease_exclusivity(connection: &Connection) -> Result<()> {
+    let mut statement = connection.prepare(
+        "SELECT wallet_profile_id, group_concat(node_id, ', '), count(*)
+           FROM node_wallets
+          GROUP BY wallet_profile_id
+         HAVING count(*) > 1",
+    )?;
+    let conflicts: Vec<(String, String)> = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+
+    for (profile_id, node_ids) in conflicts {
+        connection.execute(
+            "DELETE FROM node_wallets WHERE wallet_profile_id = ?1",
+            params![profile_id],
+        )?;
+        let now = crate::repository::helpers::current_unix_time()?;
+        connection.execute(
+            "INSERT INTO runtime_events
+                (occurred_at_unix, node_id, node_name, kind, severity, message)
+             VALUES (?1, NULL, NULL, ?2, ?3, ?4)",
+            params![
+                now,
+                crate::events::EventKind::NodeUpdated.to_string(),
+                crate::events::EventSeverity::Warning.to_string(),
+                format!(
+                    "Wallet profile {profile_id} was leased to more than one instance ({node_ids}), which makes two nodes able to sign with one wallet. The binding has been released from all of them; bind it to exactly one instance before starting a signing duty."
+                ),
+            ],
+        )?;
+    }
+
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_node_wallets_profile_exclusive_lease
+         ON node_wallets (wallet_profile_id)",
+        [],
     )?;
     Ok(())
 }

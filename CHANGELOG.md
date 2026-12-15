@@ -954,6 +954,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   port (or `Not configured` when none), so an operator can see the listener a
   node will open.
 
+- **Two nodes could hold one wallet profile in the database.** The application
+  path and backup validation refused a second lease, but `node_wallets` had no
+  unique constraint, so an older workspace, a hand-edited database or a
+  restored archive could hold the same profile on two nodes — two nodes able
+  to sign with one NEP-6 key. Schema version 25 adds a unique index on
+  `wallet_profile_id`; existing workspaces with conflicting rows release the
+  lease from every claimant and journal why instead of guessing which node
+  should keep it.
+
 ### Removed
 
 - **Code nothing reaches.** The generic form `Draft` and its builder, the NeoGo

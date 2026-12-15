@@ -158,3 +158,64 @@ fn node_wallet_rejects_missing_or_running_node_and_lists_bindings() {
         vec![(id, "wallet-x".to_string())]
     );
 }
+
+/// The database itself refuses a second lease of one wallet profile, and an
+/// older workspace that already held two claims is cleaned on open.
+#[test]
+fn the_database_enforces_one_wallet_profile_per_node_and_migrates_duplicates() {
+    let (dir, repository, first) = repo_with_node();
+    let second = second_node(&repository);
+    drop(repository);
+    let database = dir.path().join("n.db");
+    {
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        connection
+            .execute_batch("DROP INDEX idx_node_wallets_profile_exclusive_lease;")
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO node_wallets (node_id, wallet_profile_id) VALUES (?1, 'shared-wallet')",
+                rusqlite::params![first],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO node_wallets (node_id, wallet_profile_id) VALUES (?1, 'shared-wallet')",
+                rusqlite::params![second],
+            )
+            .unwrap();
+        connection
+            .execute_batch("PRAGMA user_version = 24;")
+            .unwrap();
+    }
+    let migrated = Repository::open(&database).expect("workspace migrates");
+    assert!(
+        migrated.list_all_node_wallets().unwrap().is_empty(),
+        "conflicting leases are released from every claimant"
+    );
+    assert!(
+        migrated
+            .list_recent_events(50)
+            .unwrap()
+            .iter()
+            .any(|event| event
+                .message
+                .contains("Wallet profile shared-wallet was leased to more than one instance")),
+        "the migration must journal the released conflicting lease"
+    );
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "INSERT INTO node_wallets (node_id, wallet_profile_id) VALUES (?1, 'single-wallet')",
+            rusqlite::params![first],
+        )
+        .unwrap();
+    let duplicate = connection.execute(
+        "INSERT INTO node_wallets (node_id, wallet_profile_id) VALUES (?1, 'single-wallet')",
+        rusqlite::params![second],
+    );
+    assert!(
+        duplicate.is_err(),
+        "a second lease of the same wallet profile must be refused by the database"
+    );
+}

@@ -669,6 +669,20 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and eighty-seventh round
+
+* **The database did not enforce one wallet profile per node.** The application
+  path and backup validation refused duplicates, but `node_wallets` had no
+  unique constraint, so an older workspace or a hand-edited database could
+  hold one profile on two nodes — the same double-signing hazard the signer
+  lease index prevents. Schema version 25 adds a unique index on
+  `wallet_profile_id`; a conflicting workspace releases the lease from every
+  claimant and journals the released profile and node ids.
+* **One repository test pins it**: after dropping the index and inserting two
+  claims for one profile at schema 24, opening the workspace releases both,
+  journals the conflict and rejects a later duplicate insert. Reverted to no
+  migration, the test fails.
+
 ### Closed in the hundred and eighty-sixth round
 
 * **The details tab hid a configured WebSocket port whenever HTTP RPC was
