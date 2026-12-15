@@ -381,6 +381,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   discarded the failed audit write while showing a plain success flash. Each
   now keeps the completed action and names the missing journal entry in the
   banner, the same way plugin and runtime actions already do.
+- **A federation server change that cannot be journaled now says so.** Adding,
+  editing, enabling, disabling and removing a federation server discarded the
+  failed audit write behind a plain success flash. Each now keeps the change
+  and names the missing journal entry in its flash, as plugin, runtime, wallet
+  and config actions already do.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

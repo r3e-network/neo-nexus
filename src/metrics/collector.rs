@@ -22,20 +22,30 @@ pub struct MetricsCollector {
     system: System,
     refresh_interval: Duration,
     last_refresh: Option<Instant>,
+    /// How many host readings have been taken, for tests that need to tell
+    /// a settled first sample from a single baseline refresh.
+    #[cfg(test)]
+    readings: usize,
 }
 
 impl MetricsCollector {
-    /// The first refresh establishes the CPU baseline. Do not scan the host
-    /// twice on the first supervision tick or a cold monitor page request.
+    /// The first refresh establishes the CPU baseline; a long-lived store
+    /// settles its cold reading separately with `refresh_settled`.
     pub fn new(refresh_interval: Duration) -> Self {
         Self {
             system: System::new(),
             refresh_interval,
             last_refresh: None,
+            #[cfg(test)]
+            readings: 0,
         }
     }
 
     fn read_host(&mut self, _nodes: &[NodeConfig]) -> usize {
+        #[cfg(test)]
+        {
+            self.readings += 1;
+        }
         // Keep the host process count, but skip per-thread records, command
         // lines, environments, owners and paths on unrelated processes.
         self.system.refresh_specifics(
@@ -89,10 +99,24 @@ impl MetricsCollector {
     /// second here and gets a figure that means something; a long-running
     /// server uses `MetricsStore` instead and pays nothing.
     pub fn sample_settled(nodes: &[NodeConfig]) -> MetricsSnapshot {
-        let mut collector = Self::new(Duration::ZERO);
-        collector.read_host(nodes);
+        Self::new(Duration::ZERO).refresh_settled(nodes)
+    }
+
+    /// Take a baseline reading, wait for the minimum interval and read again,
+    /// so the returned CPU figure is a delta between two real samples. Used by
+    /// the shared store for its first reading: a cold monitor page used to
+    /// show the constructor baseline as a percentage.
+    pub fn refresh_settled(&mut self, nodes: &[NodeConfig]) -> MetricsSnapshot {
+        self.read_host(nodes);
         std::thread::sleep(CPU_SETTLE);
-        collector.refresh(nodes, Instant::now())
+        self.refresh(nodes, Instant::now())
+    }
+
+    /// Host readings taken so far; lets a test tell a settled sample, built
+    /// from two readings, from a single baseline refresh.
+    #[cfg(test)]
+    pub(crate) fn readings(&self) -> usize {
+        self.readings
     }
 
     pub fn refresh_if_due(

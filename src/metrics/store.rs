@@ -94,16 +94,16 @@ impl MetricsStore {
     /// The most recent reading, taking one if there is none.
     ///
     /// A page served before the engine's first tick — or in a CLI process with
-    /// no engine at all — still gets a snapshot rather than nothing. Its CPU
-    /// figure is the first sample and therefore weak, which is why the
-    /// surfaces render `captured_at_unix` beside it instead of implying the
-    /// reading is instantaneous.
+    /// no engine at all — still gets a snapshot rather than nothing. That first
+    /// reading is settled (two refreshes a minimum interval apart) instead of
+    /// the constructor baseline, so the CPU percentage it carries was actually
+    /// measured; the surfaces still render `captured_at_unix` beside it.
     pub fn snapshot(&self, nodes: &[NodeConfig]) -> MetricsSnapshot {
         let mut inner = self.lock();
         if let Some(latest) = inner.latest.clone() {
             return latest;
         }
-        let snapshot = inner.collector.refresh(nodes, Instant::now());
+        let snapshot = inner.collector.refresh_settled(nodes);
         inner.remember(snapshot.clone());
         snapshot
     }

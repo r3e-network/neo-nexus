@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A federation server change that cannot be journaled now says so.** Adding,
-  editing, enabling, disabling and removing a federation server discarded the
-  failed audit write behind a plain success flash. Each now keeps the change
-  and names the missing journal entry in its flash, as plugin, runtime, wallet
-  and config actions already do.
+- **The first monitor reading no longer shows an unmeasured CPU figure.** A
+  cold page served before the first supervision tick took one `sysinfo`
+  refresh, which only sets a baseline, so its CPU percentage was a since-boot
+  average or zero. The store now settles its first reading with two refreshes
+  a minimum interval apart, as the one-shot CLI sampler already did.
 
 ### Removed
 

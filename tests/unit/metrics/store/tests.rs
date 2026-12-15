@@ -35,6 +35,21 @@ fn the_first_reader_gets_a_snapshot_rather_than_nothing() {
     assert_eq!(store.history().len(), 1, "and the reading is kept");
 }
 
+/// The first reading is settled rather than the constructor baseline: two
+/// readings a minimum interval apart, so its CPU figure is a measurement.
+#[test]
+fn the_first_reading_is_settled_rather_than_a_constructor_sample() {
+    let store = MetricsStore::default();
+    let snapshot = store.snapshot(&nodes());
+    assert_eq!(
+        store.lock().collector.readings(),
+        2,
+        "the first snapshot must sample twice, not reuse one baseline reading"
+    );
+    assert!(snapshot.system.cpu_usage_percent.is_finite());
+    assert_eq!(store.history().len(), 1);
+}
+
 #[test]
 fn node_lookup_never_scans_or_reuses_another_process_sample() {
     let store = MetricsStore::default();
