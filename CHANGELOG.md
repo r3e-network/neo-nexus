@@ -957,13 +957,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A wide copilot could not survey pending upgrade acceptances.** Stored
-  runtime-upgrade reviews, and the peer whose pending acceptance holds a
-  node's scheduled upgrade, were visible only one node at a time through
-  `get_upgrade_review`. The new `get_workspace_upgrade_reviews` tool lists
-  every stored review with its detail and groups each pending review with
-  the subject and the other nodes on the same client, network and lab scope
-  it holds, reading the reviews once instead of per node.
+- **A missing node read as an unenrolled one on the agent status endpoint.**
+  `GET /api/nodes/{id}/agent` returned `200` with `enrolled: false` for an
+  instance id that does not exist, while the node page and the other
+  per-instance API routes answer `404`. It now checks that the instance is
+  registered and answers `404` when it is not, and the node configuration
+  and agent status endpoints build their enrolment summary through the same
+  `HermesAgentSummary` as the fleet API.
 
 ### Removed
 

@@ -1019,28 +1019,10 @@ pub(super) async fn call(
                     })
                     .collect::<Vec<_>>(),
                 "hermes_copilot": assoc.map(|a| {
-                    // The console already decides whether this agent counts as
-                    // alive — the instance page, the fleet list and the agent
-                    // status endpoint all say so — and no tool told the agent
-                    // itself. The version a heartbeat carried says nothing about
-                    // when that beat arrived, so a copilot reading this could not
-                    // tell a current enrolment from one the instance page had
-                    // been showing as stale for days. Null means no heartbeat was
-                    // ever recorded, never a beat this console invented.
-                    let is_alive = a.is_alive(crate::web::time::now_unix() as i64);
-                    serde_json::json!({
-                        "enabled": a.enabled,
-                        "autonomous_healing": a.autonomous_healing,
-                        "last_heartbeat_unix": a.last_heartbeat_unix,
-                        "is_alive": is_alive,
-                        // Null, not a version this console made up: the field
-                        // is what the agent reported in a heartbeat.
-                        "agent_version": if a.agent_version.is_empty() {
-                            serde_json::Value::Null
-                        } else {
-                            serde_json::Value::String(a.agent_version)
-                        },
-                    })
+                    // One summary shape shared with /api/fleet and the agent
+                    // status endpoint. Null agent_version means no heartbeat
+                    // ever reported a version, never one this console made up.
+                    serde_json::json!(a.summary(crate::web::time::now_unix() as i64))
                 }),
                 // A credential confined to one instance is the one handed
                 // to a third-party model, and the host path of a binary

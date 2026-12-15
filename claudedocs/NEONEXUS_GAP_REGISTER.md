@@ -155,6 +155,18 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and twenty-ninth round
+
+* **A missing node read as an unenrolled one on the agent status endpoint.**
+  GET /api/nodes/{id}/agent returned 200 with enrolled false for an instance
+  id that does not exist, while the node page and the other per-instance API
+  routes answer 404. It now checks that the instance is registered and answers
+  404 when it is not, and the node configuration and agent status endpoints
+  build their enrolment summary through the same HermesAgentSummary as the
+  fleet API.
+* **One web test pins it**: a missing node id answers 404, while a registered
+  node with no association still answers 200 with enrolled, enabled and alive
+  false. The existing unreadable-association test continues to pass.
 ### Closed in the three hundred and twenty-eighth round
 
 * **A wide copilot could not survey pending upgrade acceptances.** Stored
@@ -982,17 +994,3 @@ Nothing in them is open work.
   and under a trigger refusing inserts carries the refusal text, the missing
   entry note and the trigger message; a plain failure writes nothing.
   Dropping the note, the assertion fails.
-### Closed in the two hundred and sixty-eighth round
-
-* **Creating a private lab dropped a failed materialized event.** The
-  repository helper wrote `private-network-materialized` and discarded the
-  error with `let _`, so a page whose journal refused the insert showed a
-  green success flash with no trace of the new network. A journalled helper
-  now answers the warning while the lab and its members stay created, and the
-  lab page appends it to both its success message and its failed-operation
-  message; the old helper logs the refusal.
-* **One web test pins it**: with a trigger refusing only
-  `private-network-materialized`, creating a one-validator lab still starts
-  the member, reports success, names the unrecorded event and trigger in the
-  flash and leaves no materialized event. Discarding the note, the assertion
-  fails.

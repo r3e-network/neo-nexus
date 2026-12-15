@@ -115,7 +115,7 @@ fn render_body(state: &WebState) -> anyhow::Result<String> {
     } else {
         html::notice(
             "info",
-            "Skills are stored per instance. Enable, disable and reject here or on that instance Security & Signer tab; every decision is journalled. Runnable is judged against the instance credential catalogue of this build, so a procedure naming a tool this build no longer offers is shown as blocked.",
+            "Skills are stored per instance. Enable, disable and reject here or on that instance's Security & Signer tab; every decision is journalled. Runnable is judged against the instance credential catalogue of this build, so a procedure naming a tool this build no longer offers is shown as blocked.",
         )
     };
     let table = if rows.is_empty() {

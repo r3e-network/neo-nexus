@@ -324,6 +324,24 @@ pub async fn agent_status(
     if !check_node_authorization(auth, &id) {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
+    let nodes = match state.workspace.list_nodes() {
+        Ok(nodes) => nodes,
+        Err(err) => {
+            log::error!("Could not list nodes for the agent status of {id}: {err:#}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the node list could not be read",
+            )
+                .into_response();
+        }
+    };
+    if !nodes.iter().any(|node| node.id == id) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "node_id": id, "error": format!("node {id} was not found") })),
+        )
+            .into_response();
+    }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -371,23 +389,15 @@ pub async fn agent_status(
         }))
         .into_response();
     };
-    let is_alive = assoc.is_alive(now);
-
+    let summary = assoc.summary(now);
     Json(json!({
         "node_id": assoc.node_id,
         "enrolled": true,
-        "enabled": assoc.enabled,
-        "autonomous_healing": assoc.autonomous_healing,
-        // Null, not a version this console made up: the field is what the
-        // agent reported, and an agent that has never sent a heartbeat has
-        // reported nothing.
-        "agent_version": if assoc.agent_version.is_empty() {
-            Value::Null
-        } else {
-            Value::String(assoc.agent_version)
-        },
-        "last_heartbeat_unix": assoc.last_heartbeat_unix,
-        "is_alive": is_alive,
+        "enabled": summary.enabled,
+        "autonomous_healing": summary.autonomous_healing,
+        "agent_version": summary.agent_version,
+        "last_heartbeat_unix": summary.last_heartbeat_unix,
+        "is_alive": summary.is_alive,
     }))
     .into_response()
 }

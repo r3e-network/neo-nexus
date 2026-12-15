@@ -982,3 +982,18 @@ Nothing in this archive is open work; earlier closures stay in
   refuses `runtime_events` inserts, and `shutdown_owned` returns an error
   naming the service, the unrecorded event and the trigger while the service
   is no longer managed. Dropping the failure, the error assertion fails.
+
+### Closed in the two hundred and sixty-eighth round
+
+* **Creating a private lab dropped a failed materialized event.** The
+  repository helper wrote `private-network-materialized` and discarded the
+  error with `let _`, so a page whose journal refused the insert showed a
+  green success flash with no trace of the new network. A journalled helper
+  now answers the warning while the lab and its members stay created, and the
+  lab page appends it to both its success message and its failed-operation
+  message; the old helper logs the refusal.
+* **One web test pins it**: with a trigger refusing only
+  `private-network-materialized`, creating a one-validator lab still starts
+  the member, reports success, names the unrecorded event and trigger in the
+  flash and leaves no materialized event. Discarding the note, the assertion
+  fails.

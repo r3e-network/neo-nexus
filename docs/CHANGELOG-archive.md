@@ -885,6 +885,13 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   that serves only a regular backup archive already in the export directory
   and refuses other names, temporary files, directories, symlinks and path
   traversal.
+- **A wide copilot could not survey pending upgrade acceptances.** Stored
+  runtime-upgrade reviews, and the peer whose pending acceptance holds a
+  node's scheduled upgrade, were visible only one node at a time through
+  `get_upgrade_review`. The new `get_workspace_upgrade_reviews` tool lists
+  every stored review with its detail and groups each pending review with
+  the subject and the other nodes on the same client, network and lab scope
+  it holds, reading the reviews once instead of per node.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -980,13 +987,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   with its own on-disk column. The Plugins page and the node's configuration
   tab now check the files the record names and say `record only — files
   missing` when they are not there.
-- **`--import-backup` records the import in the workspace journal.** The
-  console has written a `BackupImported` entry since the import was first
-  wired there; the CLI mutated a workspace with no audit entry at all, so an
-  operator asking what replaced their fleet got an answer only if the restore
-  had been done from a browser. Both `--import-backup` and
-  `--import-backup-json` now record the same entry, carrying the counts the
-  import reported.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

@@ -22251,3 +22251,36 @@ fn an_agent_can_read_the_workspace_upgrade_reviews() {
         "{confined_call}"
     );
 }
+#[test]
+fn the_agent_status_endpoint_distinguishes_a_missing_node_from_an_unenrolled_one() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let existing = create_node(&server.db_path, "Agent Status Node", 33033);
+    let secret = repo
+        .create_api_token("wide-agent-status", vec![TokenPermission::AdminAll], None)
+        .expect("token")
+        .1;
+    let missing = into_response(
+        http.get(&format!("{base}/api/nodes/node-missing/agent"))
+            .set("authorization", &format!("Bearer {secret}"))
+            .call(),
+    );
+    assert_eq!(
+        missing.status(),
+        404,
+        "a missing node has no agent status to report"
+    );
+    let unenrolled = into_response(
+        http.get(&format!("{base}/api/nodes/{existing}/agent"))
+            .set("authorization", &format!("Bearer {secret}"))
+            .call(),
+    );
+    assert_eq!(unenrolled.status(), 200);
+    let body = unenrolled.into_string().expect("agent status");
+    let status: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(status["enrolled"], false, "{body}");
+    assert_eq!(status["enabled"], false, "{body}");
+    assert_eq!(status["is_alive"], false, "{body}");
+}

@@ -731,3 +731,10 @@ source-quality gate enforces. Newer unreleased fixes stay in
   resolves only for a signing duty, exactly as the CLI does and as
   `prepare_node_signer_launch` and `expected_config_context` already assumed;
   a signing duty with no key bound is still refused.
+- **`--import-backup` records the import in the workspace journal.** The
+  console has written a `BackupImported` entry since the import was first
+  wired there; the CLI mutated a workspace with no audit entry at all, so an
+  operator asking what replaced their fleet got an answer only if the restore
+  had been done from a browser. Both `--import-backup` and
+  `--import-backup-json` now record the same entry, carrying the counts the
+  import reported.
