@@ -30,6 +30,10 @@ pub struct SkillStateForm {
     /// or a replayed form meant.
     #[serde(default)]
     state: String,
+    /// `/skills` when the review came from the fleet-wide page; any other
+    /// value returns to this node page, so a form cannot redirect elsewhere.
+    #[serde(default)]
+    return_to: String,
 }
 
 pub async fn set_hermes_skill_state(
@@ -37,7 +41,12 @@ pub async fn set_hermes_skill_state(
     Path((id, skill_id)): Path<(String, String)>,
     Form(input): Form<SkillStateForm>,
 ) -> Response {
-    let back = format!("/nodes/{}", html::urlencoding_lite(&id));
+    let node_back = format!("/nodes/{}", html::urlencoding_lite(&id));
+    let back = if input.return_to.trim() == "/skills" {
+        "/skills".to_string()
+    } else {
+        node_back
+    };
     let (wanted, kind, verb) = match input.state.trim().to_ascii_lowercase().as_str() {
         "enabled" => (
             HermesSkillState::Enabled,
@@ -57,7 +66,7 @@ pub async fn set_hermes_skill_state(
         _ => {
             return Redirect::to(
                 &html::Flash::danger(
-                    "This control was submitted without saying what it should do. Use the buttons on the node page.",
+                    "This control was submitted without saying what it should do. Use the review buttons on the node or agent skills page.",
                 )
                 .redirect(&back),
             )

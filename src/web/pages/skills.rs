@@ -7,7 +7,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 
-use crate::agents::{HermesSkillOrigin, HermesSkillState};
+use crate::agents::{HermesSkill, HermesSkillOrigin, HermesSkillState};
 
 use super::super::{html, time, WebState};
 
@@ -91,6 +91,7 @@ fn render_body(state: &WebState) -> anyhow::Result<String> {
                 html::cell(origin),
                 html::raw_cell(&build_cell),
                 html::cell(&use_text),
+                html::raw_cell(&review_actions(&encoded, &skill)),
                 html::cell(&updated),
             ]));
         }
@@ -114,7 +115,7 @@ fn render_body(state: &WebState) -> anyhow::Result<String> {
     } else {
         html::notice(
             "info",
-            "Skills are stored per instance. Enable, disable and reject actions stay on that instance Security & Signer tab. Runnable is judged against the instance credential catalogue of this build, so a procedure naming a tool this build no longer offers is shown as blocked.",
+            "Skills are stored per instance. Enable, disable and reject here or on that instance Security & Signer tab; every decision is journalled. Runnable is judged against the instance credential catalogue of this build, so a procedure naming a tool this build no longer offers is shown as blocked.",
         )
     };
     let table = if rows.is_empty() {
@@ -128,10 +129,65 @@ fn render_body(state: &WebState) -> anyhow::Result<String> {
                 "Origin",
                 "This build",
                 "Use",
+                "Review",
                 "Updated",
             ],
             &rows,
         )
     };
     Ok(format!("{breadcrumb}\n{head}\n{tiles}\n{notice}\n{table}"))
+}
+
+fn review_actions(encoded_node: &str, skill: &HermesSkill) -> String {
+    let mut buttons = Vec::new();
+    if skill.state != HermesSkillState::Enabled {
+        buttons.push(review_form(
+            encoded_node,
+            skill,
+            "enabled",
+            "Enable",
+            "primary",
+            "Let this instance guest agent follow this procedure",
+        ));
+    }
+    if skill.state != HermesSkillState::Disabled {
+        buttons.push(review_form(
+            encoded_node,
+            skill,
+            "disabled",
+            "Disable",
+            "",
+            "Stop the agent following this procedure, keeping its history",
+        ));
+    }
+    if skill.state != HermesSkillState::Rejected {
+        buttons.push(review_form(
+            encoded_node,
+            skill,
+            "rejected",
+            "Reject",
+            "danger",
+            "Decline this proposal",
+        ));
+    }
+    buttons.join(" ")
+}
+
+fn review_form(
+    encoded_node: &str,
+    skill: &HermesSkill,
+    value: &str,
+    label: &str,
+    class: &str,
+    title: &str,
+) -> String {
+    format!(
+        r#"<form method="post" action="/nodes/{node}/hermes/skills/{skill}/state" style="display: inline;"><input type="hidden" name="state" value="{value}"><input type="hidden" name="return_to" value="/skills"><button type="submit" class="btn small {class}" title="{title}">{label}</button></form>"#,
+        node = encoded_node,
+        skill = html::urlencoding_lite(&skill.id),
+        value = value,
+        class = class,
+        title = title,
+        label = label,
+    )
 }

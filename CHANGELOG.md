@@ -957,13 +957,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Agent skills had no fleet-wide view.** Every stored procedure was visible
-  only on its instance's Security & Signer tab, so an operator running many
-  nodes could not see pending proposals in one place or spot an enabled
-  procedure a later build can no longer run. The new Agent skills page lists
-  every node's procedures with state, origin, runnable or blocked reason
-  judged against the instance catalogue, self-reported use counts and a link
-  to the instance tab, and the sidebar offers it.
+- **Agent skills could be reviewed only one instance at a time.** The
+  fleet-wide skills page linked to each node but offered no actions, so
+  clearing a backlog of proposals still meant opening every node. Every row
+  now carries the same Enable, Disable and Reject forms as the instance
+  card, posts to the existing review route with a return to `/skills`, and
+  the handler accepts only that return path or the node page, refusing any
+  other target.
 
 ### Removed
 

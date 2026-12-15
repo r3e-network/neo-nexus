@@ -912,3 +912,18 @@ Nothing in this archive is open work; earlier closures stay in
   stopped under a trigger refusing the pid clear; the warning names the
   trigger and the row keeps its pid, then dropping the trigger lets the next
   sweep clear it. Reverted to no retry, the final assertion fails.
+
+### Closed in the two hundred and sixty-third round
+
+* **A signer backend profile could be added to the registry but never removed
+  from the console.** The profile list on `/signer/backends` now links each
+  backend to a confirmation page that names the table being cut out, and the
+  removal refuses console and relay routes, backends still bound by a node and
+  the last declared backend. The matching `[[backends]]` table is removed
+  while every other comment and table stays, the registry swaps in without a
+  restart, and `signer-backend-removed` is journalled or a failed write is
+  named in the flash.
+* **Two tests pin it**: a state unit test removes one backend, checks the
+  comment survives, refuses the last and an unknown id; a web test follows the
+  confirmation page, a bound-node refusal, a refused journal write, the last
+  backend refusal, an unknown backend and a clean removal.

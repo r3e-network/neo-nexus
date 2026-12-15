@@ -155,6 +155,18 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and twenty-third round
+
+* **Agent skills could be reviewed only one instance at a time.** The fleet
+  skills page linked to each node but offered no actions, so clearing a
+  backlog of proposals still meant opening every node. Every row now carries
+  the same Enable, Disable and Reject forms as the instance card, posts to
+  the existing review route with a return to /skills, and the handler accepts
+  only that return path or the node page, refusing any other target.
+* **One web test pins it**: the skills page renders a review form returning
+  to itself, enabling from it updates the stored state and redirects to
+  /skills, and a forged return URL lands on the node page instead. Dropping
+  the allowlist or the return path fails the assertions.
 ### Closed in the three hundred and twenty-second round
 
 * **Agent skills had no fleet-wide view.** Every stored procedure appeared
@@ -977,17 +989,3 @@ Nothing in them is open work.
 * **One web test pins it**: a bound local-signer lease reports loaded with its
   kind and capabilities, then reports not loaded after the document reloads a
   different backend. Hardcoding loaded true, the second assertion fails.
-### Closed in the two hundred and sixty-third round
-
-* **A signer backend profile could be added to the registry but never removed
-  from the console.** The profile list on `/signer/backends` now links each
-  backend to a confirmation page that names the table being cut out, and the
-  removal refuses console and relay routes, backends still bound by a node and
-  the last declared backend. The matching `[[backends]]` table is removed
-  while every other comment and table stays, the registry swaps in without a
-  restart, and `signer-backend-removed` is journalled or a failed write is
-  named in the flash.
-* **Two tests pin it**: a state unit test removes one backend, checks the
-  comment survives, refuses the last and an unknown id; a web test follows the
-  confirmation page, a bound-node refusal, a refused journal write, the last
-  backend refusal, an unknown backend and a clean removal.

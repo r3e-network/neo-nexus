@@ -844,6 +844,13 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   every helper opened its own connection. One shared inventory read now runs
   every table query on a single connection through the same parsers as the
   standalone methods, and both callers read from that one snapshot.
+- **Agent skills had no fleet-wide view.** Every stored procedure was visible
+  only on its instance's Security & Signer tab, so an operator running many
+  nodes could not see pending proposals in one place or spot an enabled
+  procedure a later build can no longer run. The new Agent skills page lists
+  every node's procedures with state, origin, runnable or blocked reason
+  judged against the instance catalogue, self-reported use counts and a link
+  to the instance tab, and the sidebar offers it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -982,15 +989,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   as an absolute value, so `time() - neonexus_node_health_judged_at_unix > 300`
   catches the stale verdict; it is absent, like the state itself, for a node
   nobody has judged.
-- **A peer or mempool reply that cannot be read is no longer counted as zero.**
-  A `getpeers` answer without a connected list, an unparseable
-  `getconnectioncount`, `net_peerCount`, `eth_getBlockTransactionCountByNumber`
-  or `txpool_status`, and a `getrawmempool` that answers with neither a list nor
-  a detailed object all became "0 peers" or "0 transactions" — which classified
-  a node nobody could read as `isolated` or idle, the one verdict an operator acts
-  on immediately. The probes now fail with the shape they could not read, and an
-  empty list is still a real zero. `--peer-health`, `--mempool-status`, the node
-  page and the two agent tools report the failure instead of the number.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

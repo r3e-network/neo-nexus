@@ -686,3 +686,12 @@ source-quality gate enforces. Newer unreleased fixes stay in
   re-registered, and the page offers the package. Scheduled, rollback and
   recovery plans keep the old rule, because nothing may re-bind a node to its own
   slot by itself.
+- **A peer or mempool reply that cannot be read is no longer counted as zero.**
+  A `getpeers` answer without a connected list, an unparseable
+  `getconnectioncount`, `net_peerCount`, `eth_getBlockTransactionCountByNumber`
+  or `txpool_status`, and a `getrawmempool` that answers with neither a list nor
+  a detailed object all became "0 peers" or "0 transactions" — which classified
+  a node nobody could read as `isolated` or idle, the one verdict an operator acts
+  on immediately. The probes now fail with the shape they could not read, and an
+  empty list is still a real zero. `--peer-health`, `--mempool-status`, the node
+  page and the two agent tools report the failure instead of the number.

@@ -21979,4 +21979,39 @@ fn the_agent_skills_page_lists_procedures_across_nodes() {
         page.contains(r#"href="/skills""#),
         "the navigation offers the page: {page}"
     );
+    assert!(
+        page.contains(&format!(
+            r#"action="/nodes/{alpha}/hermes/skills/skill-a/state""#
+        )) && page.contains(r#"name="return_to" value="/skills""#),
+        "the page offers the review form and returns to itself: {page}"
+    );
+    let enabled = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{alpha}/hermes/skills/skill-a/state"),
+        "state=enabled&return_to=%2Fskills",
+    );
+    assert_eq!(enabled.status(), 303, "enable from the skills page");
+    let location = enabled.header("location").expect("redirect location");
+    assert!(location.starts_with("/skills"), "{location}");
+    assert_eq!(
+        repo.load_hermes_skill(&alpha, "skill-a")
+            .expect("load skill")
+            .expect("skill exists")
+            .state,
+        HermesSkillState::Enabled
+    );
+    let off = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{beta}/hermes/skills/skill-b/state"),
+        "state=disabled&return_to=https%3A%2F%2Fevil.example",
+    );
+    assert_eq!(off.status(), 303, "disable from a forged return path");
+    let off_location = off.header("location").expect("redirect location");
+    assert!(
+        off_location.starts_with(&format!("/nodes/{beta}"))
+            && !off_location.contains("evil.example"),
+        "{off_location}"
+    );
 }
