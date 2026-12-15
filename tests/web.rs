@@ -19846,6 +19846,17 @@ fn an_agent_can_read_the_workspace_node_inventory() {
     assert_eq!(first["role_slug"], "validator", "{first}");
     assert!(first["wallet_profile_id"].is_null(), "{first}");
     assert!(first["signer_binding"].is_null(), "{first}");
+    assert_eq!(first["hermes_agent"]["enabled"], true, "{first}");
+    assert_eq!(
+        first["hermes_agent"]["autonomous_healing"], false,
+        "{first}"
+    );
+    assert!(
+        first["hermes_agent"]["last_heartbeat_unix"].is_null(),
+        "{first}"
+    );
+    assert!(first["hermes_agent"]["agent_version"].is_null(), "{first}");
+    assert_eq!(first["hermes_agent"]["is_alive"], false, "{first}");
     assert_eq!(first["client"], "neo-rs", "{first}");
     assert_eq!(first["version"], "v0.8.0", "{first}");
     assert_eq!(first["status"], "Stopped", "{first}");
@@ -19870,6 +19881,7 @@ fn an_agent_can_read_the_workspace_node_inventory() {
     assert!(second["role_slug"].is_null(), "{second}");
     assert!(second["wallet_profile_id"].is_null(), "{second}");
     assert!(second["signer_binding"].is_null(), "{second}");
+    assert!(second["hermes_agent"].is_null(), "{second}");
     assert!(second["labels"]["environment"].is_null(), "{second}");
     assert!(second["labels"]["owner"].is_null(), "{second}");
     assert_eq!(second["labels"]["tags"], serde_json::json!([]), "{second}");

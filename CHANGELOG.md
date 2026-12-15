@@ -957,12 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent could not read identity bindings or watches across nodes.**
-  Inspection sources, identity witnesses and watched duties were shown per
-  node, so a wide copilot could not survey which nodes rely on which reader.
-  The new `get_workspace_identity` tool lists each node with its source and
-  witness (id, name, running, magic, genesis) and watches ordered by duty
-  and fingerprint, reading the three tables once instead of per node.
+- **The workspace node inventory omitted Hermes enrolment.** A copilot could
+  not tell which workspace nodes had an enabled agent, granted healing or a
+  live heartbeat. Each node row now carries hermes_agent with enabled,
+  autonomous_healing, last_heartbeat_unix, agent_version when reported and
+  is_alive, or null when unenrolled.
 
 ### Removed
 

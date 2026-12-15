@@ -155,6 +155,19 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and seventeenth round
+
+* **The workspace node inventory omitted Hermes enrolment.** The inventory
+  listed duty, wallet and signer bindings but not whether a node had a
+  Hermes copilot enrolled, whether autonomous healing was granted, or when
+  it last reported a heartbeat. Each node row now carries hermes_agent with
+  enabled, autonomous_healing, last_heartbeat_unix, the reported version
+  when non-empty and whether the agent counts as alive, or null when the
+  node has no enrolment; agents are read once in a keyed map rather than
+  per node.
+* **One web test pins it**: an enrolled node reports enabled with healing
+  off, no heartbeat or version and not alive, the other enrolled false and
+  an unenrolled node reports null. Dropping the field fails the assertions.
 ### Closed in the three hundred and sixteenth round
 
 * **An agent could not read identity bindings or watches across nodes.**
@@ -979,16 +992,3 @@ Nothing in them is open work.
   entries to exist, and a new test under a trigger refusing `runtime_events`
   inserts requires the token to be created and revoked with the warning line.
   Reverted to dropping the write, the create warning assertion fails.
-### Closed in the two hundred and fifty-seventh round
-
-* **CLI wallet import and runtime rebind left no audit entry.** The Web wallet
-  import records `neo-wallet-profile-imported` and the Web runtime rebind
-  records `node-updated`, while `--import-wallet-profile` and
-  `--node-rebind-runtime` applied the same workspace changes and recorded
-  nothing. Both now record their event with the same wording as the console,
-  and when the journal write fails they name the missing entry in their text
-  output while keeping the stored profile or rebound runtime.
-* **Two unit tests pin it**: the existing success tests require each journal
-  entry to exist, and two new tests under a trigger refusing `runtime_events`
-  inserts require the stored change and the warning line. Reverted to dropping
-  the write, the wallet import warning assertion fails.

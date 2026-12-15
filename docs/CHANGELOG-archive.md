@@ -804,6 +804,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   lease or signer binding, so it could not tell which node signs with which
   backend or whether that backend was ready. Each node row now carries
   role_slug, wallet_profile_id and signer_binding with loaded and ready flags.
+- **An agent could not read identity bindings or watches across nodes.**
+  Inspection sources, identity witnesses and watched duties were shown per
+  node, so a wide copilot could not survey which nodes rely on which reader.
+  The new `get_workspace_identity` tool lists each node with its source and
+  witness (id, name, running, magic, genesis) and watches ordered by duty
+  and fingerprint, reading the three tables once instead of per node.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

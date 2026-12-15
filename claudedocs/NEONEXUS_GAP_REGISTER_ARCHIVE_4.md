@@ -824,3 +824,17 @@ Nothing in this archive is open work; earlier closures stay in
   entry to exist, and a new test under a trigger refusing `runtime_events`
   inserts requires the archive and the warning line for text and a valid JSON
   report for JSON. Reverted to dropping the write, the warning assertion fails.
+
+### Closed in the two hundred and fifty-seventh round
+
+* **CLI wallet import and runtime rebind left no audit entry.** The Web wallet
+  import records `neo-wallet-profile-imported` and the Web runtime rebind
+  records `node-updated`, while `--import-wallet-profile` and
+  `--node-rebind-runtime` applied the same workspace changes and recorded
+  nothing. Both now record their event with the same wording as the console,
+  and when the journal write fails they name the missing entry in their text
+  output while keeping the stored profile or rebound runtime.
+* **Two unit tests pin it**: the existing success tests require each journal
+  entry to exist, and two new tests under a trigger refusing `runtime_events`
+  inserts require the stored change and the warning line. Reverted to dropping
+  the write, the wallet import warning assertion fails.

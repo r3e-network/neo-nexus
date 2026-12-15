@@ -331,7 +331,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         }));
         tools.push(json!({
             "name": "get_workspace_nodes",
-            "description": "Read every node registered in this workspace with id, name, recorded duty label and slug (null when none), wallet profile id, signer binding (backend id, key id, whether the backend is loaded and whether its signing identity is ready), client, version, process status, network, RPC, P2P and WebSocket ports, private lab magic when it belongs to a lab, grouping labels (environment, owner, tags), stored observation health label (null when never observed), restart hold and runtime version pin. Stored records do not prove a live process or listener. No host path is returned. A confined credential is not offered it.",
+            "description": "Read every node registered in this workspace with id, name, recorded duty label and slug (null when none), wallet profile id, signer binding (backend id, key id, whether the backend is loaded and whether its signing identity is ready), Hermes copilot enrolment (enabled, autonomous healing, last heartbeat, reported version when given and whether it counts as alive, or null when unenrolled), client, version, process status, network, RPC, P2P and WebSocket ports, private lab magic when it belongs to a lab, grouping labels (environment, owner, tags), stored observation health label (null when never observed), restart hold and runtime version pin. Stored records do not prove a live process or listener. No host path is returned. A confined credential is not offered it.",
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
@@ -2671,6 +2671,12 @@ pub(super) async fn call(
                     .list_all_signer_bindings()?
                     .into_iter()
                     .collect::<std::collections::BTreeMap<_, _>>();
+                let hermes = workspace
+                    .list_hermes_agents()?
+                    .into_iter()
+                    .map(|agent| (agent.node_id.clone(), agent))
+                    .collect::<std::collections::BTreeMap<_, _>>();
+                let now = crate::web::time::now_unix() as i64;
                 let health = workspace
                     .list_node_health()?
                     .into_iter()
@@ -2710,6 +2716,16 @@ pub(super) async fn call(
                             "signing_ready": backend.map(|backend| backend.signing_ready()),
                         })
                     });
+                    let hermes_agent = hermes.get(&node.id).map(|agent| {
+                        json!({
+                            "enabled": agent.enabled,
+                            "autonomous_healing": agent.autonomous_healing,
+                            "last_heartbeat_unix": agent.last_heartbeat_unix,
+                            "agent_version": (!agent.agent_version.is_empty())
+                                .then_some(agent.agent_version.clone()),
+                            "is_alive": agent.is_alive(now),
+                        })
+                    });
                     rows.push(json!({
                         "id": node.id,
                         "name": node.name,
@@ -2717,6 +2733,7 @@ pub(super) async fn call(
                         "role_slug": role.map(|role| role.slug()),
                         "wallet_profile_id": wallets.get(&node.id),
                         "signer_binding": signer_binding,
+                        "hermes_agent": hermes_agent,
                         "client": node.node_type.to_string(),
                         "version": node.runtime_version,
                         "status": node.status.label(),
