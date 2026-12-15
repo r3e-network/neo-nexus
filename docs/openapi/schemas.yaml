@@ -56,6 +56,19 @@ FleetNode:
         - neox-rs
       example: neo-cli
 
+    runtime_version:
+      type: string
+      description: Runtime version recorded for the node
+      example: 3.9.1
+
+    storage_engine:
+      type: string
+      description: Chain storage engine recorded for the node
+      enum:
+        - leveldb
+        - rocksdb
+      example: leveldb
+
     status:
       type: string
       description: Current lifecycle state

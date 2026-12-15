@@ -16888,6 +16888,20 @@ fn fleet_api_reports_restart_holds_and_version_pins_and_refuses_unreadable_table
         .expect("unguarded node");
     assert!(free["restart_hold"].is_null());
     assert!(free["version_pin"].is_null());
+    let stored_node = repository
+        .list_nodes()
+        .expect("nodes")
+        .into_iter()
+        .find(|node| node.id == held)
+        .expect("stored node");
+    assert_eq!(
+        guarded["runtime_version"],
+        stored_node.runtime_version.as_str()
+    );
+    assert_eq!(
+        guarded["storage_engine"],
+        stored_node.storage_engine.to_string().as_str()
+    );
 
     rusqlite::Connection::open(&server.db_path)
         .expect("sqlite")

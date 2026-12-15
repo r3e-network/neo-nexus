@@ -9,6 +9,23 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and seventy-ninth round
+
+* **A node could not express how it is grouped.** The Tags tab showed
+  "Environment: Production" for every node and named a cloud control plane
+  that does not exist, while the workspace had no environment, owner or tag
+  storage and the instance list had no grouping columns. Each node now carries
+  optional environment, owner and comma-separated tags, validated and stored in
+  a new `node_labels` table (schema version 24, created for existing workspaces
+  on open and removed with the node). The Tags tab edits them through
+  `POST /nodes/{id}/labels` under `node-updated`; the instance list shows a
+  Labels column and filters by environment, owner and tag using stored values.
+* **Two tests pin it**: repository tests cover round-trip, case-insensitive
+  matching, refused invalid tags leaving stored labels untouched, clearing,
+  node deletion and schema upgrade from version 23; a web test edits the Tags
+  tab, verifies the saved labels, filters the instance list and requires an
+  invalid tag to be refused. Reverted to a no-op write, both fail.
+
 ### Closed in the hundred and seventy-eighth round
 
 * **The agent configuration tool did not say where a node's chain data lives.**

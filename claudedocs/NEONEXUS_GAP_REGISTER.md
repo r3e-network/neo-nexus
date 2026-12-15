@@ -671,6 +671,17 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and second round
+
+* **The fleet API omitted each node's runtime version and storage engine.**
+  `/api/fleet` listed client, ports and guards but not the recorded runtime
+  version or storage engine, so version dashboards could not read them from the
+  inventory endpoint. Fleet nodes now carry `runtime_version` and
+  `storage_engine`, and the OpenAPI schema describes both fields.
+* **One web test pins it**: the fleet answer's runtime version and storage
+  engine match the stored node record. Reverted to empty strings, the test
+  fails.
+
 ### Closed in the two hundred and first round
 
 * **A held node whose crash could not be recorded kept its running row.** When
@@ -977,20 +988,3 @@ Nothing in them is open work.
   and requires a dropped label table to fail with 500; the confined agent test
   checks that both the confined and operator answers carry the stored labels.
   Reverted to default labels, both fail.
-
-### Closed in the hundred and seventy-ninth round
-
-* **A node could not express how it is grouped.** The Tags tab showed
-  "Environment: Production" for every node and named a cloud control plane
-  that does not exist, while the workspace had no environment, owner or tag
-  storage and the instance list had no grouping columns. Each node now carries
-  optional environment, owner and comma-separated tags, validated and stored in
-  a new `node_labels` table (schema version 24, created for existing workspaces
-  on open and removed with the node). The Tags tab edits them through
-  `POST /nodes/{id}/labels` under `node-updated`; the instance list shows a
-  Labels column and filters by environment, owner and tag using stored values.
-* **Two tests pin it**: repository tests cover round-trip, case-insensitive
-  matching, refused invalid tags leaving stored labels untouched, clearing,
-  node deletion and schema upgrade from version 23; a web test edits the Tags
-  tab, verifies the saved labels, filters the instance list and requires an
-  invalid tag to be refused. Reverted to a no-op write, both fail.
