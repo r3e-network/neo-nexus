@@ -221,6 +221,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   spent, but `get_node_status`, which an agent reads before acting, did not.
   It now reports `Lifecycle Budget: N/5`, and says unknown with the journal
   read failure when that journal cannot be read instead of claiming zero.
+- **The console journal command always showed twenty entries.** The assistant
+  read a fixed twenty events with no count argument, while the agent tool
+  accepted 1 to 100. `事件记录 50` and its English and journal spellings now
+  take the same 1 to 100 bound, name the range when asked for more, and the
+  command help lists the counted form.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

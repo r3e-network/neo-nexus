@@ -264,6 +264,30 @@ fn chat_event_journal_accepts_a_bounded_count_like_the_agent_tool() {
     assert!(too_many.contains("1 至 100"), "{too_many}");
 }
 
+/// The console log command stopped at 200 lines while the agent tool takes
+/// up to 500. Both now enforce the same declared bound.
+#[test]
+fn chat_log_command_accepts_the_same_line_bound_as_the_agent_tool() {
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path).unwrap();
+    let id = node(&repo, NodeType::NeoXGeth);
+    let path = neo_nexus::supervisor::log_path_for(
+        server.state.workspace_child_dir("logs"),
+        &repo.node_by_name_or_id(&id).unwrap(),
+    );
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "first line\nsecond line\n").unwrap();
+    let chat = Chat::new(&server, &id);
+    let max = chat.ask("日志 500");
+    assert!(max.contains("second line"), "{max}");
+    assert!(
+        !max.contains("1 至 500"),
+        "the advertised maximum was refused: {max}"
+    );
+    let too_many = chat.ask("日志 501");
+    assert!(too_many.contains("1 至 500"), "{too_many}");
+}
+
 #[test]
 fn chat_runtime_change_verifies_package_after_confirmation() {
     let server = spawn_server();

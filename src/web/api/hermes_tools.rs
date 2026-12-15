@@ -28,7 +28,7 @@ use super::hermes_mcp::McpRequest;
 /// hundred and read them as the whole tail — while its sibling
 /// `get_runtime_events` declared its bound and refused anything outside it.
 const LOG_WINDOW_BYTES: usize = 64 * 1024;
-const MAX_LOG_LINES: usize = 500;
+pub(crate) const MAX_LOG_LINES: usize = 500;
 
 /// The tool catalogue for one credential scope.
 ///

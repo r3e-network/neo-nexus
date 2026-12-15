@@ -671,6 +671,16 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and tenth round
+
+* **The console log command stopped at two hundred lines.** The assistant
+  refused more than 200 lines while the agent log tool accepted 1 to 500, so
+  the same request succeeded or failed depending which entry asked. Both now
+  read one shared constant and the console names 1 to 500 when asked for more.
+* **One web test pins it**: asking for 500 lines returns log output and asking
+  for 501 is refused with the 1 to 500 range. Reverted to the 200 bound, the
+  test fails.
+
 ### Closed in the two hundred and ninth round
 
 * **The console journal command was fixed at twenty entries.** The assistant
@@ -975,17 +985,3 @@ Nothing in them is open work.
 * **One web test pins it**: with the `api_tokens` table dropped, a request
   presenting a Bearer token gets 500 `internal server error` rather than
   `authentication required`. Reverted to the `if let Ok`, the test gets 401.
-
-### Closed in the hundred and eighty-seventh round
-
-* **The database did not enforce one wallet profile per node.** The application
-  path and backup validation refused duplicates, but `node_wallets` had no
-  unique constraint, so an older workspace or a hand-edited database could
-  hold one profile on two nodes — the same double-signing hazard the signer
-  lease index prevents. Schema version 25 adds a unique index on
-  `wallet_profile_id`; a conflicting workspace releases the lease from every
-  claimant and journals the released profile and node ids.
-* **One repository test pins it**: after dropping the index and inserting two
-  claims for one profile at schema 24, opening the workspace releases both,
-  journals the conflict and rejects a later duplicate insert. Reverted to no
-  migration, the test fails.

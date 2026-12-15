@@ -285,7 +285,11 @@ pub(super) fn read(
                     .parse::<usize>()
                     .context("请使用「日志 30」或「日志 30 error」。")?
             };
-            ensure!((1..=200).contains(&count), "请选择 1 至 200 行日志。");
+            let max_lines = crate::web::api::hermes_tools::MAX_LOG_LINES;
+            ensure!(
+                (1..=max_lines).contains(&count),
+                "请选择 1 至 {max_lines} 行日志。"
+            );
             let path = crate::supervisor::log_path_for(state.workspace_child_dir("logs"), n);
             let snapshot = crate::logs::LogReader::snapshot(path, 65536)
                 .map_err(|_| anyhow::anyhow!("暂时没有可读日志。"))?;

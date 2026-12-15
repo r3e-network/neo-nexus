@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The console journal command always showed twenty entries.** The assistant
-  read a fixed twenty events with no count argument, while the agent tool
-  accepted 1 to 100. `事件记录 50` and its English and journal spellings now
-  take the same 1 to 100 bound, name the range when asked for more, and the
-  command help lists the counted form.
+- **The console log command stopped at two hundred lines.** The assistant
+  refused more than 200 lines while the agent log tool accepted 1 to 500, so
+  the same request succeeded or failed depending which entry asked. Both now
+  read one shared 500-line constant and the console names 1 to 500 when asked
+  for more.
 
 ### Removed
 
