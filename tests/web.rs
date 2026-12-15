@@ -1210,6 +1210,34 @@ fn a_settings_refusal_that_belongs_to_no_field_is_still_shown() {
 /// shared error map keyed on the input name would have put the RPC health
 /// refusal under the federation interval too — two controls blamed for one
 /// mistake, which is worse than no error at all.
+/// A workspace with no nodes has nothing to evaluate; it must not read as a
+/// perfect launch-ready score.
+#[test]
+fn an_empty_workspace_is_not_reported_as_launch_ready() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let home = get_page(&http, &session, base)
+        .into_string()
+        .expect("home html");
+    assert!(
+        !home.contains("Every registered node is launch-ready"),
+        "{home}"
+    );
+    assert!(!home.contains("100/100"), "{home}");
+    assert!(home.contains("not evaluated"), "{home}");
+    let operations = get_page(&http, &session, &format!("{base}/operations"))
+        .into_string()
+        .expect("operations html");
+    assert!(!operations.contains("100/100"), "{operations}");
+    assert!(
+        !operations.contains("every node is launch-ready"),
+        "{operations}"
+    );
+    assert!(operations.contains("not evaluated"), "{operations}");
+}
+
 #[test]
 fn a_monitor_refusal_lands_in_its_own_panel() {
     let server = spawn_server();

@@ -341,6 +341,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   applied with the event result discarded, so a failed insert looked like
   ordinary success. Each now logs the failure and appends a note that the
   change took effect but the audit event could not be recorded.
+- **Version comparison no longer drops a malformed component.** The numeric
+  core was split on non-digits and unparseable or overflowing segments were
+  discarded, so `1.x.3` compared as `1.3` and an overflowing component as
+  zero, reversing upgrade decisions. Cores are now parsed as dotted numeric
+  parts and fall back to text comparison when any part is not a number.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

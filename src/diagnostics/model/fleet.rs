@@ -8,3 +8,11 @@ pub struct FleetDiagnostics {
     pub critical_count: usize,
     pub nodes: Vec<NodeDiagnostics>,
 }
+
+impl FleetDiagnostics {
+    /// Whether any node was evaluated. An empty workspace was never checked,
+    /// so its score is not a verdict of `ready`.
+    pub fn evaluated(&self) -> bool {
+        !self.nodes.is_empty()
+    }
+}

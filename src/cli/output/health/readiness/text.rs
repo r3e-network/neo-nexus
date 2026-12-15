@@ -21,10 +21,18 @@ fn workspace_readiness_summary_lines(
     vec![
         format!(
             "workspace-readiness: {}",
-            workspace_readiness_status(diagnostics)
+            if diagnostics.evaluated() {
+                workspace_readiness_status(diagnostics)
+            } else {
+                "unrated"
+            }
         ),
         format!("database: {}", db_path.display()),
-        format!("score: {}", diagnostics.score),
+        if diagnostics.evaluated() {
+            format!("score: {}", diagnostics.score)
+        } else {
+            "score: not evaluated".to_string()
+        },
         format!(
             "nodes: {}/{}",
             diagnostics.ready_nodes,
@@ -36,6 +44,10 @@ fn workspace_readiness_summary_lines(
 }
 
 fn push_readiness_findings(lines: &mut Vec<String>, diagnostics: &FleetDiagnostics) {
+    if !diagnostics.evaluated() {
+        lines.push("finding: not evaluated — no nodes are registered".to_string());
+        return;
+    }
     let findings = workspace_readiness_findings(diagnostics);
     if findings.is_empty() {
         lines.push("finding: none".to_string());

@@ -20,7 +20,14 @@ pub(in crate::support_bundle) fn render_readme(
             bundle_status(diagnostics, integrity, log_diagnosis, metrics).to_string(),
         ),
         ("readiness", readiness_status(diagnostics).to_string()),
-        ("score", diagnostics.score.to_string()),
+        (
+            "score",
+            if diagnostics.evaluated() {
+                diagnostics.score.to_string()
+            } else {
+                "not evaluated".to_string()
+            },
+        ),
         ("integrity", integrity.status_label().to_string()),
         ("metrics", metrics.status_label().to_string()),
         ("node-processes", metrics.node_processes.len().to_string()),

@@ -30,7 +30,11 @@ pub(in crate::cli) fn workspace_readiness_json_text(
 ) -> Result<String> {
     json_text(&WorkspaceReadinessJsonReport {
         schema_version: 1,
-        status: workspace_readiness_status(diagnostics),
+        status: if diagnostics.evaluated() {
+            workspace_readiness_status(diagnostics)
+        } else {
+            "unrated"
+        },
         database: db_path.display().to_string(),
         score: diagnostics.score,
         node_count: diagnostics.nodes.len(),

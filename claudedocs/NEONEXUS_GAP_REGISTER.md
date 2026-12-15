@@ -597,18 +597,19 @@ Nothing in them is open work.
 * **One test pins it**: a unit test passes NotFound, PermissionDenied and a real
   candidate file to the classifier and requires the miss, the inspection error
   and the match. Reverted, the permission failure reads as a miss.
-### Closed in the hundred and sixtieth round
+### Closed in the two hundred and thirty-fourth round
 
-* **A runtime binary whose metadata could not be read was called not
-  installed.** `make_executable` on Windows asked `Path::is_file()`, which
-  answers false for a directory and for a failed stat, so both were reported as
-  a binary that was not installed. A shared classifier now reads the metadata
-  on every platform: a regular file proceeds to permission handling, another
-  existing kind is not a file, NotFound keeps the not-installed wording, and
-  any other failure names the inspection error.
-* **One test pins it**: a unit test checks a missing binary, a directory, a
-  path with an embedded NUL and a real binary and requires four distinct
-  answers. Reverted to the is_file fold, the directory says not installed.
+* **An empty workspace was scored 100/100 and called launch-ready.** With no
+  nodes registered `evaluate_fleet` returned score 100, `readiness_status`
+  returned `ready`, and the home readiness panel, operations page and text,
+  CLI readiness output and exported report all claimed every node passed.
+  An empty fleet now has `evaluated() == false`, score 0, CLI text/JSON and the
+  report text say not evaluated / `unrated`, and pages show no verdict; the
+  public `/ready` probe still answers `ready` because an empty workspace can serve.
+* **Two tests pin it**: a fresh workspace home and operations pages show not
+  evaluated without 100/100 or launch-ready claims, and CLI text/JSON report
+  `unrated` with `score: not evaluated`; treating an empty fleet as evaluated
+  with score 100 fails both.
 ### Closed in the two hundred and thirty-third round
 
 * **Version comparison dropped malformed and overflowing core components.**

@@ -1,5 +1,30 @@
 use super::super::*;
 
+/// A new workspace with no nodes was reported as a perfect ready score.
+#[test]
+fn workspace_readiness_cli_does_not_call_an_empty_workspace_ready() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("empty.db");
+    drop(Repository::open(&db_path)?);
+    let db_arg = db_path.display().to_string();
+    let action = action_from_args(["neo-nexus", "--workspace-readiness", &db_arg])?;
+    let CliAction::PrintWithExitCode { text, .. } = action else {
+        anyhow::bail!("expected workspace readiness text");
+    };
+    assert!(text.contains("workspace-readiness: unrated"), "{text}");
+    assert!(text.contains("score: not evaluated"), "{text}");
+    assert!(text.contains("no nodes are registered"), "{text}");
+    assert!(!text.contains("finding: none"), "{text}");
+    let action = action_from_args(["neo-nexus", "--workspace-readiness-json", &db_arg])?;
+    let CliAction::PrintWithExitCode { text, .. } = action else {
+        anyhow::bail!("expected workspace readiness JSON");
+    };
+    let value: serde_json::Value = serde_json::from_str(&text)?;
+    assert_eq!(value["status"], "unrated");
+    assert_eq!(value["node_count"], 0);
+    Ok(())
+}
+
 #[test]
 fn workspace_readiness_cli_reports_blocking_findings() -> Result<()> {
     let temp_dir = tempfile::tempdir()?;

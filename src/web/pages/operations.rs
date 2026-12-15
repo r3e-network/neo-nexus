@@ -145,7 +145,14 @@ pub(crate) fn render(
         breadcrumb = breadcrumb,
         head = head,
         stats = html::cards(&[
-            ("Fleet score", format!("{}/100", diagnostics.score)),
+            (
+                "Fleet score",
+                if diagnostics.evaluated() {
+                    format!("{}/100", diagnostics.score)
+                } else {
+                    "not evaluated".to_string()
+                },
+            ),
             ("Ready instances", diagnostics.ready_nodes.to_string()),
             ("Warning findings", diagnostics.warning_count.to_string()),
             ("Critical findings", diagnostics.critical_count.to_string()),
@@ -232,6 +239,9 @@ fn render_opsitems_table(diagnostics: &crate::diagnostics::FleetDiagnostics) -> 
 }
 
 fn diagnostics_text(diagnostics: &crate::diagnostics::FleetDiagnostics) -> String {
+    if !diagnostics.evaluated() {
+        return "fleet readiness not evaluated — no nodes are registered".to_string();
+    }
     let mut lines = vec![format!(
         "fleet score {}/100 — {} nodes ready, {} warnings, {} critical findings",
         diagnostics.score,

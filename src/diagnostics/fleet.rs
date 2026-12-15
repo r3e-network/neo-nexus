@@ -66,8 +66,9 @@ fn evaluate_fleet_inner(
         .iter()
         .map(NodeDiagnostics::critical_count)
         .sum();
+    // Zero nodes were evaluated: there is no score, not a perfect one.
     let score = if diagnostics.is_empty() {
-        100
+        0
     } else {
         diagnostics
             .iter()

@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Version comparison no longer drops a malformed component.** The numeric
-  core was split on non-digits and unparseable or overflowing segments were
-  discarded, so `1.x.3` compared as `1.3` and an overflowing component as
-  zero, reversing upgrade decisions. Cores are now parsed as dotted numeric
-  parts and fall back to text comparison when any part is not a number.
+- **An empty workspace is no longer reported as launch-ready.** With no nodes
+  registered the fleet score was 100/100, readiness status was ready and the
+  home, operations, CLI text and report text all claimed every node passed.
+  An empty fleet now reports `unrated` / not evaluated on those surfaces, and
+  its score is 0 rather than a perfect one.
 
 ### Removed
 

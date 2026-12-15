@@ -308,6 +308,15 @@ pub fn fleet_table(nodes: &[NodeConfig], views: &[NodeChainView], now: u64) -> S
 }
 
 fn readiness_panel(diagnostics: &FleetDiagnostics) -> String {
+    if !diagnostics.evaluated() {
+        return r#"<section class="surface">
+<div class="section-head"><h2>Configuration readiness</h2><a href="/operations">Full report</a></div>
+<p class="muted" style="margin: 0 0 8px; font-size: 12px;">Whether each node could start cleanly — ports, binaries, plugins. Separate from chain health, which is what a node says once it has started.</p>
+<div class="readiness-score"><strong>not evaluated</strong><span>no nodes registered</span></div>
+<ul class="issue-list"><li><span>No node is registered, so configuration readiness was not checked.</span><span class="tone-info">not checked</span></li></ul>
+</section>"#
+            .to_string();
+    }
     let issues = diagnostics
         .nodes
         .iter()

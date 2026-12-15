@@ -9,6 +9,19 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and sixtieth round
+
+* **A runtime binary whose metadata could not be read was called not
+  installed.** `make_executable` on Windows asked `Path::is_file()`, which
+  answers false for a directory and for a failed stat, so both were reported as
+  a binary that was not installed. A shared classifier now reads the metadata
+  on every platform: a regular file proceeds to permission handling, another
+  existing kind is not a file, NotFound keeps the not-installed wording, and
+  any other failure names the inspection error.
+* **One test pins it**: a unit test checks a missing binary, a directory, a
+  path with an embedded NUL and a real binary and requires four distinct
+  answers. Reverted to the is_file fold, the directory says not installed.
+
 ### Closed in the hundred and sixty-first round
 
 * **A console-installed plugin recorded a `source_path` that was deleted as
