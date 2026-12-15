@@ -130,13 +130,10 @@ pub fn render_tab_monitoring(
         ),
     };
 
-    let mut samples = state
-        .workspace
-        .node_sample_history(&node.id, 30)
-        .unwrap_or_default();
-    samples.sort_by_key(|s| s.sampled_at_unix);
-    let instance_chart =
-        render_sample_charts(&samples, view.and_then(|v| v.derived.blocks_per_minute));
+    let instance_chart = sample_history_chart(
+        state.workspace.node_sample_history(&node.id, 30),
+        view.and_then(|v| v.derived.blocks_per_minute),
+    );
     let rpc_history_panel = render_rpc_history_table(history);
 
     // Read the operator's actual restart policy. The badge here used to read a
@@ -261,6 +258,24 @@ fn height_detail(view: Option<&NodeChainView>) -> String {
             format!("{lag} blocks behind {source}, the highest node on this chain.")
         }
         _ => "No other node in this workspace is on this chain, so there is nothing to compare against.".to_string(),
+    }
+}
+
+fn sample_history_chart(
+    history: anyhow::Result<Vec<crate::observe::NodeSample>>,
+    blocks_per_minute: Option<f64>,
+) -> String {
+    match history {
+        Ok(mut samples) => {
+            samples.sort_by_key(|s| s.sampled_at_unix);
+            render_sample_charts(&samples, blocks_per_minute)
+        }
+        Err(error) => html::notice(
+            "warn",
+            &format!(
+                "The sampled history for this node could not be read ({error}), so this panel cannot plot block height or latency trends. It does not mean no samples were recorded."
+            ),
+        ),
     }
 }
 
@@ -442,3 +457,7 @@ fn clear_log_href(enc_id: &str) -> String {
         r#"<a href="/nodes/{enc_id}/logs/clear?return_to={return_to}" class="btn small danger" style="text-decoration: none;">Clear log</a>"#
     )
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/unit/web/pages/nodes/monitoring.rs"]
+mod tests;

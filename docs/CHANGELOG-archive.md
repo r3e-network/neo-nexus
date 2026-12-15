@@ -191,6 +191,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   version or storage engine, so version dashboards could not read them from the
   inventory endpoint. Fleet nodes now carry `runtime_version` and
   `storage_engine`, and the OpenAPI schema describes both fields.
+- **Neither the agent configuration tool nor the fleet API reported a node's
+  wallet binding.** Both showed the signer lease while the bound Neo N3 wallet
+  profile id was invisible, so a copilot or script could not tell which wallet
+  a node would load. `get_node_config` and `/api/fleet` nodes now carry
+  `wallet_binding` (null when unbound), failed reads are errors or 500, and the docs describe it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

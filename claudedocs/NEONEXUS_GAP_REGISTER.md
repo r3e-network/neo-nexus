@@ -671,6 +671,17 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and fourth round
+
+* **The node monitoring panel reported an unreadable sample history as not
+  enough history.** Its sample query used `unwrap_or_default()`, so a failed
+  read rendered the "not enough sampled history yet" message as though no
+  rounds existed. The panel now shows a warning naming the read failure and
+  stating that it does not mean no samples were recorded.
+* **One unit test pins it**: the chart helper renders the warning for an error
+  and never the no-history message. Reverted to the old wording, the test
+  fails.
+
 ### Closed in the two hundred and third round
 
 * **Neither the agent configuration tool nor the fleet API reported a node's
