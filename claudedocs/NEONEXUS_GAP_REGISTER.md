@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fifty-first round
+
+* **An unknown runtime catalog profile got a generic refusal.** The runtimes
+  page answered any unregistered profile with "That catalog profile no longer
+  exists", without naming the requested id or the profiles that do exist. It
+  now warns naming the profile and listing the registered profile ids.
+* **One web test pins it**: runtimes?profile=ghost-catalog reports the warning
+  and what is registered.
 ### Closed in the three hundred and fiftieth round
 
 * **The assistant ignored an unknown target node.** An unknown node parameter

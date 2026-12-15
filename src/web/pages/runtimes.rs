@@ -758,7 +758,24 @@ fn catalogue_section(
         return browse_prompt(profiles);
     }
     let Some(profile) = profiles.iter().find(|profile| profile.id == profile_id) else {
-        return html::note("That catalog profile no longer exists.");
+        let registered = if profiles.is_empty() {
+            "No catalog profiles are registered in this workspace".to_string()
+        } else {
+            format!(
+                "Registered profiles are: {}",
+                profiles
+                    .iter()
+                    .map(|profile| profile.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        return html::notice(
+            "warn",
+            &format!(
+                "The catalog profile '{profile_id}' is not registered in this workspace, so no catalogue is shown. {registered}."
+            ),
+        );
     };
     let header = format!("<h2>Catalogue: {}</h2>", html::escape(&profile.label));
     // A catalogue that could not be read has a cause — a refused signature, an

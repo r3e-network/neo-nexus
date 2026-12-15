@@ -3342,11 +3342,10 @@ fn runtime_catalogue_browsing_requires_a_session() {
             .call(),
     );
     assert_eq!(page.status(), 200);
+    let body = page.into_string().expect("page body");
     assert!(
-        page.into_string()
-            .expect("page body")
-            .contains("no longer exists"),
-        "an unknown profile should be stated plainly"
+        body.contains("catalog profile &#39;cat-1&#39; is not registered in this workspace"),
+        "an unknown profile should be stated plainly: {body}"
     );
 }
 
@@ -22812,5 +22811,30 @@ fn the_assistant_reports_an_unknown_target_node() {
     assert!(
         page.contains("so no target node is selected"),
         "the warning says no node was selected: {page}"
+    );
+}
+#[test]
+fn an_unknown_runtime_catalog_profile_is_reported() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/runtimes?profile=ghost-catalog"),
+    )
+    .into_string()
+    .expect("runtimes page");
+    assert!(
+        page.contains(
+            "catalog profile &#39;ghost-catalog&#39; is not registered in this workspace"
+        ),
+        "an unknown runtime profile must be reported: {page}"
+    );
+    assert!(
+        page.contains("No catalog profiles are registered in this workspace")
+            || page.contains("Registered profiles are:"),
+        "the warning says what is registered: {page}"
     );
 }

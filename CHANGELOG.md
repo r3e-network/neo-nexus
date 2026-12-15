@@ -957,10 +957,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The assistant page silently ignored an unknown target node.** Opening
-  `/assistant?node=` with an instance that no longer exists selected nothing and
-  said nothing, so the next question ran against the workspace. The page now
-  warns naming the missing instance and saying no target node was selected.
+- **An unknown runtime catalog profile was reported as "no longer exists".**
+  `/runtimes?profile=` naming a profile this workspace does not register showed
+  that sentence without the value or any way to see which profiles exist. The
+  page now warns naming the profile and listing the registered profile ids.
 
 ### Removed
 

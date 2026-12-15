@@ -863,3 +863,9 @@ source-quality gate enforces. Newer unreleased fixes stay in
   The page now warns naming the value and what is shown instead, and a download
   request with such a value is refused with 400.
 
+- **Cloning from a missing instance silently gave a blank form.** Opening
+  `/nodes/new?from=` with an instance that no longer exists rendered the
+  ordinary empty editor without saying the copy had not happened. The form now
+  warns naming the missing instance and saying it starts blank, while a known
+  source still clones as before.
+
