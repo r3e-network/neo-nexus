@@ -421,6 +421,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   discarded, so a refused insert still flashed that the node was added or
   updated as a clean success. Both answers now keep the saved node and append
   the missing journal entry to the flash beside any settings left unapplied.
+- **The neox-rs config header now names its WebSocket and API flags.** The
+  managed file listed only HTTP and P2P while the launch plan also passed
+  `--http.api` and, when a ws port was configured, the `--ws` listener flags,
+  so an operator could not tell what would listen. The header now matches the
+  plan, and the gap register no longer claims reth lacks those flags.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

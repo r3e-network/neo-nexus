@@ -394,19 +394,20 @@ Nothing in them is open work.
   output directory and requires an error naming the path and reason, then checks
   an occupied name still shifts to the next sequence. Reverted, the first case
   returns the base name.
-### Closed in the hundred and forty-fourth round
+### Closed in the two hundred and fiftieth round
 
-* **A workspace backup name whose occupancy could not be checked was treated as
-  free.** `next_backup_path` asked `Path::exists()` about the candidate backup
-  file for the base name and every sequence number, so a metadata failure other
-  than NotFound, or a dangling link, read as an empty slot and the export could
-  write over a name already in use. It now reads `symlink_metadata` once per
-  candidate: any entry counts as taken, NotFound as free, and any other failure
-  stops the export with the path and reason.
-* **One test pins it**: a unit test calls the allocator with an uninspectable
-  output directory and requires an error naming the path and reason, then checks
-  an occupied name still shifts to the next sequence. Reverted, the first case
-  returns the base name.
+* **Event journal export and release verification swallowed a failed journal
+  write.** Exporting the journal recorded its own `event-journal-exported`
+  entry with `let _ =`, so a refused insert left no trace that a copy of the
+  audit trail had been taken; the release package verifier did the same for
+  `release-package-verified`. An export now logs the failure and, when the
+  audit write fails, adds an `X-NeoNexus-Journal-Warning` response header (or
+  appends the note to the failure body); a verified package page prepends a
+  warning notice naming the missing entry.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  the export still returns the JSON archive with the warning header and the
+  release verification still reports what it found beside the notice. Removed
+  from the export response, the header assertion fails.
 ### Closed in the two hundred and forty-ninth round
 
 * **The neox-rs config header named neither the WebSocket listener nor the API

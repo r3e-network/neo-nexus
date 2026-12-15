@@ -11424,6 +11424,64 @@ fn a_wallet_delete_against_an_unreadable_workspace_is_not_a_404() {
     let response = post_form_as(&http, &session, &format!("{base}/wallets/ops/delete"), "");
     assert_eq!(response.status(), 500);
 }
+/// Event export and release verification still complete when the journal
+/// insert fails, and name the missing entry.
+#[test]
+fn event_export_and_release_verification_name_a_missing_journal_entry() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+
+    let exported = post_form_as(&http, &session, &format!("{base}/events/export"), "");
+    assert_eq!(exported.status(), 200);
+    let warning = exported.header("x-neonexus-journal-warning").unwrap_or("");
+    assert!(
+        warning.contains("journal entry could not be recorded"),
+        "{warning}"
+    );
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let binary = temp.path().join("neo-nexus-test");
+    std::fs::write(&binary, b"native binary bytes").expect("write binary");
+    let dist = temp.path().join("dist");
+    neo_nexus::release_pack::ReleasePackager::package_binary(
+        &binary,
+        &dist,
+        "9.8.7",
+        neo_nexus::release_pack::ReleasePackagePlatform {
+            os: "linux".to_string(),
+            arch: "x86_64".to_string(),
+        },
+    )
+    .expect("package");
+    let verified = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/operations/release-verify"),
+        &format!(
+            "package_path={}",
+            html::urlencoding_lite(&dist.display().to_string())
+        ),
+    );
+    assert_eq!(verified.status(), 200);
+    let body = verified.into_string().expect("html");
+    assert!(
+        body.contains("no difference between this package and its manifest"),
+        "{body}"
+    );
+    assert!(
+        body.contains("journal entry could not be recorded"),
+        "{body}"
+    );
+}
 /// Creating and editing a node still complete when the journal insert fails,
 /// and name the missing entry.
 #[test]

@@ -343,7 +343,7 @@ pub async fn export_events(
 
     // `--export-event-journal` never journalled either, so the one operation
     // that takes a copy of the audit trail left no mark in it.
-    let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
+    let journal_warning = match state.commands.record_event(crate::events::NewRuntimeEvent {
         node_id: None,
         node_name: None,
         kind: EventKind::EventJournalExported,
@@ -352,7 +352,13 @@ pub async fn export_events(
             Ok(json) => format!("journal exported ({} bytes)", json.len()),
             Err(error) => format!("journal export failed: {error:#}"),
         },
-    });
+    }) {
+        Ok(_) => None,
+        Err(error) => {
+            log::warn!("event journal export was not journalled: {error}");
+            Some(format!("the journal entry could not be recorded: {error}"))
+        }
+    };
 
     match report {
         Ok(json) => {
@@ -366,12 +372,22 @@ pub async fn export_events(
                 header::CONTENT_DISPOSITION,
                 HeaderValue::from_static("attachment; filename=\"neonexus-journal.json\""),
             );
+            if let Some(warning) = &journal_warning {
+                let sanitized = warning.replace(['\r', '\n'], " ");
+                if let Ok(value) = HeaderValue::from_str(&sanitized) {
+                    headers.insert("X-NeoNexus-Journal-Warning", value);
+                }
+            }
             response
         }
-        Err(error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("failed to export the journal: {error:#}"),
-        )
-            .into_response(),
+        Err(error) => {
+            let message = match journal_warning {
+                Some(warning) => {
+                    format!("failed to export the journal: {error:#} — {warning}")
+                }
+                None => format!("failed to export the journal: {error:#}"),
+            };
+            (StatusCode::INTERNAL_SERVER_ERROR, message).into_response()
+        }
     }
 }

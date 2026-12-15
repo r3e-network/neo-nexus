@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The neox-rs config header now names its WebSocket and API flags.** The
-  managed file listed only HTTP and P2P while the launch plan also passed
-  `--http.api` and, when a ws port was configured, the `--ws` listener flags,
-  so an operator could not tell what would listen. The header now matches the
-  plan, and the gap register no longer claims reth lacks those flags.
+- **Event journal export and release verification now name a failed journal
+  write.** The export recorded its own journal entry with the result
+  discarded, and the release verifier did the same, so a refused insert left
+  no trace that either happened. An export now carries a journal-warning
+  response header, and a verified package page shows a warning notice.
 
 ### Removed
 

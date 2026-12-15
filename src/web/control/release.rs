@@ -46,13 +46,14 @@ pub async fn verify_release_package(
         let outcome = verify(&draft);
         // Only a package that verified is journalled as verified. A refusal
         // leaves no entry claiming otherwise.
+        let mut journal_warning = None;
         if let Ok(verification) = &outcome {
             let mode = if verification.publisher_authenticated {
                 "publisher-authenticated"
             } else {
                 "integrity only"
             };
-            let _ = state_for_task.commands.record_event(NewRuntimeEvent {
+            if let Err(error) = state_for_task.commands.record_event(NewRuntimeEvent {
                 node_id: None,
                 node_name: None,
                 kind: EventKind::ReleasePackageVerified,
@@ -64,9 +65,14 @@ pub async fn verify_release_package(
                     verification.binary_name,
                     verification.binary_sha256,
                 ),
-            });
+            }) {
+                log::warn!("release verification was not journalled: {error}");
+                journal_warning = Some(format!(
+                    "the release package was verified, but the journal entry could not be recorded: {error}"
+                ));
+            }
         }
-        let body =
+        let mut body =
             match crate::web::pages::operations::render(&state_for_task, &draft, Some(&outcome)) {
                 Ok(body) => body,
                 Err(error) => {
@@ -79,6 +85,9 @@ pub async fn verify_release_package(
                     .into_response();
                 }
             };
+        if let Some(warning) = journal_warning {
+            body = format!("{}\n{body}", html::notice("warn", &warning));
+        }
         Html(html::layout(
             "Operations",
             "operations",
