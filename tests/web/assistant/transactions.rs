@@ -265,7 +265,20 @@ fn sign_only_the_reviewed_native_call_and_keep_the_download_out_of_chat() {
     let prepare = || review("撤票", "delivery=submit");
     let plan = prepare();
     assert!(plan.contains("确认签名并提交到网络"));
-    assert_eq!(submit(&plan, "wrong-id").status(), 409);
+    let wrong_id = submit(&plan, "wrong-id");
+    assert_eq!(wrong_id.status(), 409);
+    let refusal = wrong_id.into_string().unwrap_or_default();
+    assert!(
+        refusal.contains("签名未完成") && refusal.contains("交易 ID 与预演不匹配"),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains("本次确认仍然有效") && !refusal.contains("本次确认已失效"),
+        "a mistyped transaction id must not spend the confirmation: {refusal}"
+    );
+    let kept = chat.page();
+    assert_eq!(hidden(&kept, "nonce"), hidden(&plan, "nonce"));
+    assert_eq!(hidden(&kept, "approval"), hidden(&plan, "approval"));
     let changed = prepare();
     genesis.store(2, Ordering::SeqCst);
     assert_eq!(
@@ -311,6 +324,25 @@ fn sign_only_the_reviewed_native_call_and_keep_the_download_out_of_chat() {
     );
     fault.store(0, Ordering::SeqCst);
     let verified = review("转账", &witness_input);
+    let stray = post_form_as(
+        &chat.http,
+        &chat.session,
+        &format!("{}/sign", chat.url),
+        &format!(
+            "node={id}&nonce={}&approval={}&fee=0.00912&token={TOKEN}&broadcast_txid=0x00",
+            hidden(&verified, "nonce"),
+            hidden(&verified, "approval")
+        ),
+    );
+    assert_eq!(stray.status(), 409);
+    let refusal = stray.into_string().unwrap_or_default();
+    assert!(
+        refusal.contains("请重新预演并核对提交方式") && refusal.contains("本次确认仍然有效"),
+        "a stray submission value must not spend a download confirmation: {refusal}"
+    );
+    let kept = chat.page();
+    assert_eq!(hidden(&kept, "nonce"), hidden(&verified, "nonce"));
+    assert_eq!(hidden(&kept, "approval"), hidden(&verified, "approval"));
     let download = sign(&chat, &verified, "0.00912", TOKEN);
     assert_eq!(download.status(), 200);
     let report = json_body(download);

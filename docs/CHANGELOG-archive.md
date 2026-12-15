@@ -568,6 +568,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   can sign. `get_signer_profiles` now lists each profile's id, label, kind,
   route roles, single key id and signing capabilities, with no path, endpoint
   or credential; a confined credential is refused.
+- **An agent can name an installed runtime package to switch to.** The runtime
+  history tool did not list the installed packages the node could switch to, so
+  an agent could plan a rollback but had no package id for any other installed
+  version. `get_runtime_history` now includes `compatible_installations` for the
+  node's client and platform, with package id, label, version, digest, size,
+  signature state, install time and whether that package is the current binding.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

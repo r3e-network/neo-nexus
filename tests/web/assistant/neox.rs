@@ -256,7 +256,20 @@ fn reviewed_neox_transfer_checks_signature_fee_nonce_and_proof_before_submission
             .next()
             .unwrap()
     );
-    assert_eq!(sign(&review, FEE, "wrong").status(), 409);
+    let wrong = sign(&review, FEE, "wrong");
+    assert_eq!(wrong.status(), 409);
+    let refusal = wrong.into_string().unwrap_or_default();
+    assert!(
+        refusal.contains("签名未完成") && refusal.contains("签名摘要不匹配"),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains("本次确认仍然有效") && !refusal.contains("本次确认已失效"),
+        "a mistyped signing digest must not spend the confirmation: {refusal}"
+    );
+    let kept = chat.page();
+    assert_eq!(hidden(&kept, "nonce"), hidden(&review, "nonce"));
+    assert_eq!(hidden(&kept, "approval"), hidden(&review, "approval"));
     assert_eq!(sign(&preview("download"), "0.1", "").status(), 409);
     for change in [&state.peer_delta, &state.reorg, &state.nonce_delta] {
         let page = preview("submit");

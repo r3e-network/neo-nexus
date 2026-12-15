@@ -46,6 +46,27 @@ impl Review {
         }
         Ok(())
     }
+
+    /// Check the value that distinguishes a submitted transaction from a
+    /// downloaded one before any signer is asked. A mistyped transaction ID or
+    /// digest must be answered with the refusal page while the reviewed plan
+    /// stays available, not spent by a request that never signed.
+    fn check_submission(&self, submit: bool, broadcast_txid: &str) -> Result<()> {
+        let confirmed = broadcast_txid.trim();
+        if !submit {
+            ensure!(confirmed.is_empty(), "请重新预演并核对提交方式。");
+            return Ok(());
+        }
+        match self {
+            Self::N3(q) => {
+                ensure!(confirmed == q.plan.txid(), "交易 ID 与预演不匹配。");
+            }
+            Self::X(q) => {
+                ensure!(confirmed == q.digest(), "签名摘要不匹配。");
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct Flow {
@@ -502,7 +523,9 @@ pub(crate) async fn sign(
     // must not cost the operator the plan they already reviewed. The flow is
     // put back and the page shows why it was refused.
     let validation = match flow.quote.as_ref() {
-        Some(quote) => quote.check(&input.approval, &input.fee),
+        Some(quote) => quote
+            .check(&input.approval, &input.fee)
+            .and_then(|()| quote.check_submission(flow.submit, &input.broadcast_txid)),
         None => Err(anyhow::anyhow!("缺少预演。")),
     };
     if let Err(error) = validation {

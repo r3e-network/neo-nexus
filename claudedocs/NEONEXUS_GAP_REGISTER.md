@@ -155,6 +155,21 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and eighty-second round
+
+* **A mistyped submission confirmation consumed a reviewed transaction plan.**
+  The assistant checked only the approval and fee before taking the single-use
+  confirmation: a wrong transaction ID, a wrong Neo X signing digest or a stray
+  `broadcast_txid` on a download form failed inside the signing worker after the
+  plan had been taken, forcing a fresh preview for a request that never signed.
+  Those values are now validated before any signer is asked; on refusal the
+  flow is restored and the page reports the confirmation still valid.
+* **Two tests pin it**: the N3 test retries a wrong transaction ID, checks the
+  refusal says the confirmation remains valid and the same nonce and approval
+  are offered, then refuses a download carrying a stray `broadcast_txid` and
+  completes the download; the Neo X test checks a wrong signing digest keeps
+  the reviewed plan the same way. Validating after taking the flow, the
+  assertions fail.
 ### Closed in the two hundred and eighty-first round
 
 * **An agent could not list the installed runtime packages it was allowed to
@@ -981,14 +996,3 @@ Nothing in them is open work.
   and console surfaces.
 * **One CLI unit test pins it**: zero, 2001 and 99999 lines are refused with
   the range in the message, while 10 still returns the redacted tail.
-
-### Closed in the two hundred and fifteenth round
-
-* **Node detail panels hid why a check could not be read.** The health tab
-  identity patrol and consensus witness notes and the runtime switch panel
-  fleet schedule note dropped the error, so a failed store looked like a
-  missing feature. They now carry the cause, and the identity and witness
-  notes state that a failed read does not mean no record exists.
-* **One web test pins it**: with workspace_settings dropped, the page names the
-  failed table in the schedule, identity and witness notes. Reverted to the
-  bare messages, the test fails.

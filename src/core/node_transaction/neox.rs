@@ -147,7 +147,7 @@ impl Quote {
         self.sample.transfer.price * u128::from(self.sample.transfer.gas)
     }
 
-    fn digest(&self) -> String {
+    pub(crate) fn digest(&self) -> String {
         wire::digest(&self.sample.transfer.encode(None))
     }
 

@@ -287,3 +287,14 @@ Nothing in this archive is open work; earlier closures stay in
 * **Two web tests pin it**: an older exhausted kind survives 501 newer events
   in the filter, and a corrupt stored kind still fails the filter instead of
   showing an empty list. Reverted to the 500-row query, the first test fails.
+
+### Closed in the two hundred and fifteenth round
+
+* **Node detail panels hid why a check could not be read.** The health tab
+  identity patrol and consensus witness notes and the runtime switch panel
+  fleet schedule note dropped the error, so a failed store looked like a
+  missing feature. They now carry the cause, and the identity and witness
+  notes state that a failed read does not mean no record exists.
+* **One web test pins it**: with workspace_settings dropped, the page names the
+  failed table in the schedule, identity and witness notes. Reverted to the
+  bare messages, the test fails.
