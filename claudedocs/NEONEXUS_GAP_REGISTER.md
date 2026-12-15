@@ -155,6 +155,18 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and twenty-second round
+
+* **Agent skills had no fleet-wide view.** Every stored procedure appeared
+  only on its instance Security and Signer tab, so an operator running many
+  nodes could not review pending proposals together or spot an enabled
+  procedure this build can no longer follow. The new Agent skills page lists
+  every node procedure with state, origin, runnable or blocked reason judged
+  against the instance catalogue, self-reported use counts and a link to the
+  instance tab, backed by one grouped skills query and offered in the sidebar.
+* **One web test pins it**: procedures on two nodes appear with their states,
+  blocked reason, use counts and per-node security tab links, and the page is
+  reachable from the navigation. Dropping the blocked reason or link fails.
 ### Closed in the three hundred and twenty-first round
 
 * **The fleet API and copilot node inventory opened SQLite once per table.**
@@ -979,16 +991,3 @@ Nothing in them is open work.
   comment survives, refuses the last and an unknown id; a web test follows the
   confirmation page, a bound-node refusal, a refused journal write, the last
   backend refusal, an unknown backend and a clean removal.
-### Closed in the two hundred and sixty-second round
-
-* **A stopped row whose dead pid could not be cleared was left that way.** When
-  a process exited after a stop request and the write clearing its recorded pid
-  failed, the transition result was dropped with `let _`: the row still named a
-  dead process, and a peer sharing its signer binding could be refused a
-  launch on that stale pid. A warning entry now names the refused clear and
-  why, the row is queued, and every sweep retries the clear until it lands or
-  another controller moves the row on.
-* **One unit test pins it**: a real child exits after its row was marked
-  stopped under a trigger refusing the pid clear; the warning names the
-  trigger and the row keeps its pid, then dropping the trigger lets the next
-  sweep clear it. Reverted to no retry, the final assertion fails.

@@ -69,6 +69,12 @@ const SECTIONS: &[Section] = &[
                 label: "Logs",
                 icon: "logs",
             },
+            Destination {
+                key: "skills",
+                href: "/skills",
+                label: "Agent skills",
+                icon: "events",
+            },
         ],
     },
     Section {

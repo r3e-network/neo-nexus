@@ -957,12 +957,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The fleet API and copilot node inventory opened SQLite once per table.**
-  Polling `/api/fleet` or reading `get_workspace_nodes` paid nine or ten
-  connection setups for one answer, each running the setup pragma, because
-  every helper opened its own connection. One shared inventory read now runs
-  every table query on a single connection through the same parsers as the
-  standalone methods, and both callers read from that one snapshot.
+- **Agent skills had no fleet-wide view.** Every stored procedure was visible
+  only on its instance's Security & Signer tab, so an operator running many
+  nodes could not see pending proposals in one place or spot an enabled
+  procedure a later build can no longer run. The new Agent skills page lists
+  every node's procedures with state, origin, runnable or blocked reason
+  judged against the instance catalogue, self-reported use counts and a link
+  to the instance tab, and the sidebar offers it.
 
 ### Removed
 

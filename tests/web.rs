@@ -21901,3 +21901,82 @@ fn an_agent_can_read_the_workspace_agent_skills() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn the_agent_skills_page_lists_procedures_across_nodes() {
+    use neo_nexus::agents::{HermesSkill, HermesSkillOrigin, HermesSkillState, HermesSkillStep};
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let alpha = create_node(&server.db_path, "Skills Alpha", 32733);
+    let beta = create_node(&server.db_path, "Skills Beta", 32743);
+    let skill =
+        |node_id: &str, id: &str, name: &str, tool: &str, state: HermesSkillState| HermesSkill {
+            id: id.to_string(),
+            node_id: node_id.to_string(),
+            name: name.to_string(),
+            description: format!("{name} description"),
+            steps: vec![HermesSkillStep {
+                tool: tool.to_string(),
+                arguments: serde_json::json!({}),
+                note: "step note".to_string(),
+            }],
+            origin: HermesSkillOrigin::Agent,
+            state,
+            rationale: "why".to_string(),
+            created_at_unix: 1_800_000_000,
+            updated_at_unix: 1_800_000_010,
+            use_count: 2,
+            helped_count: 1,
+            last_used_at_unix: Some(1_800_000_020),
+        };
+    repo.save_hermes_skill(&skill(
+        &alpha,
+        "skill-a",
+        "Alpha restart",
+        "get_node_status",
+        HermesSkillState::Proposed,
+    ))
+    .expect("save proposed skill");
+    repo.save_hermes_skill(&skill(
+        &beta,
+        "skill-b",
+        "Beta stale",
+        "removed_tool",
+        HermesSkillState::Enabled,
+    ))
+    .expect("save blocked skill");
+    let session = signed_in(&http, base);
+    let page = get_page(&http, &session, &format!("{base}/skills"))
+        .into_string()
+        .expect("skills page");
+    assert!(page.contains("Agent skills"), "{page}");
+    assert!(
+        page.contains("Alpha restart") && page.contains("Beta stale"),
+        "{page}"
+    );
+    assert!(
+        page.contains("Proposed") && page.contains("Enabled"),
+        "{page}"
+    );
+    assert!(
+        page.contains("Blocked") && page.contains("removed_tool"),
+        "{page}"
+    );
+    assert!(page.contains("Runnable"), "{page}");
+    assert!(page.contains("1 of 2 helped"), "{page}");
+    assert!(
+        page.contains("Skills Alpha") && page.contains("Skills Beta"),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!("/nodes/{alpha}?tab=tab-security"))
+            && page.contains(&format!("/nodes/{beta}?tab=tab-security")),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"href="/skills""#),
+        "the navigation offers the page: {page}"
+    );
+}

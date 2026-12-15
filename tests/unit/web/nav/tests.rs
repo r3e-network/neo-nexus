@@ -85,6 +85,7 @@ fn information_architecture_matches_the_operations_console() {
         // not the one it linked to.
         ("monitor", "/monitor", "Host health"),
         ("logs", "/logs", "Logs"),
+        ("skills", "/skills", "Agent skills"),
         ("operations", "/operations", "Operations"),
         ("events", "/events", "Journal"),
         // "Alerts" promised alarms; this page holds the routing policy and the

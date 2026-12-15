@@ -898,3 +898,17 @@ Nothing in this archive is open work; earlier closures stay in
   the loaded registry across a broken reload and swaps in a repaired document;
   a web test walks the page, a refused journal write, a mismatched field, a
   duplicate, a broken reload and a repaired reload, then checks the journal.
+
+### Closed in the two hundred and sixty-second round
+
+* **A stopped row whose dead pid could not be cleared was left that way.** When
+  a process exited after a stop request and the write clearing its recorded pid
+  failed, the transition result was dropped with `let _`: the row still named a
+  dead process, and a peer sharing its signer binding could be refused a
+  launch on that stale pid. A warning entry now names the refused clear and
+  why, the row is queued, and every sweep retries the clear until it lands or
+  another controller moves the row on.
+* **One unit test pins it**: a real child exits after its row was marked
+  stopped under a trigger refusing the pid clear; the warning names the
+  trigger and the row keeps its pid, then dropping the trigger lets the next
+  sweep clear it. Reverted to no retry, the final assertion fails.

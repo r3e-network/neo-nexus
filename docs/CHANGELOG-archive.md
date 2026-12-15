@@ -838,6 +838,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   with origin, state, runnable and blocked reason judged against the
   instance catalogue, step tools, rationale and use counts, reading the table
   once instead of per node.
+- **The fleet API and copilot node inventory opened SQLite once per table.**
+  Polling `/api/fleet` or reading `get_workspace_nodes` paid nine or ten
+  connection setups for one answer, each running the setup pragma, because
+  every helper opened its own connection. One shared inventory read now runs
+  every table query on a single connection through the same parsers as the
+  standalone methods, and both callers read from that one snapshot.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

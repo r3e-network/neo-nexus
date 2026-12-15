@@ -24,6 +24,7 @@ pub mod roles;
 pub mod runtimes;
 pub mod settings;
 pub mod signer;
+pub mod skills;
 pub mod snapshots;
 
 /// The shape of the `404` and `405` answers, shared by the two handlers so the

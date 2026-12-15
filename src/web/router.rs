@@ -218,6 +218,7 @@ pub fn build_router(state: WebState) -> Router {
         .route("/federation/{id}/toggle", post(pages::federation::toggle))
         .route("/federation/{id}/probes", get(pages::federation::probes))
         .route("/roles", get(pages::roles::roles))
+        .route("/skills", get(pages::skills::skills))
         .route(
             "/private-network",
             get(pages::labs::page).post(pages::labs::apply),
