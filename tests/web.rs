@@ -8174,6 +8174,92 @@ fn a_federation_server_can_be_edited_from_the_console() {
     assert_eq!(updated.description, "secondary");
 }
 
+/// Federation server changes still complete when the journal insert fails, but
+/// their flashes must name the missing entry.
+#[test]
+fn federation_changes_name_a_missing_journal_entry() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+
+    let created = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/federation/new"),
+        "name=journal-peer&base_url=https%3A%2F%2Fjournal.example.com&description=primary&enabled=on",
+    );
+    assert_eq!(created.status(), 303);
+    let location = created.header("location").unwrap_or("");
+    assert!(location.contains("added%20journal-peer"), "{location}");
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+    let profile = server
+        .state
+        .workspace
+        .list_remote_servers()
+        .expect("profiles")
+        .into_iter()
+        .find(|profile| profile.name == "journal-peer")
+        .expect("peer created");
+
+    let toggled = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/federation/{}/toggle", profile.id),
+        "",
+    );
+    assert_eq!(toggled.status(), 303);
+    let location = toggled.header("location").unwrap_or("");
+    assert!(location.contains("journal-peer%20disabled"), "{location}");
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+
+    let updated = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/federation/{}", profile.id),
+        "name=journal-peer-2&base_url=https%3A%2F%2Fjournal2.example.com&description=secondary",
+    );
+    assert_eq!(updated.status(), 303);
+    let location = updated.header("location").unwrap_or("");
+    assert!(location.contains("updated%20journal-peer-2"), "{location}");
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+
+    let deleted = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/federation/{}/delete", profile.id),
+        "",
+    );
+    assert_eq!(deleted.status(), 303);
+    let location = deleted.header("location").unwrap_or("");
+    assert!(location.contains("removed%20journal-peer-2"), "{location}");
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+    assert!(server
+        .state
+        .workspace
+        .list_remote_servers()
+        .expect("profiles")
+        .is_empty());
+}
 /// Removing a peer takes its probe history with it, so it is not a one-click
 /// row action: the row links to a page that says what goes and what stays.
 #[test]

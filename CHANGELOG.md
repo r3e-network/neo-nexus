@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A wallet action or config export that cannot be journaled now says so.**
-  Importing and deleting a wallet profile and exporting every node config
-  discarded the failed audit write while showing a plain success flash. Each
-  now keeps the completed action and names the missing journal entry in the
-  banner, the same way plugin and runtime actions already do.
+- **A federation server change that cannot be journaled now says so.** Adding,
+  editing, enabling, disabling and removing a federation server discarded the
+  failed audit write behind a plain success flash. Each now keeps the change
+  and names the missing journal entry in its flash, as plugin, runtime, wallet
+  and config actions already do.
 
 ### Removed
 

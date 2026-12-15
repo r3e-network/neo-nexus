@@ -376,6 +376,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   RPC query wrote their audit entry with the result discarded, so an operator
   got a clean answer with nothing in the journal. Each now names the missing
   entry in its answer (or on stderr for JSON output) while keeping the outcome.
+- **A wallet action or config export that cannot be journaled now says so.**
+  Importing and deleting a wallet profile and exporting every node config
+  discarded the failed audit write while showing a plain success flash. Each
+  now keeps the completed action and names the missing journal entry in the
+  banner, the same way plugin and runtime actions already do.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

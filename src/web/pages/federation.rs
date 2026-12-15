@@ -419,12 +419,12 @@ pub async fn toggle(State(state): State<WebState>, Path(id): Path<String>) -> Re
                 "disabled"
             }
         );
-        journal(
+        let note = journal(
             &state,
             crate::events::EventKind::RemoteServerUpdated,
             format!("federation server {message}"),
         );
-        Ok(message)
+        Ok(with_journal_note(message, note))
     })();
     let flash = match outcome {
         Ok(message) => html::Flash::ok(message),
@@ -593,7 +593,7 @@ pub async fn create(
 ) -> Response {
     let outcome = (|| -> anyhow::Result<String> {
         let profile = state.commands.create_remote_server(form.to_input())?;
-        journal(
+        let note = journal(
             &state,
             crate::events::EventKind::RemoteServerCreated,
             format!(
@@ -601,7 +601,7 @@ pub async fn create(
                 profile.name, profile.base_url
             ),
         );
-        Ok(format!("added {}", profile.name))
+        Ok(with_journal_note(format!("added {}", profile.name), note))
     })();
     redirect(outcome)
 }
@@ -613,7 +613,7 @@ pub async fn update(
 ) -> Response {
     let outcome = (|| -> anyhow::Result<String> {
         let profile = state.commands.update_remote_server(&id, form.to_input())?;
-        journal(
+        let note = journal(
             &state,
             crate::events::EventKind::RemoteServerUpdated,
             format!(
@@ -621,7 +621,7 @@ pub async fn update(
                 profile.name, profile.base_url
             ),
         );
-        Ok(format!("updated {}", profile.name))
+        Ok(with_journal_note(format!("updated {}", profile.name), note))
     })();
     match outcome {
         Ok(message) => {
@@ -772,24 +772,39 @@ pub async fn delete(
             .find(|profile| profile.id == id)
             .map_or_else(|| id.clone(), |profile| profile.name);
         state.commands.delete_remote_server(&id)?;
-        journal(
+        let note = journal(
             &state,
             crate::events::EventKind::RemoteServerDeleted,
             format!("federation server {name} removed, with its probe history"),
         );
-        Ok(format!("removed {name}"))
+        Ok(with_journal_note(format!("removed {name}"), note))
     })();
     redirect(outcome)
 }
 
-fn journal(state: &WebState, kind: crate::events::EventKind, message: String) {
-    let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
+/// Record a federation change and answer the note to append when it could not
+/// be journalled: the change itself has already happened.
+fn journal(state: &WebState, kind: crate::events::EventKind, message: String) -> Option<String> {
+    match state.commands.record_event(crate::events::NewRuntimeEvent {
         node_id: None,
         node_name: None,
         kind,
         severity: crate::events::EventSeverity::Info,
         message,
-    });
+    }) {
+        Ok(_) => None,
+        Err(error) => {
+            log::warn!("federation change was not journalled: {error}");
+            Some(format!("the journal entry could not be recorded: {error}"))
+        }
+    }
+}
+
+fn with_journal_note(mut message: String, note: Option<String>) -> String {
+    if let Some(note) = note {
+        message.push_str(&format!(" — {note}"));
+    }
+    message
 }
 
 #[cfg(test)]

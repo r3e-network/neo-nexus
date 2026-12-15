@@ -9,6 +9,20 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and fifty-second round
+
+* **A runtime or snapshot source whose metadata could not be read after
+  canonicalization was reported as not a file.** Both `verified_source_path`
+  helpers asked `canonical.is_file()` after resolving the path, which returns
+  false for a failed stat and for a removal race as well as for a directory. A
+  shared classifier per module now reads the metadata: a regular file proceeds,
+  another existing kind says it is not a file, NotFound says the source was not
+  found, and any other failure names the inspection error.
+* **Two tests pin it**: unit tests for the runtime and snapshot classifiers pass
+  PermissionDenied, NotFound and a real regular file and require the inspection
+  error, the not-found wording and a successful path. Reverted, the permission
+  failure says it is not a file.
+
 ### Closed in the hundred and fifty-third round
 
 * **A cached snapshot whose metadata could not be read after canonicalization
