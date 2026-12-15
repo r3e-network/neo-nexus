@@ -1,4 +1,4 @@
-//! Cloud instance launch template, Infrastructure-as-Code (IaC) spec, container and Kubernetes manifests.
+//! Launch template export: JSON spec, container and Kubernetes starter manifests.
 
 use std::str::FromStr;
 
@@ -15,7 +15,6 @@ pub enum IacFormat {
     Json,
     K8s,
     Docker,
-    Cli,
     CloudFormation,
     Terraform,
 }
@@ -28,7 +27,6 @@ impl FromStr for IacFormat {
             "json" => Ok(Self::Json),
             "k8s" | "kubernetes" | "yaml" => Ok(Self::K8s),
             "docker" | "container" | "sh" => Ok(Self::Docker),
-            "cli" | "cmd" | "txt" => Ok(Self::Cli),
             "cfn" | "cloudformation" | "aws" => Ok(Self::CloudFormation),
             "tf" | "terraform" | "hcl" => Ok(Self::Terraform),
             _ => Err(()),
@@ -104,18 +102,6 @@ pub(crate) fn sanitize_image_tag(raw: &str) -> String {
     }
 }
 
-pub(crate) fn shell_arg(raw: &str) -> String {
-    if !raw.is_empty()
-        && raw.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/' | b'@')
-        })
-    {
-        raw.to_string()
-    } else {
-        format!("'{}'", raw.replace('\'', "'\"'\"'"))
-    }
-}
-
 pub fn generate_node_iac(
     node: &NodeConfig,
     role: Option<NodeRole>,
@@ -131,11 +117,6 @@ pub fn generate_node_iac(
         ),
         IacFormat::K8s => (generate_k8s_spec(node, role), "application/x-yaml", "yaml"),
         IacFormat::Docker => (generate_docker_spec(node), "text/x-shellscript", "sh"),
-        IacFormat::Cli => (
-            generate_cli_spec(node, role, signer, assoc),
-            "text/plain",
-            "txt",
-        ),
         IacFormat::CloudFormation => (
             generate_cloudformation_spec(node, role),
             "application/x-yaml",
@@ -155,7 +136,6 @@ pub fn iac_spec_card(
     signer: Option<&SignerKeyRef>,
     assoc: Option<&HermesAgentAssociation>,
 ) -> String {
-    let cli_cmd = generate_cli_spec(node, role, signer, assoc);
     let json_spec = generate_json_spec(node, role, signer, assoc);
     let docker_cmd = generate_docker_spec(node);
     let k8s_yaml = generate_k8s_spec(node, role);
@@ -169,16 +149,11 @@ pub fn iac_spec_card(
         r#"<div class="panel" style="margin-top: 16px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 8px;">
                 <div style="display: flex; align-items: center; gap: 8px;">
-                    <span style="font-size: 18px;">☁️</span>
-                    <h3 style="margin: 0;">Cloud Launch Template & Multi-Target IaC Spec</h3>
-                </div>
-                <div style="display: flex; gap: 6px;">
-                    <span class="badge" style="background: rgba(255,255,255,0.06); font-family: monospace;">IaC v1.3</span>
-                    <span class="badge running">Multi-Cloud Ready</span>
+                    <h3 style="margin: 0;">Launch Template &amp; IaC Export</h3>
                 </div>
             </div>
             <p class="muted" style="font-size: 13px; margin-bottom: 12px;">
-                Declarative instance configuration export. Reproduce or provision this exact virtual instance configuration across AWS, Kubernetes, Docker, Terraform, or GitOps pipelines.
+                Starter manifests generated from this node's stored configuration. The container image reference uses the reserved example.invalid domain as a placeholder for an image you build and publish, and none of these files has been applied to a target: review every file before use.
             </p>
             <div style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
                 <a href="/api/nodes/{id}/iac?format=cloudformation" download="node-{safe_name}-cfn.yaml" class="btn small" style="text-decoration:none;">📥 Download CloudFormation</a>
@@ -188,7 +163,7 @@ pub fn iac_spec_card(
                 <a href="/api/nodes/{id}/iac?format=json" download="node-{safe_name}-spec.json" class="btn small" style="text-decoration:none;">📥 Download JSON Spec</a>
             </div>
             <details class="panel" style="background: rgba(0,0,0,0.2); margin-bottom: 10px;">
-                <summary style="cursor: pointer; font-weight: 500;">☁️ AWS CloudFormation Template (YAML)</summary>
+                <summary style="cursor: pointer; font-weight: 500;">CloudFormation template (YAML)</summary>
                 <div style="margin-top: 8px; display: flex; justify-content: flex-end; margin-bottom: 4px;">
                     <button type="button" class="btn small" data-copy-target="iac-cfn-code">📋 Copy CloudFormation</button>
                 </div>
@@ -202,39 +177,31 @@ pub fn iac_spec_card(
                 <pre style="max-height: 240px; overflow-y: auto;"><code id="iac-tf-code">{tf_hcl}</code></pre>
             </details>
             <details class="panel" style="background: rgba(0,0,0,0.2); margin-bottom: 10px;">
-                <summary style="cursor: pointer; font-weight: 500;">☸️ Kubernetes Cloud Pod Spec (YAML)</summary>
+                <summary style="cursor: pointer; font-weight: 500;">☸️ Kubernetes Pod template (YAML)</summary>
                 <div style="margin-top: 8px; display: flex; justify-content: flex-end; margin-bottom: 4px;">
                     <button type="button" class="btn small" data-copy-target="iac-k8s-code">📋 Copy K8s YAML</button>
                 </div>
                 <pre style="max-height: 240px; overflow-y: auto;"><code id="iac-k8s-code">{k8s_yaml}</code></pre>
             </details>
             <details class="panel" style="background: rgba(0,0,0,0.2); margin-bottom: 10px;">
-                <summary style="cursor: pointer; font-weight: 500;">🐳 Docker Container Launch Spec</summary>
+                <summary style="cursor: pointer; font-weight: 500;">🐳 Docker container command</summary>
                 <div style="margin-top: 8px; display: flex; justify-content: flex-end; margin-bottom: 4px;">
                     <button type="button" class="btn small" data-copy-target="iac-docker-code">📋 Copy Docker</button>
                 </div>
                 <pre style="max-height: 180px; overflow-y: auto;"><code id="iac-docker-code">{docker_cmd}</code></pre>
             </details>
             <details class="panel" style="background: rgba(0,0,0,0.2); margin-bottom: 10px;">
-                <summary style="cursor: pointer; font-weight: 500;">📄 Declarative Cloud Instance Spec (JSON)</summary>
+                <summary style="cursor: pointer; font-weight: 500;">📄 JSON node specification</summary>
                 <div style="margin-top: 8px; display: flex; justify-content: flex-end; margin-bottom: 4px;">
                     <button type="button" class="btn small" data-copy-target="iac-json-code">📋 Copy JSON</button>
                 </div>
                 <pre style="max-height: 240px; overflow-y: auto;"><code id="iac-json-code">{json_spec}</code></pre>
-            </details>
-            <details class="panel" style="background: rgba(0,0,0,0.2);">
-                <summary style="cursor: pointer; font-weight: 500;">💻 Equivalent CLI Command</summary>
-                <div style="margin-top: 8px; display: flex; gap: 8px;">
-                    <input class="mono" readonly value="{cli_cmd}" style="flex: 1; padding: 6px 10px; background: var(--bg-card); border: 1px solid var(--line);" id="iac-cli-box">
-                    <button type="button" class="btn small" data-copy-target="iac-cli-box">📋 Copy</button>
-                </div>
             </details>
         </div>"#,
         id = enc_id,
         safe_name = html::escape(&safe_name),
         cfn_yaml = html::escape(&cfn_yaml),
         tf_hcl = html::escape(&tf_hcl),
-        cli_cmd = html::escape(&cli_cmd),
         json_spec = html::escape(&json_spec),
         docker_cmd = html::escape(&docker_cmd),
         k8s_yaml = html::escape(&k8s_yaml),
@@ -282,21 +249,24 @@ mod tests {
         assert!(html.contains("required_providers"));
         assert!(html.contains("docker_container"));
 
-        // CLI command check
-        assert!(html.contains("neo-nexus node add --name validator-iac"));
-        assert!(html.contains("--role validator"));
-        assert!(html.contains("--signer-backend vault-profile --signer-key key-01"));
-        assert!(html.contains("--hermes-enabled"));
+        // Honesty check: no invented CLI command, no cloud-ready claim, and the
+        // image reference is visibly a placeholder the operator must replace.
+        assert!(!html.contains("neo-nexus node add"));
+        assert!(!html.contains("Equivalent CLI Command"));
+        assert!(!html.contains("Multi-Cloud Ready"));
+        assert!(!html.contains("IaC v1.3"));
+        assert!(html.contains("Starter manifests generated from this node"));
+        assert!(html.contains("registry.example.invalid/neonexus/neo-go:v0.106.0"));
 
         // JSON check
         assert!(html.contains("neonexus.io/v1alpha1"));
         assert!(html.contains("NodeInstance"));
-        assert!(html.contains("iam_signer_lease"));
+        assert!(html.contains("signer_binding"));
+        assert!(!html.contains("iam_signer_lease"));
 
         // Docker check
         assert!(html.contains("docker run -d"));
         assert!(html.contains("-p 10333:10333"));
-        assert!(html.contains("neonexus/neo-go:v0.106.0"));
 
         // K8s check
         assert!(html.contains("apiVersion: v1"));
@@ -313,6 +283,7 @@ mod tests {
     #[test]
     fn discrete_generators_and_format_dispatch() {
         let node = test_node();
+        assert!("cli".parse::<IacFormat>().is_err());
         let (spec, mime, ext) = generate_node_iac(&node, None, None, None, IacFormat::K8s);
         assert_eq!(mime, "application/x-yaml");
         assert_eq!(ext, "yaml");

@@ -599,7 +599,6 @@ paths:
               - json
               - k8s
               - docker
-              - cli
               - cloudformation
               - terraform
       responses:

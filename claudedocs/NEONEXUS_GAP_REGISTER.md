@@ -169,6 +169,18 @@ Nothing in them is open work.
 * **One web test pins it**: the page contains no CloudTrail, IAM, Signed Bearer
   or RPC endpoint wording and states its actual scope and hashing.
 
+### Closed in the three hundred and seventy-third round
+
+* **The IaC tab did not say its exports are unverified starters.** It carried
+  invented IaC v1.3 and Multi-Cloud Ready badges, promised reproduction across
+  AWS and GitOps, referenced an unpublished neonexus image and offered a
+  neo-nexus node add command that does not exist. The card now describes
+  starter manifests with a registry.example.invalid placeholder image, drops
+  the fake command and `format=cli`, and the JSON spec uses signer_binding
+  instead of iam_signer_lease.
+* **One web test pins it**: the tab lacks those claims, names the placeholder
+  and format=cli answers 400.
+
 ### Closed in the three hundred and seventy-first round
 
 * **The CLI could not create an API token with an expiry.** --create-api-token

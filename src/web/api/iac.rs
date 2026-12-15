@@ -23,7 +23,7 @@ pub struct IacQuery {
     pub format: Option<String>,
 }
 
-/// GET /api/nodes/{id}/iac?format=k8s|docker|json|cli|cloudformation|terraform
+/// GET /api/nodes/{id}/iac?format=k8s|docker|json|cloudformation|terraform
 pub async fn node_iac(
     State(state): State<WebState>,
     Path(id): Path<String>,
@@ -58,7 +58,7 @@ pub async fn node_iac(
                 return (
                     StatusCode::BAD_REQUEST,
                     Json(serde_json::json!({
-                        "error": format!("unsupported IaC format '{raw}'; expected json, k8s, docker, cli, cloudformation, or terraform")
+                        "error": format!("unsupported IaC format '{raw}'; expected json, k8s, docker, cloudformation, or terraform")
                     })),
                 )
                     .into_response();

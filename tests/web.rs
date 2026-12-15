@@ -23530,3 +23530,49 @@ fn the_access_key_page_names_only_workspace_capabilities() {
         "the page should describe grants, hashing and endpoint scope accurately: {page}"
     );
 }
+
+#[test]
+fn the_iac_tab_and_export_do_not_invent_a_cli_or_published_images() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "IaC Honesty Node", 33101);
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}?tab=tab-iac"),
+    )
+    .into_string()
+    .expect("node iac tab");
+    for absent in [
+        "Multi-Cloud Ready",
+        "IaC v1.3",
+        "neo-nexus node add",
+        "Equivalent CLI Command",
+        "iam_signer_lease",
+        "Reproduce or provision",
+    ] {
+        assert!(
+            !page.contains(absent),
+            "the IaC tab still claims {absent}: {page}"
+        );
+    }
+    assert!(
+        page.contains("Starter manifests generated from this node")
+            && page.contains("registry.example.invalid/neonexus/neo-rs:v0.8.0"),
+        "the IaC tab should state the placeholder image and starter nature: {page}"
+    );
+    let refused = into_response(
+        http.get(&format!("{base}/api/nodes/{node_id}/iac?format=cli"))
+            .set("cookie", &session)
+            .call(),
+    );
+    assert_eq!(refused.status(), 400);
+    let body = refused.into_string().expect("error body");
+    assert!(
+        body.contains("unsupported IaC format")
+            && body.contains("expected json, k8s, docker, cloudformation, or terraform"),
+        "{body}"
+    );
+}

@@ -956,6 +956,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verified against a stored SHA-256 hash and nothing here talks to AWS. The
   page now names plain scoped permissions, verified bearer tokens and the
   protected workspace API endpoints the keys actually authorize.
+- **The IaC tab promised deployments and a CLI command that do not exist.**
+  It carried invented "IaC v1.3" and "Multi-Cloud Ready" badges, referenced an
+  unpublished `neonexus/...` image and offered `neo-nexus node add`; it now
+  calls the files starter manifests, replaces the image with a
+  `registry.example.invalid` placeholder, drops `?format=cli`, and renames the
+  JSON `iam_signer_lease` field to `signer_binding`; one web test pins it.
 
 ### Removed
 

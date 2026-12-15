@@ -9,9 +9,19 @@ use crate::{
     agents::HermesAgentAssociation, core::node::NodeConfig, roles::NodeRole, signing::SignerKeyRef,
 };
 
-use super::{
-    sanitize_cfn_logical_id, sanitize_hcl_ident, sanitize_image_tag, sanitize_k8s_slug, shell_arg,
-};
+use super::{sanitize_cfn_logical_id, sanitize_hcl_ident, sanitize_image_tag, sanitize_k8s_slug};
+
+/// The image reference written into starter manifests.
+///
+/// The registry is under the reserved `.invalid` domain so a generated file
+/// cannot be mistaken for one that pulls a published image: NeoNexus does not
+/// publish node container images, and an operator has to build and push one
+/// before applying any of these templates.
+fn placeholder_image(node: &NodeConfig) -> String {
+    let client = sanitize_k8s_slug(&node.node_type.to_string());
+    let version = sanitize_image_tag(&node.runtime_version);
+    format!("registry.example.invalid/neonexus/{client}:{version}")
+}
 
 fn yaml_quote(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
@@ -26,48 +36,6 @@ fn sanitize_comment(value: &str) -> String {
         .chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
         .collect()
-}
-
-pub(super) fn generate_cli_spec(
-    node: &NodeConfig,
-    role: Option<NodeRole>,
-    signer: Option<&SignerKeyRef>,
-    assoc: Option<&HermesAgentAssociation>,
-) -> String {
-    let role_slug = role
-        .map(|r| r.slug().to_string())
-        // "none", not "observer": a generated manifest that names a real duty
-        // the node was never assigned would provision the wrong thing.
-        .unwrap_or_else(|| "none".to_string());
-    let mut cmd = format!(
-        "neo-nexus node add --name {} --type {} --network {} --p2p-port {}",
-        shell_arg(&node.name),
-        shell_arg(&node.node_type.to_string()),
-        shell_arg(&node.network.to_string()),
-        node.p2p_port,
-    );
-    if node.rpc_port != 0 {
-        cmd.push_str(&format!(" --rpc-port {}", node.rpc_port));
-    }
-    cmd.push_str(&format!(
-        " --storage {} --role {}",
-        shell_arg(&node.storage_engine.to_string()),
-        shell_arg(&role_slug),
-    ));
-    if let Some(ws) = node.ws_port {
-        cmd.push_str(&format!(" --ws-port {ws}"));
-    }
-    if let Some(s) = signer {
-        cmd.push_str(&format!(
-            " --signer-backend {} --signer-key {}",
-            shell_arg(&s.backend_id),
-            shell_arg(&s.key_id),
-        ));
-    }
-    if assoc.is_some_and(|a| a.enabled) {
-        cmd.push_str(" --hermes-enabled");
-    }
-    cmd
 }
 
 pub(super) fn generate_json_spec(
@@ -127,7 +95,7 @@ pub(super) fn generate_json_spec(
                 "rpc": if node.rpc_port == 0 { None } else { Some(node.rpc_port) },
                 "ws": node.ws_port,
             },
-            "iam_signer_lease": signer_val,
+            "signer_binding": signer_val,
             "hermes_copilot": hermes_val,
             "binary_path": node.binary_path.display().to_string(),
             // Served to any read-fleet credential and meant to be pasted into a
@@ -141,8 +109,7 @@ pub(super) fn generate_json_spec(
 }
 
 pub(super) fn generate_docker_spec(node: &NodeConfig) -> String {
-    let client = sanitize_k8s_slug(&node.node_type.to_string());
-    let version = sanitize_image_tag(&node.runtime_version);
+    let image = placeholder_image(node);
     let safe_name = sanitize_k8s_slug(&node.name);
     let rpc_flag = if node.rpc_port != 0 {
         format!(" \\\n  -p {}:{}", node.rpc_port, node.rpc_port)
@@ -150,12 +117,11 @@ pub(super) fn generate_docker_spec(node: &NodeConfig) -> String {
         String::new()
     };
     format!(
-        "docker run -d \\\n  --name {safe_name} \\\n  --restart unless-stopped \\\n  -p {p2p}:{p2p}{rpc_flag} \\\n  -v /var/lib/neonexus/{safe_name}:/data \\\n  neonexus/{client}:{version}",
+        "docker run -d \\\n  --name {safe_name} \\\n  --restart unless-stopped \\\n  -p {p2p}:{p2p}{rpc_flag} \\\n  -v /var/lib/neonexus/{safe_name}:/data \\\n  {image}",
         safe_name = safe_name,
         p2p = node.p2p_port,
         rpc_flag = rpc_flag,
-        client = client,
-        version = version,
+        image = image,
     )
 }
 
@@ -166,7 +132,7 @@ pub(super) fn generate_k8s_spec(node: &NodeConfig, role: Option<NodeRole>) -> St
         // the node was never assigned would provision the wrong thing.
         .unwrap_or_else(|| "none".to_string());
     let client = sanitize_k8s_slug(&node.node_type.to_string());
-    let version = sanitize_image_tag(&node.runtime_version);
+    let image = placeholder_image(node);
     let safe_name = sanitize_k8s_slug(&node.name);
     let rpc_port_block = if node.rpc_port != 0 {
         format!(
@@ -190,7 +156,7 @@ spec:
   restartPolicy: Always
   containers:
     - name: {client}
-      image: neonexus/{client}:{version}
+      image: {image}
       ports:
         - containerPort: {p2p}
           name: p2p
@@ -207,7 +173,7 @@ spec:
         role = yaml_quote(&role_slug),
         network = yaml_quote(&node.network.to_string()),
         client = client,
-        version = version,
+        image = image,
         p2p = node.p2p_port,
         rpc_port_block = rpc_port_block,
     )
@@ -220,7 +186,7 @@ pub(super) fn generate_cloudformation_spec(node: &NodeConfig, role: Option<NodeR
         // the node was never assigned would provision the wrong thing.
         .unwrap_or_else(|| "none".to_string());
     let client = sanitize_k8s_slug(&node.node_type.to_string());
-    let version = sanitize_image_tag(&node.runtime_version);
+    let image = placeholder_image(node);
     let safe_name = sanitize_k8s_slug(&node.name);
     let rpc_mapping = if node.rpc_port != 0 {
         format!(
@@ -257,7 +223,7 @@ Resources:
       Memory: '2048'
       ContainerDefinitions:
         - Name: {client}
-          Image: neonexus/{client}:{version}
+          Image: {image}
           Essential: true
           PortMappings:
             - ContainerPort: {p2p}
@@ -285,7 +251,7 @@ Outputs:
         role = yaml_quote(&role_slug),
         network = yaml_quote(&node.network.to_string()),
         client = client,
-        version = version,
+        image = image,
         p2p = node.p2p_port,
         rpc_mapping = rpc_mapping,
         rpc_output = rpc_output,
@@ -298,8 +264,7 @@ pub(super) fn generate_terraform_spec(node: &NodeConfig, role: Option<NodeRole>)
         // "none", not "observer": a generated manifest that names a real duty
         // the node was never assigned would provision the wrong thing.
         .unwrap_or_else(|| "none".to_string());
-    let client = sanitize_k8s_slug(&node.node_type.to_string());
-    let version = sanitize_image_tag(&node.runtime_version);
+    let image = placeholder_image(node);
     let safe_name = sanitize_hcl_ident(&node.name);
     let rpc_block = if node.rpc_port != 0 {
         format!(
@@ -327,7 +292,7 @@ resource "docker_volume" "{name}_data" {{
 
 resource "docker_container" "{name}" {{
   name  = "neonexus_{name}"
-  image = "neonexus/{client}:{version}"
+  image = "{image}"
   restart = "unless-stopped"
 
   ports {{
@@ -353,8 +318,7 @@ resource "docker_container" "{name}" {{
   }}
 }}"#,
         name = safe_name,
-        client = client,
-        version = version,
+        image = image,
         p2p = node.p2p_port,
         rpc_block = rpc_block,
         env_id = hcl_quote(&format!("NEONEXUS_NODE_ID={}", node.id)),
@@ -368,8 +332,7 @@ resource "docker_container" "{name}" {{
 pub fn generate_fleet_compose(nodes: &[NodeConfig]) -> String {
     let mut out = String::from("version: '3.8'\nservices:\n");
     for node in nodes {
-        let client = sanitize_k8s_slug(&node.node_type.to_string());
-        let version = sanitize_image_tag(&node.runtime_version);
+        let image = placeholder_image(node);
         let safe_name = sanitize_k8s_slug(&node.name);
         let rpc_port_line = if node.rpc_port != 0 {
             format!("\n      - \"{0}:{0}\"", node.rpc_port)
@@ -377,10 +340,9 @@ pub fn generate_fleet_compose(nodes: &[NodeConfig]) -> String {
             String::new()
         };
         out.push_str(&format!(
-            "  {name}:\n    image: neonexus/{client}:{version}\n    container_name: {name}\n    restart: unless-stopped\n    ports:\n      - \"{p2p}:{p2p}\"{rpc_port_line}\n    volumes:\n      - {name}-data:/data\n",
+            "  {name}:\n    image: {image}\n    container_name: {name}\n    restart: unless-stopped\n    ports:\n      - \"{p2p}:{p2p}\"{rpc_port_line}\n    volumes:\n      - {name}-data:/data\n",
             name = safe_name,
-            client = client,
-            version = version,
+            image = image,
             p2p = node.p2p_port,
             rpc_port_line = rpc_port_line,
         ));
@@ -421,7 +383,7 @@ pub fn generate_fleet_cloudformation_with_roles(
     let mut out = String::from("AWSTemplateFormatVersion: '2010-09-09'\nDescription: CloudFormation Cluster Manifest for NeoNexus Fleet\nResources:\n");
     for node in nodes {
         let client = sanitize_k8s_slug(&node.node_type.to_string());
-        let version = sanitize_image_tag(&node.runtime_version);
+        let image = placeholder_image(node);
         let safe_title = sanitize_cfn_logical_id(&node.name);
         let safe_name = sanitize_k8s_slug(&node.name);
         let role_slug = roles
@@ -437,11 +399,11 @@ pub fn generate_fleet_cloudformation_with_roles(
             String::new()
         };
         out.push_str(&format!(
-            "  {safe_title}Task:\n    Type: AWS::ECS::TaskDefinition\n    Properties:\n      Family: neonexus-{safe_name}\n      NetworkMode: awsvpc\n      RequiresCompatibilities: [FARGATE, EC2]\n      Cpu: '1024'\n      Memory: '2048'\n      ContainerDefinitions:\n        - Name: {client}\n          Image: neonexus/{client}:{version}\n          Essential: true\n          PortMappings:\n            - ContainerPort: {p2p}\n              HostPort: {p2p}\n              Protocol: tcp{rpc_mapping}\n          Environment:\n            - Name: NEONEXUS_NODE_ID\n              Value: {id}\n            - Name: NEONEXUS_ROLE\n              Value: {role}\n",
+            "  {safe_title}Task:\n    Type: AWS::ECS::TaskDefinition\n    Properties:\n      Family: neonexus-{safe_name}\n      NetworkMode: awsvpc\n      RequiresCompatibilities: [FARGATE, EC2]\n      Cpu: '1024'\n      Memory: '2048'\n      ContainerDefinitions:\n        - Name: {client}\n          Image: {image}\n          Essential: true\n          PortMappings:\n            - ContainerPort: {p2p}\n              HostPort: {p2p}\n              Protocol: tcp{rpc_mapping}\n          Environment:\n            - Name: NEONEXUS_NODE_ID\n              Value: {id}\n            - Name: NEONEXUS_ROLE\n              Value: {role}\n",
             safe_title = safe_title,
             safe_name = safe_name,
             client = client,
-            version = version,
+            image = image,
             p2p = node.p2p_port,
             rpc_mapping = rpc_mapping,
             id = yaml_quote(&node.id),
@@ -462,8 +424,7 @@ pub fn generate_fleet_terraform_with_roles(
 ) -> String {
     let mut out = String::from("# Terraform Fleet Cluster Manifest for NeoNexus\nterraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    docker = {\n      source  = \"kreuzwerker/docker\"\n      version = \"~> 3.0\"\n    }\n  }\n}\n");
     for node in nodes {
-        let client = sanitize_k8s_slug(&node.node_type.to_string());
-        let version = sanitize_image_tag(&node.runtime_version);
+        let image = placeholder_image(node);
         let safe_name = sanitize_hcl_ident(&node.name);
         let role_slug = roles
             .get(&node.id)
@@ -478,10 +439,9 @@ pub fn generate_fleet_terraform_with_roles(
             String::new()
         };
         out.push_str(&format!(
-            "\nresource \"docker_volume\" \"{name}_data\" {{\n  name = \"neonexus_{name}_data\"\n}}\n\nresource \"docker_container\" \"{name}\" {{\n  name  = \"neonexus_{name}\"\n  image = \"neonexus/{client}:{version}\"\n  restart = \"unless-stopped\"\n  ports {{\n    internal = {p2p}\n    external = {p2p}\n  }}{rpc_block}\n  volumes {{\n    volume_name    = docker_volume.{name}_data.name\n    container_path = \"/data\"\n  }}\n  env = [\n    {env_id},\n    {env_role},\n    {env_network},\n  ]\n}}\n",
+            "\nresource \"docker_volume\" \"{name}_data\" {{\n  name = \"neonexus_{name}_data\"\n}}\n\nresource \"docker_container\" \"{name}\" {{\n  name  = \"neonexus_{name}\"\n  image = \"{image}\"\n  restart = \"unless-stopped\"\n  ports {{\n    internal = {p2p}\n    external = {p2p}\n  }}{rpc_block}\n  volumes {{\n    volume_name    = docker_volume.{name}_data.name\n    container_path = \"/data\"\n  }}\n  env = [\n    {env_id},\n    {env_role},\n    {env_network},\n  ]\n}}\n",
             name = safe_name,
-            client = client,
-            version = version,
+            image = image,
             p2p = node.p2p_port,
             rpc_block = rpc_block,
             env_id = hcl_quote(&format!("NEONEXUS_NODE_ID={}", node.id)),

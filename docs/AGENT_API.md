@@ -559,7 +559,7 @@ Exports declarative Infrastructure-as-Code (IaC) specifications and cloud launch
 
 - **Auth**: Bearer token with `read_fleet` or active session
 - **Query Parameters**:
-  - `format`: `json` (Declarative instance spec), `k8s` (Kubernetes Pod YAML), `docker` (Docker shell script), `cli` (Reproducible CLI command), `cloudformation` (AWS CloudFormation YAML), `terraform` (HashiCorp Terraform HCL). Default: `json`. Unsupported values return `400 Bad Request`.
+  - `format`: `json` (Declarative instance spec), `k8s` (Kubernetes Pod YAML), `docker` (Docker shell script), `cloudformation` (CloudFormation YAML), `terraform` (Terraform HCL). Default: `json`. Unsupported values return `400 Bad Request`. Container manifests reference `registry.example.invalid/neonexus/...` as a placeholder image the operator must build and publish; these are starter templates, not applied deployments.
 - **Response Code**: `200 OK`
 - **Headers**:
   - `Content-Type`: `application/json`, `application/x-yaml`, `text/x-shellscript`, or `application/x-tf`
