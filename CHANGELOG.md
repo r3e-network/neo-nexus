@@ -957,14 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent could not read the workspace operational policies.** Watchdog
-  restart, RPC health monitor, observation budget and runtime upgrade
-  policies were visible only on Settings, so a copilot could not explain why
-  a node restarted, when the next probe runs or whether upgrades have a
-  maintenance window. The new `get_workspace_policies` tool returns them
-  from stored state, failing rather than substituting defaults; extra
-  arguments are refused and a confined credential is neither offered nor
-  allowed to call it.
+- **A workspace alert report called a node-scoped policy enabled.** When the
+  alert route named specific nodes, the workspace-level report still read
+  `enabled: true`, marked every key event kind covered and said all were
+  included, though workspace events are not routed by such a policy. It now
+  treats a workspace event as outside a node-scoped route, names why and
+  leaves coverage false while the listed node keeps its enabled view.
 
 ### Removed
 

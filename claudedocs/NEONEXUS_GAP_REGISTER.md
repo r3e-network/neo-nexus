@@ -155,6 +155,20 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and third round
+
+* **A workspace alert report called a node-scoped policy enabled.** With the
+  alert route narrowed to named nodes, `alert_status::report(repo, None)`
+  read `enabled: true`, marked every key event kind covered and said they
+  were all included even though workspace events are not routed by such a
+  policy; only the scope text hinted otherwise. `selected` now treats a
+  workspace event as outside a node-scoped route and the scope text is
+  chosen first, so the workspace report reports disabled and uncovered while
+  listed nodes stay enabled and other nodes stay out of scope.
+* **One unit test pins it**: a policy narrowed to node a reports disabled,
+  uncovered and the named scope message at workspace level, enabled and
+  covered for a, and disabled with the out-of-scope message for b. Reverting
+  the guard or the branch order fails the assertions.
 ### Closed in the three hundred and second round
 
 * **An agent could not read the workspace operational policies.** Watchdog
@@ -976,15 +990,3 @@ Nothing in them is open work.
   the approval, the refusal reply names the missing entry and the journal
   holds only the approval. Reverted to the discarded write, the reply lacks
   the warning and the test fails.
-### Closed in the two hundred and forty-second round
-
-* **The first monitor reading showed an unmeasured CPU percentage.** A cold
-  page served before the first supervision tick built its snapshot from one
-  `sysinfo` refresh; a single refresh only establishes a baseline, so the CPU
-  figure was the since-boot average on Linux and zero on macOS. The store now
-  takes its first reading through `MetricsCollector::refresh_settled`, two
-  readings a minimum interval apart, the same settle the one-shot CLI sampler
-  already used; later readings still come from the supervision tick.
-* **One unit test pins it**: a collector reading counter shows the first store
-  snapshot took two host readings rather than one. Reverted to a single
-  refresh, the counter reads one and the test fails.

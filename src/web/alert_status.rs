@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 fn selected(p: &AlertRoutingPolicy, id: Option<&str>) -> bool {
     p.enabled
         && p.webhook_url.is_some()
-        && (p.node_ids.is_empty() || id.is_none_or(|n| p.node_ids.iter().any(|v| v == n)))
+        && (p.node_ids.is_empty() || id.is_some_and(|n| p.node_ids.iter().any(|v| v == n)))
 }
 fn coverage(p: &AlertRoutingPolicy, id: Option<&str>, kind: EventKind) -> bool {
     selected(p, id) && (p.kinds.is_empty() || p.kinds.contains(&kind))
@@ -35,10 +35,10 @@ pub(crate) fn report(repo: &Repository, node: Option<&str>) -> Result<Value> {
         "未启用外部投递，仍可查本地事件"
     } else if p.webhook_url.is_none() {
         "缺少有效接收端"
-    } else if !enabled {
-        "当前节点不在投递范围内"
     } else if node.is_none() && !p.node_ids.is_empty() {
         "仅投递指定节点，工作区级事件不投递"
+    } else if !enabled {
+        "当前节点不在投递范围内"
     } else {
         "已启用"
     };

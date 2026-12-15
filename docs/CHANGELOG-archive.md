@@ -709,6 +709,14 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   without destinations, response bodies or raw messages; extra arguments
   are refused and a confined credential is neither offered nor allowed to
   call it.
+- **An agent could not read the workspace operational policies.** Watchdog
+  restart, RPC health monitor, observation budget and runtime upgrade
+  policies were visible only on Settings, so a copilot could not explain why
+  a node restarted, when the next probe runs or whether upgrades have a
+  maintenance window. The new `get_workspace_policies` tool returns them
+  from stored state, failing rather than substituting defaults; extra
+  arguments are refused and a confined credential is neither offered nor
+  allowed to call it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

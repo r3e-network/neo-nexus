@@ -362,3 +362,51 @@ fn upgrading_an_active_v20_route_only_enqueues_future_events() -> Result<()> {
     assert_eq!(migrated.claim_alert(101)?.unwrap().event.id, new.id);
     Ok(())
 }
+
+#[test]
+fn workspace_alert_report_does_not_call_a_node_scoped_policy_enabled() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let repo = Repository::open(dir.path().join("db"))?;
+    let mut p = policy("http://127.0.0.1:1/scoped");
+    p.node_ids = vec!["a".into()];
+    repo.save_alert_routing_policy(p)?;
+    let workspace = crate::web::alert_status::report(&repo, None)?;
+    assert_eq!(workspace["enabled"], false, "{workspace}");
+    assert_eq!(
+        workspace["kind_scope"]["node-health-changed"], false,
+        "{workspace}"
+    );
+    assert!(
+        workspace["summary"]
+            .as_str()
+            .is_some_and(|text| text.contains("仅投递指定节点，工作区级事件不投递")),
+        "{workspace}"
+    );
+    assert!(
+        !workspace["summary"]
+            .as_str()
+            .is_some_and(|text| text.contains("均已纳入")),
+        "{workspace}"
+    );
+    let covered = crate::web::alert_status::report(&repo, Some("a"))?;
+    assert_eq!(covered["enabled"], true, "{covered}");
+    assert_eq!(
+        covered["kind_scope"]["node-health-changed"], true,
+        "{covered}"
+    );
+    assert!(
+        covered["summary"]
+            .as_str()
+            .is_some_and(|text| text.contains("均已纳入")),
+        "{covered}"
+    );
+    let outside = crate::web::alert_status::report(&repo, Some("b"))?;
+    assert_eq!(outside["enabled"], false, "{outside}");
+    assert!(
+        outside["summary"]
+            .as_str()
+            .is_some_and(|text| text.contains("当前节点不在投递范围内")),
+        "{outside}"
+    );
+    Ok(())
+}

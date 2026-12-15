@@ -613,3 +613,16 @@ Nothing in this archive is open work; earlier closures stay in
   create, toggle, update and delete all name the missing entry and each change
   takes effect, leaving the list empty after the deletion. Reverted to
   dropping the note, the create flash assertion fails.
+
+### Closed in the two hundred and forty-second round
+
+* **The first monitor reading showed an unmeasured CPU percentage.** A cold
+  page served before the first supervision tick built its snapshot from one
+  `sysinfo` refresh; a single refresh only establishes a baseline, so the CPU
+  figure was the since-boot average on Linux and zero on macOS. The store now
+  takes its first reading through `MetricsCollector::refresh_settled`, two
+  readings a minimum interval apart, the same settle the one-shot CLI sampler
+  already used; later readings still come from the supervision tick.
+* **One unit test pins it**: a collector reading counter shows the first store
+  snapshot took two host readings rather than one. Reverted to a single
+  refresh, the counter reads one and the test fails.
