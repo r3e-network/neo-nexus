@@ -157,6 +157,15 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and thirty-fourth round
+
+* **An unknown wallet usage filter was silently ignored.** The Wallets page
+  turned any used value other than yes/true/no/false into no filter, so a
+  mistyped URL listed every profile while the select showed no chosen value.
+  An unknown value now shows a warning naming it and the accepted forms, and
+  lists no profile, matching the instance list and Alerts page behaviour.
+* **One web test pins it**: asking for used=bogus shows the warning naming the
+  value and the accepted forms.
 ### Closed in the three hundred and thirty-third round
 
 * **An unknown alert delivery status filter was silently ignored.** The Alerts

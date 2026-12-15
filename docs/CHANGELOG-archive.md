@@ -918,6 +918,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   visit. `ConfigContextSource::with_fleet_context` now takes those maps and
   `expected_config_context_with_parts` builds the same context without
   re-reading them, while existing per-node callers keep their lookup.
+- **An unknown alert delivery status filter was silently ignored.** The
+  Alerts page passed `?status=` straight to a helper that turned anything
+  other than delivered, failed or skipped into no filter, so a mistyped URL
+  showed every delivery while the filter form offered no value. An unknown
+  filter now renders a warning naming the value and lists no delivery,
+  matching how the instance list treats unknown filters.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -967,27 +973,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   the status endpoint returns every field unknown and keeps the database
   detail in the log, the toggle says nothing was changed, and the form
   leaves the association alone and names it in the flash.
-- **A workspace archive no longer drops the agent and the procedures it was
-  taken with.** `node_hermes_agents` and `hermes_skills` were not carried by
-  the backup schema at all, so an operator who enrolled a copilot, let it
-  write down procedures, exported a workspace and restored it after a disk
-  loss got the fleet back with the copilot silently un-enrolled and everything
-  it had been taught erased — and the import summary reported the nodes and
-  plugin states as fully restored, because no counter existed that could come
-  back zero. Archives are now schema 8 and carry each node's agent
-  registration and stored procedures, and the export summary, the validation
-  summary, the import summary, the CLI text and the restore confirmation page
-  all count them. The one thing an archive records and never restores is the
-  autonomous-healing grant: an agent comes back without the authority to
-  restart or stop a node until an operator grants it again on the restored
-  workspace, and the summary reports how many grants were withheld. The
-  heartbeat and the agent version the archive recorded are not restored
-  either: they are reports from an agent the restored workspace has never
-  heard from, and the instance page reads both as measurements it took. An
-  archive whose procedures collide — one id under two nodes, or two names on
-  one node that differ only in case — is refused before anything is written,
-  rather than failing inside the restore on a constraint error that names
-  nothing an operator can act on.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

@@ -196,6 +196,20 @@ fn render_body(
     import: Option<(&WalletImportDraft, &FieldErrors)>,
     validation: Option<&WalletValidationPreview>,
 ) -> String {
+    let usage_invalid =
+        bindings.is_some() && !params.used.trim().is_empty() && tri_state(&params.used).is_none();
+    let filter_problem = if usage_invalid {
+        html::notice(
+            "warn",
+            &format!(
+                "The wallet usage filter '{}' is not one this build knows (yes/true for in use, no/false for not in use), so no profile is listed.",
+                params.used.trim()
+            ),
+        )
+    } else {
+        String::new()
+    };
+    let visible: &[NeoWalletProfile] = if usage_invalid { &[] } else { visible };
     format!(
         r#"<h1>Wallets</h1>
 <div style="display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap; margin-bottom:24px;">
@@ -203,6 +217,7 @@ fn render_body(
 {validate_form}
 </div>
 {validation_panel}
+{filter_problem}
 {binding_notice}
 {tiles}
 {filters}
@@ -211,6 +226,7 @@ fn render_body(
         import_form = render_import_form(import),
         validate_form = render_validate_form(validation.map(|v| v.file_path.as_str()).unwrap_or("")),
         validation_panel = validation.map_or_else(String::new, render_validation_panel),
+        filter_problem = filter_problem,
         binding_notice = if bindings.is_none() {
             html::notice(
                 "warn",

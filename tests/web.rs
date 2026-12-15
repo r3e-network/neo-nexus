@@ -22344,3 +22344,21 @@ fn an_unknown_alert_delivery_status_filter_is_reported() {
     );
     assert!(page.contains("delivered, failed, skipped"), "{page}");
 }
+#[test]
+fn an_unknown_wallet_usage_filter_is_reported() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let page = get_page(&http, &session, &format!("{base}/wallets?used=bogus"))
+        .into_string()
+        .expect("wallets page");
+    assert!(
+        page.contains("wallet usage filter &#39;bogus&#39; is not one this build knows"),
+        "an unknown usage filter must be reported, not ignored: {page}"
+    );
+    assert!(
+        page.contains("yes/true for in use, no/false for not in use"),
+        "{page}"
+    );
+}

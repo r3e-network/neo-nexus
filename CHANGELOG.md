@@ -957,12 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An unknown alert delivery status filter was silently ignored.** The
-  Alerts page passed `?status=` straight to a helper that turned anything
-  other than delivered, failed or skipped into no filter, so a mistyped URL
-  showed every delivery while the filter form offered no value. An unknown
-  filter now renders a warning naming the value and lists no delivery,
-  matching how the instance list treats unknown filters.
+- **An unknown wallet usage filter was silently ignored.** The Wallets page
+  turned any `?used=` value other than yes/true/no/false into no filter, so a
+  mistyped URL listed every profile while the select showed no chosen value.
+  An unknown value now shows a warning naming it and the accepted forms, and
+  lists no profile, matching the instance list and Alerts page behaviour.
 
 ### Removed
 
