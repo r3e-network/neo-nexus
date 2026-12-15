@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Removing a plugin package checks its installation record before deleting
+  anything.** The removal path folded a failed `list_plugin_installations` read
+  into "no record", deleted the package from the node's `Plugins` tree, then
+  failed to delete the unreadable record and left the managed upload archive
+  behind without explaining the read failure. A failed record read now refuses
+  the removal before touching the files and names the database error.
 - **A neo-cli runtime-root check that cannot resolve a path no longer reports a
   mismatch.** `check_neo_cli_signing_runtime_root` fell back to the raw path
   when canonicalizing the binary or the node working directory failed, so a
@@ -944,23 +950,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   who asked and why under `agent-action-executed`, which the breaker does
   not count, so one action is one unit and the journal still says which
   credential did it.
-- **A console that cannot read an instance agent association no longer
-  reports a state it never saw.** Five paths folded a failed read of
-  `node_hermes_agents` into a definite answer. The MCP surface refused with
-  "the guest agent is not enabled", so an operator went to enrol an agent
-  that was already enrolled; the heartbeat answered `autonomous_healing:
-  false` after the beat had been stored, so an agent told its operator that
-  self-healing had been taken away; `GET /api/nodes/{id}/agent` answered
-  `enrolled: false` to a credential that may be a third-party model; the
-  healing toggle told an operator to enrol an agent first; and saving the
-  node form with the agent box ticked wrote a *fresh* enrolment over an
-  association it had failed to read, dropping the healing grant, the last
-  heartbeat and the reported version under a banner that said the node was
-  updated. Each now says what it could not read: the MCP surface answers
-  `-32000`, the heartbeat reports `status: recorded` with the grant null,
-  the status endpoint returns every field unknown and keeps the database
-  detail in the log, the toggle says nothing was changed, and the form
-  leaves the association alone and names it in the flash.
 
 ### Removed
 

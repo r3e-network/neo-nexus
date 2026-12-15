@@ -663,6 +663,18 @@ Nothing in them is open work.
   managed config and requires `ApplicationConfiguration.Consensus.Enabled`
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
+### Closed in the hundred and seventy-second round
+
+* **A plugin package removal ran before its installation record could be read.**
+  `src/web/pages/plugins.rs` folded a failed `list_plugin_installations` read
+  into "no managed source", deleted the package directory, then failed to delete
+  the record and left the managed upload archive behind. A failed read now
+  refuses with "not removed: plugin installation record could not be read",
+  before any file is touched.
+* **One web test pins it**: dropping the installation table and posting the
+  removal keeps the package file and archive and shows the read failure.
+  Reverted to the old `.ok()` fold, the package directory is deleted and the
+  test fails.
 ### Closed in the hundred and seventy-first round
 
 * **A neo-cli runtime-root check reported a path it could not resolve as a root

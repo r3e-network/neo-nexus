@@ -10,6 +10,23 @@ These entries were written for the unreleased line and moved here verbatim
 so [CHANGELOG.md](../CHANGELOG.md) stays within the maintenance-file size
 limit; the newest unreleased entries stay in that file.
 
+- **A console that cannot read an instance agent association no longer
+  reports a state it never saw.** Five paths folded a failed read of
+  `node_hermes_agents` into a definite answer. The MCP surface refused with
+  "the guest agent is not enabled", so an operator went to enrol an agent
+  that was already enrolled; the heartbeat answered `autonomous_healing:
+  false` after the beat had been stored, so an agent told its operator that
+  self-healing had been taken away; `GET /api/nodes/{id}/agent` answered
+  `enrolled: false` to a credential that may be a third-party model; the
+  healing toggle told an operator to enrol an agent first; and saving the
+  node form with the agent box ticked wrote a *fresh* enrolment over an
+  association it had failed to read, dropping the healing grant, the last
+  heartbeat and the reported version under a banner that said the node was
+  updated. Each now says what it could not read: the MCP surface answers
+  `-32000`, the heartbeat reports `status: recorded` with the grant null,
+  the status endpoint returns every field unknown and keeps the database
+  detail in the log, the toggle says nothing was changed, and the form
+  leaves the association alone and names it in the flash.
 - **A workspace archive no longer drops the agent and the procedures it was
   taken with.** `node_hermes_agents` and `hermes_skills` were not carried by
   the backup schema at all, so an operator who enrolled a copilot, let it

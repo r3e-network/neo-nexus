@@ -306,12 +306,20 @@ pub async fn remove_package(
             )
         }
     };
-    let managed_source = state
-        .workspace
-        .list_plugin_installations(&node.id)
-        .ok()
-        .and_then(|rows| rows.into_iter().find(|row| row.plugin_id == plugin_id))
-        .map(|row| row.source_path);
+    let managed_source = match state.workspace.list_plugin_installations(&node.id) {
+        Ok(rows) => rows
+            .into_iter()
+            .find(|row| row.plugin_id == plugin_id)
+            .map(|row| row.source_path),
+        Err(error) => {
+            return plugins_flash(
+                &node_id,
+                html::Flash::danger(format!(
+                    "not removed: plugin installation record could not be read: {error}"
+                )),
+            )
+        }
+    };
     let removal = match PluginPackageManager::remove(&node, plugin_id, &work_dir) {
         Ok(removal) => removal,
         Err(error) => {

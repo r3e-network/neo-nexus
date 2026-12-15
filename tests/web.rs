@@ -11472,6 +11472,85 @@ fn a_plugin_package_is_removed_only_when_it_is_out_of_the_launch_configuration()
     assert!(location.contains("not%20removed"), "{location}");
 }
 
+/// The installation record is read before the package directory is touched,
+/// because the record names the managed upload archive that must be cleaned up
+/// with it. A failed read used to look like "no record", so the files were
+/// deleted, the record deletion then failed, and the archive stayed behind with
+/// no explanation of what had gone wrong.
+#[test]
+fn a_plugin_package_is_not_deleted_when_its_installation_record_cannot_be_read() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo
+        .create_node(NewNode {
+            name: "pkg-unreadable-node".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32732,
+            p2p_port: 32733,
+            ws_port: None,
+        })
+        .expect("node");
+    let work_dir = neo_nexus::types::node_workspace_path(
+        server.db_path.parent().expect("root").join("nodes"),
+        &node.id,
+    )
+    .expect("work dir");
+    let package_dir = work_dir.join("Plugins").join("RpcServer");
+    std::fs::create_dir_all(&package_dir).expect("mkdir package");
+    std::fs::write(package_dir.join("RpcServer.dll"), b"assembly").expect("write assembly");
+    let upload_dir = server.state.workspace_child_dir("plugin-uploads");
+    std::fs::create_dir_all(&upload_dir).expect("mkdir uploads");
+    let uploaded_archive = upload_dir.join("plugin-unreadable-record.zip");
+    std::fs::write(&uploaded_archive, b"archive").expect("write archive");
+    repo.upsert_plugin_installation(&neo_nexus::plugins::PluginInstallation {
+        node_id: node.id.clone(),
+        plugin_id: neo_nexus::catalog::PluginId::RpcServer,
+        installed_path: package_dir.clone(),
+        manifest_path: package_dir.join(".neonexus").join("manifest.json"),
+        source_path: uploaded_archive.clone(),
+        sha256: "ab".repeat(32),
+        package_bytes: 8,
+        installed_files: 1,
+        expanded_bytes: 8,
+        installed_at_unix: 1_760_000_000,
+    })
+    .expect("record");
+    drop(repo);
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute_batch("DROP TABLE plugin_installations;")
+        .expect("drop the installation table");
+
+    let url = format!("{base}/plugins/{}/packages/RpcServer/remove", node.id);
+    let refused = post_form_as(&http, &session, &url, "");
+    assert_eq!(refused.status(), 303);
+    let location = refused.header("location").unwrap_or_default().to_string();
+    assert!(location.contains("not%20removed"), "{location}");
+    let page = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("plugins page");
+    assert!(
+        page.contains("plugin installation record could not be read"),
+        "{page}"
+    );
+    assert!(
+        package_dir.join("RpcServer.dll").is_file(),
+        "a failed record read must not delete the package"
+    );
+    assert!(
+        uploaded_archive.is_file(),
+        "a failed record read must not remove the managed archive"
+    );
+}
+
 /// A package record whose files are gone must not render as installed.
 ///
 /// The record is written once, at install time, and nothing re-checks it, so a
