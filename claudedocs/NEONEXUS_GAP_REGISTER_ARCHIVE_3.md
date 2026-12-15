@@ -9,6 +9,23 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and ninety-third round
+
+* **Workspace backups dropped every node's inspection source and identity
+  witness.** Both bindings live in their own tables, so an archive restored a
+  workspace whose identity checks silently fell back to trusting the node's own
+  RPC while the summary reported everything restored. `NodeBackup` now carries
+  defaulted `inspection_source` and `identity_witness` blocks (legacy archives
+  still load), export reads them, restore clears the old rows before node
+  updates and writes or clears them after all nodes exist, and validation
+  refuses unknown, self-referencing, shared or chain-mismatched sources; the
+  summaries and confirmation page count both.
+* **Three domain tests pin it**: both bindings survive a snapshot and import
+  round trip with their chain identity and generation and are counted; a legacy
+  archive without the fields validates and clears the overwritten bindings; and
+  unknown, self-referencing, shared or chain-mismatched sources are refused
+  with the node named. Reverted to skipping the restore write, two tests fail.
+
 ### Closed in the hundred and ninety-second round
 
 * **Workspace backups dropped every registered NeoFS monitor.** Monitors live

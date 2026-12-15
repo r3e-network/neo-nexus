@@ -671,6 +671,17 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and nineteenth round
+
+* **A local wallet password changed after startup was accepted for native
+  node configuration.** `native_service_wallet` re-read the password file and
+  returned it without proving it still unlocked the pinned NEP-6 account, so a
+  wrong or stale password was written into a node's config and only failed
+  when the node started; the neo-rs path already re-decrypted and compared the
+  key. Both paths now decrypt the pinned account and require the same key,
+  and the password must not contain a character a node config cannot carry.
+* **One unit test pins it**: after the password file is changed the handoff is
+  refused with the reason; restoring the password makes it succeed again.
 ### Closed in the two hundred and eighteenth round
 
 * **A minted or rotated caller token disappeared when the inventory read failed.**
@@ -981,20 +992,3 @@ Nothing in them is open work.
   are refused; and a legacy archive keeps target sources while a node conflict
   with a kept network is refused before any write. Reverted to skipping the
   restore write, all three fail.
-
-### Closed in the hundred and ninety-third round
-
-* **Workspace backups dropped every node's inspection source and identity
-  witness.** Both bindings live in their own tables, so an archive restored a
-  workspace whose identity checks silently fell back to trusting the node's own
-  RPC while the summary reported everything restored. `NodeBackup` now carries
-  defaulted `inspection_source` and `identity_witness` blocks (legacy archives
-  still load), export reads them, restore clears the old rows before node
-  updates and writes or clears them after all nodes exist, and validation
-  refuses unknown, self-referencing, shared or chain-mismatched sources; the
-  summaries and confirmation page count both.
-* **Three domain tests pin it**: both bindings survive a snapshot and import
-  round trip with their chain identity and generation and are counted; a legacy
-  archive without the fields validates and clears the overwritten bindings; and
-  unknown, self-referencing, shared or chain-mismatched sources are refused
-  with the node named. Reverted to skipping the restore write, two tests fail.

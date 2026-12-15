@@ -147,6 +147,18 @@ fn native_node_wallet_material_is_rechecked_and_debug_redacted() {
     assert_eq!(runtime.password.as_deref(), Some(PASSWORD));
     assert!(!format!("{runtime:?}").contains(PASSWORD));
 
+    // A password file changed after startup must fail here, not in a node that
+    // was launched with it.
+    fs::write(&fixture.password_path, "wrong password\n").expect("replace password");
+    restrict(&fixture.password_path);
+    let error = signer
+        .native_service_wallet()
+        .expect_err("a changed password must fail closed");
+    assert!(error.to_string().contains("no longer unlocks"), "{error}");
+    fs::write(&fixture.password_path, format!("{PASSWORD}\n")).expect("restore password");
+    restrict(&fixture.password_path);
+    assert!(signer.native_service_wallet().is_ok());
+
     fs::write(&fixture.wallet_path, b"{}").expect("replace wallet");
     assert!(signer.native_service_wallet().is_err());
 }

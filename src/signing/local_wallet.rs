@@ -134,7 +134,24 @@ impl LocalWalletSigner {
     /// [`ServiceWallet`].
     pub fn native_service_wallet(&self) -> Result<ServiceWallet> {
         self.checked_private_key()?;
+        let wallet = read_wallet_pinned(&self.config.wallet_path, &self.wallet_sha256)?;
+        let account = selected_account(&wallet.document, self.config.account.as_deref())?;
         let password = read_password(&self.config.password_file)?;
+        anyhow::ensure!(
+            !password.contains('\0'),
+            "the wallet password contains a character a node configuration cannot carry"
+        );
+        // The password file is re-read here, and it can go stale after startup.
+        // Writing a password that no longer unlocks the pinned account into a
+        // node's configuration used to succeed and only failed when the node
+        // tried to start, so the same proof the neo-rs path performs is applied
+        // before any password is handed out.
+        let key = decrypt_nep2(&account.encrypted_key, password.as_str(), account.scrypt)
+            .context("the password file no longer unlocks the selected local wallet account")?;
+        anyhow::ensure!(
+            *key == *self.secret.private_key,
+            "the password file now unlocks a different local wallet account; re-pin the wallet before starting a node"
+        );
         Ok(
             ServiceWallet::at(self.config.wallet_path.to_string_lossy().into_owned())
                 .unlocked_with(password.as_str()),

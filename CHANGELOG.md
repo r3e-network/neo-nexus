@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A minted caller token now survives a failed inventory read.** Creating or
-  rotating a caller answered with a one-time token; when the inventory read
-  that followed failed, the page dropped the token and showed only the failure
-  — after a rotation the previous token was already dead, losing the caller's
-  only credential. The failure page now keeps the token and shown-once notice.
+- **A local wallet's password is re-checked before a node is pointed at it.**
+  The native-service path handed a password file's current contents to node
+  configuration without proving it still unlocked the pinned account, so a
+  changed file was written and only failed when the node started. The password
+  must now decrypt the pinned account and match the key held since startup.
 
 ### Removed
 
