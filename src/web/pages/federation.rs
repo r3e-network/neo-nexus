@@ -64,16 +64,36 @@ fn render_body(state: &WebState, params: &FederationQuery) -> anyhow::Result<Str
             read_probe(profile, record, policy, now_unix),
         );
     }
-    let filter = RemoteServerProfileFilter::new(tri_state(&params.enabled), params.q.trim());
-    let visible = filter_remote_server_profiles(&profiles, &filter);
+    let requested_enabled = params.enabled.trim();
+    let wanted_enabled = tri_state(requested_enabled);
+    let enabled_problem = if !requested_enabled.is_empty() && wanted_enabled.is_none() {
+        html::notice(
+            "warn",
+            &format!(
+                "The federation enabled filter '{requested_enabled}' is not one this build knows (yes/true for enabled, no/false for disabled), so no server is listed."
+            ),
+        )
+    } else {
+        String::new()
+    };
+    let visible = if enabled_problem.is_empty() {
+        filter_remote_server_profiles(
+            &profiles,
+            &RemoteServerProfileFilter::new(wanted_enabled, params.q.trim()),
+        )
+    } else {
+        Vec::new()
+    };
     Ok(format!(
         r#"<h1>Federation</h1>
 {monitor_note}
+{enabled_problem}
 {tiles}
 {filters}
 {table}
 {add_form}"#,
         add_form = add_form(),
+        enabled_problem = enabled_problem,
         monitor_note = if policy.enabled {
             String::new()
         } else {

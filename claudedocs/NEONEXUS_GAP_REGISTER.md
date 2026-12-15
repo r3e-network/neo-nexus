@@ -157,6 +157,15 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and thirty-sixth round
+
+* **An unknown federation enabled filter was silently ignored.** The
+  Federation page turned any enabled value other than yes/true/no/false into
+  no filter, showing every server while the select showed no chosen value. An
+  unknown value now renders a warning naming it and the accepted forms, and
+  lists no server, matching the instance list, Alerts and Wallets pages.
+* **One web test pins it**: asking for enabled=bogus shows the warning naming
+  the value and the accepted forms.
 ### Closed in the three hundred and thirty-fifth round
 
 * **Federation reads fetched each server latest probe separately.** The
@@ -980,16 +989,3 @@ Nothing in them is open work.
   states the confirmation remains valid and never calls it expired, and the
   assistant page still offers the same nonce and approval. Rendering the kept
   refusal as spent, the assertion fails.
-### Closed in the two hundred and seventy-fourth round
-
-* **A mistyped assistant fee or approval consumed the reviewed preview.** The
-  signing endpoint took and removed the single-use confirmation before
-  validating the posted approval and fee, so one typo returned a generic
-  refusal and forced a fresh preview. Validation now runs before any signer is
-  asked; on refusal the flow is restored to the conversation and the page
-  shows the redacted reason, while an actual sign or submit failure still
-  spends the confirmation. Both refusal paths share one failure page.
-* **One web test pins it**: signing a reviewed vote with the wrong fee answers
-  conflict with the fee mismatch named, and the assistant page still offers
-  the same nonce and approval for a corrected retry. Not restoring the flow,
-  the page assertion fails.

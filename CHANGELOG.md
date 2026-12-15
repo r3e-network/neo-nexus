@@ -957,12 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Federation reads fetched each server's latest probe separately.** The
-  Federation page and `get_federation_status` asked for one server's newest
-  probe per peer, paying a database connection each time. One indexed query
-  now returns the latest probe per server keyed by server id, ordered like
-  the single-server query so a time tie picks the newer row, and both
-  callers read from that map.
+- **An unknown federation enabled filter was silently ignored.** The
+  Federation page turned any `?enabled=` value other than yes/true/no/false
+  into no filter, showing every server while the select showed no chosen
+  value. An unknown value now renders a warning naming it and the accepted
+  forms, and lists no server, matching the instance list, Alerts and Wallets
+  pages.
 
 ### Removed
 

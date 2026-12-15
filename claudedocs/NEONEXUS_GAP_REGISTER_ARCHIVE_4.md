@@ -422,3 +422,17 @@ Nothing in this archive is open work; earlier closures stay in
   the engine without rebuilding it, and a directly constructed engine still
   reports its own empty snapshot. Ignoring the shared source, the assertion
   fails.
+
+### Closed in the two hundred and seventy-fourth round
+
+* **A mistyped assistant fee or approval consumed the reviewed preview.** The
+  signing endpoint took and removed the single-use confirmation before
+  validating the posted approval and fee, so one typo returned a generic
+  refusal and forced a fresh preview. Validation now runs before any signer is
+  asked; on refusal the flow is restored to the conversation and the page
+  shows the redacted reason, while an actual sign or submit failure still
+  spends the confirmation. Both refusal paths share one failure page.
+* **One web test pins it**: signing a reviewed vote with the wrong fee answers
+  conflict with the fee mismatch named, and the assistant page still offers
+  the same nonce and approval for a corrected retry. Not restoring the flow,
+  the page assertion fails.

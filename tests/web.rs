@@ -22362,3 +22362,21 @@ fn an_unknown_wallet_usage_filter_is_reported() {
         "{page}"
     );
 }
+#[test]
+fn an_unknown_federation_enabled_filter_is_reported() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let page = get_page(&http, &session, &format!("{base}/federation?enabled=bogus"))
+        .into_string()
+        .expect("federation page");
+    assert!(
+        page.contains("federation enabled filter &#39;bogus&#39; is not one this build knows"),
+        "an unknown enabled filter must be reported, not ignored: {page}"
+    );
+    assert!(
+        page.contains("yes/true for enabled, no/false for disabled"),
+        "{page}"
+    );
+}

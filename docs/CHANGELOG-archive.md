@@ -929,6 +929,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   mistyped URL listed every profile while the select showed no chosen value.
   An unknown value now shows a warning naming it and the accepted forms, and
   lists no profile, matching the instance list and Alerts page behaviour.
+- **Federation reads fetched each server's latest probe separately.** The
+  Federation page and `get_federation_status` asked for one server's newest
+  probe per peer, paying a database connection each time. One indexed query
+  now returns the latest probe per server keyed by server id, ordered like
+  the single-server query so a time tie picks the newer row, and both
+  callers read from that map.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
