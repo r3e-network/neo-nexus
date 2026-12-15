@@ -31,6 +31,20 @@ fn chat_and_hermes_version_plans_detect_replaced_files_and_stale_confirmations()
     };
     let first = package("first-rs", "0.20.0");
     let next = package("next-rs", "0.24.0");
+    let foreign = RuntimeInstallation {
+        package_id: "foreign-go".into(),
+        label: "foreign-go".into(),
+        node_type: NodeType::NeoGo,
+        version: "0.122.0".into(),
+        platform: RuntimePlatform::current(),
+        binary_path: server.db_path.with_file_name("foreign-local-path"),
+        sha256: neo_nexus::snapshots::sha256_bytes(b"foreign-go"),
+        bytes: 10,
+        installed_at_unix: 1,
+        signature_verified: false,
+        signer_public_key: None,
+    };
+    repo.upsert_runtime_installation(&foreign).unwrap();
     let now = || repo.node_by_name_or_id(&id).unwrap().runtime_version;
     let preview = chat.ask("预览版本切换 first-rs");
     assert!(preview.contains(&first.sha256) && preview.contains("本机登记相符"));
@@ -60,12 +74,33 @@ fn chat_and_hermes_version_plans_detect_replaced_files_and_stale_confirmations()
             mcp_call(&chat.http, &server.base_url, &id, &token, &body.to_string());
         assert_eq!(status, 200);
         assert!(!reply.contains("private-local-path"));
+        assert!(!reply.contains("foreign-local-path"));
         serde_json::from_str::<Value>(&reply).unwrap()["result"]["structuredContent"].clone()
     };
     assert!(tool("get_upgrade_review", json!({}))["review"].is_null());
     let report = tool("get_runtime_history", json!({}));
     assert_eq!(report["changes"].as_array().unwrap().len(), 2);
     assert_eq!(report["current"]["sha256"], next.sha256);
+    let compatible = report["compatible_installations"]
+        .as_array()
+        .expect("compatible installations are listed");
+    assert_eq!(compatible.len(), 2, "{report}");
+    let ids = compatible
+        .iter()
+        .map(|package| package["package_id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        ids.contains(&"first-rs") && ids.contains(&"next-rs"),
+        "{report}"
+    );
+    assert!(!ids.contains(&"foreign-go"), "{report}");
+    let next_row = compatible
+        .iter()
+        .find(|package| package["package_id"] == "next-rs")
+        .expect("the current package is listed");
+    assert_eq!(next_row["version"], "0.24.0", "{next_row}");
+    assert_eq!(next_row["sha256"], next.sha256, "{next_row}");
+    assert_eq!(next_row["currently_bound"], true, "{next_row}");
     assert_eq!(
         tool("plan_runtime_change", json!({"rollback":true}))["target"]["sha256"],
         first.sha256

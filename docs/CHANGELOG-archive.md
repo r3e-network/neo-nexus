@@ -562,6 +562,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   deleted with it, and changing a route dropped the inline comment on the route
   line. Removal now stops at the last key of the table and route replacement
   keeps its inline comment.
+- **An agent can read the loaded signer backends and routes.** A copilot could
+  see only the backend bound to its own node, so it could not say which backends
+  are loaded, which serves the console or public relay route, or what a backend
+  can sign. `get_signer_profiles` now lists each profile's id, label, kind,
+  route roles, single key id and signing capabilities, with no path, endpoint
+  or credential; a confined credential is refused.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

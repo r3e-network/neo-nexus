@@ -663,7 +663,7 @@ node even when an independent N3 reader supplies public chain evidence.
 | `get_consensus_monitor` | Node | Last automatic result, freshness, most recent verified window and unresolved failures |
 | `get_alert_status` | Node | Read delivery coverage, queue depth, receiver cooldown, next retry and latest outcomes by event ID. Confined tokens see only their node. No destination, payload or response body is returned. |
 | `get_upgrade_review` | Node | Latest scheduled restart review for this node and any pending hold from a peer on this network. No arguments. Read-only. A confined credential is told a peer is holding without being told which |
-| `get_runtime_history` | Node | Current registration, pin, schedule enablement, undo candidate and up to 32 changes. No arguments. Registration alone does not verify the on-disk file |
+| `get_runtime_history` | Node | Current registration, compatible installed packages for this client and platform (id, label, version, SHA-256, size, signature state and whether currently bound), pin, schedule enablement, undo candidate and up to 32 changes. No arguments. Registration alone does not verify the on-disk file |
 | `plan_runtime_change` | Node | Check target size, SHA-256, platform, network and role constraints. Supply `{"package_id":"local-rs"}` or `{"rollback":true}`. Returns `requires_stop`, `pinned_after` and dependency counts. Read only |
 | `get_identity_monitor` | Workspace | N3 watch IDs, retained membership results, freshness, outstanding failures and history reviews |
 | `get_inspection_source` | Workspace | Selected N3 reader, optional identity witness, candidates, and nodes that depend on the subject for inspection |

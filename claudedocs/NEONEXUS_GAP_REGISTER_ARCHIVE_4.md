@@ -275,3 +275,15 @@ Nothing in this archive is open work; earlier closures stay in
 * **One repository test pins it**: a later start clears the marker, a new
   exhaustion reports it again, a manual stop drops it, and a later stop event
   clears it; breaking the clearing clause makes the test fail.
+
+### Closed in the two hundred and fourteenth round
+
+* **The journal filter forgot kinds older than the newest five hundred events.**
+  Its kind dropdown was derived from the newest 500 rows, so after enough
+  newer entries arrived an older event kind disappeared from the filter and
+  looked as though it had never happened. The list now reads every distinct
+  stored kind through SQLite and still fails the page when one cannot be
+  decoded.
+* **Two web tests pin it**: an older exhausted kind survives 501 newer events
+  in the filter, and a corrupt stored kind still fails the filter instead of
+  showing an empty list. Reverted to the 500-row query, the first test fails.

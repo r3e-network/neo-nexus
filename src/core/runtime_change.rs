@@ -201,10 +201,49 @@ pub(crate) fn history(repo: &Repository, node: &NodeConfig, confined: bool) -> R
     let packages = repo.list_runtime_installations()?;
     let active = current(node, &packages, entries.first());
     let rollback = rollback_target(node, &entries, &packages);
+    // The installed packages this node can actually be switched to. Without
+    // this list an agent can see that a switch exists but has no package id to
+    // name, so its only reachable plan is the rollback candidate.
+    let mut listed = Vec::new();
+    let compatible: Vec<Value> = packages
+        .iter()
+        .filter(|package| {
+            eligible(node, package)
+                && crate::config::check_public_runtime(
+                    node.node_type,
+                    node.network,
+                    &package.version,
+                )
+                .is_ok()
+        })
+        .map(|package| {
+            listed.push(format!("{}（{}）", package.package_id, package.version));
+            json!({
+                "package_id": package.package_id,
+                "label": package.label,
+                "version": package.version,
+                "sha256": package.sha256,
+                "bytes": package.bytes,
+                "signature_verified": package.signature_verified,
+                "installed_at_unix": package.installed_at_unix,
+                "currently_bound": node.binary_path == package.binary_path
+                    && node.runtime_version == package.version,
+            })
+        })
+        .collect();
     let mut lines = vec![format!(
         "{} · {} {} · {} · {}",
         node.name, node.node_type, node.runtime_version, node.network, node.status
     )];
+    if listed.is_empty() {
+        lines.push("没有适用于此节点客户端和平台的已登记安装包。".into());
+    } else {
+        lines.push(format!(
+            "适用于此节点客户端和平台的已登记安装包 {} 个：{}。",
+            listed.len(),
+            listed.join("、")
+        ));
+    }
     if let Some(p) = &active {
         lines.push(format!("当前登记 {} · SHA-256 {}", p.package_id, p.sha256));
     } else {
@@ -279,7 +318,7 @@ pub(crate) fn history(repo: &Repository, node: &NodeConfig, confined: bool) -> R
         );
     }
     Ok(
-        json!({"review":acceptance["review"],"network_hold":acceptance["network_hold"],"pin":pin,"scheduled_upgrades_enabled":scheduled,"version":node.runtime_version,"current":active.as_ref().map(Stamp::view),"rollback_candidate":candidate,"changes":rows,"summary":lines.join("\n")}),
+        json!({"review":acceptance["review"],"network_hold":acceptance["network_hold"],"pin":pin,"scheduled_upgrades_enabled":scheduled,"version":node.runtime_version,"current":active.as_ref().map(Stamp::view),"rollback_candidate":candidate,"compatible_installations":compatible,"changes":rows,"summary":lines.join("\n")}),
     )
 }
 

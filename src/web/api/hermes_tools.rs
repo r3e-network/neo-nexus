@@ -205,7 +205,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name":"get_runtime_history",
-            "description":"Read up to 32 recent changes of this node's installed runtime and its prior package registration. Does not execute the binary.",
+            "description":"Read up to 32 recent changes of this node's installed runtime, its compatible installed packages (package id, version, digest and whether it is the current binding) and its prior package registration, so plan_runtime_change can name one. Does not execute the binary.",
             "inputSchema":{"type":"object","properties":{},"additionalProperties":false}
         },
         {

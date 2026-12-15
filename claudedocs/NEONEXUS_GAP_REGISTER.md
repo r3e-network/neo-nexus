@@ -155,6 +155,21 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and eighty-first round
+
+* **An agent could not list the installed runtime packages it was allowed to
+  switch to.** `get_runtime_history` returned the current registration, undo
+  candidate and change rows, while `plan_runtime_change` requires a package id,
+  so without operator-supplied ids the only reachable plan was rollback. The
+  history now carries `compatible_installations` filtered to the node's client,
+  platform and supported network versions, with package id, label, version,
+  digest, size, signature state, install time and current-binding flag, and the
+  summary names them; no host path is returned.
+* **One web test pins it**: a Neo Rs node with two eligible packages and one
+  NeoGo package sees both eligible entries with digest and binding state,
+  excludes the other client, leaks no path, and can then pass the listed id to
+  `plan_runtime_change`. Dropping the list or the client filter, the assertion
+  fails.
 ### Closed in the two hundred and eightieth round
 
 * **An agent could not see the loaded signer profiles or routes.** It knew only
@@ -977,15 +992,3 @@ Nothing in them is open work.
 * **One web test pins it**: with workspace_settings dropped, the page names the
   failed table in the schedule, identity and witness notes. Reverted to the
   bare messages, the test fails.
-
-### Closed in the two hundred and fourteenth round
-
-* **The journal filter forgot kinds older than the newest five hundred events.**
-  Its kind dropdown was derived from the newest 500 rows, so after enough
-  newer entries arrived an older event kind disappeared from the filter and
-  looked as though it had never happened. The list now reads every distinct
-  stored kind through SQLite and still fails the page when one cannot be
-  decoded.
-* **Two web tests pin it**: an older exhausted kind survives 501 newer events
-  in the filter, and a corrupt stored kind still fails the filter instead of
-  showing an empty list. Reverted to the 500-row query, the first test fails.

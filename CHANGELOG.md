@@ -957,12 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent can read the loaded signer backends and routes.** A copilot could
-  see only the backend bound to its own node, so it could not say which backends
-  are loaded, which serves the console or public relay route, or what a backend
-  can sign. `get_signer_profiles` now lists each profile's id, label, kind,
-  route roles, single key id and signing capabilities, with no path, endpoint
-  or credential; a confined credential is refused.
+- **An agent can name an installed runtime package to switch to.** The runtime
+  history tool did not list the installed packages the node could switch to, so
+  an agent could plan a rollback but had no package id for any other installed
+  version. `get_runtime_history` now includes `compatible_installations` for the
+  node's client and platform, with package id, label, version, digest, size,
+  signature state, install time and whether that package is the current binding.
 
 ### Removed
 
