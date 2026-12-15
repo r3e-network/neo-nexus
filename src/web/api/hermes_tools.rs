@@ -70,7 +70,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name": "get_node_config",
-            "description": "Inspect declarative configuration, role, ports, network, storage engine, chain data directory when resolvable, grouping labels, signer lease, automatic-restart hold, runtime version pin, inspection source, identity witness and identity watches for this node, with the copilot enrolment, the last heartbeat this console recorded and whether the agent still counts as alive. A credential confined to one instance receives the binary's file name and no host paths, and is not told the id or name of another instance serving as an inspection source or identity witness.",
+            "description": "Inspect declarative configuration, role, ports, network, storage engine, chain data directory when resolvable, grouping labels, wallet binding, signer lease, automatic-restart hold, runtime version pin, inspection source, identity witness and identity watches for this node, with the copilot enrolment, the last heartbeat this console recorded and whether the agent still counts as alive. A credential confined to one instance receives the binary's file name and no host paths, and is not told the id or name of another instance serving as an inspection source or identity witness.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -758,6 +758,10 @@ pub(super) async fn call(
                 Ok(signer) => signer,
                 Err(err) => return read_failed(req.id.as_ref(), "the signer binding", &err),
             };
+            let wallet_binding = match state.workspace.load_node_wallet(&node.id) {
+                Ok(wallet) => wallet,
+                Err(err) => return read_failed(req.id.as_ref(), "the wallet binding", &err),
+            };
             let assoc = match state.workspace.load_hermes_agent(&node.id) {
                 Ok(assoc) => assoc,
                 Err(err) => return read_failed(req.id.as_ref(), "the agent enrolment", &err),
@@ -830,6 +834,7 @@ pub(super) async fn call(
                     "rpc": if node.rpc_port == 0 { None } else { Some(node.rpc_port) },
                     "ws": node.ws_port,
                 },
+                "wallet_binding": wallet_binding,
                 "signer_lease": signer.map(|k| serde_json::json!({
                     "backend_id": k.backend_id,
                     "key_id": k.key_id,

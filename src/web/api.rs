@@ -132,6 +132,7 @@ pub struct FleetNode {
     pub p2p_port: u16,
     pub rpc_port: u16,
     pub rpc_health: String,
+    pub wallet_binding: Option<String>,
     pub signer_binding: Option<String>,
     pub hermes_connected: bool,
     pub labels: FleetLabels,
@@ -158,6 +159,11 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
         Ok(agents) => agents,
         Err(error) => return error_response(&error),
     };
+    let all_wallets: std::collections::BTreeMap<String, String> =
+        match state.workspace.list_all_node_wallets() {
+            Ok(pairs) => pairs.into_iter().collect(),
+            Err(error) => return error_response(&error),
+        };
     let all_roles = match state.workspace.list_node_roles() {
         Ok(roles) => roles,
         Err(error) => return error_response(&error),
@@ -211,6 +217,7 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                         .iter()
                         .find(|(nid, _)| nid == &row.node.id)
                         .map(|(_, b)| format!("{}/{}", b.backend_id, b.key_id));
+                    let wallet_binding = all_wallets.get(&row.node.id).cloned();
                     let hermes_connected = all_hermes
                         .iter()
                         .find(|h| h.node_id == row.node.id)
@@ -242,6 +249,7 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                         p2p_port: row.node.p2p_port,
                         rpc_port: row.node.rpc_port,
                         rpc_health: row.rpc_health.clone(),
+                        wallet_binding,
                         signer_binding: signer,
                         hermes_connected,
                         labels: FleetLabels::from(labels),

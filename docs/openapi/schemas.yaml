@@ -113,6 +113,12 @@ FleetNode:
         - unknown
       example: healthy
 
+    wallet_binding:
+      type: string
+      nullable: true
+      description: Bound Neo N3 wallet profile id, or null when no wallet profile is bound
+      example: ops-wallet
+
     signer_binding:
       type: string
       nullable: true

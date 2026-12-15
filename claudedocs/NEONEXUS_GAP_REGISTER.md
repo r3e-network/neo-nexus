@@ -671,6 +671,18 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and third round
+
+* **Neither the agent configuration tool nor the fleet API reported a node's
+  wallet binding.** Both showed the signer lease while the bound Neo N3 wallet
+  profile id was invisible, so a copilot or script could not tell which wallet
+  a node would load. `get_node_config` and `/api/fleet` nodes now carry
+  `wallet_binding` (null when unbound), a failed read is an error or 500 rather
+  than null, and the OpenAPI schema and agent API docs describe it.
+* **Two web tests pin it**: confined and operator config answers carry the
+  binding, fleet guarded and free nodes carry it or null, and dropping the
+  wallet table fails the fleet answer with 500. Reverted to null, both fail.
+
 ### Closed in the two hundred and second round
 
 * **The fleet API omitted each node's runtime version and storage engine.**
@@ -973,18 +985,3 @@ Nothing in them is open work.
   binding and requires `/api/fleet` 500 and the nodes page to name the
   unreadable leases until the row is removed. Reverted to skipping invalid
   rows, both fail.
-
-### Closed in the hundred and eightieth round
-
-* **Grouping labels did not reach the fleet API or the agent config.** The
-  `/api/fleet` node object and `get_node_config` both omitted the environment,
-  owner and tags added in the previous round, so monitors and copilots could
-  not see how an instance is grouped. `/api/fleet` now returns a `labels`
-  object per node (unset values null) and answers 500 when the label read
-  fails instead of reporting every node unlabelled; `get_node_config` returns
-  the same object, reports a failed read as an error, and its description and
-  the OpenAPI schema name the field.
-* **Two tests pin it**: the fleet API test checks labelled and unlabelled nodes
-  and requires a dropped label table to fail with 500; the confined agent test
-  checks that both the confined and operator answers carry the stored labels.
-  Reverted to default labels, both fail.

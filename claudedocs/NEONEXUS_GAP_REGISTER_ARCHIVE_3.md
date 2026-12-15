@@ -9,6 +9,21 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and eightieth round
+
+* **Grouping labels did not reach the fleet API or the agent config.** The
+  `/api/fleet` node object and `get_node_config` both omitted the environment,
+  owner and tags added in the previous round, so monitors and copilots could
+  not see how an instance is grouped. `/api/fleet` now returns a `labels`
+  object per node (unset values null) and answers 500 when the label read
+  fails instead of reporting every node unlabelled; `get_node_config` returns
+  the same object, reports a failed read as an error, and its description and
+  the OpenAPI schema name the field.
+* **Two tests pin it**: the fleet API test checks labelled and unlabelled nodes
+  and requires a dropped label table to fail with 500; the confined agent test
+  checks that both the confined and operator answers carry the stored labels.
+  Reverted to default labels, both fail.
+
 ### Closed in the hundred and seventy-ninth round
 
 * **A node could not express how it is grouped.** The Tags tab showed

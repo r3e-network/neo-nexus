@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The fleet API omitted each node's runtime version and storage engine.**
-  `/api/fleet` listed client, ports and guards but not the recorded runtime
-  version or storage engine, so version dashboards could not read them from the
-  inventory endpoint. Fleet nodes now carry `runtime_version` and
-  `storage_engine`, and the OpenAPI schema describes both fields.
+- **Neither the agent configuration tool nor the fleet API reported a node's
+  wallet binding.** Both showed the signer lease while the bound Neo N3 wallet
+  profile id was invisible, so a copilot or script could not tell which wallet
+  a node would load. `get_node_config` and `/api/fleet` nodes now carry
+  `wallet_binding` (null when unbound), failed reads are errors or 500, and the docs describe it.
 
 ### Removed
 

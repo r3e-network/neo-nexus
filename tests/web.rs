@@ -11868,6 +11868,9 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
         )
         .expect("save labels");
     repository
+        .set_node_wallet(&node.id, Some("ops-wallet"))
+        .expect("bind wallet");
+    repository
         .hold_node_restarts(&node.id, "operator inspection", 1_700_000_000)
         .expect("hold restarts");
     rusqlite::Connection::open(&server.db_path)
@@ -12015,6 +12018,10 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
         }]),
         "the node's own identity watch list must reach the agent: {body}"
     );
+    assert_eq!(
+        confined_config["wallet_binding"], "ops-wallet",
+        "the agent must see the bound wallet profile id: {body}"
+    );
     assert!(
         !body.contains("Data_LevelDB_"),
         "a confined credential was told the host data directory: {body}"
@@ -12073,6 +12080,7 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
         "identity-witness"
     );
     assert_eq!(operator_config["identity_watches"][0]["duty"], "committee");
+    assert_eq!(operator_config["wallet_binding"], "ops-wallet");
 }
 
 /// The configuration object a `get_node_config` answer carries.
@@ -16850,6 +16858,9 @@ fn fleet_api_reports_restart_holds_and_version_pins_and_refuses_unreadable_table
     let plain = create_node(&server.db_path, "fleet-guard-b", 32962);
     let repository = Repository::open(&server.db_path).expect("workspace");
     repository
+        .set_node_wallet(&held, Some("ops-wallet"))
+        .expect("bind wallet");
+    repository
         .hold_node_restarts(&held, "operator inspection", 1_700_000_000)
         .expect("hold restarts");
     rusqlite::Connection::open(&server.db_path)
@@ -16872,6 +16883,7 @@ fn fleet_api_reports_restart_holds_and_version_pins_and_refuses_unreadable_table
         .iter()
         .find(|node| node["id"] == held)
         .expect("held node");
+    assert_eq!(guarded["wallet_binding"], "ops-wallet");
     assert_eq!(guarded["restart_hold"]["reason"], "operator inspection");
     assert_eq!(
         guarded["restart_hold"]["held_at_unix"],
@@ -16886,6 +16898,7 @@ fn fleet_api_reports_restart_holds_and_version_pins_and_refuses_unreadable_table
         .iter()
         .find(|node| node["id"] == plain)
         .expect("unguarded node");
+    assert!(free["wallet_binding"].is_null());
     assert!(free["restart_hold"].is_null());
     assert!(free["version_pin"].is_null());
     let stored_node = repository
@@ -16925,5 +16938,30 @@ fn fleet_api_reports_restart_holds_and_version_pins_and_refuses_unreadable_table
         failed.status(),
         500,
         "an unreadable restart-hold or pin table must fail the fleet answer"
+    );
+}
+
+/// A wallet lease table that cannot be read must fail the fleet answer
+/// rather than reporting every node with no wallet binding.
+#[test]
+fn fleet_api_refuses_an_unreadable_wallet_lease_table() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let _node = create_node(&server.db_path, "fleet-wallet", 32972);
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute_batch("DROP TABLE node_wallets;")
+        .expect("drop wallet table");
+    let failed = into_response(
+        http.get(&format!("{base}/api/fleet"))
+            .set("cookie", &session)
+            .call(),
+    );
+    assert_eq!(
+        failed.status(),
+        500,
+        "an unreadable wallet lease table must fail the fleet answer"
     );
 }
