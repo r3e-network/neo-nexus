@@ -619,3 +619,7 @@ source-quality gate enforces. Newer unreleased fixes stay in
   remote verdict asked only whether *one* node was running. A peer is healthy
   only when every node it publishes is running, none is catching up and none is
   in error; the message names how many are syncing.
+- **The Windows start script no longer splits an argument that holds a space.**
+  `Start-Process -ArgumentList $Args` joins an array with spaces and quotes
+  nothing, so a `--config` path under `C:\Users\First Last` reached the node as
+  two arguments. The script now passes one pre-quoted command line.

@@ -21313,3 +21313,103 @@ fn an_agent_can_read_the_workspace_log_states() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_duty_capabilities_for_a_node() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let node_id = create_node(&server.db_path, "Duty Node", 20332);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-duty-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-duty-reader",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_role_capabilities","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_role_capabilities"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["node_id"], node_id.as_str(), "{answer}");
+    assert_eq!(answer["client"], "neo-rs", "{answer}");
+    assert!(answer["current_role"].is_null(), "{answer}");
+    let roles = answer["roles"].as_array().expect("roles");
+    assert_eq!(roles.len(), 9, "{answer}");
+    let find = |slug: &str| {
+        roles
+            .iter()
+            .find(|role| role["slug"] == slug)
+            .expect("role missing")
+    };
+    let observer = find("observer");
+    assert_eq!(observer["label"], "Observer", "{observer}");
+    assert_eq!(observer["requires_signer"], false, "{observer}");
+    assert_eq!(observer["availability"], "supported", "{observer}");
+    assert!(observer["availability_reason"].is_null(), "{observer}");
+    assert_eq!(observer["launchable"], true, "{observer}");
+    assert!(observer["launch_reason"].is_null(), "{observer}");
+    let validator = find("validator");
+    assert_eq!(validator["label"], "Consensus", "{validator}");
+    assert_eq!(validator["requires_signer"], true, "{validator}");
+    assert_eq!(validator["availability"], "supported", "{validator}");
+    assert_eq!(validator["launchable"], false, "{validator}");
+    assert!(
+        validator["launch_reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("0.24.0")),
+        "{validator}"
+    );
+    let notary = find("notary");
+    assert_eq!(notary["availability"], "unsupported", "{notary}");
+    assert!(
+        notary["availability_reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("notary")),
+        "{notary}"
+    );
+    let (status, confined_body) = call(&secret, 3, "{}");
+    assert_eq!(status, 200, "{confined_body}");
+    assert!(
+        confined_body.contains("structuredContent"),
+        "{confined_body}"
+    );
+    let (status, refused_arguments) = call(&wide_secret, 4, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    server
+        .state
+        .commands
+        .set_node_role(&node_id, Some(NodeRole::Consensus))
+        .expect("set role");
+    let (status, body) = call(&wide_secret, 5, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let current = &envelope["result"]["structuredContent"]["current_role"];
+    assert_eq!(current["slug"], "validator", "{current}");
+    assert_eq!(current["label"], "Consensus", "{current}");
+}

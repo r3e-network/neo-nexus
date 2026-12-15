@@ -957,10 +957,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Restoring from a listed backup still required typing its path.** Each
-  archive row also offers a Review restore form that posts the exact listed
-  path to the existing confirmation flow, which still changes nothing until
-  the review page is confirmed.
+- **An agent could not say which duties a node client can run.** Supported
+  roles and why a duty cannot launch were visible only through the
+  assistant console query and Roles page, so a copilot could not answer
+  whether its node could serve as a notary or validator. The new
+  `get_role_capabilities` tool lists each role with its label, description,
+  signer requirement, client support and launchability with reasons, plus
+  the node current duty; no duty is changed and extra arguments are
+  refused.
 
 ### Removed
 

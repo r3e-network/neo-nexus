@@ -155,6 +155,22 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and twelfth round
+
+* **An agent could not say which duties a node client can run.** Supported
+  roles and why a duty cannot launch were visible only through the assistant
+  console query and Roles page, so a copilot could not answer whether its
+  node could serve as a notary or validator. The new node-scoped
+  `get_role_capabilities` tool returns the current duty and every role with
+  label, description, signer requirement, client support (supported,
+  unsupported or unverified) and launchability with reasons, calling the
+  shared role availability and launch support rules; no duty changes and a
+  confined credential is offered it because it reads only this node.
+* **One web test pins it**: a neo-rs node lists nine roles with observer
+  supported and launchable, validator launch refused for the pre-0.24.0
+  runtime, notary unsupported, a confined credential can call it, extra
+  arguments are refused with -32602, and setting the role reports the
+  current duty. Dropping any field or check fails the assertions.
 ### Closed in the three hundred and eleventh round
 
 * **Restoring from a listed backup still required typing its path.** The
@@ -975,17 +991,3 @@ Nothing in them is open work.
   starting and stopping a stub node and a refused start with a missing binary
   all behave the same and their flashes name the missing entry. Reverted to
   returning nothing from the helper, the start flash assertion fails.
-### Closed in the two hundred and fifty-second round
-
-* **The CLI event journal export left no mark in the audit trail.** The Web
-  export recorded `event-journal-exported` for both outcomes after it was
-  fixed, but `--export-event-journal` still wrote its report files and
-  returned without journalling. The CLI now records the export (exported and
-  matched counts with the JSON path) once the files are written, records a
-  failed export with its error, and when the journal write itself fails it
-  appends the missing entry to the output or names it in the returned error
-  while keeping the report files.
-* **Two unit tests pin it**: the existing export test requires the journal
-  entry to exist after a successful run, and a new test under a trigger
-  refusing `runtime_events` inserts requires both report files and the warning
-  line. Reverted to the plain return, the warning assertion fails.

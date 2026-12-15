@@ -609,6 +609,7 @@ Nous Hermes AI Copilot Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for au
   - `get_node_iac`: Export cloud launch template, Kubernetes Pod YAML, or Docker run script
   - `check_config_drift`: Compare on-disk managed configuration and neo-cli sidecars against workspace expectations
   - `get_plugin_state`: Which launch-configuration plugins apply to this node, which are enabled for its next launch, and which the runtime decides itself. Reads the workspace record, not the running process, so it does not prove that a running instance loaded what the record says
+  - `get_role_capabilities`: This node current duty and every role with its label, description, signer requirement, whether this node client supports it (`supported`, `unsupported` or `unverified`) with the reason when not, and whether this build can launch it for this node with the reason when not. Read only; no duty is changed, and extra arguments are refused with `-32602`
   - `get_peer_health`: Probe live P2P peer connectivity and sample peer addresses over local RPC
   - `get_mempool_status`: Probe live mempool depth and congestion classification over local RPC
   - `query_node_rpc`: Run one curated read-only JSON-RPC method against this node, from the same allowlist the node page console uses. Journalled as an agent console command, clipped to 16 KiB

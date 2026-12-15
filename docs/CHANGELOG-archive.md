@@ -773,6 +773,10 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   inspection error when unreadable and no host path; extra arguments are
   refused and a confined credential is neither offered nor allowed to call
   it.
+- **Restoring from a listed backup still required typing its path.** Each
+  archive row also offers a Review restore form that posts the exact listed
+  path to the existing confirmation flow, which still changes nothing until
+  the review page is confirmed.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -983,10 +987,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   references" on its FAIL line, so the common mismatch — the same number of
   entries, a different number of wallet references — looked like a pass. Both
   checks now state what differs.
-- **The Windows start script no longer splits an argument that holds a space.**
-  `Start-Process -ArgumentList $Args` joins an array with spaces and quotes
-  nothing, so a `--config` path under `C:\Users\First Last` reached the node as
-  two arguments. The script now passes one pre-quoted command line.
 
 ## Released versions
 

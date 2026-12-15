@@ -176,6 +176,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
         },
         {
+            "name": "get_role_capabilities",
+            "description": "Read this node's current duty and every role with its label, description, signer requirement, whether this node client supports it (supported, unsupported or unverified) with the reason when not, and whether this build can launch it for this node with the reason when not. Read only; no duty is changed.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
             "name": "get_peer_health",
             "description": "Probe live P2P peer connectivity and sample peer addresses via local JSON-RPC",
             "inputSchema": { "type": "object", "properties": {} }
@@ -1718,6 +1723,79 @@ pub(super) async fn call(
                     "jsonrpc": "2.0",
                     "id": req.id,
                     "error": { "code": -32000, "message": format!("Plugin state task failed: {err}") }
+                }))
+                .into_response(),
+            }
+        }
+        "get_role_capabilities" => {
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let state_for_task = state.clone();
+            let node_for_task = node.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let current = state_for_task.workspace.load_node_role(&node_for_task.id)?;
+                let mut roles = Vec::new();
+                for role in crate::roles::NodeRole::ALL {
+                    let availability =
+                        crate::roles::role_availability(node_for_task.node_type, role);
+                    let support = crate::roles::node_launch_support(&node_for_task, role);
+                    let availability_kind = match availability {
+                        crate::roles::RoleAvailability::Supported => "supported",
+                        crate::roles::RoleAvailability::Unsupported(_) => "unsupported",
+                        crate::roles::RoleAvailability::Unverified(_) => "unverified",
+                    };
+                    roles.push(json!({
+                        "slug": role.slug(),
+                        "label": role.label(),
+                        "description": role.description(),
+                        "requires_signer": role.requires_signer(),
+                        "availability": availability_kind,
+                        "availability_reason": availability.reason(),
+                        "launchable": support.is_launchable(),
+                        "launch_reason": support.reason(),
+                    }));
+                }
+                Ok(json!({
+                    "node_id": node_for_task.id,
+                    "node_name": node_for_task.name,
+                    "client": node_for_task.node_type.to_string(),
+                    "current_role": current.map(|role| {
+                        json!({"slug": role.slug(), "label": role.label()})
+                    }),
+                    "roles": roles,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "this node's duty capabilities", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "duty capability task unavailable" }
                 }))
                 .into_response(),
             }

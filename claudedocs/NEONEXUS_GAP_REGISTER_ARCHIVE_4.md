@@ -750,3 +750,18 @@ Nothing in this archive is open work; earlier closures stay in
 * **One web test pins it**: unknown status, client and network queries each
   warn and hide the registered node, and a valid network filter still lists
   it. With the notice removed, the warning assertion fails.
+
+### Closed in the two hundred and fifty-second round
+
+* **The CLI event journal export left no mark in the audit trail.** The Web
+  export recorded `event-journal-exported` for both outcomes after it was
+  fixed, but `--export-event-journal` still wrote its report files and
+  returned without journalling. The CLI now records the export (exported and
+  matched counts with the JSON path) once the files are written, records a
+  failed export with its error, and when the journal write itself fails it
+  appends the missing entry to the output or names it in the returned error
+  while keeping the report files.
+* **Two unit tests pin it**: the existing export test requires the journal
+  entry to exist after a successful run, and a new test under a trigger
+  refusing `runtime_events` inserts requires both report files and the warning
+  line. Reverted to the plain return, the warning assertion fails.
