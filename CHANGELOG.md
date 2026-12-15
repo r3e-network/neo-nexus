@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A stopped row whose dead pid could not be cleared is retried and named.**
-  When a process exited after a stop request and the write clearing its
-  recorded pid failed, it was dropped: the row named a dead process and could
-  block launches of nodes sharing its signer key. A warning entry names the
-  failure, and each sweep retries until the row settles or another moves it on.
+- **The agent configuration answer says whether the bound signer backend is
+  loaded.** `get_node_config` showed the leased backend id and key but not
+  whether that backend exists in this workbench or what it can sign. The lease
+  now carries `backend_loaded`, label, kind and Neo N3/Neo X capabilities, and
+  follows a live registry reload.
 
 ### Removed
 

@@ -205,19 +205,18 @@ Nothing in them is open work.
   and requires the page to say `path is a directory` and never missing on disk,
   and the confirmation page to explain the wrong kind. Reverted, the web test
   fails.
-### Closed in the hundred and twenty-ninth round
+### Closed in the two hundred and sixty-fourth round
 
-* **A workspace command called a directory or unreadable path a missing
-  database.** Every workspace action asked `db_path.is_file()`, which is false
-  for an absent path and equally for a directory, another kind or a failed
-  metadata read; `ensure_workspace_database` and `ensure_existing_file` in
-  `src/cli/actions.rs` now report absence, wrong kind and unreadable
-  separately, and backup, reports, config export, api tokens, wallet import,
-  drift, reconcile and `--validate-node-config` use them.
-* **Two tests pin it**: a unit test injects a normal file, absence, a directory
-  and a permission error into the shared check, and a CLI test passes a
-  directory as the database to 13 commands and requires each to say it is not
-  a regular file and never that it does not exist. Reverted, that test fails.
+* **An agent could see a signer lease without knowing whether the backend
+  exists here.** `get_node_config` returned only the bound backend id and key
+  id, so a copilot could not tell a usable binding from one whose backend was
+  removed or superseded in the registry, nor what the backend may sign. The
+  lease now carries `backend_loaded`, its label, kind and the Neo N3/Neo X
+  signing capabilities, and tracks a live registry reload; the tool
+  description and the agent API reference name the fields.
+* **One web test pins it**: a bound local-signer lease reports loaded with its
+  kind and capabilities, then reports not loaded after the document reloads a
+  different backend. Hardcoding loaded true, the second assertion fails.
 ### Closed in the two hundred and sixty-third round
 
 * **A signer backend profile could be added to the registry but never removed

@@ -18720,3 +18720,85 @@ fn console_removes_a_signer_backend_profile_after_confirmation() {
         .iter()
         .any(|event| event.kind == neo_nexus::events::EventKind::SignerBackendRemoved));
 }
+
+#[test]
+fn agent_configuration_reports_whether_the_bound_signer_backend_is_loaded() {
+    let registry_dir = tempfile::tempdir().expect("registry dir");
+    let registry_path = registry_dir.path().join("signers.toml");
+    let key = "031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e";
+    let registry = |id: &str, label: &str, port: u16| {
+        format!("version = 1\n[[backends]]\nid = \"{id}\"\nlabel = \"{label}\"\nkind = \"local-signer\"\nendpoint = \"http://127.0.0.1:{port}\"\npublic_key = \"{key}\"\nnetwork_magic = 860833102\n")
+    };
+    std::fs::write(
+        &registry_path,
+        registry("local-signer", "Local signer", 9991),
+    )
+    .expect("initial registry");
+    let server = spawn_server_custody(
+        Custody::from_profiles_file(registry_path.clone()).expect("registry loads"),
+    );
+    let http = agent();
+    let base = &server.base_url;
+    let node_id = create_node(&server.db_path, "signer-agent-node", 21432);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    repo.set_node_signer_key(
+        &node_id,
+        Some(&neo_nexus::signing::SignerKeyRef::new("local-signer", key).expect("key ref")),
+    )
+    .expect("bind signer");
+    let secret = repo
+        .create_api_token(
+            "agent-signer-view",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+
+    let call =
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_node_config"}}"#;
+    let (status, body) = mcp_call(&http, base, &node_id, &secret, call);
+    assert_eq!(status, 200, "{body}");
+    let config = config_of(&body);
+    let lease = &config["signer_lease"];
+    assert_eq!(lease["backend_id"], "local-signer");
+    assert_eq!(lease["key_id"], key);
+    assert_eq!(lease["backend_loaded"], true, "{lease}");
+    assert_eq!(lease["backend_label"], "Local signer", "{lease}");
+    assert_eq!(lease["backend_kind"], "local-signer", "{lease}");
+    assert_eq!(
+        lease["signing_capabilities"]["neo_n3_consensus"], true,
+        "{lease}"
+    );
+    assert_eq!(
+        lease["signing_capabilities"]["neo_n3_transaction"], false,
+        "{lease}"
+    );
+
+    std::fs::write(
+        &registry_path,
+        registry("other-signer", "Other signer", 9992),
+    )
+    .expect("replacement registry");
+    server
+        .state
+        .custody()
+        .reload()
+        .expect("the replacement registry reloads");
+    let (status, body) = mcp_call(&http, base, &node_id, &secret, call);
+    assert_eq!(status, 200, "{body}");
+    let config = config_of(&body);
+    let lease = &config["signer_lease"];
+    assert_eq!(lease["backend_id"], "local-signer");
+    assert_eq!(lease["backend_loaded"], false, "{lease}");
+    assert_eq!(lease["backend_kind"], serde_json::Value::Null, "{lease}");
+    assert_eq!(
+        lease["signing_capabilities"],
+        serde_json::Value::Null,
+        "{lease}"
+    );
+}

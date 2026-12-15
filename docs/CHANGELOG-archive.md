@@ -481,6 +481,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   the refusal was discarded and the operator saw only the build error. The
   error now keeps that reason and states that the rejection was not recorded,
   while the replica stays unpublished either way.
+- **A stopped row whose dead pid could not be cleared is retried and named.**
+  When a process exited after a stop request and the write clearing its
+  recorded pid failed, it was dropped: the row named a dead process and could
+  block launches of nodes sharing its signer key. A warning entry names the
+  failure, and each sweep retries until the row settles or another moves it on.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

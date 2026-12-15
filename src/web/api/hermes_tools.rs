@@ -70,7 +70,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name": "get_node_config",
-            "description": "Inspect declarative configuration, role, ports, network, storage engine, chain data directory when resolvable, grouping labels, wallet binding, signer lease, automatic-restart hold, runtime version pin, inspection source, identity witness and identity watches for this node, with the copilot enrolment, the last heartbeat this console recorded and whether the agent still counts as alive. A credential confined to one instance receives the binary's file name and no host paths, and is not told the id or name of another instance serving as an inspection source or identity witness.",
+            "description": "Inspect declarative configuration, role, ports, network, storage engine, chain data directory when resolvable, grouping labels, wallet binding, signer lease, automatic-restart hold, runtime version pin, inspection source, identity witness and identity watches for this node, with the copilot enrolment, the last heartbeat this console recorded and whether the agent still counts as alive. The signer lease says whether the bound backend is loaded in this workbench, with its label, kind and Neo N3/Neo X signing capabilities. A credential confined to one instance receives the binary's file name and no host paths, and is not told the id or name of another instance serving as an inspection source or identity witness.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -818,6 +818,7 @@ pub(super) async fn call(
                     ),
                     _ => (false, None),
                 };
+            let registry = state.custody().registry();
             let config_json = serde_json::json!({
                 "id": node.id,
                 "name": node.name,
@@ -847,10 +848,27 @@ pub(super) async fn call(
                     "ws": node.ws_port,
                 },
                 "wallet_binding": wallet_binding,
-                "signer_lease": signer.map(|k| serde_json::json!({
-                    "backend_id": k.backend_id,
-                    "key_id": k.key_id,
-                })),
+                "signer_lease": signer.map(|k| {
+                    let backend = registry.backend(&k.backend_id).ok();
+                    let signing_capabilities = backend.map(|backend| {
+                        let capabilities = backend.capabilities();
+                        serde_json::json!({
+                            "neo_n3_transaction": capabilities.neo_n3_transaction,
+                            "neo_n3_consensus": capabilities.neo_n3_consensus,
+                            "neo_n3_raw": capabilities.neo_n3_raw,
+                            "neox_transaction": capabilities.neox_transaction,
+                            "neox_eip191": capabilities.neox_eip191,
+                        })
+                    });
+                    serde_json::json!({
+                        "backend_id": k.backend_id,
+                        "key_id": k.key_id,
+                        "backend_loaded": backend.is_some(),
+                        "backend_label": backend.map(|backend| backend.profile().label.clone()),
+                        "backend_kind": backend.map(|backend| backend.profile().kind.slug()),
+                        "signing_capabilities": signing_capabilities,
+                    })
+                }),
                 "restart_hold": restart_hold.as_ref().map(|(held_at_unix, reason)| {
                     serde_json::json!({
                         "held_at_unix": held_at_unix,
