@@ -957,12 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Two console edits of the signer registry can no longer lose one of them.**
-  Adding, removing, reloading or rerouting a backend read the document and then
-  swapped the opened registry without holding the registry lock across the file
-  edit, so two simultaneous changes could both start from the same text and the
-  second silently overwrite the first. Each edit now holds the write lock from
-  the read through the swap, so concurrent changes queue instead of racing.
+- **Console registry edits keep the comments they leave behind.** Removing a
+  signer backend cut from its `[[backends]]` header to the next table, so a
+  trailing note at the end of the document or a comment between tables was
+  deleted with it, and changing a route dropped the inline comment on the route
+  line. Removal now stops at the last key of the table and route replacement
+  keeps its inline comment.
 
 ### Removed
 

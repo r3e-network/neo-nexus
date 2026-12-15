@@ -550,6 +550,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   binding from one whose backend was removed or replaced until signing failed.
   Fleet nodes now also carry `signer_backend_loaded`, label and kind from the
   live registry, and both OpenAPI and agent API docs describe them.
+- **Two console edits of the signer registry can no longer lose one of them.**
+  Adding, removing, reloading or rerouting a backend read the document and then
+  swapped the opened registry without holding the registry lock across the file
+  edit, so two simultaneous changes could both start from the same text and the
+  second silently overwrite the first. Each edit now holds the write lock from
+  the read through the swap, so concurrent changes queue instead of racing.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

@@ -240,3 +240,16 @@ Nothing in this archive is open work; earlier closures stay in
 * **One web test pins it**: asking for 500 lines returns log output and asking
   for 501 is refused with the 1 to 500 range. Reverted to the 200 bound, the
   test fails.
+
+### Closed in the two hundred and eleventh round
+
+* **A full or unavailable assistant conversation was reported as busy.** The
+  submit handler mapped every failure to a 409 busy sentence, so a full
+  64-session table or a failed store told the operator to refresh and retry a
+  request that could not succeed. Only a busy conversation is now a conflict;
+  other failures keep their status and message, and a missing session answers
+  401 instead of busy.
+* **Two tests pin it**: a unit test checks the busy, full and unavailable
+  mappings, and a web test fills 64 sessions and requires the 503 full-table
+  sentence instead of busy. Reverted to the conflict-only mapping, the web
+  test fails.

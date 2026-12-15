@@ -155,6 +155,17 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and seventy-ninth round
+
+* **Console registry edits could delete comments they promised to keep.**
+  Removing a backend cut to the next `[[backends]]` header or the end of the
+  document, dropping a trailing note or a comment between tables; changing a
+  route rewrote the line without its inline comment. Removal now stops at the
+  last key of the table and route replacement carries the inline comment over.
+* **One unit test pins it**: route change on a line with an inline comment and
+  two removals around inter-table and end-of-file comments keep all three
+  comments while dropping the removed backends. Cutting to the raw range or
+  rewriting the route line without its comment, the assertion fails.
 ### Closed in the two hundred and seventy-eighth round
 
 * **Two console edits of the signer registry could lose one of them.** Adding,
@@ -985,16 +996,3 @@ Nothing in them is open work.
 * **One repository test pins it**: kind, node and cutoff scoping match the
   replaced in-memory filter, including an exclusive cutoff and workspace-wide
   counting. Existing web budget tests cover the callers.
-
-### Closed in the two hundred and eleventh round
-
-* **A full or unavailable assistant conversation was reported as busy.** The
-  submit handler mapped every failure to a 409 busy sentence, so a full
-  64-session table or a failed store told the operator to refresh and retry a
-  request that could not succeed. Only a busy conversation is now a conflict;
-  other failures keep their status and message, and a missing session answers
-  401 instead of busy.
-* **Two tests pin it**: a unit test checks the busy, full and unavailable
-  mappings, and a web test fills 64 sessions and requires the 503 full-table
-  sentence instead of busy. Reverted to the conflict-only mapping, the web
-  test fails.

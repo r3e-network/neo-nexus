@@ -123,6 +123,10 @@ pub fn remove_backend(path: &Path, id: &str) -> Result<SignerRegistry> {
             path.display()
         );
     };
+    // Comments and blank lines after the table key block belong to the file,
+    // not to the table being removed: a trailing note at the end of the
+    // document, or a comment introducing the next table, must stay.
+    let end = table_cut_end(&text, start, end);
     let mut candidate = format!("{}{}", &text[..start], &text[end..]);
     if !candidate.ends_with('\n') {
         candidate.push('\n');
@@ -187,7 +191,11 @@ pub fn set_route(path: &Path, key: &str, value: Option<&str>) -> Result<SignerRe
         if matches_key {
             if value.is_some() && !replaced {
                 let ending = if existing.ends_with('\n') { "\n" } else { "" };
-                kept.push(format!("{line}{ending}"));
+                let comment = existing
+                    .find('#')
+                    .map(|index| format!(" {}", existing[index..].trim_end()))
+                    .unwrap_or_default();
+                kept.push(format!("{line}{comment}{ending}"));
                 replaced = true;
             }
         } else {
@@ -219,6 +227,19 @@ fn parse_document(text: &str, path: &Path) -> Result<RegistryDocument> {
         );
     }
     Ok(document)
+}
+
+/// Where the cut of one table ends, leaving trailing blank lines and comment
+/// lines in the document.
+fn table_cut_end(text: &str, start: usize, end: usize) -> usize {
+    let mut cut = start;
+    for line in text[start..end].split_inclusive('\n') {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with('#') {
+            cut += line.len();
+        }
+    }
+    cut
 }
 
 /// Byte ranges of every `[[backends]]` table in the document text.

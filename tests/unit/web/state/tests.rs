@@ -338,3 +338,51 @@ fn custody_sets_and_clears_console_and_relay_routes_in_the_document() -> anyhow:
     assert!(cleared.contains("relay_backend = \"custody\""), "{cleared}");
     Ok(())
 }
+
+#[test]
+fn registry_edits_keep_comments_around_removed_tables_and_replaced_routes() -> anyhow::Result<()> {
+    let home = tempfile::tempdir().unwrap();
+    let token = home.path().join("admin.token");
+    std::fs::write(&token, format!("{}\n", "c".repeat(48))).unwrap();
+    crate::secret_file::protect_for_test(&token)?;
+    let path = home.path().join("signers.toml");
+    std::fs::write(
+        &path,
+        format!(
+            "version = 1\nconsole_backend = \"custody\" # keep the primary route note\n[[backends]]\nid = \"custody\"\nlabel = \"Custody\"\nkind = \"neo-os-service\"\nurl = \"https://signer.example\"\nadmin_token_file = \"admin.token\"\n# note before the removable tables\n[[backends]]\nid = \"local-a\"\nlabel = \"Local A\"\nkind = \"local-signer\"\nendpoint = \"http://127.0.0.1:9991\"\npublic_key = \"{PUBLIC_KEY}\"\nnetwork_magic = 860833102\n# note between the removable tables\n[[backends]]\nid = \"local-b\"\nlabel = \"Local B\"\nkind = \"local-signer\"\nendpoint = \"http://127.0.0.1:9992\"\npublic_key = \"{PUBLIC_KEY}\"\nnetwork_magic = 860833102\n# note after the last table\n"
+        ),
+    )
+    .unwrap();
+    let custody = Custody::from_profiles_file(path.clone()).expect("registry loads");
+
+    custody.set_route("console_backend", Some("custody"))?;
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        saved.contains("# keep the primary route note"),
+        "a route edit dropped the inline comment: {saved}"
+    );
+
+    custody.remove_backend("local-a")?;
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        saved.contains("# note before the removable tables"),
+        "removing a table dropped a comment before it: {saved}"
+    );
+    assert!(
+        saved.contains("# note between the removable tables"),
+        "removing a table dropped a comment between tables: {saved}"
+    );
+    custody.remove_backend("local-b")?;
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        saved.contains("# note after the last table"),
+        "removing the last table dropped a trailing comment: {saved}"
+    );
+    let ids = custody
+        .profiles()
+        .into_iter()
+        .map(|profile| profile.id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec!["custody".to_string()]);
+    Ok(())
+}
