@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The first monitor reading no longer shows an unmeasured CPU figure.** A
-  cold page served before the first supervision tick took one `sysinfo`
-  refresh, which only sets a baseline, so its CPU percentage was a since-boot
-  average or zero. The store now settles its first reading with two refreshes
-  a minimum interval apart, as the one-shot CLI sampler already did.
+- **A transaction submission whose outcome cannot be journaled now says so.**
+  The pre-submit approval entry was required, but the outcome entry after the
+  node answered was written with the result discarded, so a refused insert
+  left an accepted, refused or unknown outcome unrecorded and an ordinary
+  answer. The reply now keeps the node outcome and names the missing entry.
 
 ### Removed
 

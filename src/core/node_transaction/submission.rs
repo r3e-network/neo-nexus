@@ -115,8 +115,15 @@ pub(super) fn submit_verified(
             "提交结果未知。请核对回执和节点交易池，避免重复转账。".to_string(),
         ),
     };
-    let message = format!("{state}\n交易 {id}");
-    let _ = repository.record_event(event(severity, message.clone()));
+    let mut message = format!("{state}\n交易 {id}");
+    // The submission outcome is already decided; a journal failure must not be
+    // reported as a submission failure, but the answer has to name it.
+    if let Err(error) = repository.record_event(event(severity, message.clone())) {
+        log::warn!("transaction submission outcome was not journalled: {error}");
+        message.push_str(&format!(
+            "\n审计事件未能记录：{error}。上述提交结果仍然有效，请查询回执核对交易状态，避免重复转账。"
+        ));
+    }
     Ok(message)
 }
 

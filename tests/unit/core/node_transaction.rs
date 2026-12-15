@@ -138,6 +138,56 @@ fn a_refused_submission_journals_the_nodes_own_reason() -> Result<()> {
     Ok(())
 }
 
+/// A submission whose outcome cannot be journalled still reports the node
+/// reply and names the missing journal entry.
+#[test]
+fn a_submission_whose_outcome_cannot_be_journalled_names_the_missing_entry() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let repo = Repository::open(dir.path().join("workspace.db"))?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let app = axum::Router::new().route(
+        "/",
+        axum::routing::post(|axum::Json(request): axum::Json<Value>| async move {
+            axum::Json(json!({
+                "jsonrpc": "2.0",
+                "id": request["id"],
+                "error": {"code": -500, "message": "Insufficient network fee"},
+                "result": Value::Null
+            }))
+        }),
+    );
+    let port = runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Ok::<u16, anyhow::Error>(port)
+    })?;
+    let mut subject = node(&repo)?;
+    subject.rpc_port = port;
+    subject.status = NodeStatus::Running;
+    rusqlite::Connection::open(repo.db_path())?.execute(
+        "CREATE TRIGGER refuse_outcome BEFORE INSERT ON runtime_events WHEN NEW.message NOT LIKE '%已批准提交交易%' BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        [],
+    )?;
+
+    let message = submission::submit_verified(&repo, &subject, "signed", "0xabc")?;
+    assert!(message.contains("Insufficient network fee"), "{message}");
+    assert!(message.contains("审计事件未能记录"), "{message}");
+    assert!(message.contains("journal unavailable test"), "{message}");
+    let records = repo.list_recent_events(10)?;
+    assert!(records
+        .iter()
+        .any(|event| event.message.contains("已批准提交交易")));
+    assert!(!records
+        .iter()
+        .any(|event| event.message.contains("节点拒绝了交易")));
+    Ok(())
+}
 /// A node that does not report its validity window has not said what it will
 /// accept. Treating the missing field as "no limit" removed the very check that
 /// refuses an unbounded expiry.

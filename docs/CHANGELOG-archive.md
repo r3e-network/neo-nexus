@@ -386,6 +386,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   failed audit write behind a plain success flash. Each now keeps the change
   and names the missing journal entry in its flash, as plugin, runtime, wallet
   and config actions already do.
+- **The first monitor reading no longer shows an unmeasured CPU figure.** A
+  cold page served before the first supervision tick took one `sysinfo`
+  refresh, which only sets a baseline, so its CPU percentage was a since-boot
+  average or zero. The store now settles its first reading with two refreshes
+  a minimum interval apart, as the one-shot CLI sampler already did.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
