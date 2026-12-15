@@ -520,14 +520,25 @@ pub(in crate::cli::actions) fn node_rebind_runtime_action(args: &[String]) -> Re
     let rebound = repository
         .rebind_node_runtime(&node.id, PathBuf::from(&args[4]), args[5..].to_vec())
         .context("failed to bind the trusted local node runtime")?;
-    Ok(CliAction::PrintWithExitCode {
-        exit_code: 0,
-        text: format!(
-            "{} runtime rebound to {}; backup launch quarantine cleared",
-            rebound.name,
-            rebound.binary_path.display()
-        ),
-    })
+    let mut text = format!(
+        "{} runtime rebound to {}; backup launch quarantine cleared",
+        rebound.name,
+        rebound.binary_path.display()
+    );
+    if let Some(note) = journal_failure_note(
+        &repository,
+        NewRuntimeEvent {
+            node_id: Some(rebound.id.clone()),
+            node_name: Some(rebound.name.clone()),
+            kind: EventKind::NodeUpdated,
+            severity: EventSeverity::Info,
+            message: text.clone(),
+        },
+    ) {
+        text.push('\n');
+        text.push_str(&note);
+    }
+    Ok(CliAction::PrintWithExitCode { exit_code: 0, text })
 }
 
 /// `--node-start <db> <node-name>`: launch a node through the SAME core pipeline

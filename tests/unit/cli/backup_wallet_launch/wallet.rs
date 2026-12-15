@@ -84,6 +84,13 @@ fn wallet_profile_import_cli_validates_and_persists_encrypted_metadata() -> Resu
     );
     assert_eq!(profiles[0].encrypted_account_count, 1);
     assert_eq!(profiles[0].wallet_sha256.len(), 64);
+    let journalled = Repository::open(&db_path)?.list_recent_events(10)?;
+    assert!(
+        journalled
+            .iter()
+            .any(|event| event.kind == crate::events::EventKind::NeoWalletProfileImported),
+        "the CLI wallet import must journal its own run"
+    );
     let persisted_json = serde_json::to_string(&profiles)?;
     assert!(!persisted_json.contains("6PYW"));
     assert!(!persisted_json.contains("password"));
@@ -191,5 +198,44 @@ fn wallet_validation_cli_rejects_address_contract_mismatch() -> Result<()> {
     assert!(
         matches!(action, CliAction::PrintWithExitCode { text, exit_code: 1 } if text.contains("wallet-validation: failed") && text.contains("address does not match contract script"))
     );
+    Ok(())
+}
+
+/// A CLI wallet import whose journal entry cannot be written still stores the
+/// profile and names the missing entry.
+#[test]
+fn wallet_profile_import_cli_reports_a_missing_journal_entry() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let wallet_path = temp_dir.path().join("validator.wallet.json");
+    std::fs::write(&wallet_path, valid_nep6_wallet_json())?;
+    Repository::open(&db_path)?;
+    rusqlite::Connection::open(&db_path)?.execute(
+        "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        [],
+    )?;
+    let db_arg = db_path.display().to_string();
+    let wallet_arg = wallet_path.display().to_string();
+    let action = action_from_args([
+        "neo-nexus",
+        "--import-wallet-profile",
+        &db_arg,
+        &wallet_arg,
+        "validator-wallet-2",
+        "Validator wallet 2",
+    ])?;
+    let CliAction::PrintWithExitCode { text, exit_code } = action else {
+        anyhow::bail!("expected a wallet profile import answer");
+    };
+    assert_eq!(exit_code, 0, "{text}");
+    assert!(text.contains("wallet-profile-import: ok"), "{text}");
+    assert!(
+        text.contains("warning: the journal entry could not be recorded"),
+        "{text}"
+    );
+    assert!(Repository::open(&db_path)?
+        .list_neo_wallet_profiles()?
+        .iter()
+        .any(|profile| profile.id == "validator-wallet-2"));
     Ok(())
 }

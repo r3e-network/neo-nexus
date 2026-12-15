@@ -456,6 +456,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   `config-exported` / `config-applied` entries their Web controls record. Each
   now records its event and names a failed journal write in its output (or on
   stderr for JSON) while keeping the written files.
+- **CLI backup export now journals its own run.** `--export-backup` and its
+  JSON form wrote the workspace archive without the `backup-exported` entry
+  the Web backup button records. Both now record the export with its node
+  count, bytes and path, and name a failed journal write in the output (or on
+  stderr for JSON) while keeping the archive.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

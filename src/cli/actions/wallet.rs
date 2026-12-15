@@ -45,8 +45,21 @@ pub(in crate::cli::actions) fn import_wallet_profile_action(args: &[String]) -> 
         current_unix_time()?,
     )?;
     repository.upsert_neo_wallet_profile(&profile)?;
-    Ok(CliAction::PrintWithExitCode {
-        exit_code: 0,
-        text: wallet_profile_import_text(&profile),
-    })
+    let mut text = wallet_profile_import_text(&profile);
+    if let Some(note) = super::journal_cli_event(
+        &repository,
+        NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::NeoWalletProfileImported,
+            severity: EventSeverity::Info,
+            message: format!(
+                "wallet '{}' imported ({})",
+                profile.label, profile.primary_address
+            ),
+        },
+    ) {
+        text.push_str(&format!("{note}\n"));
+    }
+    Ok(CliAction::PrintWithExitCode { exit_code: 0, text })
 }

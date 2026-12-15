@@ -303,18 +303,19 @@ Nothing in them is open work.
 * **One test pins it**: a unit test inspects a node whose binary path carries a
   NUL byte and requires the Binary path check to say it could not be inspected
   and never that it was not found. Reverted, it fails.
-### Closed in the hundred and thirty-seventh round
+### Closed in the two hundred and fifty-seventh round
 
-* **A failed launch-pack file or directory check said only the path.** Node
-  configs, scripts, signer wallets and wallet provisioning documents answered a
-  failure with the bare path, whether the path was absent, was a directory where
-  a file belonged or could not be inspected. `add_file_check` and
-  `add_dir_check` now read the metadata once and report absence, the wrong kind
-  or the reason inspection failed.
-* **One test pins it**: a domain test points a ready pack signer wallet at a
-  directory and then at a NUL path and requires the signer-wallet check to name
-  the wrong kind and the failed inspection instead of printing the bare path.
-  Reverted, it fails.
+* **CLI wallet import and runtime rebind left no audit entry.** The Web wallet
+  import records `neo-wallet-profile-imported` and the Web runtime rebind
+  records `node-updated`, while `--import-wallet-profile` and
+  `--node-rebind-runtime` applied the same workspace changes and recorded
+  nothing. Both now record their event with the same wording as the console,
+  and when the journal write fails they name the missing entry in their text
+  output while keeping the stored profile or rebound runtime.
+* **Two unit tests pin it**: the existing success tests require each journal
+  entry to exist, and two new tests under a trigger refusing `runtime_events`
+  inserts require the stored change and the warning line. Reverted to dropping
+  the write, the wallet import warning assertion fails.
 ### Closed in the two hundred and fifty-sixth round
 
 * **CLI backup export left no audit entry.** The Web backup button recorded

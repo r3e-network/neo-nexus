@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **CLI backup export now journals its own run.** `--export-backup` and its
-  JSON form wrote the workspace archive without the `backup-exported` entry
-  the Web backup button records. Both now record the export with its node
-  count, bytes and path, and name a failed journal write in the output (or on
-  stderr for JSON) while keeping the archive.
+- **CLI wallet import and runtime rebind now journal their own runs.**
+  Importing a wallet profile and rebinding a node runtime wrote the same
+  workspace changes their Web controls journal without the audit entry. Both
+  now record `neo-wallet-profile-imported` and `node-updated`, and name a failed
+  journal write in their output while keeping the stored change.
 
 ### Removed
 

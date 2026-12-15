@@ -9,6 +9,19 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and thirty-seventh round
+
+* **A failed launch-pack file or directory check said only the path.** Node
+  configs, scripts, signer wallets and wallet provisioning documents answered a
+  failure with the bare path, whether the path was absent, was a directory where
+  a file belonged or could not be inspected. `add_file_check` and
+  `add_dir_check` now read the metadata once and report absence, the wrong kind
+  or the reason inspection failed.
+* **One test pins it**: a domain test points a ready pack signer wallet at a
+  directory and then at a NUL path and requires the signer-wallet check to name
+  the wrong kind and the failed inspection instead of printing the bare path.
+  Reverted, it fails.
+
 ### Closed in the hundred and thirty-eighth round
 
 * **Runtime smoke evidence vouched for the wrapper when the wrapped path could

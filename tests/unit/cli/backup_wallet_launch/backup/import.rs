@@ -80,6 +80,14 @@ fn backup_import_cli_restores_workspace_backup_summary() -> Result<()> {
         rebound[0].args,
         vec!["--config".to_string(), "local.toml".to_string()]
     );
+    let rebound_events = target.list_recent_events(50)?;
+    assert!(
+        rebound_events.iter().any(|event| {
+            event.kind == EventKind::NodeUpdated
+                && event.node_id.as_deref() == Some(rebound[0].id.as_str())
+        }),
+        "the CLI runtime rebind must journal its own run"
+    );
     let rebound_backup = WorkspaceBackupExporter::snapshot(&target, "test", 1_800_000_001)?;
     assert_eq!(
         rebound_backup.nodes[0].binary_path,
@@ -301,6 +309,48 @@ fn backup_import_records_the_import_in_the_workspace_journal() -> Result<()> {
         recorded.message.contains("1 nodes created"),
         "the entry must say what the import did: {}",
         recorded.message
+    );
+    Ok(())
+}
+
+/// A CLI runtime rebind whose journal entry cannot be written still updates the
+/// node and names the missing entry.
+#[test]
+fn node_rebind_runtime_cli_reports_a_missing_journal_entry() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("rebind.db");
+    let repository = Repository::open(&db_path)?;
+    let node = repository.create_node(neo_rs_backup_node("rebind-journal", 10332, 10333, 10334))?;
+    drop(repository);
+    rusqlite::Connection::open(&db_path)?.execute(
+        "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        [],
+    )?;
+    let db_arg = db_path.display().to_string();
+    let action = action_from_args([
+        "neo-nexus",
+        "--node-rebind-runtime",
+        &db_arg,
+        "rebind-journal",
+        "/trusted/local/neo-node",
+    ])?;
+    let CliAction::PrintWithExitCode { text, exit_code } = action else {
+        anyhow::bail!("expected a rebind answer");
+    };
+    assert_eq!(exit_code, 0, "{text}");
+    assert!(text.contains("backup launch quarantine cleared"), "{text}");
+    assert!(
+        text.contains("warning: the journal entry could not be recorded"),
+        "{text}"
+    );
+    let rebound = Repository::open(&db_path)?
+        .list_nodes()?
+        .into_iter()
+        .find(|stored| stored.id == node.id)
+        .expect("node remains");
+    assert_eq!(
+        rebound.binary_path,
+        PathBuf::from("/trusted/local/neo-node")
     );
     Ok(())
 }
