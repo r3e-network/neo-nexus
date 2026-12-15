@@ -587,3 +587,46 @@ fn a_held_crash_whose_status_cannot_be_recorded_says_so_in_the_journal() {
         "a refused status write leaves the row as it was"
     );
 }
+
+/// An outage entry whose journal write was refused is retried on later ticks
+/// instead of being suppressed for the rest of the outage.
+#[test]
+fn an_unreported_policy_read_failure_is_retried_until_journalled() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let repository = Repository::open(directory.path().join("workspace.db"))?;
+    let state = EngineState {
+        repository,
+        data_dir: directory.path().to_path_buf(),
+        supervisor: Arc::new(Mutex::new(ProcessSupervisor::default())),
+        signer_registry: SignerRegistry::empty(),
+        metrics: Arc::new(crate::metrics::MetricsStore::default()),
+    };
+    rusqlite::Connection::open(state.repository.db_path())?.execute(
+        "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        [],
+    )?;
+    let mut loop_state = LoopState::with_policy(crate::watchdog::default_restart_policy(), false);
+    let count = || -> usize {
+        state
+            .repository
+            .list_events(RuntimeEventFilter::of_kind(
+                EventKind::WatchdogPolicyUnreadable,
+                10,
+            ))
+            .map(|events| events.len())
+            .unwrap_or(0)
+    };
+    loop_state.note_policy_read_failure(&state, &anyhow::anyhow!("policy unavailable"));
+    assert_eq!(count(), 0);
+    rusqlite::Connection::open(state.repository.db_path())?
+        .execute_batch("DROP TRIGGER refuse_journal;")?;
+    loop_state.note_policy_read_failure(&state, &anyhow::anyhow!("policy unavailable"));
+    assert_eq!(
+        count(),
+        1,
+        "the refused outage entry is retried once the journal works"
+    );
+    loop_state.note_policy_read_failure(&state, &anyhow::anyhow!("policy unavailable"));
+    assert_eq!(count(), 1, "one entry per outage");
+    Ok(())
+}

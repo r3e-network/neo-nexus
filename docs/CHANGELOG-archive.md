@@ -466,6 +466,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   workspace changes their Web controls journal without the audit entry. Both
   now record `neo-wallet-profile-imported` and `node-updated`, and name a failed
   journal write in their output while keeping the stored change.
+- **CLI API token management now journals its own runs.** Creating and revoking
+  a token from the command line stored or removed the credential without the
+  `api-token-created` / `api-token-deleted` entries the Web settings page
+  records. Both now record their event and name a failed journal write in
+  their output while keeping the created token secret or revoked token.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

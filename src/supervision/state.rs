@@ -214,6 +214,9 @@ pub(super) struct LoopState {
     /// Whether the last attempt to read the policy failed, so one failure is
     /// reported once instead of on every tick.
     policy_read_failing: bool,
+    /// Whether the outage entry for this failure was actually written. A
+    /// failed journal write leaves it false so the next tick retries.
+    policy_failure_journalled: bool,
 }
 
 impl LoopState {
@@ -234,6 +237,7 @@ impl LoopState {
             applied_policy: policy,
             policy_never_read,
             policy_read_failing: false,
+            policy_failure_journalled: false,
         }
     }
 
@@ -247,6 +251,7 @@ impl LoopState {
         let was_failing = self.policy_read_failing;
         self.policy_never_read = false;
         self.policy_read_failing = false;
+        self.policy_failure_journalled = false;
         if was_failing {
             log::info!("neo-nexus: the watchdog restart policy could be read again");
             if let Err(write_error) = state.repository.record_read_recovered(
@@ -271,11 +276,14 @@ impl LoopState {
     /// effect. Both are states an operator has to be told about, and once is
     /// enough — the loop ticks every second.
     pub(super) fn note_policy_read_failure(&mut self, state: &EngineState, error: &anyhow::Error) {
-        if self.policy_read_failing {
+        if !self.policy_read_failing {
+            self.policy_read_failing = true;
+            self.policy_failure_journalled = false;
+            log::warn!("neo-nexus: could not read the watchdog restart policy: {error}");
+        }
+        if self.policy_failure_journalled {
             return;
         }
-        self.policy_read_failing = true;
-        log::warn!("neo-nexus: could not read the watchdog restart policy: {error}");
         let message = if self.policy_never_read {
             format!(
                 "The watchdog restart policy could not be read ({error}); automatic restarts stay off until the workspace answers"
@@ -285,13 +293,20 @@ impl LoopState {
                 "The watchdog restart policy could not be read ({error}); the last policy this workbench read stays in force, so a change saved now does not take effect"
             )
         };
-        let _ = state.repository.record_event(NewRuntimeEvent {
+        // Mark the entry as written only once the write succeeds: a refused
+        // insert must not silence the outage notice for the whole failure.
+        match state.repository.record_event(NewRuntimeEvent {
             node_id: None,
             node_name: None,
             kind: EventKind::WatchdogPolicyUnreadable,
             severity: EventSeverity::Warning,
             message,
-        });
+        }) {
+            Ok(_) => self.policy_failure_journalled = true,
+            Err(write_error) => log::error!(
+                "neo-nexus: could not journal that the watchdog restart policy is unreadable: {write_error}"
+            ),
+        }
     }
 
     pub(super) fn tick(&mut self, state: &EngineState) {

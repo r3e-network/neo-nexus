@@ -9,6 +9,19 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and thirty-fourth round
+
+* **A sidecar binary that cannot be inspected was called missing.** The
+  private-network launch-pack validator asked `Path::exists()` and `is_file()`
+  about each committee signer's binary, folding an unreadable or malformed
+  path into a missing sidecar. `executable_file_status` now reads the metadata
+  once and separates absence, a path that is not a file, a failed inspection
+  with its reason and executable permissions from that same metadata.
+* **One test pins it**: a domain test rewrites a ready pack's manifest so the
+  signer plan binary carries a NUL path and requires the sidecar binary check
+  to say it could not be inspected and never that it is missing. Reverted, it
+  fails.
+
 ### Closed in the hundred and thirty-fifth round
 
 * **A configuration path that could not be inspected was called missing.** The

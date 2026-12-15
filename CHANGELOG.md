@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **CLI API token management now journals its own runs.** Creating and revoking
-  a token from the command line stored or removed the credential without the
-  `api-token-created` / `api-token-deleted` entries the Web settings page
-  records. Both now record their event and name a failed journal write in
-  their output while keeping the created token secret or revoked token.
+- **An unreported watchdog policy read failure is retried.** When the
+  watchdog could not read its policy and the journal write for that warning
+  was also refused, the failure was marked as announced anyway, so the outage
+  went unrecorded until the policy could be read again. The entry is now
+  retried on each tick until the journal accepts it, logging each attempt.
 
 ### Removed
 
