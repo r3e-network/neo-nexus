@@ -9,11 +9,13 @@ mod catalog;
 mod document;
 
 mod edit;
+mod source;
 
 pub use backend::{ConfiguredSignerBackend, ServiceSignerBackend};
 pub use catalog::SignerRegistry;
 pub use document::BackendDocument as SignerBackendDocument;
 pub use edit::{add_backend as add_signer_backend, remove_backend as remove_signer_backend};
+pub use source::SignerRegistrySource;
 
 pub const PROFILES_FILE_ENV: &str = "NEONEXUS_SIGNER_PROFILES_FILE";
 

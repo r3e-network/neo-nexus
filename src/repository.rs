@@ -85,6 +85,10 @@ use self::settings_keys::*;
 #[derive(Debug, Clone)]
 pub struct Repository {
     db_path: PathBuf,
+    /// Shared registry source installed by a console serving this workspace, so
+    /// background engine snapshots read the reloaded signer registry.
+    signer_registry_source:
+        std::sync::Arc<std::sync::RwLock<Option<crate::signing::SignerRegistrySource>>>,
 }
 
 impl Repository {
@@ -95,12 +99,34 @@ impl Repository {
                 .with_context(|| format!("failed to create data directory {}", parent.display()))?;
         }
 
-        let repository = Self { db_path };
+        let repository = Self {
+            db_path,
+            signer_registry_source: std::sync::Arc::new(std::sync::RwLock::new(None)),
+        };
         repository.initialize()?;
         Ok(repository)
     }
 
     pub fn db_path(&self) -> &Path {
         &self.db_path
+    }
+
+    /// Install the registry source a serving console reloads, shared by every
+    /// clone of this repository.
+    pub(crate) fn share_signer_registry_source(
+        &self,
+        source: crate::signing::SignerRegistrySource,
+    ) {
+        *self
+            .signer_registry_source
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(source);
+    }
+
+    pub(crate) fn signer_registry_source(&self) -> Option<crate::signing::SignerRegistrySource> {
+        self.signer_registry_source
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }

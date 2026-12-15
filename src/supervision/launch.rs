@@ -30,6 +30,7 @@ pub fn launch_node(
     action: LaunchAction,
 ) -> anyhow::Result<String> {
     let role = state.repository.load_node_role(&node.id)?;
+    let signer_registry = state.signer_registry();
     // Only a signing duty activates a bound profile, which is what
     // `prepare_node_signer_launch` and `expected_config_context` both assume.
     // Resolving unconditionally demanded a registered backend from a read-only
@@ -40,7 +41,7 @@ pub fn launch_node(
         && state.repository.lab_profile(&node.id)?.is_none()
         && node_signer_key(&state.repository, node)?.is_some()
     {
-        resolve_node_signer(&state.repository, &state.signer_registry, node)?;
+        resolve_node_signer(&state.repository, &signer_registry, node)?;
     }
     let plugins = state.repository.list_plugin_states(&node.id)?;
     let all_nodes = state.repository.list_nodes()?;
@@ -50,7 +51,7 @@ pub fn launch_node(
 
     // Readiness validates the file this launch is about to write, so it needs
     // the same duty, lab identity and signer the launch resolves.
-    let contexts = ConfigContextSource::new(&state.repository, Some(&state.signer_registry));
+    let contexts = ConfigContextSource::new(&state.repository, Some(&signer_registry));
     let readiness = match action {
         LaunchAction::Start => evaluate_launch_readiness(
             node,
@@ -82,7 +83,7 @@ pub fn launch_node(
         &state.repository,
         &mut supervisor,
         NodeLaunchRequest {
-            signer_registry: Some(&state.signer_registry),
+            signer_registry: Some(&signer_registry),
             node,
             plan: &plan,
             log_path,

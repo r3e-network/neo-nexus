@@ -35,6 +35,18 @@ pub struct EngineState {
 }
 
 impl EngineState {
+    /// The signer registry as it stands now.
+    ///
+    /// When the console serves this workspace its reloadable registry is shared
+    /// with every repository clone, so a hot reload reaches watchdog launches,
+    /// observation checks and upgrade work without a restart. A directly built
+    /// engine keeps the snapshot it was given.
+    pub fn signer_registry(&self) -> SignerRegistry {
+        self.repository
+            .signer_registry_source()
+            .map_or_else(|| self.signer_registry.clone(), |source| source.current())
+    }
+
     /// Called once the web listener and background workers have stopped.
     /// Never fall back to signalling a PID read from the workspace database.
     pub fn shutdown_owned(&self) -> anyhow::Result<()> {

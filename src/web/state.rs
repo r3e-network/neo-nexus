@@ -22,7 +22,7 @@ use crate::{
     signing::{
         ConfiguredSignerBackend, LocalWalletSigner, ServiceSignerBackend, SignerBackendDocument,
         SignerBackendKind, SignerBackendProfile, SignerCapabilities, SignerRegistry,
-        PROFILES_FILE_ENV,
+        SignerRegistrySource, PROFILES_FILE_ENV,
     },
     supervisor::ProcessSupervisor,
 };
@@ -126,6 +126,8 @@ impl WebState {
     ) -> Result<Self> {
         let workspace = WorkspaceQueries::new(repository.clone());
         let commands = WorkspaceCommands::new(repository.clone());
+        let custody = Custody::from_env()?;
+        repository.share_signer_registry_source(custody.registry_source());
         Ok(Self {
             repository,
             workspace,
@@ -137,7 +139,7 @@ impl WebState {
             metrics: Arc::new(MetricsStore::default()),
             jobs: Jobs::default(),
             conversations: Default::default(),
-            custody: Custody::from_env()?,
+            custody,
             signer_relay: Arc::new(Semaphore::new(SIGNER_RELAY_CONCURRENCY)),
             readiness: Arc::new(Mutex::new(None)),
             agent_action_locks: Arc::new(Mutex::new(HashMap::new())),
@@ -195,6 +197,8 @@ impl WebState {
     /// Install a signing backend the caller already resolved.
     #[must_use]
     pub fn with_custody(mut self, custody: Custody) -> Self {
+        self.repository
+            .share_signer_registry_source(custody.registry_source());
         self.custody = custody;
         self
     }
@@ -421,6 +425,12 @@ impl Custody {
     /// The registry document this custody was loaded from, when it has one.
     pub fn profiles_file(&self) -> Option<&Path> {
         self.profiles_file.as_deref()
+    }
+
+    /// A handle that reads this custody registry on demand, so a background
+    /// engine sharing it sees a reload without a restart.
+    pub fn registry_source(&self) -> SignerRegistrySource {
+        SignerRegistrySource::shared(Arc::clone(&self.registry))
     }
 
     /// Read the registry document again and swap it in. A document that no

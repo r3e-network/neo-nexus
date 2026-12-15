@@ -1502,9 +1502,10 @@ pub(super) async fn call(
                     &node_for_task,
                 );
                 let engine = state_for_task.engine_state();
+                let signer_registry = engine.signer_registry();
                 let context = crate::core::node_signer::expected_config_context(
                     &engine.repository,
-                    Some(&engine.signer_registry),
+                    Some(&signer_registry),
                     &node_for_task,
                     &target,
                 )?;

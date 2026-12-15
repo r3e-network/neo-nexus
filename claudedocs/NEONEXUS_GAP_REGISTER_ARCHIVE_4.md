@@ -163,3 +163,18 @@ Nothing in this archive is open work; earlier closures stay in
 * **One unit test pins it**: the chart helper renders the warning for an error
   and never the no-history message. Reverted to the old wording, the test
   fails.
+
+### Closed in the two hundred and fifth round
+
+* **A fleet health verdict that could not be stored vanished silently.** The
+  observation loop discarded failed writes of a node's health verdict and of
+  its timeline entry, so every page kept showing the previous verdict and
+  judgement time as current. A write failure is now journalled once per node as
+  `node-health-unrecorded` with the cause and what the console is still
+  showing; a change whose timeline entry was refused says so on its change
+  entry; the next successful write clears the flag. A failed transition prune
+  is logged rather than dropped.
+* **Three unit tests pin it**: a blocked verdict insert and a blocked refresh
+  each journal one entry naming the cause (not once per round, and again after
+  recovery), and a blocked timeline insert is named on the state change.
+  Reverted to the swallowed writes, all three fail.

@@ -791,12 +791,9 @@ impl Plan {
                     engine.repository.identity_watches(&node.id)? == expected,
                     "身份关注已变化，请重新确认。"
                 );
-                let (report, _) = crate::core::identity::run(
-                    &engine.repository,
-                    &engine.signer_registry,
-                    &node,
-                    true,
-                )?;
+                let signer_registry = engine.signer_registry();
+                let (report, _) =
+                    crate::core::identity::run(&engine.repository, &signer_registry, &node, true)?;
                 return Ok(report.summary());
             }
             Operation::Backfill(plan) => {

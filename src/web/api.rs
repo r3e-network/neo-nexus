@@ -280,9 +280,10 @@ pub fn fleet_diagnostics(state: &WebState) -> anyhow::Result<crate::diagnostics:
         repository.list_node_roles()?.into_iter().collect();
     let nodes_root = state.workspace_child_dir("nodes");
     let engine = state.engine_state();
+    let signer_registry = engine.signer_registry();
     let contexts = crate::core::operations::ConfigContextSource::new(
         &engine.repository,
-        Some(&engine.signer_registry),
+        Some(&signer_registry),
     );
     Ok(crate::core::operations::evaluate_fleet_with_roles(
         &nodes,

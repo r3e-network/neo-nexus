@@ -957,10 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A refused assistant signature says why it failed.** The signing endpoint
-  answered every refusal with one generic page, so a mistyped fee, changed node
-  or signer refusal read the same. The page now shows the redacted reason in a
-  danger notice while keeping the single-use warning and receipt advice.
+- **A signer registry reload reaches the background engine.** The supervision,
+  observation and upgrade loops kept the registry snapshot taken at startup,
+  so a backend registered in the console was invisible to a watchdog restart
+  until NeoNexus restarted. The console now shares its reloadable registry with
+  every engine snapshot, and each check reads the current one.
 
 ### Removed
 

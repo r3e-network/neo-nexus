@@ -47,9 +47,10 @@ pub fn render_tab_config(
     let context =
         match node_workspace_path(state.workspace_child_dir("nodes"), &node.id).and_then(|dir| {
             let engine = state.engine_state();
+            let signer_registry = engine.signer_registry();
             crate::core::node_signer::expected_config_context(
                 &engine.repository,
-                Some(&engine.signer_registry),
+                Some(&signer_registry),
                 node,
                 &ConfigExporter::managed_target_path(dir, node),
             )

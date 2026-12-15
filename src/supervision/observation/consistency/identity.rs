@@ -113,7 +113,7 @@ impl Checks {
                 continue;
             };
             let repo = state.repository.clone();
-            let registry = state.signer_registry.clone();
+            let registry = state.signer_registry();
             self.pending = std::thread::Builder::new()
                 .name("neonexus-identity".into())
                 .spawn(move || {

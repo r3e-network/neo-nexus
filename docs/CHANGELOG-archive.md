@@ -526,6 +526,10 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   `chain-comparison-changed` writes and returned only the failure. The error
   now keeps its reason and states the audit entry was not recorded, while the
   transaction still fails the check.
+- **A refused assistant signature says why it failed.** The signing endpoint
+  answered every refusal with one generic page, so a mistyped fee, changed node
+  or signer refusal read the same. The page now shows the redacted reason in a
+  danger notice while keeping the single-use warning and receipt advice.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

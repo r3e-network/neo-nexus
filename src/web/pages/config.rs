@@ -67,6 +67,7 @@ struct ConfigRow {
 fn collect_rows(state: &WebState, nodes: &[NodeConfig]) -> anyhow::Result<Vec<ConfigRow>> {
     let all_plugins = state.workspace.list_all_plugin_states()?;
     let engine = state.engine_state();
+    let signer_registry = engine.signer_registry();
     nodes
         .iter()
         .map(|node| {
@@ -78,7 +79,7 @@ fn collect_rows(state: &WebState, nodes: &[NodeConfig]) -> anyhow::Result<Vec<Co
             // offered to "fix" it by writing the duty off.
             let context = crate::core::node_signer::expected_config_context(
                 &engine.repository,
-                Some(&engine.signer_registry),
+                Some(&signer_registry),
                 node,
                 &managed_path,
             );
@@ -350,10 +351,11 @@ pub async fn export_all(State(state): State<WebState>) -> Response {
                 .collect::<Vec<_>>();
             let output = state.workspace_child_dir("export").join("configs");
             let engine = state.engine_state();
+            let signer_registry = engine.signer_registry();
             let export = WorkspaceConfigExporter::write(
                 &output,
                 &engine.repository,
-                Some(&engine.signer_registry),
+                Some(&signer_registry),
                 &paired,
                 env!("CARGO_PKG_VERSION"),
             )?;

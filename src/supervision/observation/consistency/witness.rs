@@ -79,7 +79,7 @@ impl Checks {
                 continue;
             };
             let repo = state.repository.clone();
-            let registry = state.signer_registry.clone();
+            let registry = state.signer_registry();
             self.started.insert(id, Instant::now());
             self.pending = std::thread::Builder::new()
                 .name("neonexus-consensus".into())

@@ -155,6 +155,21 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and seventy-third round
+
+* **A signer registry hot reload did not reach the background engine.** The
+  supervision, observation and upgrade workers held the signer registry
+  snapshot taken at engine start, so a backend registered or removed from the
+  console was invisible to a watchdog restart or identity check until NeoNexus
+  restarted. The console now installs a shared `SignerRegistrySource` on the
+  repository every engine snapshot clones, `EngineState::signer_registry()`
+  reads the current registry, and every launch, observation and web lookup
+  uses that method; directly built engines keep their fixed snapshot.
+* **One unit test pins it**: a WebState started from a registry document shares
+  its source with an engine snapshot, registering a second backend is seen by
+  the engine without rebuilding it, and a directly constructed engine still
+  reports its own empty snapshot. Ignoring the shared source, the assertion
+  fails.
 ### Closed in the two hundred and seventy-second round
 
 * **An assistant signing refusal hid its reason behind one generic page.** The
@@ -974,18 +989,3 @@ Nothing in them is open work.
   node still loads leaves the first node's verdict and judgement time
   unchanged, the second judged, and one entry recorded. Reverted to the empty
   window, the test fails.
-
-### Closed in the two hundred and fifth round
-
-* **A fleet health verdict that could not be stored vanished silently.** The
-  observation loop discarded failed writes of a node's health verdict and of
-  its timeline entry, so every page kept showing the previous verdict and
-  judgement time as current. A write failure is now journalled once per node as
-  `node-health-unrecorded` with the cause and what the console is still
-  showing; a change whose timeline entry was refused says so on its change
-  entry; the next successful write clears the flag. A failed transition prune
-  is logged rather than dropped.
-* **Three unit tests pin it**: a blocked verdict insert and a blocked refresh
-  each journal one entry naming the cause (not once per round, and again after
-  recovery), and a blocked timeline insert is named on the state change.
-  Reverted to the swallowed writes, all three fail.

@@ -198,3 +198,48 @@ fn custody_removes_a_backend_from_the_registry_document_and_refuses_the_last() {
     assert!(missing.to_string().contains("not loaded"), "{missing}");
     assert_eq!(custody.profiles().len(), 1);
 }
+
+#[test]
+fn engine_reads_the_console_registry_after_a_live_reload() {
+    use crate::repository::Repository;
+    use crate::signing::SignerRegistry;
+    use crate::web::auth::{AuthStore, WebSecurity};
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("signers.toml");
+    std::fs::write(&path, registry_with(&[("local-a", "Local A", 9991)])).unwrap();
+    let custody = Custody::from_profiles_file(path).expect("registry loads");
+    let state = crate::web::WebState::new(
+        Repository::open(home.path().join("workspace.db")).unwrap(),
+        home.path().to_path_buf(),
+        AuthStore::from_token("shared-registry-test-token-7f019eb552e74a55b96a8e7817d79e93")
+            .unwrap(),
+        WebSecurity::loopback_http(),
+    )
+    .unwrap()
+    .with_custody(custody);
+    let engine = state.engine_state();
+    assert_eq!(engine.signer_registry().profiles().count(), 1);
+    state
+        .custody()
+        .register_backend(local_signer_document("local-b", "Local B", 9992))
+        .expect("second backend registered");
+    assert!(
+        engine
+            .signer_registry()
+            .profiles()
+            .any(|profile| profile.id == "local-b"),
+        "a background engine sees the console reloaded registry"
+    );
+    let direct = crate::supervision::EngineState {
+        repository: Repository::open(home.path().join("workspace.db")).unwrap(),
+        data_dir: home.path().to_path_buf(),
+        supervisor: Default::default(),
+        signer_registry: SignerRegistry::empty(),
+        metrics: Default::default(),
+    };
+    assert_eq!(
+        direct.signer_registry().profiles().count(),
+        0,
+        "a directly built engine keeps the snapshot it was constructed with"
+    );
+}

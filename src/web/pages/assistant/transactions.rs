@@ -386,6 +386,7 @@ pub(crate) async fn preview(
             _ => bail!("请选择签名结果的处理方式。"),
         };
         let engine = worker.engine_state();
+        let signer_registry = engine.signer_registry();
         let quote = match flow.node.node_type.family() {
             ChainFamily::NeoX => {
                 ensure!(
@@ -396,7 +397,7 @@ pub(crate) async fn preview(
                 );
                 Review::X(Box::new(neox::Quote::build(
                     &engine.repository,
-                    &engine.signer_registry,
+                    &signer_registry,
                     flow.node.clone(),
                     &flow.key,
                     &input.recipient,
@@ -406,7 +407,7 @@ pub(crate) async fn preview(
             }
             ChainFamily::NeoN3 => Review::N3(Box::new(Quote::build(
                 &engine.repository,
-                &engine.signer_registry,
+                &signer_registry,
                 flow.node.clone(),
                 &flow.key,
                 input.payment(flow.action)?,
@@ -489,7 +490,8 @@ pub(crate) async fn sign(
         flow.check(&worker)?;
         let engine = worker.engine_state();
         let repo = &engine.repository;
-        let registry = &engine.signer_registry;
+        let signer_registry = engine.signer_registry();
+        let registry = &signer_registry;
         if flow.submit {
             let confirmed = input.broadcast_txid.trim();
             return match quote {

@@ -56,9 +56,10 @@ pub async fn export_readiness_report(State(state): State<WebState>) -> Response 
                 .into_iter()
                 .collect();
             let engine = state_for_task.engine_state();
+            let signer_registry = engine.signer_registry();
             let contexts = crate::core::operations::ConfigContextSource::new(
                 &engine.repository,
-                Some(&engine.signer_registry),
+                Some(&signer_registry),
             );
             // Same answer as the console: an exported report that omits the
             // duty-driven signing checks disagrees with the page the operator
@@ -174,10 +175,12 @@ pub async fn reconcile_node_config(
             )?;
             let target =
                 crate::core::workspace::ConfigExporter::managed_target_path(&work_dir, &node);
+            let engine = state_for_task.engine_state();
+            let signer_registry = engine.signer_registry();
             let report = state_for_task.commands.reconcile_node_config(
                 &node,
                 &target,
-                Some(&state_for_task.engine_state().signer_registry),
+                Some(&signer_registry),
             )?;
             Ok(if report.reconciled {
                 format!(
@@ -218,6 +221,7 @@ pub async fn reconcile_all_configs(State(state): State<WebState>) -> Response {
             let nodes = state_for_task.workspace.list_nodes()?;
             let all_plugins = state_for_task.workspace.list_all_plugin_states()?;
             let engine = state_for_task.engine_state();
+            let signer_registry = engine.signer_registry();
             let mut reconciled_count = 0usize;
             let mut failed = Vec::new();
             for node in &nodes {
@@ -243,7 +247,7 @@ pub async fn reconcile_all_configs(State(state): State<WebState>) -> Response {
                 // keeps a file nobody compared against anything.
                 let context = match crate::core::node_signer::expected_config_context(
                     &engine.repository,
-                    Some(&engine.signer_registry),
+                    Some(&signer_registry),
                     node,
                     &target,
                 ) {
@@ -268,7 +272,7 @@ pub async fn reconcile_all_configs(State(state): State<WebState>) -> Response {
                 match state_for_task.commands.reconcile_node_config(
                     node,
                     &target,
-                    Some(&engine.signer_registry),
+                    Some(&signer_registry),
                 ) {
                     Ok(report) if report.reconciled => reconciled_count += 1,
                     Ok(_) => {}

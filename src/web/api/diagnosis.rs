@@ -298,23 +298,19 @@ pub(crate) fn consensus_witnesses(
     through: Option<u32>,
 ) -> Result<crate::core::consensus::Participation> {
     let engine = state.engine_state();
-    crate::core::consensus::inspect(
-        node,
-        &engine.repository,
-        &engine.signer_registry,
-        count,
-        through,
-    )
-    .map_err(|e| {
-        if e.is::<crate::core::consensus::monitor::WaitingForBlock>() {
-            e
-        } else {
-            anyhow::anyhow!("{e}")
-        }
-    })
+    let signer_registry = engine.signer_registry();
+    crate::core::consensus::inspect(node, &engine.repository, &signer_registry, count, through)
+        .map_err(|e| {
+            if e.is::<crate::core::consensus::monitor::WaitingForBlock>() {
+                e
+            } else {
+                anyhow::anyhow!("{e}")
+            }
+        })
 }
 
 pub(crate) fn inspect_identity(state: &WebState, node: &NodeConfig) -> Result<Value> {
     let engine = state.engine_state();
-    crate::core::identity::inspect(&engine.repository, &engine.signer_registry, node)
+    let signer_registry = engine.signer_registry();
+    crate::core::identity::inspect(&engine.repository, &signer_registry, node)
 }
