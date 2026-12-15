@@ -416,6 +416,11 @@ pub fn signer_section(
         vec![r#"<option value="">No signer (read-only duty / unleased)</option>"#.to_string()];
     for profile in &context.profiles {
         let is_selected = draft.signer_backend == profile.id;
+        let ready_note = if context.unready.iter().any(|id| id == &profile.id) {
+            " — signing identity missing (not ready to sign)"
+        } else {
+            ""
+        };
         // Only a single-key backend can be fully spoken for by one lease.
         let leased_elsewhere = context.sole_keys.get(&profile.id).and_then(|sole| {
             context.leases.iter().find(|(node_id, key)| {
@@ -426,7 +431,7 @@ pub fn signer_section(
         });
         if let Some((owner_id, _)) = leased_elsewhere {
             options.push(format!(
-                r#"<option value="{id}" disabled>🔒 {label} ({kind}) — leased to {owner}</option>"#,
+                r#"<option value="{id}" disabled>🔒 {label} ({kind}) — leased to {owner}{ready_note}</option>"#,
                 id = html::escape(&profile.id),
                 label = html::escape(&profile.label),
                 kind = html::escape(profile.kind.label()),
@@ -435,7 +440,7 @@ pub fn signer_section(
         } else {
             let chosen = if is_selected { " selected" } else { "" };
             options.push(format!(
-                r#"<option value="{id}"{chosen}>🔑 {label} ({kind})</option>"#,
+                r#"<option value="{id}"{chosen}>🔑 {label} ({kind}){ready_note}</option>"#,
                 id = html::escape(&profile.id),
                 label = html::escape(&profile.label),
                 kind = html::escape(profile.kind.label()),

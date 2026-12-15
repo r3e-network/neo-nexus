@@ -593,6 +593,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   a signing identity is ready: status says the signing identity is missing,
   agent fields carry `signing_ready`, diagnosis reports `signer_backend_ready`
   with a next check, and the chat and profile outputs gate capabilities on it.
+- **The fleet API and signer pages say whether a backend can sign.** A bound
+  backend that was loaded but lacked its restricted signing identity still read
+  as usable in `/api/fleet`, on `/signer` and on `/signer/backends`. Fleet
+  nodes now carry `signer_backend_ready`, the profiles table has a Ready column
+  naming a missing signing identity, and both signer pages warn which loaded
+  profiles cannot sign yet; the OpenAPI schema and agent API example name it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

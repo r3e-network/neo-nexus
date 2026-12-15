@@ -99,6 +99,9 @@ pub struct EditorContext {
     /// Backend id → the one key it owns, where the workspace knows it without
     /// asking a custody service.
     pub(super) sole_keys: BTreeMap<String, String>,
+    /// Loaded backend ids that cannot dispatch signing yet (their restricted
+    /// signing identity is missing).
+    pub(super) unready: Vec<String>,
 }
 
 impl EditorContext {
@@ -110,18 +113,31 @@ impl EditorContext {
     /// in the failure, because "the fleet could not be read" used to be shown
     /// when it was the runtime list or a signer lease that failed.
     fn load(state: &WebState) -> anyhow::Result<Self> {
+        let registry = state.custody().registry();
+        let profiles = registry.profiles().cloned().collect::<Vec<_>>();
+        let unready = profiles
+            .iter()
+            .filter(|profile| {
+                !registry
+                    .backend(&profile.id)
+                    .map(|backend| backend.signing_ready())
+                    .unwrap_or(false)
+            })
+            .map(|profile| profile.id.clone())
+            .collect::<Vec<_>>();
         Ok(Self {
             installations: state
                 .workspace
                 .list_runtime_installations()
                 .context("failed to read the runtime installations")?,
-            profiles: state.custody().profiles(),
+            profiles,
             leases: state
                 .workspace
                 .list_all_signer_bindings()
                 .context("failed to read the signer leases")?,
             fleet: load_nodes(state).context("failed to read the node fleet")?,
-            sole_keys: state.custody().registry().sole_key_ids(),
+            sole_keys: registry.sole_key_ids(),
+            unready,
         })
     }
 

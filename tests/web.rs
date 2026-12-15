@@ -19269,11 +19269,20 @@ fn agent_status_and_diagnosis_name_a_loaded_signer_backend_without_a_signing_ide
         &node_id,
     ))
     .expect("enrol the agent");
-    repo.set_node_signer_key(
-        &node_id,
-        Some(&neo_nexus::signing::SignerKeyRef::new("custody", "key-1").expect("key ref")),
-    )
-    .expect("bind signer");
+    let session = signed_in(&http, base);
+    let bound = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/signer"),
+        "backend_id=custody&key_id=key-1",
+    );
+    assert_eq!(bound.status(), 303);
+    let flash = neo_nexus::web::html::percent_decode(bound.header("location").expect("location"));
+    assert!(flash.contains("signer bound to custody / key-1"), "{flash}");
+    assert!(
+        flash.contains("restricted signing identity"),
+        "binding to an unready backend must say it cannot sign: {flash}"
+    );
     let secret = repo
         .create_api_token(
             "agent-signer-identity",
@@ -19333,7 +19342,6 @@ fn agent_status_and_diagnosis_name_a_loaded_signer_backend_without_a_signing_ide
         checks.contains("缺少受限签名身份") && checks.contains("custody"),
         "{checks}"
     );
-    let session = signed_in(&http, base);
     let fleet = get_page(&http, &session, &format!("{base}/api/fleet"))
         .into_string()
         .expect("fleet answer");
@@ -19359,4 +19367,16 @@ fn agent_status_and_diagnosis_name_a_loaded_signer_backend_without_a_signing_ide
         .into_string()
         .expect("signer overview");
     assert!(overview.contains("signing identity missing"), "{overview}");
+    let detail = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}?tab=tab-security"),
+    )
+    .into_string()
+    .expect("node security page");
+    assert!(detail.contains("signing identity missing"), "{detail}");
+    let new_page = get_page(&http, &session, &format!("{base}/nodes/new"))
+        .into_string()
+        .expect("new node page");
+    assert!(new_page.contains("signing identity missing"), "{new_page}");
 }

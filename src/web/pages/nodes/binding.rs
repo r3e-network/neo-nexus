@@ -55,6 +55,19 @@ pub async fn save_signer_binding(
                 )
             },
         );
+        if let Some(key) = key.as_ref() {
+            let ready = state
+                .custody()
+                .registry()
+                .backend(&key.backend_id)
+                .map(|backend| backend.signing_ready())
+                .unwrap_or(true);
+            if !ready {
+                message.push_str(
+                    " — this backend is loaded but has no restricted signing identity, so the node cannot sign until one is configured",
+                );
+            }
+        }
         if let Err(error) = state.commands.record_event(NewRuntimeEvent {
             node_id: Some(node.id),
             node_name: Some(node.name),
@@ -253,10 +266,15 @@ pub fn signer_binding(
         || "Unbound — signing duties cannot start.".to_string(),
         |key| match state.custody().registry().backend(&key.backend_id) {
             Ok(backend) => format!(
-                "{} ({}) · key {}",
+                "{} ({}) · key {}{}",
                 backend.profile().label,
                 backend.profile().kind,
-                key.key_id
+                key.key_id,
+                if backend.signing_ready() {
+                    ""
+                } else {
+                    " · signing identity missing"
+                }
             ),
             Err(_) => format!(
                 "Unavailable backend {} · key {} (no fallback)",
@@ -283,7 +301,8 @@ pub fn signer_binding(
         Err(error) => return unreadable_binding("The instance list", &error),
     };
     let name_of = crate::web::fleet::instance_namer(&fleet);
-    let sole_keys = state.custody().registry().sole_key_ids();
+    let registry = state.custody().registry();
+    let sole_keys = registry.sole_key_ids();
     let effective_key = if selected_key.is_empty() {
         sole_keys
             .get(selected_backend)
@@ -297,6 +316,15 @@ pub fn signer_binding(
     )
     .chain(profiles.iter().map(|profile| {
         let is_selected = profile.id == selected_backend;
+        let ready_note = if registry
+            .backend(&profile.id)
+            .map(|backend| backend.signing_ready())
+            .unwrap_or(false)
+        {
+            ""
+        } else {
+            " · signing identity missing"
+        };
         // Only disable the whole profile when its sole key is already leased
         // to another node; multi-key custody services stay selectable.
         let other_owner = sole_keys.get(&profile.id).and_then(|sole| {
@@ -306,7 +334,7 @@ pub fn signer_binding(
         });
         if let Some((owner_id, _)) = other_owner {
             format!(
-                r#"<option value="{}" disabled>🔒 {} · {} (leased to {})</option>"#,
+                r#"<option value="{}" disabled>🔒 {} · {} (leased to {}){ready_note}</option>"#,
                 html::escape(&profile.id),
                 html::escape(&profile.label),
                 html::escape(profile.kind.label()),
@@ -315,7 +343,7 @@ pub fn signer_binding(
         } else {
             let chosen = if is_selected { " selected" } else { "" };
             format!(
-                r#"<option value="{}"{chosen}>{} · {} ({})</option>"#,
+                r#"<option value="{}"{chosen}>{} · {} ({}){ready_note}</option>"#,
                 html::escape(&profile.id),
                 html::escape(&profile.label),
                 html::escape(profile.kind.label()),
@@ -366,7 +394,7 @@ pub fn signer_binding(
     <div class="help" style="margin-top: 4px;">Signer identities are leased exclusively to exactly one node instance. Cross-node key usage, usurpation, and concurrent consensus signing are strictly blocked.</div>
 </div>
 <form method="post" action="/nodes/{id}/signer"><div class="panel"><div class="grid">
-<label class="field" for="node-signer-backend"><span>Signer backend</span><select id="node-signer-backend" name="backend_id">{options}</select><span class="help">Exactly one local wallet, local signer, or NeoOS signer profile. Unavailable/locked profiles are disabled.</span></label>
+<label class="field" for="node-signer-backend"><span>Signer backend</span><select id="node-signer-backend" name="backend_id">{options}</select><span class="help">Exactly one local wallet, local signer, or NeoOS signer profile. Unavailable/locked profiles are disabled, and profiles marked signing identity missing cannot sign until configured.</span></label>
 <label class="field" for="node-signer-key"><span>Key id</span><input class="mono" id="node-signer-key" name="key_id" list="signer-key-suggestions" value="{key}"><span class="help">{key_help}</span></label>
 {datalist}
 </div><div class="form-actions"><button type="submit">Save signer binding</button></div></div></form>"#,

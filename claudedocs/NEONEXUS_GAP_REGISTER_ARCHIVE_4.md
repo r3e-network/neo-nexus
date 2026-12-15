@@ -350,3 +350,15 @@ Nothing in this archive is open work; earlier closures stay in
 * **One unit test pins it**: a stub node answering the pending count with null
   and txpool_status with 500 pending and 200 queued reports 700 and elevated;
   reverting the fallback fails the probe.
+
+### Closed in the two hundred and twenty-first round
+
+* **Wallet verification ignored warnings and never refreshed its timestamp.**
+  `verify_wallet_profile` stored nothing after a successful re-validation, so
+  the profile kept its import time as the verified time, and a file with only
+  warnings was answered as all checks passed while import listed them. A
+  successful verify now stores the fresh validation time (keeping the last-used
+  time) and names each warning; a failed store is reported instead of success.
+* **One web test pins it**: a wallet with an uncommon version imported and
+  verified reports the warning, does not claim all checks passed, refreshes the
+  verified time and keeps the stored last-used time; reverting the handler fails.

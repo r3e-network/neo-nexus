@@ -957,12 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The fleet API and signer pages say whether a backend can sign.** A bound
-  backend that was loaded but lacked its restricted signing identity still read
-  as usable in `/api/fleet`, on `/signer` and on `/signer/backends`. Fleet
-  nodes now carry `signer_backend_ready`, the profiles table has a Ready column
-  naming a missing signing identity, and both signer pages warn which loaded
-  profiles cannot sign yet; the OpenAPI schema and agent API example name it.
+- **Binding a node names a backend that cannot sign.** The node signer binding
+  form, the node editor signer picker and the bound-backend summary listed a
+  loaded NeoOS service without its restricted signing identity like any usable
+  backend. Both pickers now mark those profiles `signing identity missing`, the
+  node page appends it to the bound backend, and saving such a binding keeps the
+  success flash while saying the node cannot sign until one is configured.
 
 ### Removed
 

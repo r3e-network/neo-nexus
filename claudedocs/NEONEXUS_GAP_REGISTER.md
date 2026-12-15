@@ -155,6 +155,20 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and eighty-sixth round
+
+* **Node binding forms did not mark a loaded backend that cannot sign.** The
+  node signer binding form, the node editor signer picker and the bound-backend
+  summary listed a NeoOS service without its restricted signing identity like a
+  usable backend, and saving a binding to one answered a plain success. Both
+  pickers now mark such profiles `signing identity missing`, the bound summary
+  appends it, and the save answer states the node cannot sign until a restricted
+  signing identity is configured.
+* **One web test pins it**: binding a node to a service without a signing
+  identity returns the success flash naming the missing restricted signing
+  identity, the security tab shows signing identity missing for the bound
+  backend, and the new-node form marks the option. Dropping the warning or the
+  option marker fails the assertions.
 ### Closed in the two hundred and eighty-fifth round
 
 * **The fleet API and signer pages did not show signing readiness.** A bound
@@ -979,14 +993,3 @@ Nothing in them is open work.
   canonical path.
 * **One web unit test follows the moved helper**: the unresolved-path message is
   now tested at the shared wallet module.
-### Closed in the two hundred and twenty-first round
-
-* **Wallet verification ignored warnings and never refreshed its timestamp.**
-  `verify_wallet_profile` stored nothing after a successful re-validation, so
-  the profile kept its import time as the verified time, and a file with only
-  warnings was answered as all checks passed while import listed them. A
-  successful verify now stores the fresh validation time (keeping the last-used
-  time) and names each warning; a failed store is reported instead of success.
-* **One web test pins it**: a wallet with an uncommon version imported and
-  verified reports the warning, does not claim all checks passed, refreshes the
-  verified time and keeps the stored last-used time; reverting the handler fails.
