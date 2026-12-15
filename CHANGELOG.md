@@ -234,6 +234,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A neo-cli runtime-root check that cannot resolve a path no longer reports a
+  mismatch.** `check_neo_cli_signing_runtime_root` fell back to the raw path
+  when canonicalizing the binary or the node working directory failed, so a
+  permission or malformed-path error on the node directory was rendered as
+  "place a per-node neo-cli runtime" against a root that was never compared.
+  An unresolvable binary or working directory now says it could not be
+  resolved, and only a missing working directory keeps the uncanonicalized
+  path for the normal comparison.
 - **A headless signed transaction can be submitted once from the CLI.** The
   signing command printed `signed_transaction_base64` and stopped, so an
   operator working without the browser had to hand the transaction to another

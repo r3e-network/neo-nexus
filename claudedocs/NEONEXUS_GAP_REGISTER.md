@@ -663,6 +663,19 @@ Nothing in them is open work.
   managed config and requires `ApplicationConfiguration.Consensus.Enabled`
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
+### Closed in the hundred and seventy-first round
+
+* **A neo-cli runtime-root check reported a path it could not resolve as a root
+  mismatch.** `check_neo_cli_signing_runtime_root` used `unwrap_or` and
+  `unwrap_or_else` on `canonicalize`, so a permission or malformed-path error on
+  the working directory was compared as the raw path and answered with
+  "place a per-node neo-cli runtime" — advice for a mismatch nobody had
+  established. Both the binary and working directory now report "could not be
+  resolved" with the OS error; a genuinely missing working directory keeps the
+  normal comparison.
+* **One unit test pins it**: a working directory with an invalid path reports
+  the resolution failure and does not contain the hard-coded mismatch advice.
+  Reverted to the old fallback, the test fails.
 ### Closed in the hundred and seventieth round
 
 * **The NeoFS assistant tests no longer fail at random under parallel load.**

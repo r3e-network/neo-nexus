@@ -389,6 +389,30 @@ fn a_per_node_runtime_plan_copies_the_tree_beside_the_binary() {
 }
 
 #[test]
+fn a_working_directory_that_cannot_be_resolved_is_not_called_a_runtime_root_mismatch() {
+    let directory = tempfile::tempdir().unwrap();
+    let (node, _source, _working_dir) = neo_cli_runtime_fixture(
+        directory.path(),
+        &[
+            ("neo-cli.dll", b"runtime binary"),
+            ("Plugins/DBFTPlugin/DBFTPlugin.dll", b"dbft plugin"),
+        ],
+    );
+    let unresolvable = std::path::Path::new("bad\0working-directory");
+    let problem =
+        check_neo_cli_signing_runtime_root(&node, Some(NodeRole::Consensus), unresolvable)
+            .expect("an unresolvable working directory must be reported");
+    assert!(
+        problem.contains("node working directory") && problem.contains("could not be resolved"),
+        "{problem}"
+    );
+    assert!(
+        !problem.contains("place a per-node neo-cli runtime"),
+        "a path that could not be resolved is not a confirmed mismatch: {problem}"
+    );
+}
+
+#[test]
 fn a_per_node_runtime_plan_keeps_existing_configuration_and_identical_files() {
     let directory = tempfile::tempdir().unwrap();
     let (node, _source, working_dir) = neo_cli_runtime_fixture(

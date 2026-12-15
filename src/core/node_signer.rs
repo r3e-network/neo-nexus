@@ -654,12 +654,28 @@ pub fn check_neo_cli_signing_runtime_root(
     };
     // Missing binary is already reported by binary_checks.
     let path = resolve_command_path(&node.binary_path)?;
-    let binary = std::fs::canonicalize(&path).unwrap_or(path);
+    let binary = match std::fs::canonicalize(&path) {
+        Ok(binary) => binary,
+        Err(error) => {
+            return Some(format!(
+                "neo-cli runtime {} could not be resolved ({error})",
+                path.display()
+            ))
+        }
+    };
     let Some(runtime_root) = binary.parent() else {
         return Some("neo-cli runtime has no parent directory".to_string());
     };
-    let resolved_working_dir =
-        std::fs::canonicalize(working_dir).unwrap_or_else(|_| working_dir.to_path_buf());
+    let resolved_working_dir = match std::fs::canonicalize(working_dir) {
+        Ok(directory) => directory,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => working_dir.to_path_buf(),
+        Err(error) => {
+            return Some(format!(
+                "node working directory {} could not be resolved ({error})",
+                working_dir.display()
+            ))
+        }
+    };
     if !same_path(runtime_root, &resolved_working_dir) {
         return Some(format!(
             "neo-cli {} duty loads plugins beside its binary, but this node writes isolated plugin config under {}; place a per-node neo-cli runtime in that directory or update the node binary path (current binary root: {})",
