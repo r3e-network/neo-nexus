@@ -824,3 +824,12 @@ source-quality gate enforces. Newer unreleased fixes stay in
   so a busy journal cannot push the exports out of the window, and the
   export takes the workspace lock rather than one node, so two instances
   cannot each read a count under the limit and both act.
+- **A stored procedure is judged runnable by one catalogue, whichever
+  credential asks.** `list_skills` validated against the caller own
+  catalogue while the instance panel, the review that switches a procedure
+  on and a restore all validate against the instance credential the console
+  issues. A workspace-wide caller was therefore told a procedure naming
+  `take_snapshot` was runnable while the page said this build cannot run it
+  and refused to enable it — one stored row carrying two opposite verdicts
+  about the one question `runnable` exists to answer. The answer is now
+  judged against the instance credential, and the tool description says so.

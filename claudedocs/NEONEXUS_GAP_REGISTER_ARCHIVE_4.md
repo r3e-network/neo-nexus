@@ -508,3 +508,18 @@ Nothing in this archive is open work; earlier closures stay in
   two removals around inter-table and end-of-file comments keep all three
   comments while dropping the removed backends. Cutting to the raw range or
   rewriting the route line without its comment, the assertion fails.
+### Closed in the two hundred and eightieth round
+
+* **An agent could not see the loaded signer profiles or routes.** It knew only
+  whether its own node binding resolved, so it could not explain which backend
+  serves the console or public relay route, what a backend can sign, or whether
+  the registry document can be edited from the console. `get_signer_profiles`
+  answers loaded profiles with roles, sole key id and capabilities, plus route
+  ids and whether the document is managed; no path, endpoint or credential is
+  returned, and a confined credential is neither offered it nor allowed to call
+  it. A wide agent sees it in `tools/list` and reads its structured answer.
+* **One web test pins it**: a wide agent lists and reads two profiles with
+  console and relay roles, checks no file path or credential leaks, has extra
+  arguments refused with -32602, and a confined credential sees neither the
+  tool nor a permitted call. Hiding the tool from wide credentials or dropping
+  the confinement guard, the assertion fails.

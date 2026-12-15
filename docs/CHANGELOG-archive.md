@@ -982,15 +982,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **A stored procedure is judged runnable by one catalogue, whichever
-  credential asks.** `list_skills` validated against the caller own
-  catalogue while the instance panel, the review that switches a procedure
-  on and a restore all validate against the instance credential the console
-  issues. A workspace-wide caller was therefore told a procedure naming
-  `take_snapshot` was runnable while the page said this build cannot run it
-  and refused to enable it — one stored row carrying two opposite verdicts
-  about the one question `runnable` exists to answer. The answer is now
-  judged against the instance credential, and the tool description says so.
+- **The duty planner ignored an unknown duty filter.** A `?role=` value the
+  planner does not know fell through to "Choose a duty", the same prompt shown
+  when none was chosen, so a typo or stale bookmark looked like a request the
+  page never received. The page now warns naming the value and the duty keys
+  it accepts, and shows no plan.
+
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

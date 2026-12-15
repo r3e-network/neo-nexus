@@ -187,3 +187,86 @@ fn signer_audit_panel_renders_tx_id_and_filters_rows() {
     assert!(filtered_html.contains("0xdeadbeef123456"));
     assert!(!filtered_html.contains("0xcafebabe9999"));
 }
+
+#[test]
+fn signer_audit_panel_reports_unknown_filters_and_keeps_deleted_key_history() {
+    use crate::signer_client::{AuditRow, KeyPublic};
+
+    let keys = vec![KeyPublic {
+        key_id: "key-consensus-1".to_string(),
+        label: "Consensus Key".to_string(),
+        network: "private".to_string(),
+        network_magic: None,
+        chain_family: Some("neo_n3".to_string()),
+        chain_id: None,
+        public_key: "03aaaa".to_string(),
+        script_hash: "0x1111".to_string(),
+        address: "N1111".to_string(),
+        verification_script: "0c21".to_string(),
+        signing_enabled: true,
+        additional_fields: Default::default(),
+    }];
+    let rows = vec![
+        AuditRow {
+            id: 1,
+            recorded_at_unix: 1_760_000_000,
+            action: "sign_tx".to_string(),
+            outcome: "allowed".to_string(),
+            caller_id: None,
+            key_id: Some("key-consensus-1".to_string()),
+            tx_id: Some("0xdeadbeef123456".to_string()),
+            reason: None,
+            detail: None,
+            origin: None,
+        },
+        AuditRow {
+            id: 2,
+            recorded_at_unix: 1_760_000_100,
+            action: "sign_raw".to_string(),
+            outcome: "refused".to_string(),
+            caller_id: None,
+            key_id: Some("key-deleted-old".to_string()),
+            tx_id: Some("0xcafebabe9999".to_string()),
+            reason: None,
+            detail: None,
+            origin: None,
+        },
+    ];
+
+    let unknown_outcome = overview::AuditFilter {
+        outcome: "bogus".to_string(),
+        key: String::new(),
+        q: String::new(),
+    };
+    let outcome_html = overview::audit_panel(&rows, &keys, &[], &unknown_outcome);
+    assert!(
+        outcome_html.contains(
+            "outcome filter &#39;bogus&#39; is not one this build knows (allowed, refused, failed)"
+        ),
+        "an unknown outcome filter must be reported: {outcome_html}"
+    );
+    assert!(!outcome_html.contains("0xdeadbeef123456"));
+
+    let unknown_key = overview::AuditFilter {
+        outcome: String::new(),
+        key: "nope".to_string(),
+        q: String::new(),
+    };
+    let key_html = overview::audit_panel(&rows, &keys, &[], &unknown_key);
+    assert!(
+        key_html.contains("key filter &#39;nope&#39; matches no key this signer service reports"),
+        "an unknown key filter must be reported: {key_html}"
+    );
+
+    let deleted_key = overview::AuditFilter {
+        outcome: String::new(),
+        key: "key-deleted-old".to_string(),
+        q: String::new(),
+    };
+    let history_html = overview::audit_panel(&rows, &keys, &[], &deleted_key);
+    assert!(
+        history_html.contains("0xcafebabe9999"),
+        "history for a deleted key stays reachable: {history_html}"
+    );
+    assert!(!history_html.contains("matches no key"));
+}

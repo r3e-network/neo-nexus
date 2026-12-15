@@ -68,38 +68,69 @@ pub fn audit_panel(
     let q_lower = filter.q.trim().to_ascii_lowercase();
     let outcome_filter = filter.outcome.trim();
     let key_filter = filter.key.trim();
-    let filtered = rows
-        .iter()
-        .filter(|row| {
-            if !outcome_filter.is_empty() && row.outcome != outcome_filter {
-                return false;
-            }
-            if !key_filter.is_empty() && row.key_id.as_deref() != Some(key_filter) {
-                return false;
-            }
-            if !q_lower.is_empty() {
-                let haystack = [
-                    Some(row.action.as_str()),
-                    row.tx_id.as_deref(),
-                    row.reason.as_deref(),
-                    row.detail.as_deref(),
-                    row.origin.as_deref(),
-                    row.key_id.as_deref(),
-                    row.caller_id.as_deref(),
-                ];
-                let hit = haystack
-                    .into_iter()
-                    .flatten()
-                    .any(|part| part.to_ascii_lowercase().contains(&q_lower));
-                if !hit {
+    // A filter value the panel cannot evaluate must say so rather than read as
+    // an empty audit trail. A key id that no current key carries is still a
+    // valid filter when audit rows mention it — a deleted key's history has to
+    // stay reachable.
+    let mut problems = Vec::new();
+    if !outcome_filter.is_empty() && !matches!(outcome_filter, "allowed" | "refused" | "failed") {
+        problems.push(format!(
+            "The outcome filter '{outcome_filter}' is not one this build knows (allowed, refused, failed), so no entry is listed."
+        ));
+    }
+    if !key_filter.is_empty()
+        && !keys.iter().any(|key| key.key_id == key_filter)
+        && !rows
+            .iter()
+            .any(|row| row.key_id.as_deref() == Some(key_filter))
+    {
+        problems.push(format!(
+            "The key filter '{key_filter}' matches no key this signer service reports, so no entry is listed."
+        ));
+    }
+    let problem_notice = if problems.is_empty() {
+        String::new()
+    } else {
+        html::notice("warn", &problems.join(" "))
+    };
+    let filtered = if problems.is_empty() {
+        rows.iter()
+            .filter(|row| {
+                if !outcome_filter.is_empty() && row.outcome != outcome_filter {
                     return false;
                 }
-            }
-            true
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    format!("{filters}{}", audit_table(&filtered, keys, callers))
+                if !key_filter.is_empty() && row.key_id.as_deref() != Some(key_filter) {
+                    return false;
+                }
+                if !q_lower.is_empty() {
+                    let haystack = [
+                        Some(row.action.as_str()),
+                        row.tx_id.as_deref(),
+                        row.reason.as_deref(),
+                        row.detail.as_deref(),
+                        row.origin.as_deref(),
+                        row.key_id.as_deref(),
+                        row.caller_id.as_deref(),
+                    ];
+                    let hit = haystack
+                        .into_iter()
+                        .flatten()
+                        .any(|part| part.to_ascii_lowercase().contains(&q_lower));
+                    if !hit {
+                        return false;
+                    }
+                }
+                true
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    format!(
+        "{filters}{problem_notice}{}",
+        audit_table(&filtered, keys, callers)
+    )
 }
 
 pub fn audit_table(rows: &[AuditRow], keys: &[KeyPublic], callers: &[Caller]) -> String {

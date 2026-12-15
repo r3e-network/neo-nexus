@@ -157,6 +157,15 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and forty-fifth round
+
+* **The signer audit panel silently emptied on an unknown filter.** An outcome
+  value the panel does not know, or a key id carried by no key or audit row,
+  filtered the audit table to nothing with no reason shown. The panel now warns
+  naming the value and the accepted outcomes, and lists no entry, while a
+  deleted key id that still appears in history remains filterable.
+* **One unit test pins it**: an unknown outcome and key both report warnings
+  and a deleted key id still finds its audit row.
 ### Closed in the three hundred and forty-fourth round
 
 * **An unknown duty filter fell through to the empty-planner prompt.** The
@@ -980,18 +989,3 @@ Nothing in them is open work.
   excludes the other client, leaks no path, and can then pass the listed id to
   `plan_runtime_change`. Dropping the list or the client filter, the assertion
   fails.
-### Closed in the two hundred and eightieth round
-
-* **An agent could not see the loaded signer profiles or routes.** It knew only
-  whether its own node binding resolved, so it could not explain which backend
-  serves the console or public relay route, what a backend can sign, or whether
-  the registry document can be edited from the console. `get_signer_profiles`
-  answers loaded profiles with roles, sole key id and capabilities, plus route
-  ids and whether the document is managed; no path, endpoint or credential is
-  returned, and a confined credential is neither offered it nor allowed to call
-  it. A wide agent sees it in `tools/list` and reads its structured answer.
-* **One web test pins it**: a wide agent lists and reads two profiles with
-  console and relay roles, checks no file path or credential leaks, has extra
-  arguments refused with -32602, and a confined credential sees neither the
-  tool nor a permitted call. Hiding the tool from wide credentials or dropping
-  the confinement guard, the assertion fails.
