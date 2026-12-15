@@ -107,6 +107,18 @@ impl From<crate::types::NodeLabels> for FleetLabels {
 }
 
 #[derive(Serialize)]
+pub struct FleetRestartHold {
+    pub held_at_unix: u64,
+    pub reason: String,
+}
+
+#[derive(Serialize)]
+pub struct FleetVersionPin {
+    pub reason: String,
+    pub at_unix: u64,
+}
+
+#[derive(Serialize)]
 pub struct FleetNode {
     pub id: String,
     pub name: String,
@@ -121,6 +133,8 @@ pub struct FleetNode {
     pub signer_binding: Option<String>,
     pub hermes_connected: bool,
     pub labels: FleetLabels,
+    pub restart_hold: Option<FleetRestartHold>,
+    pub version_pin: Option<FleetVersionPin>,
 }
 
 #[derive(Serialize)]
@@ -148,6 +162,18 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
     };
     let all_labels = match state.workspace.list_node_labels() {
         Ok(labels) => labels,
+        Err(error) => return error_response(&error),
+    };
+    // The per-node restart hold and runtime pin are guardrails a script must
+    // be able to read from the inventory. A failed read is an error, not a
+    // fleet where every node is free to restart or upgrade.
+    let engine = state.engine_state();
+    let all_holds = match engine.repository.list_node_restart_holds() {
+        Ok(holds) => holds,
+        Err(error) => return error_response(&error),
+    };
+    let all_pins = match engine.repository.list_runtime_pins() {
+        Ok(pins) => pins,
         Err(error) => return error_response(&error),
     };
     let now = std::time::SystemTime::now()
@@ -188,6 +214,19 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                         .find(|h| h.node_id == row.node.id)
                         .is_some_and(|h| h.is_alive(now));
                     let labels = all_labels.get(&row.node.id).cloned().unwrap_or_default();
+                    let restart_hold = all_holds.get(&row.node.id).map(|(held_at_unix, reason)| {
+                        FleetRestartHold {
+                            held_at_unix: *held_at_unix,
+                            reason: reason.clone(),
+                        }
+                    });
+                    let version_pin =
+                        all_pins
+                            .get(&row.node.id)
+                            .map(|(reason, at_unix)| FleetVersionPin {
+                                reason: reason.clone(),
+                                at_unix: *at_unix,
+                            });
                     FleetNode {
                         id: row.node.id.clone(),
                         name: row.node.name.clone(),
@@ -202,6 +241,8 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                         signer_binding: signer,
                         hermes_connected,
                         labels: FleetLabels::from(labels),
+                        restart_hold,
+                        version_pin,
                     }
                 })
                 .collect(),

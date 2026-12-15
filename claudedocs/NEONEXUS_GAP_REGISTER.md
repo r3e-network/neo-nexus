@@ -671,6 +671,18 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and ninety-ninth round
+
+* **The fleet API did not report a node's restart hold or runtime pin.** The
+  node page and agent configuration tool exposed both guardrails, while
+  `/api/fleet` returned only labels and signer binding, so external monitors
+  could not tell a held or pinned node from a free one. Fleet nodes now carry
+  `restart_hold` and `version_pin` (null when unset), a failed read answers 500
+  instead of nulls, and the OpenAPI schema describes both fields.
+* **One web test pins it**: the fleet answer carries both fields for a guarded
+  node and nulls for a free one, and dropping either table fails the answer
+  with 500. Reverted to returning nulls, the test fails.
+
 ### Closed in the hundred and ninety-eighth round
 
 * **The agent configuration tool hid the node's restart hold and runtime pin.**
@@ -977,23 +989,3 @@ Nothing in them is open work.
   operator and agent.
 * **One unit test pins it**: a job whose shared cache path is a directory
   reports "共享区块库路径不是普通文件" in its diagnostic. Reverted, the test fails.
-### Closed in the hundred and seventy-sixth round
-
-* **The instance details did not show which chain data directory a node uses.**
-  The resolved directory from `resolve_node_data_dir` (including a Neo X
-  `--datadir`) now appears in the summary attributes, and a node whose path is
-  decided by an external config file says NeoNexus cannot resolve it instead of
-  showing a guessed managed path.
-* **One web test pins it**: a Neo X Geth node with `--datadir custom-chain`
-  shows that resolved path, and a neo-go node with `--config-file custom.yml`
-  shows the unresolved-config notice. Reverted, the test fails.
-### Closed in the hundred and seventy-fifth round
-
-* **A backup import target was called a new database without inspecting it.**
-  `--import-backup` used `!db_path.is_file()`, folding a directory or metadata
-  error into "created a new database" before SQLite failed generically. The
-  target is now classified first: a directory is rejected as not a regular file
-  and an inspection failure carries its OS error, while only a missing path
-  keeps the new-database note.
-* **One CLI unit test pins it**: a directory target and an invalid path each
-  report their own error. Reverted to `is_file()`, the test fails.

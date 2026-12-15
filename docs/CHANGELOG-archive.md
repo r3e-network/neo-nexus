@@ -166,6 +166,13 @@ limit; the newest unreleased entries stay in that file.
   and logs, files named by records, private lab memberships and wallets, read
   routes, and observation history — note that package files are not copied, and
   explain the blank webhook URL restored with routing settings.
+- **The agent configuration tool hid the node's restart hold and runtime pin.**
+  `get_node_config` returned labels and the signer lease but not two own-node
+  guardrails a copilot must respect before proposing restarts or upgrades, so
+  it could not tell a held or pinned node from a free one. Both are now
+  returned (`restart_hold` with time and reason, `version_pin` with reason and
+  time) for confined and operator callers, a failed read is an error rather
+  than null, and the tool description names them.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

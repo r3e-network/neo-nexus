@@ -16749,3 +16749,81 @@ fn an_unreadable_token_store_is_not_reported_as_an_invalid_token() {
         "the answer must name the server error, not bare authentication required: {body}"
     );
 }
+
+/// The fleet JSON is the scripting surface; a node's automatic-restart hold
+/// and runtime pin are guardrails an external monitor must see, and a table
+/// that cannot be read is an error rather than a fleet where every node is
+/// free to restart or upgrade.
+#[test]
+fn fleet_api_reports_restart_holds_and_version_pins_and_refuses_unreadable_tables() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let held = create_node(&server.db_path, "fleet-guard-a", 32952);
+    let plain = create_node(&server.db_path, "fleet-guard-b", 32962);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .hold_node_restarts(&held, "operator inspection", 1_700_000_000)
+        .expect("hold restarts");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("workspace database")
+        .execute(
+            "INSERT INTO node_runtime_pins(node_id, reason, at_unix, revision) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![held, "rollback", 1_700_000_100_i64, "pin-rev"],
+        )
+        .expect("pin runtime");
+
+    let fleet = into_response(
+        http.get(&format!("{base}/api/fleet"))
+            .set("cookie", &session)
+            .call(),
+    );
+    assert_eq!(fleet.status(), 200);
+    let body = json_body(fleet);
+    let rows = body["nodes"].as_array().expect("nodes array");
+    let guarded = rows
+        .iter()
+        .find(|node| node["id"] == held)
+        .expect("held node");
+    assert_eq!(guarded["restart_hold"]["reason"], "operator inspection");
+    assert_eq!(
+        guarded["restart_hold"]["held_at_unix"],
+        serde_json::json!(1_700_000_000_u64)
+    );
+    assert_eq!(guarded["version_pin"]["reason"], "rollback");
+    assert_eq!(
+        guarded["version_pin"]["at_unix"],
+        serde_json::json!(1_700_000_100_u64)
+    );
+    let free = rows
+        .iter()
+        .find(|node| node["id"] == plain)
+        .expect("unguarded node");
+    assert!(free["restart_hold"].is_null());
+    assert!(free["version_pin"].is_null());
+
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute_batch(
+            "DROP TABLE node_restart_holds;
+             CREATE TABLE node_restart_holds (
+                 node_id TEXT PRIMARY KEY,
+                 held_at_unix INTEGER NOT NULL,
+                 reason TEXT NOT NULL DEFAULT '',
+                 FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
+             );
+             DROP TABLE node_runtime_pins;",
+        )
+        .expect("drop guard tables");
+    let failed = into_response(
+        http.get(&format!("{base}/api/fleet"))
+            .set("cookie", &session)
+            .call(),
+    );
+    assert_eq!(
+        failed.status(),
+        500,
+        "an unreadable restart-hold or pin table must fail the fleet answer"
+    );
+}

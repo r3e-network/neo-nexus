@@ -135,6 +135,38 @@ FleetNode:
             - validator
             - eu-west
 
+    restart_hold:
+      type: object
+      nullable: true
+      description: Automatic-restart hold placed by an operator for this node, or null when the node follows the workspace watchdog policy
+      required:
+        - held_at_unix
+        - reason
+      properties:
+        held_at_unix:
+          type: integer
+          minimum: 0
+          example: 1800000000
+        reason:
+          type: string
+          example: operator inspection
+
+    version_pin:
+      type: object
+      nullable: true
+      description: Runtime version pin that excludes this node from scheduled upgrades, or null when unpinned
+      required:
+        - reason
+        - at_unix
+      properties:
+        reason:
+          type: string
+          example: rollback
+        at_unix:
+          type: integer
+          minimum: 0
+          example: 1800000100
+
 FleetPayload:
   type: object
   description: Fleet-wide node inventory

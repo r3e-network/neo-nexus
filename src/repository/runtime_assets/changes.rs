@@ -11,6 +11,27 @@ impl Repository {
             .collect::<rusqlite::Result<_>>()?;
         Ok(ids)
     }
+    /// Every pinned node with its reason and time, for fleet listings that
+    /// need them without one query per node.
+    pub(crate) fn list_runtime_pins(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, (String, u64)>> {
+        let db = self.connection()?;
+        let mut q = db.prepare("SELECT node_id, reason, at_unix FROM node_runtime_pins")?;
+        let rows = q.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                (r.get::<_, String>(1)?, r.get::<_, u64>(2)?),
+            ))
+        })?;
+        let mut pins = std::collections::BTreeMap::new();
+        for row in rows {
+            let (node_id, pin) = row?;
+            pins.insert(node_id, pin);
+        }
+        Ok(pins)
+    }
+
     pub(crate) fn runtime_pin(&self, node_id: &str) -> Result<Option<Pin>> {
         use rusqlite::OptionalExtension;
         Ok(self

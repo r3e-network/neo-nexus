@@ -97,6 +97,28 @@ impl Repository {
         Ok(())
     }
 
+    /// Every held node with when its hold was placed and why, for fleet
+    /// listings that need both without one query per node.
+    pub fn list_node_restart_holds(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, (u64, String)>> {
+        let connection = self.connection()?;
+        let mut statement =
+            connection.prepare("SELECT node_id, held_at_unix, reason FROM node_restart_holds")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (row.get::<_, u64>(1)?, row.get::<_, String>(2)?),
+            ))
+        })?;
+        let mut holds = std::collections::BTreeMap::new();
+        for row in rows {
+            let (node_id, hold) = row?;
+            holds.insert(node_id, hold);
+        }
+        Ok(holds)
+    }
+
     /// Every held node, so the supervision tick can ask once per pass rather
     /// than once per node.
     pub fn held_node_ids(&self) -> Result<std::collections::BTreeSet<String>> {

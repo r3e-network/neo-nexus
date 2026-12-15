@@ -953,13 +953,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `ws_port` independently of HTTP RPC. The row now reports the configured
   port (or `Not configured` when none), so an operator can see the listener a
   node will open.
-- **The agent configuration tool hid the node's restart hold and runtime pin.**
-  `get_node_config` returned labels and the signer lease but not two own-node
-  guardrails a copilot must respect before proposing restarts or upgrades, so
-  it could not tell a held or pinned node from a free one. Both are now
-  returned (`restart_hold` with time and reason, `version_pin` with reason and
-  time) for confined and operator callers, a failed read is an error rather
-  than null, and the tool description names them.
+- **The fleet API did not report a node's restart hold or runtime pin.** The
+  node page and agent configuration tool exposed both guardrails, while
+  `/api/fleet` returned only labels and signer binding, so external monitors
+  could not tell a held or pinned node from a free one. Fleet nodes now carry
+  `restart_hold` and `version_pin` (null when unset), a failed read answers 500
+  instead of nulls, and the OpenAPI schema describes both fields.
 
 ### Removed
 

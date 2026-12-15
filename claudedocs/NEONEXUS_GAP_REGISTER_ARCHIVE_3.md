@@ -9,6 +9,28 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and seventy-sixth round
+
+* **The instance details did not show which chain data directory a node uses.**
+  The resolved directory from `resolve_node_data_dir` (including a Neo X
+  `--datadir`) now appears in the summary attributes, and a node whose path is
+  decided by an external config file says NeoNexus cannot resolve it instead of
+  showing a guessed managed path.
+* **One web test pins it**: a Neo X Geth node with `--datadir custom-chain`
+  shows that resolved path, and a neo-go node with `--config-file custom.yml`
+  shows the unresolved-config notice. Reverted, the test fails.
+
+### Closed in the hundred and seventy-fifth round
+
+* **A backup import target was called a new database without inspecting it.**
+  `--import-backup` used `!db_path.is_file()`, folding a directory or metadata
+  error into "created a new database" before SQLite failed generically. The
+  target is now classified first: a directory is rejected as not a regular file
+  and an inspection failure carries its OS error, while only a missing path
+  keeps the new-database note.
+* **One CLI unit test pins it**: a directory target and an invalid path each
+  report their own error. Reverted to `is_file()`, the test fails.
+
 ### Closed in the hundred and seventy-fourth round
 
 * **Two replica path checks reported a failed inspection as a wrong path.**
