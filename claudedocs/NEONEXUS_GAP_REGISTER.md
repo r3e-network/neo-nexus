@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fifty-second round
+
+* **Comparing a missing node wiped the comparison page.** A left or right id
+  naming no instance failed the whole render with one generic sentence, losing
+  the form and progress tables. The page now warns naming each missing id and
+  stays available for another selection.
+* **One web test pins it**: compare?left=ghost-left&right=ghost-right names both
+  ids and keeps the form.
 ### Closed in the three hundred and fifty-first round
 
 * **An unknown runtime catalog profile got a generic refusal.** The runtimes
@@ -978,18 +986,3 @@ Nothing in them is open work.
   signer and false once its backend is gone, and a service without a signing
   identity reads false in the fleet API while both signer pages name the missing
   identity. Dropping the field or the page warning fails the assertions.
-### Closed in the two hundred and eighty-fourth round
-
-* **A loaded signer backend without a signing identity was reported as ready.**
-  A NeoOS service profile holding only its admin credential could not dispatch
-  any signing request, yet the status line, agent configuration, signer
-  profiles, diagnosis and assistant signer list read it as loaded with every
-  capability. `ConfiguredSignerBackend::signing_ready()` now checks the
-  restricted signing identity, and status, `get_node_config`,
-  `get_signer_profiles`, diagnosis (`signer_backend_ready` plus a next check)
-  and the chat signer list gate capabilities on it and say signing identity
-  missing or not ready; the chat line also names console and relay roles.
-* **Three tests pin it**: a service profile without a signing identity reads
-  not ready in status, config, diagnosis and signer profiles while a local
-  signer stays ready, and the chat signer answer names role and not-ready;
-  dropping the readiness field or its check fails the assertions.

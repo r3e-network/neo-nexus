@@ -22838,3 +22838,27 @@ fn an_unknown_runtime_catalog_profile_is_reported() {
         "the warning says what is registered: {page}"
     );
 }
+#[test]
+fn comparing_unknown_nodes_states_them_on_the_page() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/compare?left=ghost-left&right=ghost-right"),
+    )
+    .into_string()
+    .expect("compare page");
+    assert!(
+        page.contains(
+            "No instance named ghost-left or ghost-right is registered in this workspace"
+        ),
+        "both missing nodes must be named: {page}"
+    );
+    assert!(
+        page.contains("action=\"/compare\""),
+        "the compare form stays available: {page}"
+    );
+}

@@ -567,3 +567,18 @@ Nothing in this archive is open work; earlier closures stay in
   corrected preview with that nonce; a successful preview still refuses a
   repeated old body while a failed one fails again. Dropping the restored flow,
   the assertion fails.
+### Closed in the two hundred and eighty-fourth round
+
+* **A loaded signer backend without a signing identity was reported as ready.**
+  A NeoOS service profile holding only its admin credential could not dispatch
+  any signing request, yet the status line, agent configuration, signer
+  profiles, diagnosis and assistant signer list read it as loaded with every
+  capability. `ConfiguredSignerBackend::signing_ready()` now checks the
+  restricted signing identity, and status, `get_node_config`,
+  `get_signer_profiles`, diagnosis (`signer_backend_ready` plus a next check)
+  and the chat signer list gate capabilities on it and say signing identity
+  missing or not ready; the chat line also names console and relay roles.
+* **Three tests pin it**: a service profile without a signing identity reads
+  not ready in status, config, diagnosis and signer profiles while a local
+  signer stays ready, and the chat signer answer names role and not-ready;
+  dropping the readiness field or its check fails the assertions.

@@ -869,3 +869,8 @@ source-quality gate enforces. Newer unreleased fixes stay in
   warns naming the missing instance and saying it starts blank, while a known
   source still clones as before.
 
+- **The assistant page silently ignored an unknown target node.** Opening
+  `/assistant?node=` with an instance that no longer exists selected nothing and
+  said nothing, so the next question ran against the workspace. The page now
+  warns naming the missing instance and saying no target node was selected.
+

@@ -314,14 +314,32 @@ fn render(state: &WebState, q: &Selection) -> anyhow::Result<String> {
     if q.right.is_empty() {
         return Ok(body);
     }
-    let get = |id: &str| {
-        nodes
-            .iter()
-            .find(|n| n.id == id)
-            .ok_or_else(|| anyhow::anyhow!("selected node no longer exists"))
+    let lookup = |id: &str| nodes.iter().find(|node| node.id == id);
+    let (left, right) = match (lookup(&q.left), lookup(&q.right)) {
+        (Some(left), Some(right)) => (left, right),
+        (left, right) => {
+            // A selected node that is gone used to replace the whole page with
+            // one generic error sentence, losing the form and the reason.
+            let missing: Vec<&str> = [
+                (left.is_none(), q.left.trim()),
+                (right.is_none(), q.right.trim()),
+            ]
+            .into_iter()
+            .filter(|(missing, id)| *missing && !id.is_empty())
+            .map(|(_, id)| id)
+            .collect();
+            let problem = if missing.is_empty() {
+                "Select two nodes to compare.".to_string()
+            } else {
+                format!(
+                    "No instance named {} is registered in this workspace. It may have been deleted, or the link may be out of date, so nothing was compared.",
+                    missing.join(" or ")
+                )
+            };
+            body.push_str(&html::notice("warn", &problem));
+            return Ok(body);
+        }
     };
-    let left = get(&q.left)?;
-    let right = get(&q.right)?;
     let number = |text: &str| {
         if text.trim().is_empty() {
             Ok(None)

@@ -982,10 +982,10 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **The assistant page silently ignored an unknown target node.** Opening
-  `/assistant?node=` with an instance that no longer exists selected nothing and
-  said nothing, so the next question ran against the workspace. The page now
-  warns naming the missing instance and saying no target node was selected.
+- **An unknown runtime catalog profile was reported as "no longer exists".**
+  `/runtimes?profile=` naming a profile this workspace does not register showed
+  that sentence without the value or any way to see which profiles exist. The
+  page now warns naming the profile and listing the registered profile ids.
 
 ## Released versions
 
