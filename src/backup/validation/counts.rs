@@ -16,4 +16,6 @@ pub(in crate::backup) struct BackupValidationCounts {
     pub(in crate::backup) label_count: usize,
     /// Nodes whose automatic restart is held.
     pub(in crate::backup) restart_hold_count: usize,
+    /// Nodes pinned to their current runtime version.
+    pub(in crate::backup) runtime_pin_count: usize,
 }

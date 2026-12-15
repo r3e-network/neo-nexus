@@ -953,13 +953,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `ws_port` independently of HTTP RPC. The row now reports the configured
   port (or `Not configured` when none), so an operator can see the listener a
   node will open.
-- **Workspace backups dropped every node's restart hold.** The per-node
-  exemption from automatic restart lives in `node_restart_holds`, so an archive
-  restored a held node eligible for the watchdog while the summary reported it
-  fully restored — the opposite of the operator's decision. `NodeBackup` now
-  carries a defaulted `restart_hold` (legacy archives still load), export reads
-  it, restore writes or clears it in the same transaction and the summary,
-  validation and confirmation page count held nodes.
+- **Workspace backups dropped every node's runtime pin.** A pin excludes a node
+  from scheduled upgrades and lives in `node_runtime_pins`, so a restored
+  pinned node came back eligible for the next upgrade wave while the summary
+  reported it fully restored. `NodeBackup` now carries a defaulted
+  `runtime_pin` block (legacy archives still load), export reads the stored
+  pin, restore writes or clears it in the same transaction and the summaries
+  and confirmation page count pinned nodes.
 
 ### Removed
 

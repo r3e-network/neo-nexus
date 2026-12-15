@@ -102,6 +102,13 @@ limit; the newest unreleased entries stay in that file.
   reads the stored labels, restore validates them and writes or clears them
   in the same transaction, and export, validation, import and the console
   confirmation page count the labelled nodes.
+- **Workspace backups dropped every node's restart hold.** The per-node
+  exemption from automatic restart lives in `node_restart_holds`, so an archive
+  restored a held node eligible for the watchdog while the summary reported it
+  fully restored — the opposite of the operator's decision. `NodeBackup` now
+  carries a defaulted `restart_hold` (legacy archives still load), export reads
+  it, restore writes or clears it in the same transaction and the summary,
+  validation and confirmation page count held nodes.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

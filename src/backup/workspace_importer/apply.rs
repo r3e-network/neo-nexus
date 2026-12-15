@@ -58,6 +58,7 @@ pub(in crate::backup) fn import_backup(
         skill_demoted_count: counts.skill_demoted_count,
         label_count: counts.label_count,
         restart_hold_count: counts.restart_hold_count,
+        runtime_pin_count: counts.runtime_pin_count,
         schema_version: validation.schema_version,
         exported_at_unix: validation.exported_at_unix,
     })

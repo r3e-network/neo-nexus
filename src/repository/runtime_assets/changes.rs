@@ -1,6 +1,6 @@
 use super::*;
 use crate::core::runtime_change::{Entry, Pin, PinChange, Plan};
-use anyhow::ensure;
+use anyhow::{ensure, Context};
 
 impl Repository {
     pub(crate) fn pinned_runtime_ids(&self) -> Result<std::collections::HashSet<String>> {
@@ -36,6 +36,37 @@ impl Repository {
         )?;
         Ok(())
     }
+    /// Apply a restored node's runtime pin inside the workspace-restore
+    /// transaction, clearing any pin the overwritten node carried when the
+    /// archive recorded none.
+    pub(in crate::repository) fn replace_runtime_pin_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        node_id: &str,
+        pin: Option<&(String, u64)>,
+    ) -> Result<()> {
+        crate::types::validate_node_id(node_id)?;
+        match pin {
+            Some((reason, at_unix)) => {
+                transaction
+                    .execute(
+                        "INSERT INTO node_runtime_pins(node_id,reason,at_unix,revision) VALUES(?1,?2,?3,?4)
+                         ON CONFLICT(node_id) DO UPDATE SET
+                            reason=excluded.reason,at_unix=excluded.at_unix,revision=excluded.revision",
+                        params![node_id, reason, at_unix, uuid::Uuid::new_v4().to_string()],
+                    )
+                    .with_context(|| format!("failed to restore the runtime pin for node {node_id}"))?;
+            }
+            None => {
+                transaction
+                    .execute("DELETE FROM node_runtime_pins WHERE node_id=?1", [node_id])
+                    .with_context(|| {
+                        format!("failed to clear the runtime pin for node {node_id}")
+                    })?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn commit_runtime_pin(&self, change: &PinChange) -> Result<()> {
         let mut db = self.connection()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

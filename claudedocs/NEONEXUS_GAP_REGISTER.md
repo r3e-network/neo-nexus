@@ -671,6 +671,20 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and ninety-first round
+
+* **Workspace backups dropped the per-node runtime pin.** The pin excluding a
+  node from scheduled upgrades lives in `node_runtime_pins`, so a restore
+  brought a pinned node back eligible for the next upgrade wave while the
+  summary reported it fully restored. `NodeBackup` now carries a defaulted
+  `runtime_pin` block (legacy archives still load), export reads the stored
+  pin, restore writes or clears it in the same transaction, and export,
+  validation, import and the console confirmation count pinned nodes.
+* **Two domain tests pin it**: a pin survives a snapshot and import round trip
+  with its reason and timestamp and is counted; and an archive without the
+  field validates and clears the overwritten node's pin. Reverted to skipping
+  the restore write, the round-trip test fails.
+
 ### Closed in the hundred and ninetieth round
 
 * **Workspace backups dropped the per-node restart hold.** The hold lives in
@@ -978,17 +992,3 @@ Nothing in them is open work.
 * **A guard test pins it**: it scans `src/metrics` and fails if any file defines
   a `LogParserAdapter` or `MetricsExporterAdapter` implementation. Restoring one
   old adapter file makes it fail.
-### Closed in the hundred and sixty-sixth round
-
-* **A standalone private Neo X Geth node's chain id disagreed with its own
-  launch argument.** The readiness gate required `--networkid`, the client
-  honored it, yet the generator and validator still used the hard-coded
-  `1230000` fallback and the chain identity readout said NeoNexus wrote a
-  different id into the managed config. `neox_node_chain_id` now reads the
-  persisted `--networkid` value for a private Geth node in the generator and
-  validator, and the readout repeats that same statement.
-* **Three unit tests pin it**: the format helper reads both flag forms and
-  ignores empty, zero and non-numeric values; the generator writes
-  `NetworkId = 99999` for a node with `--networkid 99999`; the validator passes
-  that config and a public node still writes its published id. Reverted, all
-  three fail.

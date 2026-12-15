@@ -31,6 +31,8 @@ pub struct WorkspaceBackupExport {
     pub label_count: usize,
     /// Nodes whose automatic restart is held.
     pub restart_hold_count: usize,
+    /// Nodes pinned to their current runtime version.
+    pub runtime_pin_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -68,6 +70,8 @@ pub struct WorkspaceBackupImport {
     pub label_count: usize,
     /// Nodes restored with automatic restart held.
     pub restart_hold_count: usize,
+    /// Nodes restored pinned to their runtime version.
+    pub runtime_pin_count: usize,
     pub schema_version: u16,
     pub exported_at_unix: u64,
 }
@@ -103,4 +107,6 @@ pub struct WorkspaceBackupValidation {
     pub label_count: usize,
     /// Nodes whose automatic restart is held in the archive.
     pub restart_hold_count: usize,
+    /// Nodes pinned to their runtime version in the archive.
+    pub runtime_pin_count: usize,
 }

@@ -21,6 +21,7 @@ pub(super) fn prepare_nodes(backup: &WorkspaceBackup) -> Result<Vec<RestoredNode
                 hermes,
                 labels,
                 restart_hold,
+                runtime_pin,
             } = restored_node(node_backup)?;
             Ok(RestoredNodeBundle {
                 node,
@@ -34,6 +35,7 @@ pub(super) fn prepare_nodes(backup: &WorkspaceBackup) -> Result<Vec<RestoredNode
                 demoted_skill_count: hermes.demoted_skill_count,
                 labels,
                 restart_hold,
+                runtime_pin,
             })
         })
         .collect()

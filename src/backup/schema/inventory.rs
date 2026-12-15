@@ -59,6 +59,22 @@ pub struct NodeBackup {
     /// how the archive replaces the node's other settings.
     #[serde(default)]
     pub restart_hold: Option<NodeRestartHoldBackup>,
+    /// The operator's runtime pin, if the node was excluded from scheduled
+    /// upgrades when the archive was taken.
+    ///
+    /// A pin is an operator decision to keep scheduled upgrades off this node.
+    /// An archive that omitted it restored a pinned node eligible for the next
+    /// upgrade wave while the summary reported the node fully restored.
+    #[serde(default)]
+    pub runtime_pin: Option<NodeRuntimePinBackup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeRuntimePinBackup {
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub at_unix: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

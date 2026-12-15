@@ -23,6 +23,7 @@ impl WorkspaceBackupImport {
             format!("roles: {}", self.role_count),
             format!("grouped-labels: {}", self.label_count),
             format!("restart-holds: {}", self.restart_hold_count),
+            format!("pinned-versions: {}", self.runtime_pin_count),
             format!("wallet-bindings: {}", self.wallet_binding_count),
             format!("signer-bindings: {}", self.signer_binding_count),
             format!("plugin-states: {}", self.plugin_state_count),

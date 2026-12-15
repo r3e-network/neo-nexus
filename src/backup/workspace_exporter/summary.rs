@@ -58,5 +58,10 @@ pub(super) fn backup_export_summary(
             .iter()
             .filter(|node| node.restart_hold.is_some())
             .count(),
+        runtime_pin_count: backup
+            .nodes
+            .iter()
+            .filter(|node| node.runtime_pin.is_some())
+            .count(),
     }
 }

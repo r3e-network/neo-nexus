@@ -52,6 +52,8 @@ pub(in crate::backup) struct RestoredNode {
     pub(in crate::backup) labels: NodeLabels,
     /// The per-node restart hold, as `(held_at_unix, reason)`.
     pub(in crate::backup) restart_hold: Option<(u64, String)>,
+    /// The operator's runtime pin, as `(reason, at_unix)`.
+    pub(in crate::backup) runtime_pin: Option<(String, u64)>,
 }
 
 pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNode> {
@@ -122,6 +124,10 @@ pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNo
         .restart_hold
         .as_ref()
         .map(|hold| (hold.held_at_unix, hold.reason.clone()));
+    let runtime_pin = backup
+        .runtime_pin
+        .as_ref()
+        .map(|pin| (pin.reason.clone(), pin.at_unix));
 
     Ok(RestoredNode {
         node,
@@ -131,6 +137,7 @@ pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNo
         hermes,
         labels,
         restart_hold,
+        runtime_pin,
     })
 }
 

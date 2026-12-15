@@ -54,6 +54,7 @@ fn validate_backup_node(
         hermes,
         labels,
         restart_hold,
+        runtime_pin,
     } = restored_node(node_backup)?;
     validate_node_plugin_inventory(&node, &plugins, &plugin_installations)?;
     validate_node_hermes(&node, &hermes, skill_ids)?;
@@ -96,6 +97,9 @@ fn validate_backup_node(
     }
     if restart_hold.is_some() {
         counts.restart_hold_count += 1;
+    }
+    if runtime_pin.is_some() {
+        counts.runtime_pin_count += 1;
     }
     Ok(())
 }

@@ -40,6 +40,9 @@ pub struct RestoredNodeBundle {
     /// The restart hold the archive recorded, as `(held_at_unix, reason)`; a
     /// missing hold releases the one the overwritten node carried.
     pub restart_hold: Option<(u64, String)>,
+    /// The runtime pin the archive recorded, as `(reason, at_unix)`; a missing
+    /// pin clears the one the overwritten node carried.
+    pub runtime_pin: Option<(String, u64)>,
 }
 
 pub struct WorkspaceBackupRestore {
@@ -84,6 +87,8 @@ pub struct WorkspaceBackupRestoreCounts {
     pub label_count: usize,
     /// Nodes restored with automatic restart held.
     pub restart_hold_count: usize,
+    /// Nodes restored pinned to their runtime version.
+    pub runtime_pin_count: usize,
 }
 
 impl Repository {
@@ -159,6 +164,7 @@ impl Repository {
         let mut skill_demoted_count = 0;
         let mut label_count = 0;
         let mut restart_hold_count = 0;
+        let mut runtime_pin_count = 0;
 
         for bundle in &data.nodes {
             plugin_state_count += bundle.plugins.len();
@@ -183,6 +189,14 @@ impl Repository {
             )?;
             if bundle.restart_hold.is_some() {
                 restart_hold_count += 1;
+            }
+            Self::replace_runtime_pin_tx(
+                &transaction,
+                &bundle.node.id,
+                bundle.runtime_pin.as_ref(),
+            )?;
+            if bundle.runtime_pin.is_some() {
+                runtime_pin_count += 1;
             }
             Self::set_node_role_tx(&transaction, &bundle.node.id, bundle.role)?;
             Self::restore_node_hermes_tx(
@@ -251,6 +265,7 @@ impl Repository {
             skill_demoted_count,
             label_count,
             restart_hold_count,
+            runtime_pin_count,
         })
     }
 

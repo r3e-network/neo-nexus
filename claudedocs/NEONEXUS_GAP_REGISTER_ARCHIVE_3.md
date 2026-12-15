@@ -9,6 +9,21 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and sixty-sixth round
+
+* **A standalone private Neo X Geth node's chain id disagreed with its own
+  launch argument.** The readiness gate required `--networkid`, the client
+  honored it, yet the generator and validator still used the hard-coded
+  `1230000` fallback and the chain identity readout said NeoNexus wrote a
+  different id into the managed config. `neox_node_chain_id` now reads the
+  persisted `--networkid` value for a private Geth node in the generator and
+  validator, and the readout repeats that same statement.
+* **Three unit tests pin it**: the format helper reads both flag forms and
+  ignores empty, zero and non-numeric values; the generator writes
+  `NetworkId = 99999` for a node with `--networkid 99999`; the validator passes
+  that config and a public node still writes its published id. Reverted, all
+  three fail.
+
 ### Closed in the hundred and sixty-fifth round
 
 * **The neo-cli signing runtime-root refusal had no in-console remedy.** A

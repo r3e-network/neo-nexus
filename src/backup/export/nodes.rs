@@ -10,7 +10,7 @@ use crate::{
 
 use super::super::schema::{
     HermesAgentBackup, HermesSkillBackup, NodeBackup, NodeLabelsBackup, NodeRestartHoldBackup,
-    NodeSignerKeyBackup, PluginBackup, PluginInstallationBackup,
+    NodeRuntimePinBackup, NodeSignerKeyBackup, PluginBackup, PluginInstallationBackup,
 };
 
 pub(in crate::backup) fn node_backup(
@@ -66,6 +66,12 @@ pub(in crate::backup) fn node_backup(
             held_at_unix,
             reason,
         });
+    let runtime_pin = repository
+        .runtime_pin(&node.id)?
+        .map(|pin| NodeRuntimePinBackup {
+            reason: pin.reason,
+            at_unix: pin.at_unix,
+        });
 
     let (binary_path, args) = retained_runtime
         .map(|runtime| (runtime.binary_path, runtime.args))
@@ -98,6 +104,7 @@ pub(in crate::backup) fn node_backup(
             tags: labels.tags,
         },
         restart_hold,
+        runtime_pin,
     })
 }
 

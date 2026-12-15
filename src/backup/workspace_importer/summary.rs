@@ -37,5 +37,6 @@ pub(in crate::backup) fn validate_backup_summary(
         skill_demoted_count: counts.skill_demoted_count,
         label_count: counts.label_count,
         restart_hold_count: counts.restart_hold_count,
+        runtime_pin_count: counts.runtime_pin_count,
     })
 }
