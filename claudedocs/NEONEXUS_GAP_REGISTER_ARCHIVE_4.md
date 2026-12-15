@@ -711,3 +711,14 @@ Nothing in this archive is open work; earlier closures stay in
   path leaks, has extra arguments refused with -32602, and a confined credential
   sees neither the tool nor a permitted call. Dropping the binary state or the
   confinement guard, the assertions fail.
+### Closed in the two hundred and ninety-fifth round
+
+* **A block-cache change whose audit entry could not be written answered plain
+  success.** Setting or clearing the cache witness, starting or completing a
+  historical recheck, and the recheck result dropped a failed
+  `block-cache-policy-changed` or `block-cache-reviewed` write. The witness
+  change and both recheck answers now append the missing-entry note while the
+  change still stands; background follow/replay/advance writes are logged.
+* **One unit test pins it**: with journal inserts refused, applying a prepared
+  witness change still sets the witness and its answer names the unrecorded
+  entry and trigger error. Dropping the note, the assertion fails.

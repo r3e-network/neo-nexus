@@ -23310,6 +23310,53 @@ fn an_unknown_signer_tab_is_reported() {
     );
 }
 #[test]
+fn an_invalid_event_limit_is_reported_and_refused_on_export() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let over = get_page(&http, &session, &format!("{base}/events?limit=9999"))
+        .into_string()
+        .expect("events page");
+    assert!(
+        over.contains("rows limit &#39;9999&#39; is outside 1 to 500"),
+        "{over}"
+    );
+    assert!(over.contains("500 entries are shown instead"), "{over}");
+    let bogus = get_page(&http, &session, &format!("{base}/events?limit=abc"))
+        .into_string()
+        .expect("events page");
+    assert!(
+        bogus.contains("rows limit &#39;abc&#39; is not a whole number"),
+        "{bogus}"
+    );
+    assert!(
+        bogus.contains("default 100 entries are shown instead"),
+        "{bogus}"
+    );
+    let valid = get_page(&http, &session, &format!("{base}/events?limit=25"))
+        .into_string()
+        .expect("events page");
+    assert!(!valid.contains("rows limit"), "{valid}");
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/events/export"),
+        "limit=9999",
+    );
+    assert_eq!(
+        refused.status(),
+        400,
+        "an invalid limit is refused on export"
+    );
+    let body = refused.into_string().expect("export refusal");
+    assert!(
+        body.contains("rows limit '9999' is outside 1 to 500"),
+        "{body}"
+    );
+}
+
+#[test]
 fn a_hermes_agent_token_can_be_issued_with_an_expiry() {
     let server = spawn_server();
     let http = agent();

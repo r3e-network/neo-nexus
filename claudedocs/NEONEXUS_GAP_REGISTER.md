@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and sixty-ninth round
+
+* **An unusable journal row limit was silently replaced.** A non-numeric limit
+  fell back to 100 and an out-of-range one was clamped to 500 without saying
+  so. The journal page now warns naming the value and what is shown instead,
+  and exporting with such a limit returns 400.
+* **One web test pins it**: limit=9999 and limit=abc warn, limit=25 does not,
+  and export with limit=9999 answers 400.
 ### Closed in the three hundred and sixty-eighth round
 
 * **The CLI could not rotate an API token secret.** The console gained in-place
@@ -980,14 +988,3 @@ Nothing in them is open work.
   with -32602, and a confined credential sees neither the tool nor a
   permitted call. Dropping the tool, the quorum or the confinement guard,
   the assertions fail.
-### Closed in the two hundred and ninety-fifth round
-
-* **A block-cache change whose audit entry could not be written answered plain
-  success.** Setting or clearing the cache witness, starting or completing a
-  historical recheck, and the recheck result dropped a failed
-  `block-cache-policy-changed` or `block-cache-reviewed` write. The witness
-  change and both recheck answers now append the missing-entry note while the
-  change still stands; background follow/replay/advance writes are logged.
-* **One unit test pins it**: with journal inserts refused, applying a prepared
-  witness change still sets the witness and its answer names the unrecorded
-  entry and trigger error. Dropping the note, the assertion fails.

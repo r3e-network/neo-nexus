@@ -104,10 +104,14 @@ fn render(state: &WebState, params: &EventsQuery) -> anyhow::Result<String> {
         // or as a quiet one: report each unrecognised value and list nothing.
         (0, "unrecognised filter".to_string(), Vec::new())
     };
-    let problem_notice = if problems.is_empty() {
+    let mut warnings = problems;
+    if let Some(warning) = limit_problem(&params.limit) {
+        warnings.push(warning);
+    }
+    let problem_notice = if warnings.is_empty() {
         String::new()
     } else {
-        html::notice("warn", &problems.join(" "))
+        html::notice("warn", &warnings.join(" "))
     };
 
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Journal", "")]);
@@ -322,6 +326,27 @@ fn parse_limit(raw: &str) -> usize {
         .clamp(1, MAX_LIMIT)
 }
 
+/// Why a requested result limit could not be used as asked, if it could not.
+///
+/// A non-numeric value fell back to 100 rows and an out-of-range value was
+/// clamped to 500, with nothing saying the URL had asked for something else.
+fn limit_problem(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match trimmed.parse::<usize>() {
+        Ok(value) if (1..=MAX_LIMIT).contains(&value) => None,
+        Ok(_) => Some(format!(
+            "The rows limit '{trimmed}' is outside 1 to {MAX_LIMIT}; {} entries are shown instead.",
+            parse_limit(trimmed)
+        )),
+        Err(_) => Some(format!(
+            "The rows limit '{trimmed}' is not a whole number; the default {DEFAULT_LIMIT} entries are shown instead."
+        )),
+    }
+}
+
 /// Why the severity filter names nothing this build can select, if it does.
 fn severity_problem(raw: &str) -> Option<String> {
     let raw = raw.trim();
@@ -396,7 +421,11 @@ pub async fn export_events(
     // answers, and the operator should be told which one they got.
     let checked = (|| -> anyhow::Result<Vec<String>> {
         let nodes = state.workspace.list_nodes()?;
-        Ok(filter_problems(&params, &nodes))
+        let mut problems = filter_problems(&params, &nodes);
+        if let Some(problem) = limit_problem(&params.limit) {
+            problems.push(problem);
+        }
+        Ok(problems)
     })();
     let (report, invalid_filter) = match checked {
         Ok(problems) if !problems.is_empty() => {

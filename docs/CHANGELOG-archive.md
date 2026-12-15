@@ -982,11 +982,10 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **Hermes agent tokens could only be issued without an expiry.** The node
-  security panel's Provision or Rotate button now takes an optional lifetime in
-  days (1 to 3650, blank stays permanent); an invalid value refuses before the
-  agent is enabled or any credential is revoked, and valid values store the
-  expiry on the new instance-scoped token.
+- **The CLI could create and revoke API tokens but not rotate one.** Automation
+  had to revoke a key and rebuild its grants to replace a leaked secret. The
+  new `--rotate-api-token <db> <token-id>` replaces the secret in place, prints
+  it once and journals `api-token-rotated`.
 
 ## Released versions
 

@@ -957,3 +957,9 @@ source-quality gate enforces. Newer unreleased fixes stay in
   `/signer?tab=` with a value this build does not know now warns naming the
   requested tab and the four accepted labels while still showing Overview.
 
+- **Hermes agent tokens could only be issued without an expiry.** The node
+  security panel's Provision or Rotate button now takes an optional lifetime in
+  days (1 to 3650, blank stays permanent); an invalid value refuses before the
+  agent is enabled or any credential is revoked, and valid values store the
+  expiry on the new instance-scoped token.
+
