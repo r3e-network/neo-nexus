@@ -888,3 +888,8 @@ source-quality gate enforces. Newer unreleased fixes stay in
   post handler behind the compare page now names the id it could not find, so a
   stale form or deleted instance says which side no longer exists.
 
+- **A failed read of the previous plugin installation was ignored.** The plugin
+  install commit treated an unreadable installation record as "no previous
+  package", which could leave the old uploaded archive behind. The read now
+  fails the commit and restores the previous package, naming the read error.
+

@@ -100,7 +100,12 @@ pub async fn create_token(
             // The secret is shown on a full page, not a bare fragment: the copy
             // button that reads it is driven by the bundled script, and the
             // script only exists on a rendered page.
-            let mut body = render_with_created_token(&state.workspace, &token, &secret);
+            let mut body = render_with_token_secret(
+                &state.workspace,
+                &token,
+                &secret,
+                "✓ Access Key Created Successfully",
+            );
             if let Some(warning) = journal_warning {
                 body = format!("{}\n{body}", html::notice("warn", &warning));
             }
@@ -270,6 +275,134 @@ pub async fn delete_token(State(state): State<WebState>, Path(token_id): Path<St
     Redirect::to(&flash.redirect("/settings/api-tokens")).into_response()
 }
 
+/// The confirmation step before an access key's secret is replaced.
+///
+/// Rotation keeps the key's name, grants and expiry but issues a new secret:
+/// the old one stops authenticating the moment the replacement is stored, and
+/// the new one is shown once on the next page. Like revocation, this has its
+/// own page so one click cannot discard a credential someone still needs.
+pub async fn rotate_form(State(state): State<WebState>, Path(token_id): Path<String>) -> Response {
+    let tokens = match state.workspace.list_api_tokens() {
+        Ok(tokens) => tokens,
+        Err(error) => {
+            let flash = html::Flash::danger(format!(
+                "The access keys could not be read ({error}), so this key was not confirmed to exist and nothing was rotated. Try again."
+            ));
+            return Redirect::to(&flash.redirect("/settings/api-tokens")).into_response();
+        }
+    };
+    let Some(token) = tokens
+        .into_iter()
+        .find(|token| token.id.to_string() == token_id)
+    else {
+        let flash = html::Flash::danger(format!("no access key with id {token_id}"));
+        return Redirect::to(&flash.redirect("/settings/api-tokens")).into_response();
+    };
+    let created = time::time_cell(u64::try_from(token.created_at_unix).ok());
+    let expires = token.expires_at_unix.map_or_else(
+        || "Never".to_string(),
+        |ts| time::time_cell(u64::try_from(ts).ok()),
+    );
+    let grants = if token.permissions.is_empty() {
+        "none — the key authenticates against nothing".to_string()
+    } else {
+        token
+            .permissions
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let detail = "Rotating issues a new secret immediately. The old secret stops working \
+                  immediately; every caller holding it starts receiving 401, and the new secret is \
+                  shown only once on the next page. The key's name, grants and expiry stay the same, \
+                  and the audit trail keeps the rotation.";
+    let encoded = html::urlencoding_lite(&token.id.to_string());
+    let body = format!(
+        r#"{breadcrumb}
+{head}
+{detail}
+<dl class="token-meta" style="display: grid; grid-template-columns: 140px 1fr; gap: 8px; font-size: 13px;">
+    <dt class="muted">Access Key ID</dt>
+    <dd class="mono">{id}</dd>
+    <dt class="muted">Created</dt>
+    <dd class="mono">{created}</dd>
+    <dt class="muted">Expires</dt>
+    <dd class="mono">{expires}</dd>
+    <dt class="muted">Grants kept</dt>
+    <dd>{grants}</dd>
+</dl>
+<form method="post" action="/settings/api-tokens/{encoded}/rotate">
+<div class="form-actions">
+<button class="primary" type="submit">Rotate {name}</button>
+<a class="btn" href="/settings/api-tokens">Cancel</a>
+</div>
+</form>"#,
+        breadcrumb = html::breadcrumb(&[
+            ("Settings", "/settings"),
+            ("API Tokens", "/settings/api-tokens"),
+            ("Rotate", ""),
+        ]),
+        head = html::page_head(
+            &format!("Rotate {}?", token.name),
+            "This replaces the secret. The old one stops working immediately.",
+            "",
+        ),
+        detail = html::notice("warn", detail),
+        id = html::escape(&token.display_id()),
+        created = created,
+        expires = expires,
+        grants = html::escape(&grants),
+        name = html::escape(&token.name),
+    );
+    Html(html::layout(
+        "Rotate access key",
+        "api-tokens",
+        html::Flash::default(),
+        &body,
+    ))
+    .into_response()
+}
+
+/// POST handler for rotating one token's secret in place.
+pub async fn rotate_token(State(state): State<WebState>, Path(token_id): Path<String>) -> Response {
+    let outcome = (|| -> anyhow::Result<(crate::wallet::ApiToken, String, Option<String>)> {
+        let (token, secret) = state.commands.rotate_api_token(&token_id)?;
+        let mut warning = None;
+        if let Err(error) = state.commands.record_event(crate::events::NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: crate::events::EventKind::ApiTokenRotated,
+            severity: crate::events::EventSeverity::Info,
+            message: format!("rotated API token '{}' ({})", token.name, token.id),
+        }) {
+            log::warn!("API token rotation was not journalled: {error}");
+            warning = Some(format!(
+                "the access key was rotated, but the journal entry could not be recorded: {error}"
+            ));
+        }
+        Ok((token, secret, warning))
+    })();
+    match outcome {
+        Ok((token, secret, warning)) => {
+            let mut body = render_with_token_secret(
+                &state.workspace,
+                &token,
+                &secret,
+                "✓ Access Key Rotated Successfully",
+            );
+            if let Some(warning) = warning {
+                body = format!("{}\n{body}", html::notice("warn", &warning));
+            }
+            Html(html::layout("API Tokens", "api-tokens", "", &body)).into_response()
+        }
+        Err(error) => {
+            let flash = html::Flash::danger(format!("failed to rotate token: {error}"));
+            Redirect::to(&flash.redirect("/settings/api-tokens")).into_response()
+        }
+    }
+}
+
 fn is_checked(val: Option<&str>) -> bool {
     match val {
         Some(s) => {
@@ -383,10 +516,11 @@ fn render_body_with_form_values(
     ))
 }
 
-fn render_with_created_token(
+fn render_with_token_secret(
     workspace: &crate::core::workspace_queries::WorkspaceQueries,
     token: &crate::wallet::ApiToken,
     secret: &str,
+    heading: &str,
 ) -> String {
     // The secret is shown on this page and nowhere else, so a failed read of
     // the inventory must not cost the operator the secret: the page still
@@ -411,7 +545,7 @@ fn render_with_created_token(
 {head}
 <div class="panel" style="margin-bottom: 20px; padding: 20px; background: rgba(59, 209, 132, 0.08); border: 1px solid var(--jade); border-radius: 8px;">
     <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
-        <span class="badge running" style="font-size: 12px;">✓ Access Key Created Successfully</span>
+        <span class="badge running" style="font-size: 12px;">{heading}</span>
         <span class="muted mono" style="font-size: 12px;">{id}</span>
     </div>
     <p style="font-size: 13px; color: #fff; margin: 6px 0 12px 0;">This is the only time your secret access token can be viewed or downloaded. You cannot recover it later.</p>
@@ -434,6 +568,7 @@ fn render_with_created_token(
         breadcrumb = breadcrumb,
         head = head,
         id = html::escape(&token.id.to_string()),
+        heading = html::escape(heading),
         secret = html::escape(secret),
         details = render_token_details(token),
         token_table = token_table
@@ -584,7 +719,8 @@ fn render_token_table(tokens: &[crate::wallet::ApiToken]) -> String {
                 // the bundled script is not a guard: with scripting disabled
                 // there is nothing between the click and the revocation.
                 html::raw_cell(&format!(
-                    r#"<a class="btn small danger" href="/settings/api-tokens/{}/delete">Revoke</a>"#,
+                    r#"<a class="btn small" href="/settings/api-tokens/{}/rotate">Rotate</a> <a class="btn small danger" href="/settings/api-tokens/{}/delete">Revoke</a>"#,
+                    html::urlencoding_lite(&token.id.to_string()),
                     html::urlencoding_lite(&token.id.to_string())
                 )),
             ])

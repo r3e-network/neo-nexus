@@ -22975,3 +22975,59 @@ fn an_api_token_can_be_created_with_an_expiry() {
         .expect("permanent token");
     assert_eq!(permanent.expires_at_unix, None);
 }
+#[test]
+fn an_api_token_can_be_rotated_from_the_console() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let (token, old_secret) = repo
+        .create_api_token("rotating-key", vec![TokenPermission::ReadFleet], None)
+        .expect("create token");
+    let rotate_path = format!("/settings/api-tokens/{}/rotate", token.id);
+    let page = get_page(&http, &session, &format!("{base}/settings/api-tokens"))
+        .into_string()
+        .expect("tokens page");
+    assert!(
+        page.contains(&format!(r#"href="{rotate_path}""#)),
+        "the inventory must link the rotate confirmation: {page}"
+    );
+    let confirm = get_page(&http, &session, &format!("{base}{rotate_path}"))
+        .into_string()
+        .expect("confirm page");
+    assert!(confirm.contains("Rotate rotating-key?"), "{confirm}");
+    assert!(
+        confirm.contains("The old secret stops working immediately"),
+        "{confirm}"
+    );
+    let rotated = post_form_as(&http, &session, &format!("{base}{rotate_path}"), "")
+        .into_string()
+        .expect("rotated page");
+    assert!(
+        rotated.contains("Access Key Rotated Successfully"),
+        "{rotated}"
+    );
+    assert!(
+        rotated.contains("id=\"new-token-secret\""),
+        "the new secret must be shown once: {rotated}"
+    );
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let tokens = repo.list_api_tokens().expect("tokens");
+    assert_eq!(tokens.len(), 1, "rotation keeps one key in place");
+    let after = &tokens[0];
+    assert_eq!(after.id, token.id);
+    assert_eq!(after.name, "rotating-key");
+    assert_ne!(after.secret_hash, token.secret_hash, "the secret changed");
+    assert!(!after.verify(&old_secret), "the old secret stops working");
+    let events = repo
+        .list_events(RuntimeEventFilter::new(None, "", 50))
+        .expect("events");
+    assert!(
+        events.iter().any(|event| {
+            event.kind == neo_nexus::core::operations::EventKind::ApiTokenRotated
+                && event.message.contains("rotating-key")
+        }),
+        "rotation must be journalled"
+    );
+}

@@ -595,3 +595,17 @@ Nothing in this archive is open work; earlier closures stay in
   signer and false once its backend is gone, and a service without a signing
   identity reads false in the fleet API while both signer pages name the missing
   identity. Dropping the field or the page warning fails the assertions.
+### Closed in the two hundred and eighty-sixth round
+
+* **Node binding forms did not mark a loaded backend that cannot sign.** The
+  node signer binding form, the node editor signer picker and the bound-backend
+  summary listed a NeoOS service without its restricted signing identity like a
+  usable backend, and saving a binding to one answered a plain success. Both
+  pickers now mark such profiles `signing identity missing`, the bound summary
+  appends it, and the save answer states the node cannot sign until a restricted
+  signing identity is configured.
+* **One web test pins it**: binding a node to a service without a signing
+  identity returns the success flash naming the missing restricted signing
+  identity, the security tab shows signing identity missing for the bound
+  backend, and the new-node form marks the option. Dropping the warning or the
+  option marker fails the assertions.

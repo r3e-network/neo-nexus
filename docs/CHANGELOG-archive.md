@@ -982,10 +982,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **A failed read of the previous plugin installation was ignored.** The plugin
-  install commit treated an unreadable installation record as "no previous
-  package", which could leave the old uploaded archive behind. The read now
-  fails the commit and restores the previous package, naming the read error.
+- **New API tokens could only be issued without an expiry.** The token record,
+  listing and verifier already understood an expiration time, but the console
+  form always created permanent keys. The create form now takes an optional
+  lifetime in days (1 to 3650, blank still means never); invalid values return
+  to the form with the reason.
 
 ## Released versions
 

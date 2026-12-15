@@ -383,6 +383,10 @@ pub fn build_router(state: WebState) -> Router {
             post(pages::api_tokens::create_token),
         )
         .route(
+            "/settings/api-tokens/{token_id}/rotate",
+            get(pages::api_tokens::rotate_form).post(pages::api_tokens::rotate_token),
+        )
+        .route(
             "/settings/api-tokens/{token_id}/delete",
             get(pages::api_tokens::delete_form).post(pages::api_tokens::delete_token),
         )

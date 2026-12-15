@@ -94,6 +94,46 @@ impl Repository {
         Ok((token, plaintext_secret))
     }
 
+    /// Replace one token's secret in place, keeping its identifier, name,
+    /// grants and expiry.
+    ///
+    /// Rotation runs in one IMMEDIATE transaction so two clicks cannot both
+    /// read the old row and report success: the second waits, then sees the
+    /// fresh hash and rotates again, or the old secret would already be dead.
+    /// The new plaintext is returned once and never stored. An expired token
+    /// cannot be rotated back to life; the operator has to create a new key.
+    pub fn rotate_api_token(&self, token_id: &str) -> Result<(ApiToken, String)> {
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing = {
+            let mut statement = transaction.prepare(
+                "SELECT id, name, permissions, created_at_unix, expires_at_unix, secret_hash
+                 FROM api_tokens WHERE id = ?1",
+            )?;
+            let rows = statement
+                .query_map(params![token_id], row_to_api_token)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows.into_iter().next()
+        }
+        .with_context(|| format!("API token {token_id} was not found"))?;
+        anyhow::ensure!(
+            !existing.is_expired(),
+            "API token {token_id} has expired; create a new key instead of rotating it"
+        );
+        let (mut token, plaintext_secret) =
+            ApiToken::generate(&existing.name, existing.permissions);
+        token.id = existing.id;
+        token.created_at_unix = existing.created_at_unix;
+        token.expires_at_unix = existing.expires_at_unix;
+        let updated = transaction.execute(
+            "UPDATE api_tokens SET secret_hash = ?1 WHERE id = ?2",
+            params![token.secret_hash, token_id],
+        )?;
+        anyhow::ensure!(updated == 1, "API token {token_id} could not be updated");
+        transaction.commit()?;
+        Ok((token, plaintext_secret))
+    }
+
     /// Rotate the tokens that hold `permission` and nothing else: those are
     /// revoked and a fresh token is minted in the same transaction.
     ///

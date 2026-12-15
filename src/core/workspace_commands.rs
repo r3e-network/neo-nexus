@@ -212,6 +212,11 @@ impl WorkspaceCommands {
             .create_api_token(name, permissions, expires_at)
     }
 
+    /// Replace one token's secret in place, keeping its identity and grants.
+    pub fn rotate_api_token(&self, token_id: &str) -> Result<(crate::wallet::ApiToken, String)> {
+        self.repository.rotate_api_token(token_id)
+    }
+
     /// Replace the tokens that hold `permission` and nothing else with a
     /// freshly minted one, reporting what was revoked and what was left.
     pub fn rotate_api_token_for_permission(

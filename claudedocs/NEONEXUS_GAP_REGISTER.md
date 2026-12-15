@@ -157,6 +157,16 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fifty-sixth round
+
+* **An API token secret could not be rotated from the console.** Suspecting a
+  leak meant revoking the key and rebuilding its name, grants and expiry by
+  hand. Each key now has a Rotate confirmation page and POST that replaces the
+  secret in one IMMEDIATE transaction, keeps identity, grants and expiry, shows
+  the new secret once and journals api-token-rotated; expired keys are refused.
+* **One web test pins it**: the confirmation warns the old secret dies, the
+  POST renders a new secret, the hash changes, the old secret fails to verify
+  and the journal records the rotation.
 ### Closed in the three hundred and fifty-fifth round
 
 * **The console could not issue an API token with an expiry.** The token
@@ -982,17 +992,3 @@ Nothing in them is open work.
   NeoFS fixture still reports the start and names the unrecorded entry and
   error, and after the trigger is dropped a stop records exactly one stop entry.
   Dropping the note or restoring the duplicate write, the assertion fails.
-### Closed in the two hundred and eighty-sixth round
-
-* **Node binding forms did not mark a loaded backend that cannot sign.** The
-  node signer binding form, the node editor signer picker and the bound-backend
-  summary listed a NeoOS service without its restricted signing identity like a
-  usable backend, and saving a binding to one answered a plain success. Both
-  pickers now mark such profiles `signing identity missing`, the bound summary
-  appends it, and the save answer states the node cannot sign until a restricted
-  signing identity is configured.
-* **One web test pins it**: binding a node to a service without a signing
-  identity returns the success flash naming the missing restricted signing
-  identity, the security tab shows signing identity missing for the bound
-  backend, and the new-node form marks the option. Dropping the warning or the
-  option marker fails the assertions.

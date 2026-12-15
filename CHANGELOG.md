@@ -957,11 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **New API tokens could only be issued without an expiry.** The token record,
-  listing and verifier already understood an expiration time, but the console
-  form always created permanent keys. The create form now takes an optional
-  lifetime in days (1 to 3650, blank still means never); invalid values return
-  to the form with the reason.
+- **The console could issue an API token but not rotate its secret.** An
+  operator who suspected a leak had to revoke the key and create a replacement
+  from scratch, losing its identity and grants. Each token now has a Rotate
+  confirmation page and POST that replaces the secret in one transaction,
+  keeps name, grants and expiry, shows the new secret once and journals
+  `api-token-rotated`; expired keys are refused.
 
 ### Removed
 

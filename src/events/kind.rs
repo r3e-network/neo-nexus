@@ -208,6 +208,7 @@ define_event_kinds! {
     ReleasePackageVerified => "release-package-verified",
     EventsPruned => "events-pruned",
     ApiTokenCreated => "api-token-created",
+    ApiTokenRotated => "api-token-rotated",
     ApiTokenDeleted => "api-token-deleted",
     // Node-Type-Specific Lifecycle Events
     NeoCliPluginLoaded => "neo-cli-plugin-loaded",
