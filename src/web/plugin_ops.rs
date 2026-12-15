@@ -383,19 +383,24 @@ fn install_plugin_job(
             },
         )
         .map_err(|error| anyhow::anyhow!("install failed: {error}"))?;
-        let message = format!(
+        let mut message = format!(
             "installed {} ({}) on {} — {} files; package written, not confirmed loaded. Save the required launch configuration and start the node to apply it.",
             installation.plugin_id, manifest.label, node.name, installation.installed_files
         );
         // The install already happened; a journal failure must not be reported
-        // as if the install itself had failed.
-        let _ = state.commands.record_event(NewRuntimeEvent {
+        // as if the install itself had failed, but the answer has to name it.
+        if let Err(error) = state.commands.record_event(NewRuntimeEvent {
             node_id: Some(node.id.clone()),
             node_name: Some(node.name.clone()),
             kind: EventKind::PluginInstalled,
             severity: EventSeverity::Info,
             message: message.clone(),
-        });
+        }) {
+            log::warn!("plugin install was not journalled: {error}");
+            message.push_str(&format!(
+                " — the journal entry could not be recorded: {error}"
+            ));
+        }
         Ok(message)
     })();
     if outcome.is_err() {

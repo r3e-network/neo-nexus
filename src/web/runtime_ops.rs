@@ -63,9 +63,15 @@ pub fn stage(state: &WebState, profile_id: &str, release_id: &str) -> anyhow::Re
         .get(release_id)
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("release {release_id} is not in that catalogue"))?;
-    let _ = state
+    if let Err(error) = state
         .commands
-        .mark_runtime_catalog_profile_loaded(&profile.id, &load);
+        .mark_runtime_catalog_profile_loaded(&profile.id, &load)
+    {
+        log::warn!(
+            "runtime catalog profile {} was read but its load time could not be recorded: {error}",
+            profile.id
+        );
+    }
     Ok(Staged { profile, release })
 }
 
@@ -134,7 +140,7 @@ fn apply(state: &WebState, staged: &Staged, reporter: &JobReporter) -> anyhow::R
             .map_err(|error| anyhow::anyhow!("install failed: {error}"))?;
     reporter.stage("recording the installation");
     state.commands.upsert_runtime_installation(&installation)?;
-    record(
+    let note = record(
         state,
         EventKind::RuntimeInstalled,
         if verification.signature_verified == Some(true) {
@@ -156,12 +162,16 @@ fn apply(state: &WebState, staged: &Staged, reporter: &JobReporter) -> anyhow::R
             },
         ),
     );
-    Ok(format!(
+    let mut message = format!(
         "{} {} installed to {}",
         installation.node_type,
         installation.version,
         installation.binary_path.display()
-    ))
+    );
+    if let Some(note) = note {
+        message.push_str(&note);
+    }
+    Ok(message)
 }
 
 /// Fetch the detached signature this release publishes, if it publishes one.
@@ -290,16 +300,29 @@ pub fn review_lines(staged: &Staged) -> Vec<(&'static str, String)> {
     ]
 }
 
-fn record(state: &WebState, kind: EventKind, severity: EventSeverity, message: String) {
+fn record(
+    state: &WebState,
+    kind: EventKind,
+    severity: EventSeverity,
+    message: String,
+) -> Option<String> {
     // The install already happened; failing to journal it must not be reported
-    // as if the install itself had failed.
-    let _ = state.commands.record_event(NewRuntimeEvent {
+    // as if the install itself had failed, but the answer has to name it.
+    match state.commands.record_event(NewRuntimeEvent {
         node_id: None,
         node_name: None,
         kind,
         severity,
         message,
-    });
+    }) {
+        Ok(_) => None,
+        Err(error) => {
+            log::warn!("runtime event {kind:?} could not be recorded: {error}");
+            Some(format!(
+                " — the journal entry could not be recorded: {error}"
+            ))
+        }
+    }
 }
 
 #[cfg(test)]

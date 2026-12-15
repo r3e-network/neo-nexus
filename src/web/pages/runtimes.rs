@@ -132,16 +132,21 @@ pub async fn save_catalog(
     };
     match state.commands.upsert_runtime_catalog_profile(&profile) {
         Ok(()) => {
-            let message = format!("catalog \"{}\" saved", profile.label);
+            let mut message = format!("catalog \"{}\" saved", profile.label);
             // A catalogue is the trust anchor that decides which binaries this
             // workspace may install, so registering one has to leave a trace.
-            let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
+            if let Err(error) = state.commands.record_event(crate::events::NewRuntimeEvent {
                 node_id: None,
                 node_name: None,
                 kind: crate::events::EventKind::RuntimeCatalogProfileUpdated,
                 severity: crate::events::EventSeverity::Info,
                 message: message.clone(),
-            });
+            }) {
+                log::warn!("runtime catalog save was not journalled: {error}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error}"
+                ));
+            }
             let flash = html::Flash::ok(message);
             Redirect::to(&flash.redirect("/runtimes")).into_response()
         }
@@ -157,14 +162,19 @@ pub async fn save_catalog(
 pub async fn delete_catalog(State(state): State<WebState>, Path(id): Path<String>) -> Response {
     let flash = match state.commands.delete_runtime_catalog_profile(&id) {
         Ok(()) => {
-            let message = format!("runtime catalog \"{id}\" removed");
-            let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
+            let mut message = format!("runtime catalog \"{id}\" removed");
+            if let Err(error) = state.commands.record_event(crate::events::NewRuntimeEvent {
                 node_id: None,
                 node_name: None,
                 kind: crate::events::EventKind::RuntimeCatalogProfileUpdated,
                 severity: crate::events::EventSeverity::Info,
                 message: message.clone(),
-            });
+            }) {
+                log::warn!("runtime catalog removal was not journalled: {error}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error}"
+                ));
+            }
             html::Flash::ok(message)
         }
         Err(error) => html::Flash::danger(format!("catalog not removed: {error:#}")),
@@ -402,15 +412,20 @@ pub async fn delete_installation(
     let flash = match state.commands.delete_runtime_installation(&package_id) {
         Ok(0) => html::Flash::danger(format!("no installation record with id {package_id}")),
         Ok(_) => {
-            let message =
+            let mut message =
                 format!("installation record {package_id} removed; the files stay on disk");
-            let _ = state.commands.record_event(crate::events::NewRuntimeEvent {
+            if let Err(error) = state.commands.record_event(crate::events::NewRuntimeEvent {
                 node_id: None,
                 node_name: None,
                 kind: crate::events::EventKind::RuntimeInstallationRemoved,
                 severity: crate::events::EventSeverity::Info,
                 message: message.clone(),
-            });
+            }) {
+                log::warn!("runtime installation removal was not journalled: {error}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error}"
+                ));
+            }
             html::Flash::ok(message)
         }
         Err(error) => html::Flash::danger(format!("installation record not removed: {error:#}")),

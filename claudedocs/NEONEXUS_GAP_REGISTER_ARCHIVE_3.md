@@ -9,6 +9,19 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and fifty-eighth round
+
+* **The log collector silently treated a read failure as an empty round.** The
+  collector discarded `read_range` errors with `.ok()`, so a permission
+  refusal or I/O failure became "nothing new" and no warning was logged. The
+  range read now attaches the log path and operation to its error, and a
+  helper keeps only a NotFound in the error chain as normal absence while any
+  other failure reaches the collector's per-node warning.
+* **One test pins it**: a unit test passes a NotFound error, a PermissionDenied
+  error and a real read to the helper and requires `None`, the error and the
+  read result. Reverted to `result.ok()`, the permission failure returns
+  `None`.
+
 ### Closed in the hundred and fifty-ninth round
 
 * **A signer sidecar PATH candidate whose metadata failed was reported as not

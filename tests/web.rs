@@ -11338,6 +11338,102 @@ fn a_wallet_delete_against_an_unreadable_workspace_is_not_a_404() {
     let response = post_form_as(&http, &session, &format!("{base}/wallets/ops/delete"), "");
     assert_eq!(response.status(), 500);
 }
+/// Plugin toggles and runtime catalogue changes still take effect when the
+/// journal cannot be written, but their flashes must name the missing entry.
+#[test]
+fn plugin_and_runtime_audit_failures_are_named_in_their_flashes() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let id = Repository::open(&server.db_path)
+        .expect("workspace")
+        .create_node(NewNode {
+            name: "audit-plugin-node".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 31532,
+            p2p_port: 31533,
+            ws_port: None,
+        })
+        .expect("node")
+        .id;
+    let catalog = server.db_path.with_file_name("audit-catalog.json");
+    std::fs::write(&catalog, r#"{"schema_version":1,"releases":[]}"#).expect("catalogue file");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+
+    let toggled = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/plugins/{id}/toggle"),
+        "plugin=ApplicationLogs&enable=true",
+    );
+    assert_eq!(toggled.status(), 303);
+    let location = toggled.header("location").unwrap_or("");
+    assert!(
+        location.contains("journal"),
+        "plugin toggle flash: {location}"
+    );
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    assert!(repo
+        .list_plugin_states(&id)
+        .expect("states")
+        .iter()
+        .any(
+            |state| state.plugin_id == neo_nexus::catalog::PluginId::ApplicationLogs
+                && state.enabled
+        ));
+
+    let saved = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/runtimes/catalog"),
+        &format!(
+            "id=cat-audit&label=Audit+test&source={}",
+            html::urlencoding_lite(&catalog.display().to_string())
+        ),
+    );
+    assert_eq!(saved.status(), 303);
+    let location = saved.header("location").unwrap_or("");
+    assert!(
+        location.contains("journal"),
+        "catalog save flash: {location}"
+    );
+    assert!(repo
+        .list_runtime_catalog_profiles()
+        .expect("catalogs")
+        .iter()
+        .any(|profile| profile.id == "cat-audit"));
+
+    let deleted = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/runtimes/catalog/cat-audit/delete"),
+        "",
+    );
+    assert_eq!(deleted.status(), 303);
+    let location = deleted.header("location").unwrap_or("");
+    assert!(
+        location.contains("journal"),
+        "catalog delete flash: {location}"
+    );
+    assert!(repo
+        .list_runtime_catalog_profiles()
+        .expect("catalogs")
+        .iter()
+        .all(|profile| profile.id != "cat-audit"));
+}
+
 /// The catalogue a workspace installs from is the trust anchor for which
 /// binaries may run on it, so registering or removing one has to leave a trace
 /// of its own — not one filed under the upgrade policy.

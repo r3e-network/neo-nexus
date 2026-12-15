@@ -573,18 +573,17 @@ Nothing in them is open work.
   PermissionDenied metadata to the helper and requires `None`, its byte size
   and an error naming the path and reason. Reverted, the permission failure
   returns `None`.
-### Closed in the hundred and fifty-eighth round
+### Closed in the two hundred and thirty-sixth round
 
-* **The log collector silently treated a read failure as an empty round.** The
-  collector discarded `read_range` errors with `.ok()`, so a permission
-  refusal or I/O failure became "nothing new" and no warning was logged. The
-  range read now attaches the log path and operation to its error, and a
-  helper keeps only a NotFound in the error chain as normal absence while any
-  other failure reaches the collector's per-node warning.
-* **One test pins it**: a unit test passes a NotFound error, a PermissionDenied
-  error and a real read to the helper and requires `None`, the error and the
-  read result. Reverted to `result.ok()`, the permission failure returns
-  `None`.
+* **Plugin and runtime actions swallowed a failed journal write.** Plugin
+  toggle, package removal and install, runtime catalogue save/delete and
+  installation removal wrote their audit event with `let _ =`, so a failed
+  insert still answered with plain success. Each now logs the error and appends
+  the missing entry to its flash or answer; a failed catalog load-time mark now
+  logs a warning, and runtime installation appends the note to its answer.
+* **One web test pins it**: with a trigger refusing journal writes, a plugin
+  toggle and a runtime catalogue save and delete still take effect and their
+  flashes name the missing journal entry; ignoring the errors fails the test.
 ### Closed in the two hundred and thirty-fifth round
 
 * **An N3 receipt turned a failed application-log read into success.**

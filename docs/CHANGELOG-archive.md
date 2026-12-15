@@ -351,6 +351,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   home, operations, CLI text and report text all claimed every node passed.
   An empty fleet now reports `unrated` / not evaluated on those surfaces, and
   its score is 0 rather than a perfect one.
+- **An N3 receipt no longer reports success when its execution log cannot be
+  read.** A failed `getapplicationlog` call was discarded and the receipt fell
+  back to the transaction's own `vmstate` without the log consistency checks,
+  or answered with a generic missing-result line. The failure is now named and
+  no result is inferred from unverified data.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

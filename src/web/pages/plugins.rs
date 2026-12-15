@@ -329,7 +329,7 @@ pub async fn remove_package(
             )
         }
     };
-    let message = format!(
+    let mut message = format!(
         "removed the {plugin_id} package from {} — {} file(s), {}",
         node.name,
         removal.files,
@@ -345,13 +345,18 @@ pub async fn remove_package(
             if let Some(source) = managed_source {
                 plugin_ops::remove_managed_upload(&state, &source);
             }
-            let _ = state.commands.record_event(NewRuntimeEvent {
+            if let Err(error) = state.commands.record_event(NewRuntimeEvent {
                 node_id: Some(node.id.clone()),
                 node_name: Some(node.name.clone()),
                 kind: EventKind::PluginPackageRemoved,
                 severity: EventSeverity::Info,
                 message: message.clone(),
-            });
+            }) {
+                log::warn!("plugin package removal was not journalled: {error}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error}"
+                ));
+            }
             plugins_flash(&node_id, html::Flash::ok(message))
         }
         Err(error) => plugins_flash(
@@ -808,7 +813,7 @@ pub async fn toggle(
         state
             .commands
             .set_plugin_enabled(&node.id, plugin, wanted)?;
-        let message = format!(
+        let mut message = format!(
             "{} {} in launch configuration for {}; takes effect on the next launch, not a live plugin load. An installed package stays on disk: neo-cli loads a plugin whose assembly directory is present, so turning one off does not remove it.",
             plugin,
             if wanted { "enabled" } else { "disabled" },
@@ -816,13 +821,18 @@ pub async fn toggle(
         );
         // Enabling a governance plugin is an on-chain commitment, so the record
         // of who flipped it matters more here than for most toggles.
-        let _ = state.commands.record_event(NewRuntimeEvent {
+        if let Err(error) = state.commands.record_event(NewRuntimeEvent {
             node_id: Some(node.id.clone()),
             node_name: Some(node.name.clone()),
             kind: EventKind::PluginUpdated,
             severity: EventSeverity::Info,
             message: message.clone(),
-        });
+        }) {
+            log::warn!("plugin toggle was not journalled: {error}");
+            message.push_str(&format!(
+                " — the journal entry could not be recorded: {error}"
+            ));
+        }
         Ok(message)
     })();
     let flash = match outcome {
