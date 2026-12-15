@@ -668,7 +668,17 @@ pub(super) fn read(
             .to_owned(),
         Identity => identity_summary(crate::web::api::diagnosis::inspect_identity(state, node()?)?)?,
         Events => {
-            let mut filter = crate::events::RuntimeEventFilter::new(None, "", 20);
+            let limit = if value.trim().is_empty() {
+                20
+            } else {
+                let limit = value
+                    .trim()
+                    .parse::<usize>()
+                    .context("请使用「事件记录」或「事件记录 50」。")?;
+                ensure!((1..=100).contains(&limit), "请选择 1 至 100 条事件记录。");
+                limit
+            };
+            let mut filter = crate::events::RuntimeEventFilter::new(None, "", limit);
             filter.node_id = selected.map(|n| n.id.clone());
             let rows = ws
                 .list_events(filter)?

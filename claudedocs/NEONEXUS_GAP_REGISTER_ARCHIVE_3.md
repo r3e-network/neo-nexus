@@ -9,6 +9,17 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and eighty-sixth round
+
+* **The details tab hid a configured WebSocket port whenever HTTP RPC was
+  disabled.** The WebSocket row derived from `rpc_port` and printed `Disabled`
+  for any node with RPC turned off, although Neo X clients open their
+  WebSocket listener from `ws_port` independently. The row now reports the
+  configured port or `Not configured`.
+* **One web test pins it**: a Neo X Geth node with RPC disabled and a
+  WebSocket port set renders that port in the details table. Reverted to the
+  RPC-derived branch, the row reads Disabled and the test fails.
+
 ### Closed in the hundred and eighty-fifth round
 
 * **The ports tab claimed RPC and WebSocket listeners a disabled neo-cli

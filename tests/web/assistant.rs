@@ -230,6 +230,40 @@ fn chat_neox_support_and_private_log_diagnosis() {
     assert!(!chat.ask("不要重启").contains("name=\"confirm\""));
 }
 
+/// The console event command showed a fixed 20 entries with no way to ask
+/// for more, while the agent tool accepted a bounded count. The console now
+/// takes the same 1 to 100 bound and names the range when asked for more.
+#[test]
+fn chat_event_journal_accepts_a_bounded_count_like_the_agent_tool() {
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path).unwrap();
+    let id = node(&repo, NodeType::NeoXGeth);
+    for index in 0..25 {
+        repo.record_event(neo_nexus::events::NewRuntimeEvent {
+            node_id: Some(id.clone()),
+            node_name: Some("Chat test".into()),
+            kind: neo_nexus::events::EventKind::NodeUpdated,
+            severity: neo_nexus::events::EventSeverity::Info,
+            message: format!("journal-marker-{index:02}"),
+        })
+        .unwrap();
+    }
+    let chat = Chat::new(&server, &id);
+    let default = chat.ask("事件记录");
+    assert!(default.contains("journal-marker-24"), "{default}");
+    assert!(
+        !default.contains("journal-marker-00"),
+        "the default list was expected to hold 20 events: {default}"
+    );
+    let all = chat.ask("事件记录 100");
+    assert!(
+        all.contains("journal-marker-00"),
+        "an explicit larger count did not reach older events: {all}"
+    );
+    let too_many = chat.ask("事件记录 101");
+    assert!(too_many.contains("1 至 100"), "{too_many}");
+}
+
 #[test]
 fn chat_runtime_change_verifies_package_after_confirmation() {
     let server = spawn_server();

@@ -671,6 +671,18 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and ninth round
+
+* **The console journal command was fixed at twenty entries.** The assistant
+  read twenty events with no count argument while the agent tool accepted 1 to
+  100, so the newest entry an operator needed could be cut off. The command
+  and its journal and English spellings now take the same 1 to 100 bound,
+  refuse anything outside it with the range named, and the command help lists
+  the counted form.
+* **One web test pins it**: with 25 events the default shows the newest twenty,
+  an explicit `事件记录 100` reaches the oldest, and `事件记录 101` is refused
+  with the range. Reverted to a fixed twenty, the test fails.
+
 ### Closed in the two hundred and eighth round
 
 * **The agent could not see the lifecycle budget the breaker enforces until it
@@ -977,14 +989,3 @@ Nothing in them is open work.
   claims for one profile at schema 24, opening the workspace releases both,
   journals the conflict and rejects a later duplicate insert. Reverted to no
   migration, the test fails.
-
-### Closed in the hundred and eighty-sixth round
-
-* **The details tab hid a configured WebSocket port whenever HTTP RPC was
-  disabled.** The WebSocket row derived from `rpc_port` and printed `Disabled`
-  for any node with RPC turned off, although Neo X clients open their
-  WebSocket listener from `ws_port` independently. The row now reports the
-  configured port or `Not configured`.
-* **One web test pins it**: a Neo X Geth node with RPC disabled and a
-  WebSocket port set renders that port in the details table. Reverted to the
-  RPC-derived branch, the row reads Disabled and the test fails.

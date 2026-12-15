@@ -216,6 +216,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   only the original error while the row kept a lease nothing would release.
   Each such failure, and failed-child cleanup, now says the status write was
   refused, names the cause, and warns the row may still show its old status.
+- **The agent could not see the lifecycle budget before hitting the breaker.**
+  The instance page showed how many of five hourly lifecycle actions were
+  spent, but `get_node_status`, which an agent reads before acting, did not.
+  It now reports `Lifecycle Budget: N/5`, and says unknown with the journal
+  read failure when that journal cannot be read instead of claiming zero.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
