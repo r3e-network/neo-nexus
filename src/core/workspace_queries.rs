@@ -137,6 +137,14 @@ impl WorkspaceQueries {
         self.repository.list_latest_rpc_health()
     }
 
+    /// Every remote server's most recent probe record, keyed by server id.
+    pub fn latest_remote_server_probes_by_id(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, crate::federation::RemoteServerProbeRecord>>
+    {
+        self.repository.list_latest_remote_server_probes()
+    }
+
     /// Every node's chain state: the stored verdict plus the numbers behind it.
     ///
     /// Fleet-wide because a node's lag is measured against the highest height

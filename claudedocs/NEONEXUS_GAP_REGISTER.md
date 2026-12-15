@@ -157,6 +157,17 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and thirty-fifth round
+
+* **Federation reads fetched each server latest probe separately.** The
+  Federation page and get_federation_status asked for one server newest probe
+  per peer, paying a database connection each time. One indexed query now
+  returns the latest probe per server keyed by server id, ordered like the
+  single-server query so a time tie picks the newer row, and both callers read
+  from that map.
+* **One repository test pins it**: two servers keep their own newest probe
+  with a timestamp tie broken by row id, and a deleted server disappears from
+  the map.
 ### Closed in the three hundred and thirty-fourth round
 
 * **An unknown wallet usage filter was silently ignored.** The Wallets page
@@ -982,18 +993,3 @@ Nothing in them is open work.
   conflict with the fee mismatch named, and the assistant page still offers
   the same nonce and approval for a corrected retry. Not restoring the flow,
   the page assertion fails.
-### Closed in the two hundred and seventy-third round
-
-* **A signer registry hot reload did not reach the background engine.** The
-  supervision, observation and upgrade workers held the signer registry
-  snapshot taken at engine start, so a backend registered or removed from the
-  console was invisible to a watchdog restart or identity check until NeoNexus
-  restarted. The console now installs a shared `SignerRegistrySource` on the
-  repository every engine snapshot clones, `EngineState::signer_registry()`
-  reads the current registry, and every launch, observation and web lookup
-  uses that method; directly built engines keep their fixed snapshot.
-* **One unit test pins it**: a WebState started from a registry document shares
-  its source with an engine snapshot, registering a second backend is seen by
-  the engine without rebuilding it, and a directly constructed engine still
-  reports its own empty snapshot. Ignoring the shared source, the assertion
-  fails.

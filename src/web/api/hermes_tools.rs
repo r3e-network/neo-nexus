@@ -3548,6 +3548,7 @@ pub(super) async fn call(
                     .normalized();
                 let now = crate::web::time::now_unix();
                 let profiles = workspace.list_remote_servers()?;
+                let latest = workspace.latest_remote_server_probes_by_id()?;
                 let mut enabled_count = 0usize;
                 let mut healthy = 0usize;
                 let mut unreachable = 0usize;
@@ -3558,7 +3559,7 @@ pub(super) async fn call(
                     if profile.enabled {
                         enabled_count += 1;
                     }
-                    let record = workspace.latest_remote_server_probe(&profile.id)?;
+                    let record = latest.get(&profile.id).cloned();
                     let reason = record
                         .as_ref()
                         .and_then(|record| policy.probe_freshness_reason(profile, record, now));

@@ -55,9 +55,10 @@ fn render_body(state: &WebState, params: &FederationQuery) -> anyhow::Result<Str
         .load_remote_federation_monitor_policy()?
         .normalized();
     let now_unix = time::now_unix();
+    let latest_probes = state.workspace.latest_remote_server_probes_by_id()?;
     let mut readings = std::collections::HashMap::with_capacity(profiles.len());
     for profile in &profiles {
-        let record = state.workspace.latest_remote_server_probe(&profile.id)?;
+        let record = latest_probes.get(&profile.id).cloned();
         readings.insert(
             profile.id.clone(),
             read_probe(profile, record, policy, now_unix),

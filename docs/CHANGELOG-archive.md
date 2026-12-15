@@ -924,6 +924,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   showed every delivery while the filter form offered no value. An unknown
   filter now renders a warning naming the value and lists no delivery,
   matching how the instance list treats unknown filters.
+- **An unknown wallet usage filter was silently ignored.** The Wallets page
+  turned any `?used=` value other than yes/true/no/false into no filter, so a
+  mistyped URL listed every profile while the select showed no chosen value.
+  An unknown value now shows a warning naming it and the accepted forms, and
+  lists no profile, matching the instance list and Alerts page behaviour.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

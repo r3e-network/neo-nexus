@@ -107,3 +107,88 @@ fn persists_remote_server_profiles_with_normalized_urls() {
         .unwrap()
         .is_empty());
 }
+#[test]
+fn lists_the_latest_remote_probe_for_every_server_in_one_read() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let repository = Repository::open(temp_dir.path().join("neonexus.db")).unwrap();
+    let first = repository
+        .create_remote_server(NewRemoteServerProfile {
+            name: "First peer".to_string(),
+            base_url: "https://first.example.com/ops".to_string(),
+            description: String::new(),
+            enabled: true,
+        })
+        .unwrap();
+    let second = repository
+        .create_remote_server(NewRemoteServerProfile {
+            name: "Second peer".to_string(),
+            base_url: "https://second.example.com/ops".to_string(),
+            description: String::new(),
+            enabled: true,
+        })
+        .unwrap();
+    let report = |profile: &neo_nexus::federation::RemoteServerProfile,
+                  status: RemoteProbeStatus,
+                  checked_at_unix: u64,
+                  message: &str| RemoteServerProbeReport {
+        profile_id: profile.id.clone(),
+        profile_name: profile.name.clone(),
+        base_url: profile.base_url.clone(),
+        checked_at_unix,
+        status,
+        total_nodes: Some(7),
+        running_nodes: Some(6),
+        syncing_nodes: Some(0),
+        error_nodes: Some(0),
+        total_blocks: Some(100),
+        total_peers: Some(5),
+        public_node_count: Some(7),
+        message: message.to_string(),
+    };
+    repository
+        .record_remote_server_probe(&report(
+            &first,
+            RemoteProbeStatus::Unreachable,
+            1_800_000_100,
+            "old",
+        ))
+        .unwrap();
+    repository
+        .record_remote_server_probe(&report(
+            &first,
+            RemoteProbeStatus::Degraded,
+            1_800_000_200,
+            "tie loser",
+        ))
+        .unwrap();
+    repository
+        .record_remote_server_probe(&report(
+            &first,
+            RemoteProbeStatus::Healthy,
+            1_800_000_200,
+            "tie winner",
+        ))
+        .unwrap();
+    repository
+        .record_remote_server_probe(&report(
+            &second,
+            RemoteProbeStatus::Unreachable,
+            1_800_000_150,
+            "second",
+        ))
+        .unwrap();
+    let latest = repository.list_latest_remote_server_probes().unwrap();
+    assert_eq!(latest.len(), 2);
+    let first_latest = latest.get(&first.id).unwrap();
+    assert_eq!(first_latest.status, RemoteProbeStatus::Healthy);
+    assert_eq!(first_latest.message, "tie winner");
+    assert_eq!(
+        latest.get(&second.id).unwrap().status,
+        RemoteProbeStatus::Unreachable
+    );
+    repository.delete_remote_server(&second.id).unwrap();
+    assert!(!repository
+        .list_latest_remote_server_probes()
+        .unwrap()
+        .contains_key(&second.id));
+}

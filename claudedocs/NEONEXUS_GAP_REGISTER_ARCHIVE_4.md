@@ -406,3 +406,19 @@ Nothing in this archive is open work; earlier closures stay in
 * **One web test pins it**: signing a reviewed vote with the wrong fee still
   answers conflict, and the page now states the signature did not complete and
   names the fee mismatch. Removing the reason notice, the assertion fails.
+
+### Closed in the two hundred and seventy-third round
+
+* **A signer registry hot reload did not reach the background engine.** The
+  supervision, observation and upgrade workers held the signer registry
+  snapshot taken at engine start, so a backend registered or removed from the
+  console was invisible to a watchdog restart or identity check until NeoNexus
+  restarted. The console now installs a shared `SignerRegistrySource` on the
+  repository every engine snapshot clones, `EngineState::signer_registry()`
+  reads the current registry, and every launch, observation and web lookup
+  uses that method; directly built engines keep their fixed snapshot.
+* **One unit test pins it**: a WebState started from a registry document shares
+  its source with an engine snapshot, registering a second backend is seen by
+  the engine without rebuilding it, and a directly constructed engine still
+  reports its own empty snapshot. Ignoring the shared source, the assertion
+  fails.

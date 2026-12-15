@@ -90,6 +90,39 @@ impl Repository {
         Self::latest_probe_on(&self.connection()?, remote_server_id)
     }
 
+    /// The most recent probe for every remote server, keyed by server id.
+    ///
+    /// The federation page and the copilot tool asked for one server at a time,
+    /// paying a connection per peer; this reads the latest row per server in one
+    /// indexed pass, ordered like the single-server query so a time tie picks
+    /// the newer row.
+    pub fn list_latest_remote_server_probes(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, RemoteServerProbeRecord>> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            "SELECT current.id, current.checked_at_unix, current.remote_server_id,
+                    current.remote_server_name, current.base_url, current.status,
+                    current.total_nodes, current.running_nodes, current.syncing_nodes,
+                    current.error_nodes, current.total_blocks, current.total_peers,
+                    current.public_node_count, current.message
+             FROM remote_server_probe_records current
+             WHERE current.id = (
+                 SELECT latest.id FROM remote_server_probe_records latest
+                 WHERE latest.remote_server_id = current.remote_server_id
+                 ORDER BY latest.checked_at_unix DESC, latest.id DESC
+                 LIMIT 1
+             )",
+        )?;
+        let rows = statement.query_map([], remote_server_probe_record_from_row)?;
+        let mut latest = std::collections::BTreeMap::new();
+        for row in rows {
+            let record = row?;
+            latest.insert(record.remote_server_id.clone(), record);
+        }
+        Ok(latest)
+    }
+
     fn latest_probe_on(
         connection: &Connection,
         remote_server_id: &str,
