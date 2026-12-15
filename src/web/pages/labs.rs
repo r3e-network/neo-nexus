@@ -404,7 +404,12 @@ fn export_lab_launch_pack(state: &WebState, magic: u32) -> Result<String> {
         output_dir: state.workspace_child_dir("private-networks"),
         node_root_dir,
     })?;
-    let _ = repo.record_event(crate::events::NewRuntimeEvent {
+    let message = format!(
+        "Exported launch pack for network {magic:08x} to {} ({} nodes).",
+        export.manifest_path.display(),
+        export.node_count
+    );
+    match repo.record_event(crate::events::NewRuntimeEvent {
         node_id: None,
         node_name: None,
         kind: crate::events::EventKind::PrivateNetworkLaunchPackExported,
@@ -414,12 +419,17 @@ fn export_lab_launch_pack(state: &WebState, magic: u32) -> Result<String> {
             export.manifest_path.display(),
             export.node_count
         ),
-    });
-    Ok(format!(
-        "Exported launch pack for network {magic:08x} to {} ({} nodes).",
-        export.manifest_path.display(),
-        export.node_count
-    ))
+    }) {
+        Ok(_) => Ok(message),
+        Err(error) => {
+            log::warn!(
+                "private network {magic:08x} launch pack was exported but its journal entry could not be recorded: {error}"
+            );
+            Ok(format!(
+                "{message} The journal entry could not be recorded: {error}"
+            ))
+        }
+    }
 }
 
 fn infer_lab_template(

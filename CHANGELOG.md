@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Mempool capacity use is no longer computed from a partial count.** When
-  the node reported verified transactions but no unverified count, the
-  derivation treated the missing half as zero and showed a percentage of
-  capacity that understated the pool; the ratio now requires both counts and
-  reads as unknown until both have been sampled.
+- **Role changes and lab exports now report a journal entry that could not be
+  written.** Both wrote their audit event with the result discarded, so a
+  change or export whose journal insert failed still showed plain success.
+  The role banner now turns into a warning and the export answer names the
+  missing entry, with the failure logged.
 
 ### Removed
 

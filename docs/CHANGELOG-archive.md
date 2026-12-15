@@ -291,6 +291,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   the path as typed, so the console's later verify refused a profile the CLI
   had accepted. Both surfaces now share one resolver that requires the file
   to be under the workspace and stores the canonical path.
+- **Mempool capacity use is no longer computed from a partial count.** When
+  the node reported verified transactions but no unverified count, the
+  derivation treated the missing half as zero and showed a percentage of
+  capacity that understated the pool; the ratio now requires both counts and
+  reads as unknown until both have been sampled.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

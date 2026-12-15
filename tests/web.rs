@@ -1741,6 +1741,89 @@ fn single_validator_lab(
 }
 
 #[test]
+fn a_role_change_whose_journal_entry_fails_is_reported_as_a_warning() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo
+        .create_node(NewNode {
+            name: "audit-role".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-go"),
+            args: Vec::new(),
+            runtime_version: "v0.122.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 28970,
+            p2p_port: 28971,
+            ws_port: None,
+        })
+        .expect("node");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+    let response = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/role", node.id),
+        "role=rpc-api",
+    );
+    assert_eq!(response.status(), 303);
+    let location = response.header("location").unwrap_or("");
+    assert!(
+        location.contains("flash_kind=warning"),
+        "a missing journal entry must not show as plain success: {location}"
+    );
+    assert!(location.contains("journal"), "{location}");
+    assert!(location.contains("could"), "{location}");
+    let repo = Repository::open(&server.db_path).expect("reopen workspace");
+    assert_eq!(
+        repo.load_node_role(&node.id)
+            .expect("role")
+            .map(|role| role.persist_key()),
+        Some("rpc-api"),
+        "the duty itself still changed"
+    );
+}
+
+#[test]
+fn a_lab_export_whose_journal_entry_fails_says_so_in_its_answer() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let endpoint = format!("{base}/private-network");
+    let (magic, _member_id, _member_name) = single_validator_lab(&server, &http, &session);
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+    let exported = post_form_as(
+        &http,
+        &session,
+        &endpoint,
+        &format!("action=export&magic={magic}"),
+    );
+    assert_eq!(exported.status(), 303);
+    let location = exported.header("location").unwrap_or("");
+    assert!(location.contains("Exported"), "{location}");
+    assert!(
+        location.contains("journal"),
+        "the answer must say the journal entry was not recorded: {location}"
+    );
+    assert!(location.contains("could"), "{location}");
+}
+
+#[test]
 fn exporting_a_lab_launch_pack_uses_the_persisted_network_magic_and_journals_it() {
     let server = spawn_server();
     let http = agent();

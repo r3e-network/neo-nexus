@@ -267,7 +267,7 @@ pub async fn apply_role(
     Path(id): Path<String>,
     Form(input): Form<ApplyRoleForm>,
 ) -> Response {
-    let result = (|| -> anyhow::Result<String> {
+    let result = (|| -> anyhow::Result<html::Flash> {
         let node = state
             .workspace
             .list_nodes()?
@@ -309,19 +309,29 @@ pub async fn apply_role(
         let plan = RolePlanner::plan(&node, role);
         state.commands.apply_node_role_plan(&node.id, &plan)?;
         let message = format!("{} duty set to {}", node.name, role.label());
-        let _ = state.commands.record_event(NewRuntimeEvent {
-            node_id: Some(node.id),
-            node_name: Some(node.name),
+        match state.commands.record_event(NewRuntimeEvent {
+            node_id: Some(node.id.clone()),
+            node_name: Some(node.name.clone()),
             kind: EventKind::RoleApplied,
             severity: EventSeverity::Info,
             message: message.clone(),
-        });
-        Ok(message)
+        }) {
+            Ok(_) => Ok(html::Flash::ok(message)),
+            Err(error) => {
+                log::warn!(
+                    "node {} duty set to {} but the journal entry could not be recorded: {error}",
+                    node.id,
+                    role.label()
+                );
+                Ok(html::Flash::warning(format!(
+                    "{message} — the journal entry could not be recorded: {error}"
+                )))
+            }
+        }
     })();
-    let flash = result.map_or_else(
-        |error| crate::web::html::Flash::danger(format!("duty not applied: {error}")),
-        crate::web::html::Flash::ok,
-    );
+    let flash = result.unwrap_or_else(|error| {
+        crate::web::html::Flash::danger(format!("duty not applied: {error}"))
+    });
     Redirect::to(&sanitize_role_redirect(
         &id,
         &input.role,
