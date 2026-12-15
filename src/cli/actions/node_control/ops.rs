@@ -191,14 +191,20 @@ pub(in crate::cli::actions) fn node_hold_restarts_action(args: &[String]) -> Res
         .map(|d| d.as_secs())
         .unwrap_or(0);
     repository.hold_node_restarts(&node.id, &reason, now)?;
-    let message = format!("automatic restart held for {} ({reason})", node.name);
-    let _ = repository.record_event(NewRuntimeEvent {
-        node_id: Some(node.id.clone()),
-        node_name: Some(node.name.clone()),
-        kind: EventKind::WatchdogPolicyUpdated,
-        severity: EventSeverity::Info,
-        message: message.clone(),
-    });
+    let mut message = format!("automatic restart held for {} ({reason})", node.name);
+    if let Some(warning) = super::journal_failure_note(
+        &repository,
+        NewRuntimeEvent {
+            node_id: Some(node.id.clone()),
+            node_name: Some(node.name.clone()),
+            kind: EventKind::WatchdogPolicyUpdated,
+            severity: EventSeverity::Info,
+            message: message.clone(),
+        },
+    ) {
+        message.push('\n');
+        message.push_str(&warning);
+    }
     Ok(CliAction::PrintWithExitCode {
         exit_code: 0,
         text: message,
@@ -223,14 +229,20 @@ pub(in crate::cli::actions) fn node_release_restarts_action(args: &[String]) -> 
         });
     }
     repository.release_node_restarts(&node.id)?;
-    let message = format!("automatic restart resumed for {}", node.name);
-    let _ = repository.record_event(NewRuntimeEvent {
-        node_id: Some(node.id.clone()),
-        node_name: Some(node.name.clone()),
-        kind: EventKind::WatchdogPolicyUpdated,
-        severity: EventSeverity::Info,
-        message: message.clone(),
-    });
+    let mut message = format!("automatic restart resumed for {}", node.name);
+    if let Some(warning) = super::journal_failure_note(
+        &repository,
+        NewRuntimeEvent {
+            node_id: Some(node.id.clone()),
+            node_name: Some(node.name.clone()),
+            kind: EventKind::WatchdogPolicyUpdated,
+            severity: EventSeverity::Info,
+            message: message.clone(),
+        },
+    ) {
+        message.push('\n');
+        message.push_str(&warning);
+    }
     Ok(CliAction::PrintWithExitCode {
         exit_code: 0,
         text: message,

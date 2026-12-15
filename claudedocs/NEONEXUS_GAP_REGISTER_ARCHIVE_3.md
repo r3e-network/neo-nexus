@@ -9,6 +9,20 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and fifty-fourth round
+
+* **A release binary whose metadata could not be read after canonicalization
+  was reported as not a file.** `resolve_binary_path` asked `canonical.is_file()`
+  after resolving the binary, which returns false for a failed stat and for a
+  removal race as well as for a directory. A shared classifier now reads the
+  metadata: a regular file proceeds, another existing kind says it is not a
+  file, NotFound says the binary was not found, and any other failure names the
+  inspection error.
+* **One test pins it**: a unit test passes PermissionDenied, NotFound and a real
+  regular file to the classifier and requires the inspection error, the
+  not-found wording and a successful path. Reverted, the permission failure says
+  it is not a file.
+
 ### Closed in the hundred and fifty-fifth round
 
 * **A support bundle log entry whose path could not be inspected was reported

@@ -88,13 +88,16 @@ pub(in crate::cli::actions) fn node_rpc_json_action(args: &[String]) -> Result<C
     };
     // The same journal entry the Web console writes, so a headless query leaves
     // the same trace as one run from the page.
-    let _ = repo.record_event(crate::core::node_chain::console_event(
+    if let Err(error) = repo.record_event(crate::core::node_chain::console_event(
         &node,
         "--node-rpc-json",
         &args[4],
         params_text,
         &outcome,
-    ));
+    )) {
+        log::warn!("node RPC console query was not journalled: {error}");
+        eprintln!("warning: the journal entry could not be recorded: {error}");
+    }
     match outcome {
         Ok(answer) => Ok(CliAction::Print(answer)),
         Err(message) => anyhow::bail!(message),

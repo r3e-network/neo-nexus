@@ -366,6 +366,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   cases and drops punctuation, so `1.0.0-RC1` and `1.0.0-rc1` shared one path
   and the second install replaced the first binary. The directory now carries a
   short digest of the exact package id and version.
+- **A runtime install that cannot record its manifest no longer replaces the
+  binary it could not name.** The verified binary was moved into place before
+  `runtime-install.json` was written, so a failed write reported a failed
+  install over the new binary. The manifest now stages beside its destination
+  and the previous binary is restored on failure, naming whether it was.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

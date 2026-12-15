@@ -580,6 +580,21 @@ pub(in crate::cli::actions) fn node_restart_action(args: &[String]) -> Result<Cl
     )
 }
 
+/// Record an audit entry for a one-shot command, answering the warning to show
+/// when it could not be written. The action itself has already happened, so its
+/// outcome and exit code stand and the missing entry is named beside them
+/// instead of being discarded.
+fn journal_failure_note(repository: &Repository, event: NewRuntimeEvent) -> Option<String> {
+    match repository.record_event(event) {
+        Ok(_) => None,
+        Err(error) => {
+            log::warn!("node control action was not journalled: {error}");
+            Some(format!(
+                "warning: the journal entry could not be recorded: {error}"
+            ))
+        }
+    }
+}
 /// Shared launch/restart pipeline: evaluate readiness, build the plan, and run
 /// `execute_node_launch` with the given action. `verb_past`/`fail_verb` tailor
 /// the printed message to start vs restart.
@@ -688,7 +703,7 @@ fn launch_node(
 
     Ok(match outcome {
         NodeLaunchOutcome::Started { pid, log_path, .. } => {
-            let text = format!(
+            let mut text = format!(
                 "{} {verb_past} with PID {}; log {}",
                 node.name,
                 pid,
@@ -698,24 +713,36 @@ fn launch_node(
                 LaunchAction::Start => EventKind::NodeStarted,
                 LaunchAction::Restart => EventKind::NodeRestarted,
             };
-            let _ = repository.record_event(NewRuntimeEvent {
-                node_id: Some(node.id.clone()),
-                node_name: Some(node.name.clone()),
-                kind,
-                severity: EventSeverity::Info,
-                message: text.clone(),
-            });
+            if let Some(warning) = journal_failure_note(
+                repository,
+                NewRuntimeEvent {
+                    node_id: Some(node.id.clone()),
+                    node_name: Some(node.name.clone()),
+                    kind,
+                    severity: EventSeverity::Info,
+                    message: text.clone(),
+                },
+            ) {
+                text.push('\n');
+                text.push_str(&warning);
+            }
             CliAction::PrintWithExitCode { exit_code: 0, text }
         }
         NodeLaunchOutcome::Failed { message } => {
-            let text = format!("{} {fail_verb}: {message}", node.name);
-            let _ = repository.record_event(NewRuntimeEvent {
-                node_id: Some(node.id.clone()),
-                node_name: Some(node.name.clone()),
-                kind: EventKind::NodeStartFailed,
-                severity: EventSeverity::Warning,
-                message: text.clone(),
-            });
+            let mut text = format!("{} {fail_verb}: {message}", node.name);
+            if let Some(warning) = journal_failure_note(
+                repository,
+                NewRuntimeEvent {
+                    node_id: Some(node.id.clone()),
+                    node_name: Some(node.name.clone()),
+                    kind: EventKind::NodeStartFailed,
+                    severity: EventSeverity::Warning,
+                    message: text.clone(),
+                },
+            ) {
+                text.push('\n');
+                text.push_str(&warning);
+            }
             CliAction::PrintWithExitCode { exit_code: 1, text }
         }
     })
@@ -735,7 +762,7 @@ pub(in crate::cli::actions) fn node_stop_action(args: &[String]) -> Result<CliAc
     let mut supervisor = ProcessSupervisor::default();
     let outcome = stop_node_runtime(&repository, &mut supervisor, &node, &log_path)?;
     let _ = supervisor;
-    let text = match &outcome {
+    let mut text = match &outcome {
         PidStop::Stopped(stop) if stop.forced => {
             format!("{} stopped (forced, pid {})", node.name, stop.pid)
         }
@@ -751,13 +778,19 @@ pub(in crate::cli::actions) fn node_stop_action(args: &[String]) -> Result<CliAc
         }
     };
     if let PidStop::Stopped(stop) = &outcome {
-        let _ = repository.record_event(NewRuntimeEvent {
-            node_id: Some(node.id.clone()),
-            node_name: Some(node.name.clone()),
-            kind: EventKind::NodeStopped,
-            severity: stop.event_severity(),
-            message: text.clone(),
-        });
+        if let Some(warning) = journal_failure_note(
+            &repository,
+            NewRuntimeEvent {
+                node_id: Some(node.id.clone()),
+                node_name: Some(node.name.clone()),
+                kind: EventKind::NodeStopped,
+                severity: stop.event_severity(),
+                message: text.clone(),
+            },
+        ) {
+            text.push('\n');
+            text.push_str(&warning);
+        }
     }
     Ok(CliAction::PrintWithExitCode {
         exit_code: match outcome {

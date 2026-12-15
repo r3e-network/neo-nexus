@@ -527,19 +527,20 @@ Nothing in them is open work.
   regular file to the classifier and requires the inspection error, the
   no-longer-on-disk wording and a successful path. Reverted, the permission
   failure says it is not a file.
-### Closed in the hundred and fifty-fourth round
+### Closed in the two hundred and thirty-ninth round
 
-* **A release binary whose metadata could not be read after canonicalization
-  was reported as not a file.** `resolve_binary_path` asked `canonical.is_file()`
-  after resolving the binary, which returns false for a failed stat and for a
-  removal race as well as for a directory. A shared classifier now reads the
-  metadata: a regular file proceeds, another existing kind says it is not a
-  file, NotFound says the binary was not found, and any other failure names the
-  inspection error.
-* **One test pins it**: a unit test passes PermissionDenied, NotFound and a real
-  regular file to the classifier and requires the inspection error, the
-  not-found wording and a successful path. Reverted, the permission failure says
-  it is not a file.
+* **CLI node actions swallowed a failed journal write.** Starting, restarting
+  and stopping a node, holding and releasing watchdog restarts, and the local
+  `--node-rpc-json` query wrote their audit entry with `let _ =`, so a refused
+  insert still produced a plain success answer with nothing in the journal to
+  show the action happened. Each now logs the error and appends the missing
+  entry to its text answer (a warning line on stderr for the JSON query) while
+  keeping the action outcome and exit code.
+* **Two unit tests pin it**: with a trigger refusing inserts into
+  `runtime_events`, hold and release report the warning and still change the
+  hold state, and a stub node starts and stops with the warning beside its
+  outcome. Reverted to the discarded write, the hold test fails on the missing
+  warning.
 ### Closed in the two hundred and thirty-eighth round
 
 * **A failed manifest write left the new runtime binary in place.** `install`

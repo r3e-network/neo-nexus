@@ -408,6 +408,131 @@ fn node_logs_hold_restarts_and_plan_ports_cli_work() -> Result<()> {
     Ok(())
 }
 
+/// A one-shot node action whose audit write fails keeps its outcome and names
+/// the missing journal entry instead of reporting a plain success.
+#[test]
+fn node_control_cli_reports_a_missing_journal_entry() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let repository = Repository::open(&db_path)?;
+    let node = repository.create_node(NewNode {
+        name: "journal-ops".to_string(),
+        node_type: NodeType::NeoRs,
+        network: Network::Testnet,
+        binary_path: "neo-node".into(),
+        args: Vec::new(),
+        runtime_version: "0.1.0".to_string(),
+        storage_engine: StorageEngine::RocksDb,
+        rpc_port: 30632,
+        p2p_port: 30633,
+        ws_port: None,
+    })?;
+    drop(repository);
+    rusqlite::Connection::open(&db_path)?.execute(
+        "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        [],
+    )?;
+    let db_arg = db_path.display().to_string();
+
+    let hold = action_from_args([
+        "neo-nexus",
+        "--node-hold-restarts",
+        &db_arg,
+        "journal-ops",
+        "maintenance",
+    ])?;
+    let CliAction::PrintWithExitCode { exit_code, text } = hold else {
+        anyhow::bail!("expected a text hold answer");
+    };
+    assert_eq!(exit_code, 0);
+    assert!(text.contains("automatic restart held"), "{text}");
+    assert!(
+        text.contains("warning: the journal entry could not be recorded"),
+        "{text}"
+    );
+    assert!(text.contains("journal unavailable test"), "{text}");
+    assert!(Repository::open(&db_path)?
+        .node_restart_hold(&node.id)?
+        .is_some());
+
+    let release = action_from_args([
+        "neo-nexus",
+        "--node-release-restarts",
+        &db_arg,
+        "journal-ops",
+    ])?;
+    let CliAction::PrintWithExitCode { exit_code, text } = release else {
+        anyhow::bail!("expected a text release answer");
+    };
+    assert_eq!(exit_code, 0);
+    assert!(text.contains("automatic restart resumed"), "{text}");
+    assert!(
+        text.contains("warning: the journal entry could not be recorded"),
+        "{text}"
+    );
+    assert!(Repository::open(&db_path)?
+        .node_restart_hold(&node.id)?
+        .is_none());
+    Ok(())
+}
+
+/// Starting and stopping a node from the CLI still reports the missing journal
+/// entry beside the outcome, and the node is still reachable and stoppable.
+#[test]
+fn node_start_and_stop_cli_report_a_missing_journal_entry() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let repository = Repository::open(&db_path)?;
+    let (binary, args) = controllable_long_running_command();
+    let node = repository.create_node(NewNode {
+        name: "journal witness".to_string(),
+        node_type: NodeType::NeoCli,
+        network: Network::Testnet,
+        binary_path: binary,
+        args,
+        runtime_version: "test".to_string(),
+        storage_engine: StorageEngine::LevelDb,
+        rpc_port: 26152,
+        p2p_port: 26153,
+        ws_port: None,
+    })?;
+    drop(repository);
+    rusqlite::Connection::open(&db_path)?.execute(
+        "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        [],
+    )?;
+    let db_arg = db_path.display().to_string();
+    let start = action_from_args(["neo-nexus", "--node-start", &db_arg, "journal witness"]);
+    let stop = action_from_args(["neo-nexus", "--node-stop", &db_arg, "journal witness"]);
+    let start = start?;
+    let stop = stop?;
+    let CliAction::PrintWithExitCode { exit_code, text } = start else {
+        anyhow::bail!("expected a text start answer");
+    };
+    assert_eq!(exit_code, 0, "{text}");
+    assert!(text.contains("started with PID"), "{text}");
+    assert!(
+        text.contains("warning: the journal entry could not be recorded"),
+        "{text}"
+    );
+    let CliAction::PrintWithExitCode { exit_code, text } = stop else {
+        anyhow::bail!("expected a text stop answer");
+    };
+    assert_eq!(exit_code, 0, "{text}");
+    assert!(text.contains("stopped ("), "{text}");
+    assert!(
+        text.contains("warning: the journal entry could not be recorded"),
+        "{text}"
+    );
+    let stopped = Repository::open(&db_path)?
+        .list_nodes()?
+        .into_iter()
+        .find(|stored| stored.id == node.id)
+        .expect("node remains registered");
+    assert_eq!(stopped.status, NodeStatus::Stopped);
+    Ok(())
+}
+
 /// A transaction intent path of the wrong kind is not called missing.
 ///
 /// The command asked is_file(), which is false both for an absent file and
