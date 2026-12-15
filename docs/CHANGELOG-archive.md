@@ -941,6 +941,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   value. An unknown value now renders a warning naming it and the accepted
   forms, and lists no server, matching the instance list, Alerts and Wallets
   pages.
+- **Unknown snapshot filters were silently ignored.** The Fast-sync archives
+  page parsed `network`, `runtime`, `verified` and `cached` with fallible
+  helpers and discarded any unparseable value, so a mistyped URL showed the
+  whole inventory under a filter the form could not display. Each unknown
+  filter now renders a warning naming the value and the accepted forms and
+  lists no snapshot.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -973,23 +979,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   who asked and why under `agent-action-executed`, which the breaker does
   not count, so one action is one unit and the journal still says which
   credential did it.
-- **A console that cannot read an instance agent association no longer
-  reports a state it never saw.** Five paths folded a failed read of
-  `node_hermes_agents` into a definite answer. The MCP surface refused with
-  "the guest agent is not enabled", so an operator went to enrol an agent
-  that was already enrolled; the heartbeat answered `autonomous_healing:
-  false` after the beat had been stored, so an agent told its operator that
-  self-healing had been taken away; `GET /api/nodes/{id}/agent` answered
-  `enrolled: false` to a credential that may be a third-party model; the
-  healing toggle told an operator to enrol an agent first; and saving the
-  node form with the agent box ticked wrote a *fresh* enrolment over an
-  association it had failed to read, dropping the healing grant, the last
-  heartbeat and the reported version under a banner that said the node was
-  updated. Each now says what it could not read: the MCP surface answers
-  `-32000`, the heartbeat reports `status: recorded` with the grant null,
-  the status endpoint returns every field unknown and keeps the database
-  detail in the log, the toggle says nothing was changed, and the form
-  leaves the association alone and names it in the flash.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

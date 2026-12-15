@@ -75,6 +75,9 @@ pub async fn download_logs(
     let Some(selected) = nodes.iter().find(|node| node.id == id) else {
         return (StatusCode::NOT_FOUND, format!("node {id} was not found")).into_response();
     };
+    if let Some(problem) = level_problem(&params.level) {
+        return (StatusCode::BAD_REQUEST, problem).into_response();
+    }
     let log_path = log_path_for(state.workspace_child_dir("logs"), selected);
     let snapshot = match LogReader::snapshot_with_file_positions(&log_path, READ_BUDGET_BYTES) {
         Ok(snapshot) => snapshot,
@@ -461,6 +464,16 @@ fn visible_lines(raw: &str) -> usize {
         .clamp(1, MAX_VISIBLE_LINES)
 }
 
+fn level_problem(level: &str) -> Option<String> {
+    let trimmed = level.trim();
+    if trimmed.is_empty() || matches!(trimmed.to_ascii_lowercase().as_str(), "warn" | "error") {
+        return None;
+    }
+    Some(format!(
+        "The log level filter '{trimmed}' is not one this build knows (warn or error), so no line is shown."
+    ))
+}
+
 fn matches_level(line: &str, level: &str) -> bool {
     let lower = level.trim().to_ascii_lowercase();
     if lower.is_empty() {
@@ -479,7 +492,7 @@ fn matches_level(line: &str, level: &str) -> bool {
                 || line_lower.contains("fatal")
                 || line_lower.contains("panic")
         }
-        _ => true,
+        _ => false,
     }
 }
 
@@ -509,12 +522,17 @@ fn render_log(
         html::escape(&snapshot.path.display().to_string())
     );
 
+    let level_warning = level_problem(&params.level)
+        .map(|message| html::notice("warn", &message))
+        .unwrap_or_default();
     format!(
         r#"{stream_header}
+{level_warning}
 {tiles}
 {diagnosis}
 {body}"#,
         stream_header = stream_header,
+        level_warning = level_warning,
         tiles = html::cards(&[
             ("Size", format_bytes(snapshot.bytes)),
             ("Lines", snapshot.lines.len().to_string()),

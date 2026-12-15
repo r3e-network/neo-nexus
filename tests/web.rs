@@ -22404,3 +22404,45 @@ fn unknown_snapshot_filters_are_reported() {
         "an unknown verified filter must be reported: {page}"
     );
 }
+#[test]
+fn an_unknown_log_level_filter_is_reported() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "Log Filter Node", 33133);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo
+        .list_nodes()
+        .expect("nodes")
+        .into_iter()
+        .find(|node| node.id == node_id)
+        .expect("node");
+    let log_path =
+        neo_nexus::supervisor::log_path_for(server.state.workspace_child_dir("logs"), &node);
+    std::fs::create_dir_all(log_path.parent().expect("log dir")).expect("log dir");
+    std::fs::write(&log_path, b"INFO hello\nERROR boom\n").expect("log fixture");
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/logs?node={node_id}&level=bogus"),
+    )
+    .into_string()
+    .expect("logs page");
+    assert!(
+        page.contains(
+            "log level filter &#39;bogus&#39; is not one this build knows (warn or error)"
+        ),
+        "an unknown level filter must be reported: {page}"
+    );
+    let download = into_response(
+        http.get(&format!("{base}/nodes/{node_id}/logs/download?level=bogus"))
+            .set("cookie", &session)
+            .call(),
+    );
+    assert_eq!(
+        download.status(),
+        400,
+        "an unknown level filter is refused on download"
+    );
+}

@@ -957,12 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Unknown snapshot filters were silently ignored.** The Fast-sync archives
-  page parsed `network`, `runtime`, `verified` and `cached` with fallible
-  helpers and discarded any unparseable value, so a mistyped URL showed the
-  whole inventory under a filter the form could not display. Each unknown
-  filter now renders a warning naming the value and the accepted forms and
-  lists no snapshot.
+- **An unknown log level filter was silently ignored.** The Logs page and its
+  download endpoint matched any level other than warn or error as every line,
+  so a mistyped `?level=` showed or downloaded the whole window. Unknown
+  levels now render a warning naming the value and accepted choices on the
+  page, show no line there, and answer a web download with `400`.
 
 ### Removed
 

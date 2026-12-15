@@ -157,6 +157,15 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and thirty-eighth round
+
+* **An unknown log level filter was silently ignored.** The Logs page and its
+  download endpoint matched any level other than warn or error as every line,
+  so a mistyped level parameter showed or downloaded the whole window.
+  Unknown levels now render a warning naming the value and accepted choices on
+  the page, show no line there, and answer a web download with 400.
+* **One web test pins it**: asking for level=bogus shows the warning and a
+  download with that level answers 400.
 ### Closed in the three hundred and thirty-seventh round
 
 * **Unknown snapshot filters were silently ignored.** The Fast-sync archives
