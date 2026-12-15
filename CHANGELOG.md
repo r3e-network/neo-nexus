@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The console log command stopped at two hundred lines.** The assistant
-  refused more than 200 lines while the agent log tool accepted 1 to 500, so
-  the same request succeeded or failed depending which entry asked. Both now
-  read one shared 500-line constant and the console names 1 to 500 when asked
-  for more.
+- **A full or unavailable assistant conversation was reported as busy.** The
+  submit handler mapped every failure to a 409 busy sentence, so a full
+  64-session table or a failed store told the operator to refresh and retry
+  a request that could not succeed. Only a busy conversation is now a 409;
+  other failures keep their own status and sentence.
 
 ### Removed
 

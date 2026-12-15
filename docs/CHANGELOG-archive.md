@@ -226,6 +226,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   accepted 1 to 100. `事件记录 50` and its English and journal spellings now
   take the same 1 to 100 bound, name the range when asked for more, and the
   command help lists the counted form.
+- **The console log command stopped at two hundred lines.** The assistant
+  refused more than 200 lines while the agent log tool accepted 1 to 500, so
+  the same request succeeded or failed depending which entry asked. Both now
+  read one shared 500-line constant and the console names 1 to 500 when asked
+  for more.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

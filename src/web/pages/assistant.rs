@@ -281,10 +281,42 @@ pub async fn submit(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     let back = format!("/assistant?node={}", html::urlencoding_lite(&input.node));
-    let run = tokio::task::spawn_blocking(move || process(&state, &owner(&headers)?, input)).await;
+    let key = match owner(&headers) {
+        Ok(key) => key,
+        Err(error) => {
+            return (axum::http::StatusCode::UNAUTHORIZED, error.to_string()).into_response();
+        }
+    };
+    let run = tokio::task::spawn_blocking(move || process(&state, &key, input)).await;
     match run {
         Ok(Ok(())) => Redirect::to(&back).into_response(),
-        _ => (axum::http::StatusCode::CONFLICT, "助手忙，请刷新后重试。").into_response(),
+        Ok(Err(error)) => {
+            let (status, message) = submit_failure(error);
+            (status, message).into_response()
+        }
+        Err(error) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            format!("助手请求未完成：{error}"),
+        )
+            .into_response(),
+    }
+}
+
+/// What the browser gets when the assistant could not run the request.
+///
+/// Only a conversation that is genuinely busy is a conflict callers should
+/// retry after a refresh. A full session table or an unavailable store has
+/// its own sentence, and folding them into "busy" sent the operator to
+/// refresh a page that could not succeed.
+fn submit_failure(error: anyhow::Error) -> (axum::http::StatusCode, String) {
+    let message = error.to_string();
+    if message == "处理中" {
+        (
+            axum::http::StatusCode::CONFLICT,
+            "助手忙，请刷新后重试。".to_string(),
+        )
+    } else {
+        (axum::http::StatusCode::SERVICE_UNAVAILABLE, message)
     }
 }
 

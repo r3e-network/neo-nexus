@@ -288,6 +288,36 @@ fn chat_log_command_accepts_the_same_line_bound_as_the_agent_tool() {
     assert!(too_many.contains("1 至 500"), "{too_many}");
 }
 
+/// The conversation table caps at 64 sessions. The submit handler collapsed
+/// that refusal and an unavailable store into "busy, refresh", so an operator
+/// was sent to retry a request that could not succeed.
+#[test]
+fn a_full_chat_session_table_is_named_instead_of_reported_as_busy() {
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path).unwrap();
+    let id = node(&repo, NodeType::NeoXGeth);
+    let mut sessions = Vec::new();
+    for _ in 0..64 {
+        let chat = Chat::new(&server, &id);
+        chat.page();
+        sessions.push(chat);
+    }
+    let overflow = Chat::new(&server, &id);
+    let response = post_form_as(
+        &overflow.http,
+        &overflow.session,
+        &overflow.url,
+        &format!("node={}&question={}", id, html::urlencoding_lite("帮助")),
+    );
+    assert_eq!(response.status(), 503);
+    let body = response.into_string().unwrap_or_default();
+    assert!(
+        body.contains("会话已满"),
+        "a full conversation table was reported as busy: {body}"
+    );
+    assert!(!body.contains("助手忙"), "{body}");
+}
+
 #[test]
 fn chat_runtime_change_verifies_package_after_confirmation() {
     let server = spawn_server();
