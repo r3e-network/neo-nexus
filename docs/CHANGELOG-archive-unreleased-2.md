@@ -949,3 +949,7 @@ source-quality gate enforces. Newer unreleased fixes stay in
   page that could only fail. Expired keys now hide the Rotate action, and
   opening the old rotate URL redirects with a message to create a new key.
 
+- **An unknown tab on the node page silently showed Details.** Opening
+  `/nodes/{id}?tab=` with a value this build does not know now warns naming the
+  requested tab and the accepted labels while still showing Details.
+

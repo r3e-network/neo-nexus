@@ -157,6 +157,15 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and sixty-seventh round
+
+* **Node agent tokens could not be given an expiry.** The Hermes security panel
+  always issued permanent agent credentials. Its provision form now accepts an
+  optional lifetime in days (1 to 3650; blank stays permanent); invalid values
+  are refused before the agent is enabled or any token is revoked, and a valid
+  lifetime is stored on the new instance-scoped token.
+* **One web test pins it**: abc is refused with no token issued, 7 stores an
+  expiry about seven days after creation and renders the provisioned page.
 ### Closed in the three hundred and sixty-sixth round
 
 * **An unknown signer tab silently fell back to Overview.** A tab value outside
@@ -974,18 +983,3 @@ Nothing in them is open work.
 * **One unit test pins it**: with journal inserts refused, applying a prepared
   witness change still sets the witness and its answer names the unrecorded
   entry and trigger error. Dropping the note, the assertion fails.
-### Closed in the two hundred and ninety-fourth round
-
-* **An agent could not read the whole runtime inventory or binary presence.**
-  `get_runtime_history` listed only packages compatible with the calling node,
-  so a wide agent could not answer which runtimes were installed, which were
-  signed, or whether a recorded binary was still a regular file on disk.
-  `get_runtime_inventory` now lists every installation with client, version,
-  digest, size, signature state, signer key, install time and live binary state
-  label from `RuntimeInstallation::binary_state()`, with no host path; a
-  confined credential is neither offered nor allowed to call it.
-* **One web test pins it**: a wide agent lists two installations, reads on-disk
-  and missing-on-disk states for present and missing binaries, checks no host
-  path leaks, has extra arguments refused with -32602, and a confined credential
-  sees neither the tool nor a permitted call. Dropping the binary state or the
-  confinement guard, the assertions fail.

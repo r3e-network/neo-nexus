@@ -982,9 +982,9 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **An unknown tab on the node page silently showed Details.** Opening
-  `/nodes/{id}?tab=` with a value this build does not know now warns naming the
-  requested tab and the accepted labels while still showing Details.
+- **An unknown tab on the signing keys page silently showed Overview.** Opening
+  `/signer?tab=` with a value this build does not know now warns naming the
+  requested tab and the four accepted labels while still showing Overview.
 
 ## Released versions
 

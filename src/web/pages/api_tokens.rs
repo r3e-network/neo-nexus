@@ -436,7 +436,7 @@ pub struct TokenCreateForm {
 
 /// How long the access key lives, in days from now. Blank means it never
 /// expires; anything else must be a whole number between 1 and 3650.
-fn parse_token_expiry(raw: &str) -> Result<Option<i64>, String> {
+pub(crate) fn parse_token_expiry(raw: &str) -> Result<Option<i64>, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Ok(None);

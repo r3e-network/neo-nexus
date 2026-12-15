@@ -23309,6 +23309,51 @@ fn an_unknown_signer_tab_is_reported() {
         "a known signer tab must not warn: {known}"
     );
 }
+#[test]
+fn a_hermes_agent_token_can_be_issued_with_an_expiry() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "Expiring Agent Node", 34233);
+    let url = format!("{base}/nodes/{node_id}/agent/token");
+    let invalid = post_form_as(&http, &session, &url, "expires_days=abc");
+    assert_eq!(invalid.status(), 303);
+    let location = invalid.header("location").unwrap_or_default().to_string();
+    let page = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("flash page");
+    assert!(
+        page.contains("Enter the expiry as a whole number of days (1 to 3650)"),
+        "{page}"
+    );
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    assert!(
+        repo.list_api_tokens().expect("tokens").is_empty(),
+        "an invalid expiry must not issue a token"
+    );
+    let issued = post_form_as(&http, &session, &url, "expires_days=7");
+    assert_eq!(issued.status(), 200);
+    let body = issued.into_string().expect("provisioned page");
+    assert!(
+        body.contains("Hermes Agent Scoped Token Provisioned"),
+        "{body}"
+    );
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let token = repo
+        .list_api_tokens()
+        .expect("tokens")
+        .into_iter()
+        .find(|token| token.name == "hermes-agent-Expiring Agent Node")
+        .expect("agent token");
+    let expires = token.expires_at_unix.expect("expiry recorded");
+    let expected = token.created_at_unix + 7 * 86_400;
+    assert!(
+        (expires - expected).abs() <= 5,
+        "expiry {expires} should be about 7 days after creation {}",
+        token.created_at_unix
+    );
+}
 
 #[test]
 fn a_plugin_package_removal_reports_an_upload_archive_it_cannot_clean() {

@@ -169,10 +169,17 @@ pub async fn toggle_hermes_healing(
 // reports to this console and the console cannot reach it, so nothing here can
 // test liveness; the curl example in the card is the real check.
 
+#[derive(Default, serde::Deserialize)]
+pub struct ProvisionTokenForm {
+    #[serde(default)]
+    expires_days: String,
+}
+
 pub async fn provision_hermes_token(
     State(state): State<WebState>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    Form(form): Form<ProvisionTokenForm>,
 ) -> Response {
     // Both reads happen before anything is minted or revoked. A rotation that
     // cannot tell whether the agent is enrolled reports success and hands back
@@ -193,6 +200,19 @@ pub async fn provision_hermes_token(
                     "The workspace could not be read ({error}), so no credential was issued for {id} and nothing was revoked."
                 ))
                 .redirect("/nodes"),
+            )
+            .into_response();
+        }
+    };
+    let expires_at_unix = match super::super::api_tokens::parse_token_expiry(&form.expires_days) {
+        Ok(expires) => expires,
+        Err(problem) => {
+            return Redirect::to(
+                &html::Flash::danger(format!(
+                    "No credential was issued for {}: {problem}",
+                    node.name
+                ))
+                .redirect(&format!("/nodes/{}", html::urlencoding_lite(&id))),
             )
             .into_response();
         }
@@ -244,7 +264,7 @@ pub async fn provision_hermes_token(
     // leave the operator believing a compromised secret no longer works.
     match state
         .commands
-        .rotate_api_token_for_permission(&permission, &token_name, None)
+        .rotate_api_token_for_permission(&permission, &token_name, expires_at_unix)
     {
         Ok(rotation) => {
             let secret = rotation.secret;
@@ -1119,7 +1139,8 @@ pub(crate) fn hermes_agent_card(
                 </div>
             </div>
             <div style="margin-bottom: 12px; display: flex; gap: 8px; flex-wrap: wrap;">
-                <form method="post" action="/nodes/{encoded_id}/agent/token" style="display: inline;">
+                <form method="post" action="/nodes/{encoded_id}/agent/token" style="display: inline-flex; gap: 6px; align-items: center; margin: 0;">
+                    <label class="field" style="margin: 0;"><span>Expires in days</span><input type="number" name="expires_days" min="1" max="3650" placeholder="Never" style="width: 110px;"></label>
                     <button type="submit" class="btn small primary" title="Mint a new instance-scoped agent credential and revoke the one it replaces">🔑 Provision or Rotate Scoped Hermes Token</button>
                 </form>
                 {healing_button}

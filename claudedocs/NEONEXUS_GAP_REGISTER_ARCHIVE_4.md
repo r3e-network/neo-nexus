@@ -696,3 +696,18 @@ Nothing in this archive is open work; earlier closures stay in
   rejects extra arguments with -32602, and a confined credential sees neither
   the tool nor a permitted call. Hiding the tool or dropping the sample fields,
   the assertions fail.
+### Closed in the two hundred and ninety-fourth round
+
+* **An agent could not read the whole runtime inventory or binary presence.**
+  `get_runtime_history` listed only packages compatible with the calling node,
+  so a wide agent could not answer which runtimes were installed, which were
+  signed, or whether a recorded binary was still a regular file on disk.
+  `get_runtime_inventory` now lists every installation with client, version,
+  digest, size, signature state, signer key, install time and live binary state
+  label from `RuntimeInstallation::binary_state()`, with no host path; a
+  confined credential is neither offered nor allowed to call it.
+* **One web test pins it**: a wide agent lists two installations, reads on-disk
+  and missing-on-disk states for present and missing binaries, checks no host
+  path leaks, has extra arguments refused with -32602, and a confined credential
+  sees neither the tool nor a permitted call. Dropping the binary state or the
+  confinement guard, the assertions fail.
