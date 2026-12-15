@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An empty workspace is no longer reported as launch-ready.** With no nodes
-  registered the fleet score was 100/100, readiness status was ready and the
-  home, operations, CLI text and report text all claimed every node passed.
-  An empty fleet now reports `unrated` / not evaluated on those surfaces, and
-  its score is 0 rather than a perfect one.
+- **An N3 receipt no longer reports success when its execution log cannot be
+  read.** A failed `getapplicationlog` call was discarded and the receipt fell
+  back to the transaction's own `vmstate` without the log consistency checks,
+  or answered with a generic missing-result line. The failure is now named and
+  no result is inferred from unverified data.
 
 ### Removed
 

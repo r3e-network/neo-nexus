@@ -346,6 +346,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   discarded, so `1.x.3` compared as `1.3` and an overflowing component as
   zero, reversing upgrade decisions. Cores are now parsed as dotted numeric
   parts and fall back to text comparison when any part is not a number.
+- **An empty workspace is no longer reported as launch-ready.** With no nodes
+  registered the fleet score was 100/100, readiness status was ready and the
+  home, operations, CLI text and report text all claimed every node passed.
+  An empty fleet now reports `unrated` / not evaluated on those surfaces, and
+  its score is 0 rather than a perfect one.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

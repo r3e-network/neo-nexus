@@ -98,33 +98,36 @@ pub(super) fn receipt(state: &WebState, node: &NodeConfig, id: &str) -> Result<S
                     .as_str()
                     .filter(|v| fixed_hex(v, 64))
                     .context("缺少确认区块。")?;
-                let log = rpc(node, "getapplicationlog", json!([id])).ok();
-                let result = if let Some(log) = &log {
-                    ensure!(matches(&log["txid"]), "应用日志与交易不匹配。");
-                    let [exec] = log["executions"]
-                        .as_array()
-                        .context("缺少交易执行记录。")?
-                        .as_slice()
-                    else {
-                        anyhow::bail!("交易执行记录数量不符。")
-                    };
-                    ensure!(exec["trigger"] == "Application", "应用日志不属于交易执行。");
-                    ensure!(
-                        exec["vmstate"] != "HALT" || exec["exception"].is_null(),
-                        "执行成功标记与异常信息矛盾。"
-                    );
-                    ensure!(
-                        tx.get("vmstate").is_none_or(|s| s == &exec["vmstate"]),
-                        "交易状态与执行日志矛盾。"
-                    );
-                    exec["vmstate"].as_str()
-                } else {
-                    tx["vmstate"].as_str()
-                };
-                let status = match result {
-                    Some("HALT") => "执行成功",
-                    Some("FAULT") => "执行失败",
-                    _ => "缺少执行结果，请检查 ApplicationLogs",
+                // A failed application-log read used to fall back to whatever
+                // vmstate the transaction object carried and report success
+                // without the consistency checks. The failure is now named and
+                // no result is inferred from unverified data.
+                let status = match rpc(node, "getapplicationlog", json!([id])) {
+                    Err(error) => format!("执行日志读取失败（{error}），无法确认执行结果"),
+                    Ok(log) => {
+                        ensure!(matches(&log["txid"]), "应用日志与交易不匹配。");
+                        let [exec] = log["executions"]
+                            .as_array()
+                            .context("缺少交易执行记录。")?
+                            .as_slice()
+                        else {
+                            anyhow::bail!("交易执行记录数量不符。")
+                        };
+                        ensure!(exec["trigger"] == "Application", "应用日志不属于交易执行。");
+                        ensure!(
+                            exec["vmstate"] != "HALT" || exec["exception"].is_null(),
+                            "执行成功标记与异常信息矛盾。"
+                        );
+                        ensure!(
+                            tx.get("vmstate").is_none_or(|s| s == &exec["vmstate"]),
+                            "交易状态与执行日志矛盾。"
+                        );
+                        match exec["vmstate"].as_str() {
+                            Some("HALT") => "执行成功".to_string(),
+                            Some("FAULT") => "执行失败".to_string(),
+                            _ => "缺少执行结果，请检查 ApplicationLogs".to_string(),
+                        }
+                    }
                 };
                 format!("已确认 {count} 次 · {status}\n区块 {block}")
             }

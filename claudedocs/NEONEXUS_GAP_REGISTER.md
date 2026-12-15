@@ -585,18 +585,17 @@ Nothing in them is open work.
   error and a real read to the helper and requires `None`, the error and the
   read result. Reverted to `result.ok()`, the permission failure returns
   `None`.
-### Closed in the hundred and fifty-ninth round
+### Closed in the two hundred and thirty-fifth round
 
-* **A signer sidecar PATH candidate whose metadata failed was reported as not
-  found.** `find_signer_binary_on_path` asked `candidate.is_file()`, which
-  answers false for a failed stat as well as for a missing or directory entry,
-  so a permission refusal or malformed PATH entry became "sidecar binary was
-  not found on PATH". The lookup now returns a result and classifies each
-  candidate: regular files resolve, other kinds and NotFound continue, and any
-  other failure reports the candidate and reason in the validation check.
-* **One test pins it**: a unit test passes NotFound, PermissionDenied and a real
-  candidate file to the classifier and requires the miss, the inspection error
-  and the match. Reverted, the permission failure reads as a miss.
+* **An N3 receipt turned a failed application-log read into success.**
+  `getapplicationlog` errors were discarded with `.ok()`; the receipt then fell
+  back to the transaction's own `vmstate` without the log consistency checks
+  (reporting execution success), or showed a generic missing-result line. The
+  read failure is now named in the receipt and no result is inferred from
+  unverified data; a present log keeps its consistency checks.
+* **One web test pins it**: a stub node returns `getrawtransaction` with
+  `vmstate` HALT and an error for `getapplicationlog`; the reply says the log
+  could not be read and does not claim success, while the old fallback fails.
 ### Closed in the two hundred and thirty-fourth round
 
 * **An empty workspace was scored 100/100 and called launch-ready.** With no

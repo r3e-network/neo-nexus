@@ -401,6 +401,57 @@ fn wallet_binding_checks_profile_identity_and_preserves_the_existing_lease() {
     repo.set_node_wallet(&second, Some("alias")).unwrap();
 }
 
+/// A failed application-log read must not fall back to the transaction's own
+/// vmstate and claim execution succeeded without the log consistency checks.
+#[test]
+fn n3_receipt_does_not_turn_a_failed_application_log_read_into_success() {
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path).unwrap();
+    let app = Router::new().route(
+        "/",
+        post(|Json(req): Json<Value>| async move {
+            let reply = match req["method"].as_str() {
+                Some("getversion") => json!({"jsonrpc":"2.0","id":req["id"],"result":{"protocol":{"network":1230000,"maxvaliduntilblockincrement":12}}}),
+                Some("getblockcount") => json!({"jsonrpc":"2.0","id":req["id"],"result":10}),
+                Some("getblockhash") => json!({"jsonrpc":"2.0","id":req["id"],"result":format!("0x{:064x}", 1)}),
+                Some("getrawtransaction") => json!({"jsonrpc":"2.0","id":req["id"],"result":{"hash":req["params"][0],"confirmations":3,"blockhash":format!("0x{:064x}",123),"vmstate":"HALT"}}),
+                Some("getapplicationlog") => json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32601,"message":"Method not found"}}),
+                _ => json!({"jsonrpc":"2.0","id":req["id"],"result":null}),
+            };
+            Json(reply)
+        }),
+    );
+    let rpc_port = server._runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { serve(listener, app).await.unwrap() });
+        port
+    });
+    let id = repo
+        .create_node(NewNode {
+            name: "receipt-log-failure".into(),
+            node_type: NodeType::NeoGo,
+            network: Network::Private,
+            binary_path: "neo-go".into(),
+            args: vec![],
+            runtime_version: "0.122".into(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port,
+            p2p_port: 30333,
+            ws_port: None,
+        })
+        .unwrap()
+        .id;
+    repo.update_node_status(&id, NodeStatus::Running, None)
+        .unwrap();
+    let chat = Chat::new(&server, &id);
+    assert!(chat.ask("交易回执").contains("name=\"lookup\""));
+    let hash = format!("0x{:064x}", 9);
+    let reply = chat.submit(&format!("lookup={hash}"));
+    assert!(reply.contains("已确认 3 次 · 执行日志读取失败"), "{reply}");
+    assert!(!reply.contains("执行成功"), "{reply}");
+}
+
 #[test]
 fn neox_receipt_does_not_confuse_absence_or_a_different_transaction_with_success() {
     let server = spawn_server();

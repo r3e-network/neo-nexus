@@ -9,6 +9,19 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and fifty-ninth round
+
+* **A signer sidecar PATH candidate whose metadata failed was reported as not
+  found.** `find_signer_binary_on_path` asked `candidate.is_file()`, which
+  answers false for a failed stat as well as for a missing or directory entry,
+  so a permission refusal or malformed PATH entry became "sidecar binary was
+  not found on PATH". The lookup now returns a result and classifies each
+  candidate: regular files resolve, other kinds and NotFound continue, and any
+  other failure reports the candidate and reason in the validation check.
+* **One test pins it**: a unit test passes NotFound, PermissionDenied and a real
+  candidate file to the classifier and requires the miss, the inspection error
+  and the match. Reverted, the permission failure reads as a miss.
+
 ### Closed in the hundred and sixtieth round
 
 * **A runtime binary whose metadata could not be read was called not
