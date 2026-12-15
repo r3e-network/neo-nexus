@@ -327,20 +327,20 @@ Nothing in them is open work.
 * **One test pins it**: a unit test runs a wrapper with a NUL path as its
   runtime argument and requires the evidence status to be Unavailable and the
   message to say the path could not be inspected. Reverted, it is Verified.
-### Closed in the hundred and thirty-ninth round
+### Closed in the two hundred and fifty-fifth round
 
-* **NeoFS configuration, wallet and binary checks folded every stat failure
-  into missing or not a regular file.** `neofs::profile::regular` asked
-  `symlink_metadata(...).is_ok_and(|m| m.is_file())`, so a path the OS refused
-  to inspect (a NUL path, a permission refusal) was reported as absent or of
-  the wrong kind. It now matches the metadata once: NotFound says missing,
-  another non-file says not a regular file, any other error says the path
-  could not be inspected and names the reason, and every message names the
-  path.
-* **One test pins it**: a unit test loads a deployment whose `service.toml`
-  names a binary with an escaped NUL, then a missing path, then a directory,
-  and requires the three distinct messages. Reverted, the NUL case reports
-  missing or not regular.
+* **CLI config export and reconcile left no audit entry.** The Web config page
+  records `config-exported` when it exports every node config and
+  `config-applied` when a drifted config is reconciled, while
+  `--export-node-configs` (text and JSON) and `--reconcile-node-config` (text
+  and JSON) wrote the same files and recorded nothing. Both now record their
+  event with the same wording as the console, and a failed journal write is
+  named in text output or on stderr for JSON while the files stay written.
+* **One unit test pins it**: a workspace with a node and its managed config
+  checks the export and reconcile success entries, then under a trigger
+  refusing `runtime_events` inserts requires both commands to keep their files
+  and name the missing entry. Reverted to dropping the write, the export
+  journal assertion fails.
 ### Closed in the two hundred and fifty-fourth round
 
 * **CLI workspace report commands left no audit entry.**

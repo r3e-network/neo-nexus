@@ -56,17 +56,17 @@ pub(in crate::cli::actions) fn reconcile_node_config_action(args: &[String]) -> 
     let (plugins, context) = load_node_context(&repository, &node, &config_path)?;
     let report =
         ConfigReconciler::reconcile_with_context(&node, &plugins, &context, &config_path, true)?;
-
+    let note = journal_config_reconcile(&repository, &report);
     let exit_code = if report.post_check_status.is_in_sync() {
         0
     } else {
         1
     };
-
-    Ok(CliAction::PrintWithExitCode {
-        exit_code,
-        text: report.to_cli_text(),
-    })
+    let mut text = report.to_cli_text();
+    if let Some(note) = note {
+        text.push_str(&format!("{note}\n"));
+    }
+    Ok(CliAction::PrintWithExitCode { exit_code, text })
 }
 
 pub(in crate::cli::actions) fn reconcile_node_config_json_action(
@@ -83,7 +83,9 @@ pub(in crate::cli::actions) fn reconcile_node_config_json_action(
     let (plugins, context) = load_node_context(&repository, &node, &config_path)?;
     let report =
         ConfigReconciler::reconcile_with_context(&node, &plugins, &context, &config_path, true)?;
-
+    if let Some(note) = journal_config_reconcile(&repository, &report) {
+        eprintln!("{note}");
+    }
     let exit_code = if report.post_check_status.is_in_sync() {
         0
     } else {
@@ -94,6 +96,40 @@ pub(in crate::cli::actions) fn reconcile_node_config_json_action(
         exit_code,
         text: serde_json::to_string_pretty(&report)?,
     })
+}
+
+fn journal_config_reconcile(
+    repository: &Repository,
+    report: &crate::core::workspace::ConfigReconciliationReport,
+) -> Option<String> {
+    let message = if report.reconciled {
+        format!(
+            "{}: config rewritten ({} bytes){}; now {}",
+            report.node_name,
+            report.bytes_written,
+            report
+                .backup_path
+                .as_ref()
+                .map(|path| format!(", previous file kept at {}", path.display()))
+                .unwrap_or_default(),
+            report.post_check_status.label(),
+        )
+    } else {
+        format!(
+            "{}: already matches what this workspace would generate",
+            report.node_name
+        )
+    };
+    super::super::journal_cli_event(
+        repository,
+        NewRuntimeEvent {
+            node_id: None,
+            node_name: Some(report.node_name.clone()),
+            kind: EventKind::ConfigApplied,
+            severity: EventSeverity::Info,
+            message,
+        },
+    )
 }
 
 fn resolve_config_path(

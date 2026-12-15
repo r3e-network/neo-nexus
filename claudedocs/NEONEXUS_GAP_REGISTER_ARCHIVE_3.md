@@ -9,6 +9,21 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and thirty-ninth round
+
+* **NeoFS configuration, wallet and binary checks folded every stat failure
+  into missing or not a regular file.** `neofs::profile::regular` asked
+  `symlink_metadata(...).is_ok_and(|m| m.is_file())`, so a path the OS refused
+  to inspect (a NUL path, a permission refusal) was reported as absent or of
+  the wrong kind. It now matches the metadata once: NotFound says missing,
+  another non-file says not a regular file, any other error says the path
+  could not be inspected and names the reason, and every message names the
+  path.
+* **One test pins it**: a unit test loads a deployment whose `service.toml`
+  names a binary with an escaped NUL, then a missing path, then a directory,
+  and requires the three distinct messages. Reverted, the NUL case reports
+  missing or not regular.
+
 ### Closed in the hundred and fortieth round
 
 * **A neo-cli plugin assembly whose stat failed was reported as not

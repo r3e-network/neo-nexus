@@ -1,16 +1,26 @@
 use super::*;
 
 pub(in crate::cli::actions) fn export_node_configs_text(args: &[String]) -> Result<String> {
-    let export = export_node_configs(args, "--export-node-configs")?;
-    Ok(export.to_cli_text())
+    let (export, note) = export_node_configs(args, "--export-node-configs")?;
+    let mut text = export.to_cli_text();
+    if let Some(note) = note {
+        text.push_str(&format!("{note}\n"));
+    }
+    Ok(text)
 }
 
 pub(in crate::cli::actions) fn export_node_configs_json_text(args: &[String]) -> Result<String> {
-    let export = export_node_configs(args, "--export-node-configs-json")?;
+    let (export, note) = export_node_configs(args, "--export-node-configs-json")?;
+    if let Some(note) = note {
+        eprintln!("{note}");
+    }
     export.report.to_json_text()
 }
 
-fn export_node_configs(args: &[String], option: &str) -> Result<WorkspaceConfigExport> {
+fn export_node_configs(
+    args: &[String],
+    option: &str,
+) -> Result<(WorkspaceConfigExport, Option<String>)> {
     require_arg_count(args, 4, option)?;
     let db_path = PathBuf::from(&args[2]);
     ensure_workspace_database(&db_path)?;
@@ -36,11 +46,27 @@ fn export_node_configs(args: &[String], option: &str) -> Result<WorkspaceConfigE
         nodes_with_plugins.iter().map(|(node, _)| node),
     )?;
 
-    WorkspaceConfigExporter::write(
+    let export = WorkspaceConfigExporter::write(
         PathBuf::from(&args[3]),
         &repository,
         registry.as_ref(),
         &nodes_with_plugins,
         env!("CARGO_PKG_VERSION"),
-    )
+    )?;
+    let note = super::super::journal_cli_event(
+        &repository,
+        NewRuntimeEvent {
+            node_id: None,
+            node_name: None,
+            kind: EventKind::ConfigExported,
+            severity: EventSeverity::Info,
+            message: format!(
+                "exported {} node configs ({} files) to {}",
+                export.report.node_count,
+                export.report.exported_file_count,
+                export.output_dir.display()
+            ),
+        },
+    );
+    Ok((export, note))
 }

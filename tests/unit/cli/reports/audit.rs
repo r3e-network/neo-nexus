@@ -105,3 +105,94 @@ fn workspace_report_commands_journal_and_name_a_failed_write() -> Result<()> {
     assert!(std::fs::read_dir(&readiness_dir)?.count() > 0);
     Ok(())
 }
+
+/// The config export and reconcile commands record their audit entries and
+/// name a failed journal write while still writing or fixing the file.
+#[test]
+fn config_export_and_reconcile_journal_and_name_a_failed_write() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let db_path = temp_dir.path().join("neonexus.db");
+    let db_arg = db_path.display().to_string();
+    let repository = Repository::open(&db_path)?;
+    let node = repository.create_node(crate::types::NewNode {
+        name: "audit-config".to_string(),
+        node_type: crate::types::NodeType::NeoRs,
+        network: crate::types::Network::Testnet,
+        binary_path: "neo-node".into(),
+        args: Vec::new(),
+        runtime_version: "0.1.0".to_string(),
+        storage_engine: crate::types::StorageEngine::RocksDb,
+        rpc_port: 34102,
+        p2p_port: 34103,
+        ws_port: None,
+    })?;
+    let work_dir = crate::core::node::node_workspace_path(temp_dir.path().join("nodes"), &node.id)?;
+    let managed = crate::core::workspace::ConfigExporter::managed_target_path(&work_dir, &node);
+    std::fs::create_dir_all(managed.parent().expect("parent"))?;
+    std::fs::write(&managed, "# tampered config\n")?;
+    drop(repository);
+
+    let export_dir = temp_dir.path().join("configs");
+    let export_dir_arg = export_dir.display().to_string();
+    let action = action_from_args([
+        "neo-nexus",
+        "--export-node-configs",
+        &db_arg,
+        &export_dir_arg,
+    ])?;
+    assert!(matches!(action, CliAction::Print(_)));
+    assert!(has_event(&db_path, EventKind::ConfigExported)?);
+
+    let action = action_from_args([
+        "neo-nexus",
+        "--reconcile-node-config",
+        &db_arg,
+        "audit-config",
+    ])?;
+    let CliAction::PrintWithExitCode { text, exit_code } = action else {
+        anyhow::bail!("expected a reconciliation report");
+    };
+    assert_eq!(exit_code, 0, "{text}");
+    assert!(has_event(&db_path, EventKind::ConfigApplied)?);
+
+    std::fs::write(&managed, "# tampered again\n")?;
+    rusqlite::Connection::open(&db_path)?.execute(
+        "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        [],
+    )?;
+    let action = action_from_args([
+        "neo-nexus",
+        "--reconcile-node-config",
+        &db_arg,
+        "audit-config",
+    ])?;
+    let CliAction::PrintWithExitCode { text, exit_code } = action else {
+        anyhow::bail!("expected a reconciliation report");
+    };
+    assert_eq!(exit_code, 0, "{text}");
+    assert!(text.contains("config-reconciliation: applied"), "{text}");
+    assert!(
+        text.contains("warning: the journal entry could not be recorded"),
+        "{text}"
+    );
+    let written = std::fs::read_to_string(&managed)?;
+    assert!(!written.contains("tampered again"), "{written}");
+
+    let export_dir2 = temp_dir.path().join("configs-2");
+    let export_dir2_arg = export_dir2.display().to_string();
+    let action = action_from_args([
+        "neo-nexus",
+        "--export-node-configs",
+        &db_arg,
+        &export_dir2_arg,
+    ])?;
+    let CliAction::Print(text) = action else {
+        anyhow::bail!("expected a config export report");
+    };
+    assert!(
+        text.contains("warning: the journal entry could not be recorded"),
+        "{text}"
+    );
+    assert!(std::fs::read_dir(&export_dir2)?.count() > 0);
+    Ok(())
+}
