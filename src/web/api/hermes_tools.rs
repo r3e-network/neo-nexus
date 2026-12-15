@@ -60,12 +60,12 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name": "diagnose_node",
-            "description": "Correlate stored chain health, recent block progress, log findings and validator membership. Returns evidence and next actions without changing the node.",
+            "description": "Correlate stored chain health, recent block progress, log findings, validator membership and whether the bound signer backend is loaded in this workbench. Returns evidence and next actions without changing the node.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
         },
         {
             "name": "get_node_status",
-            "description": "Inspect process status, chain health verdict, restart hold, ports, signer lease, RPC health and the lifecycle action budget the circuit breaker enforces for this node, with the block height the RPC probe returned. Peer count and sync progress are not measured by this tool: use get_peer_health and diagnose_node.",
+            "description": "Inspect process status, chain health verdict, restart hold, ports, signer lease and whether its backend is loaded, RPC health and the lifecycle action budget the circuit breaker enforces for this node, with the block height the RPC probe returned. Peer count and sync progress are not measured by this tool: use get_peer_health and diagnose_node.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -711,7 +711,21 @@ pub(super) async fn call(
             };
             let signer_desc = signer_binding.map_or_else(
                 || "unbound".to_string(),
-                |k| format!("{}/{}", k.backend_id, k.key_id),
+                |k| {
+                    let registry = state.custody().registry();
+                    match registry.backend(&k.backend_id) {
+                        Ok(backend) => format!(
+                            "{}/{} ({} backend loaded)",
+                            k.backend_id,
+                            k.key_id,
+                            backend.profile().kind.slug()
+                        ),
+                        Err(_) => format!(
+                            "{}/{} (backend not loaded in this workbench)",
+                            k.backend_id, k.key_id
+                        ),
+                    }
+                },
             );
             let chain_health = match state.workspace.list_node_health() {
                 Ok(rows) => rows.into_iter().find(|h| h.node_id == node.id).map_or_else(

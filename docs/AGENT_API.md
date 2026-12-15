@@ -580,7 +580,7 @@ Nous Hermes AI Copilot Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for au
   Autonomous healing is a separate grant made on the instance page; neither the
   node editor nor this control grants it.
 - **Available Autonomous Tools**:
-  - `get_node_status`: Inspect process status, chain health verdict, restart hold, ports, signer lease, the lifecycle action budget the circuit breaker enforces (counted over the last hour, or unknown when the journal cannot be read) and the block height the RPC probe returned. Peer count and sync progress are **not** measured by this tool — an absent reading is named as absent rather than reported as zero. Use `get_peer_health` for live peer connectivity and `diagnose_node` for block progress
+  - `get_node_status`: Inspect process status, chain health verdict, restart hold, ports, signer lease and whether its backend is loaded, the lifecycle action budget the circuit breaker enforces (counted over the last hour, or unknown when the journal cannot be read) and the block height the RPC probe returned. Peer count and sync progress are **not** measured by this tool — an absent reading is named as absent rather than reported as zero. Use `get_peer_health` for live peer connectivity and `diagnose_node` for block progress
   - `get_node_config`: Inspect declarative role, network, grouping labels (environment, owner, tags), wallet binding, signer lease, automatic-restart hold, runtime version pin, inspection source, identity witness and identity watches. The signer lease also reports whether the bound backend is loaded, its label and kind, and its Neo N3/Neo X signing capabilities. A confined credential is not told the id or name of another instance serving as an inspection source or identity witness
   - `get_node_logs`: Stream recent log observation tail. A log file that
     cannot be read is an error, not output
@@ -650,7 +650,7 @@ node even when an independent N3 reader supplies public chain evidence.
 | Tool | Access | Result |
 | --- | --- | --- |
 | `compare_chain_state` | Workspace | Set `peer_id`, `height` and `trace: true` for up to 64 outputs at one height, starting at optional `tx_offset`. A plain offset checks eight. Inspect `execution.locations`, `witnesses[].transaction_result` and `all_transaction_outputs_agree`. A verified page alone does not establish whole-block coverage. When `rate_limited_nodes` lists IDs, wait before repeating the read or request a shorter range |
-| `diagnose_node` | Node | Progress, log findings, recent consensus checks, runtime change age and pin state, registration consistency and suggested actions. Registration checks do not hash the file |
+| `diagnose_node` | Node | Progress, log findings, recent consensus checks, runtime change age and pin state, registration consistency, whether the bound signer backend is loaded in this workbench, and suggested actions. Registration checks do not hash the file |
 | `inspect_node_identity` | Node | Live network ID, genesis and height. N3 also checks the bound public key against committee, validators and role designations |
 | `inspect_consensus_witnesses` | Node | N3 witnesses or public Neo X dBFT seals. Optional `count` from 1 to 16 defaults to 8. Optional `end_height` must be positive |
 | `get_consensus_monitor` | Node | Last automatic result, freshness, most recent verified window and unresolved failures |

@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An unrecorded startup recovery summary is retried.** When settling stale
-  runtime rows succeeded but the journal refused the `runtime-recovered`
-  summary as the engine started, the entry was dropped and the recovery went
-  unrecorded. The summary is now kept and written on a later supervision tick
-  until the journal accepts it, with no duplicate.
+- **Agent status and diagnosis name a bound signer backend that is not loaded.**
+  The status line showed only backend and key ids, and diagnosis carried only
+  whether a signer was bound. The status line now says whether the backend is
+  loaded, diagnosis reports `signer_backend_loaded` and adds a next check when
+  it is missing, and both follow a live registry reload.
 
 ### Removed
 

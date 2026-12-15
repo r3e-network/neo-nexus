@@ -491,6 +491,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   whether that backend exists in this workbench or what it can sign. The lease
   now carries `backend_loaded`, label, kind and Neo N3/Neo X capabilities, and
   follows a live registry reload.
+- **An unrecorded startup recovery summary is retried.** When settling stale
+  runtime rows succeeded but the journal refused the `runtime-recovered`
+  summary as the engine started, the entry was dropped and the recovery went
+  unrecorded. The summary is now kept and written on a later supervision tick
+  until the journal accepts it, with no duplicate.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
