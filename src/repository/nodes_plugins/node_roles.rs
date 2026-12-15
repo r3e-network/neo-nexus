@@ -93,6 +93,12 @@ impl Repository {
     /// `load_node_role` reads it as `None`.
     pub fn list_node_roles(&self) -> Result<std::collections::HashMap<String, NodeRole>> {
         let connection = self.connection()?;
+        Self::list_node_roles_on(&connection)
+    }
+
+    pub(in crate::repository) fn list_node_roles_on(
+        connection: &Connection,
+    ) -> Result<std::collections::HashMap<String, NodeRole>> {
         let mut statement = connection.prepare("SELECT node_id, role FROM node_roles")?;
         let rows = statement.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

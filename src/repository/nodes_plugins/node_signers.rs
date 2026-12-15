@@ -107,6 +107,12 @@ impl Repository {
 
     pub fn list_all_signer_bindings(&self) -> Result<Vec<(String, SignerKeyRef)>> {
         let connection = self.connection()?;
+        Self::list_all_signer_bindings_on(&connection)
+    }
+
+    pub(in crate::repository) fn list_all_signer_bindings_on(
+        connection: &Connection,
+    ) -> Result<Vec<(String, SignerKeyRef)>> {
         let mut stmt =
             connection.prepare("SELECT node_id, backend_id, key_id FROM node_signer_bindings")?;
         let rows = stmt.query_map([], |row| {

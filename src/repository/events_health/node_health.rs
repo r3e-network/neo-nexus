@@ -86,6 +86,12 @@ impl Repository {
     /// the one that has been there longest comes first.
     pub fn list_node_health(&self) -> Result<Vec<NodeHealth>> {
         let connection = self.connection()?;
+        Self::list_node_health_on(&connection)
+    }
+
+    pub(in crate::repository) fn list_node_health_on(
+        connection: &Connection,
+    ) -> Result<Vec<NodeHealth>> {
         let mut statement = connection.prepare(
             "SELECT node_id, state, since_unix, evaluated_at_unix, reason,
                     scope, cause, next_label, next_href

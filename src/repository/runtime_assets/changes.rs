@@ -13,11 +13,10 @@ impl Repository {
     }
     /// Every pinned node with its reason and time, for fleet listings that
     /// need them without one query per node.
-    pub(crate) fn list_runtime_pins(
-        &self,
+    pub(in crate::repository) fn list_runtime_pins_on(
+        connection: &Connection,
     ) -> Result<std::collections::BTreeMap<String, (String, u64)>> {
-        let db = self.connection()?;
-        let mut q = db.prepare("SELECT node_id, reason, at_unix FROM node_runtime_pins")?;
+        let mut q = connection.prepare("SELECT node_id, reason, at_unix FROM node_runtime_pins")?;
         let rows = q.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,

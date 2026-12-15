@@ -103,6 +103,12 @@ impl Repository {
     /// Every `(node_id, wallet_profile_id)` lease in the workspace.
     pub fn list_all_node_wallets(&self) -> Result<Vec<(String, String)>> {
         let connection = self.connection()?;
+        Self::list_all_node_wallets_on(&connection)
+    }
+
+    pub(in crate::repository) fn list_all_node_wallets_on(
+        connection: &Connection,
+    ) -> Result<Vec<(String, String)>> {
         let mut statement = connection
             .prepare("SELECT node_id, wallet_profile_id FROM node_wallets ORDER BY node_id ASC")?;
         let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;

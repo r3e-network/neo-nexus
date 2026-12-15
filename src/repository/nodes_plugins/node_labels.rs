@@ -29,6 +29,12 @@ impl Repository {
     /// Every labelled node, keyed by node id, for one-pass list rendering.
     pub fn list_node_labels(&self) -> Result<std::collections::HashMap<String, NodeLabels>> {
         let connection = self.connection()?;
+        Self::list_node_labels_on(&connection)
+    }
+
+    pub(in crate::repository) fn list_node_labels_on(
+        connection: &Connection,
+    ) -> Result<std::collections::HashMap<String, NodeLabels>> {
         let mut statement =
             connection.prepare("SELECT node_id, environment, owner, tags FROM node_labels")?;
         let rows = statement.query_map([], |row| {

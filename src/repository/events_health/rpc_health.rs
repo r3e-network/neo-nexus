@@ -63,6 +63,12 @@ impl Repository {
         &self,
     ) -> Result<std::collections::BTreeMap<String, RpcHealthRecord>> {
         let connection = self.connection()?;
+        Self::list_latest_rpc_health_on(&connection)
+    }
+
+    pub(in crate::repository) fn list_latest_rpc_health_on(
+        connection: &Connection,
+    ) -> Result<std::collections::BTreeMap<String, RpcHealthRecord>> {
         let mut statement = connection.prepare(
             "SELECT current.id, current.checked_at_unix, current.node_id,
                     current.node_name, current.endpoint, current.status,

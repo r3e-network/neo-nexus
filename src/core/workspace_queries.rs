@@ -367,6 +367,12 @@ impl WorkspaceQueries {
         self.repository.list_all_node_wallets()
     }
 
+    /// Every per-node fact the fleet API and the node inventory need, read on
+    /// one connection instead of one per table.
+    pub fn workspace_node_inventory(&self) -> Result<crate::repository::WorkspaceNodeInventory> {
+        self.repository.workspace_node_inventory()
+    }
+
     pub fn list_hermes_skills(
         &self,
         node_id: &str,

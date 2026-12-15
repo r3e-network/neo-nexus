@@ -882,3 +882,19 @@ Nothing in this archive is open work; earlier closures stay in
   journal failure and the trigger message; after dropping the trigger the
   same call returns the baseline error and records `replica-rejected`.
   Dropping the write again, the naming assertion fails.
+
+### Closed in the two hundred and sixty-first round
+
+* **Signer backends could not be added from the console, and the registry was
+  read only at startup.** `/signer/backends` now lists the loaded profiles,
+  appends a validated local-wallet, local-signer or NeoOS service profile to the
+  registry document the workbench was started with (keeping the rest of the
+  file as written), reloads it in place without a restart, and journals
+  `signer-backend-registered` or names a failed journal write in the flash. A
+  document that no longer parses or opens is refused on reload and the loaded
+  registry stays; a duplicate id or fields from another backend family are
+  refused without touching the file.
+* **Two tests pin it**: a state unit test registers, refuses a duplicate, keeps
+  the loaded registry across a broken reload and swaps in a repaired document;
+  a web test walks the page, a refused journal write, a mismatched field, a
+  duplicate, a broken reload and a repaired reload, then checks the journal.

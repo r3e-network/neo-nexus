@@ -155,6 +155,19 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and twenty-first round
+
+* **The fleet API and copilot node inventory opened SQLite once per table.**
+  Polling the fleet endpoint or reading get_workspace_nodes paid nine or ten
+  connection setups for one answer because every helper opened its own
+  connection. One shared inventory read now runs every table query on one
+  connection through the same parsers as the standalone methods, and both
+  callers read that one snapshot; the node list page keeps its existing error
+  reporting.
+* **One repository test pins it**: two nodes with a duty, labels, an agent
+  enrolment, a restart hold and an RPC probe are all returned from the one
+  snapshot, with their maps keyed by node id and absent records absent.
+  Dropping a query or mis-keying a map fails the assertions.
 ### Closed in the three hundred and twentieth round
 
 * **A workspace credential could not see every node's agent skills.** The
@@ -979,18 +992,3 @@ Nothing in them is open work.
   stopped under a trigger refusing the pid clear; the warning names the
   trigger and the row keeps its pid, then dropping the trigger lets the next
   sweep clear it. Reverted to no retry, the final assertion fails.
-### Closed in the two hundred and sixty-first round
-
-* **Signer backends could not be added from the console, and the registry was
-  read only at startup.** `/signer/backends` now lists the loaded profiles,
-  appends a validated local-wallet, local-signer or NeoOS service profile to the
-  registry document the workbench was started with (keeping the rest of the
-  file as written), reloads it in place without a restart, and journals
-  `signer-backend-registered` or names a failed journal write in the flash. A
-  document that no longer parses or opens is refused on reload and the loaded
-  registry stays; a duplicate id or fields from another backend family are
-  refused without touching the file.
-* **Two tests pin it**: a state unit test registers, refuses a duplicate, keeps
-  the loaded registry across a broken reload and swaps in a repaired document;
-  a web test walks the page, a refused journal write, a mismatched field, a
-  duplicate, a broken reload and a repaired reload, then checks the journal.

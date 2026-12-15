@@ -957,14 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A workspace credential could not see every node's agent skills.** The
-  `list_skills` tool is node-scoped, so a wide copilot could propose
-  procedures but could not survey what other instances hold, which proposals
-  wait for review, or which enabled procedures no longer run on this build.
-  The new `get_workspace_skills` tool groups every stored procedure by node
-  with origin, state, runnable and blocked reason judged against the
-  instance catalogue, step tools, rationale and use counts, reading the table
-  once instead of per node.
+- **The fleet API and copilot node inventory opened SQLite once per table.**
+  Polling `/api/fleet` or reading `get_workspace_nodes` paid nine or ten
+  connection setups for one answer, each running the setup pragma, because
+  every helper opened its own connection. One shared inventory read now runs
+  every table query on a single connection through the same parsers as the
+  standalone methods, and both callers read from that one snapshot.
 
 ### Removed
 

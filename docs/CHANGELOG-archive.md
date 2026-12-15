@@ -830,6 +830,14 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   failed" label. One indexed query now returns the newest probe per node
   keyed by node id, ordered by checked time and row id, and a read failure
   fails the listing instead of printing a label for every node.
+- **A workspace credential could not see every node's agent skills.** The
+  `list_skills` tool is node-scoped, so a wide copilot could propose
+  procedures but could not survey what other instances hold, which proposals
+  wait for review, or which enabled procedures no longer run on this build.
+  The new `get_workspace_skills` tool groups every stored procedure by node
+  with origin, state, runnable and blocked reason judged against the
+  instance catalogue, step tools, rationale and use counts, reading the table
+  once instead of per node.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -977,17 +985,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   on immediately. The probes now fail with the shape they could not read, and an
   empty list is still a real zero. `--peer-health`, `--mempool-status`, the node
   page and the two agent tools report the failure instead of the number.
-- **A node whose runtime was reinstalled can be bound again instead of being
-  stranded.** Reinstalling a release after removing its record puts a different
-  file at the same path, so the stamp the node's version history points at stops
-  matching any registered package. The console then refused to start the node
-  *and* refused to rebind that package as "already using the selected version",
-  and the node page hid the option entirely — so a node stayed down until someone
-  edited the workspace by hand. A switch is now refused only when the node is
-  registered to exactly that package, the preview says the binding is being
-  re-registered, and the page offers the package. Scheduled, rollback and
-  recovery plans keep the old rule, because nothing may re-bind a node to its own
-  slot by itself.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

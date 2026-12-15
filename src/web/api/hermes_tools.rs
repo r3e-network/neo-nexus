@@ -2662,39 +2662,25 @@ pub(super) async fn call(
                 .into_response();
             }
             let workspace = state.workspace.clone();
-            let repository = state.engine_state().repository;
             let registry = state.custody().registry();
             let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
-                let labs = repository.lab_groups()?;
-                let roles = workspace.list_node_roles()?;
-                let labels = workspace.list_node_labels()?;
-                let wallets = workspace
-                    .list_all_node_wallets()?
-                    .into_iter()
-                    .collect::<std::collections::BTreeMap<_, _>>();
-                let signers = workspace
-                    .list_all_signer_bindings()?
-                    .into_iter()
-                    .collect::<std::collections::BTreeMap<_, _>>();
-                let hermes = workspace
-                    .list_hermes_agents()?
-                    .into_iter()
-                    .map(|agent| (agent.node_id.clone(), agent))
-                    .collect::<std::collections::BTreeMap<_, _>>();
+                let inventory = workspace.workspace_node_inventory()?;
+                let labs = inventory.lab_groups;
+                let roles = inventory.roles;
+                let labels = inventory.labels;
+                let wallets = inventory.node_wallets;
+                let signers = inventory.signer_bindings;
+                let hermes = inventory.hermes_agents;
+                let health = inventory.health;
+                let holds = inventory.restart_holds;
+                let pins = inventory.runtime_pins;
                 let now = crate::web::time::now_unix() as i64;
-                let health = workspace
-                    .list_node_health()?
-                    .into_iter()
-                    .map(|row| (row.node_id.clone(), row))
-                    .collect::<std::collections::BTreeMap<_, _>>();
-                let holds = repository.list_node_restart_holds()?;
-                let pins = repository.list_runtime_pins()?;
                 let mut running = 0usize;
                 let mut starting = 0usize;
                 let mut stopped = 0usize;
                 let mut error = 0usize;
                 let mut rows = Vec::new();
-                for node in workspace.list_nodes()? {
+                for node in inventory.nodes {
                     match node.status {
                         crate::types::NodeStatus::Running => running += 1,
                         crate::types::NodeStatus::Starting => starting += 1,

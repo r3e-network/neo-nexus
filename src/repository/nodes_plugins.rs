@@ -2,6 +2,7 @@ use super::*;
 
 mod hermes_agents;
 mod hermes_skills;
+mod node_inventory;
 mod node_labels;
 mod node_restart_holds;
 mod node_roles;
@@ -10,3 +11,5 @@ mod node_wallets;
 mod nodes;
 mod plugin_installations;
 mod plugin_states;
+
+pub use node_inventory::WorkspaceNodeInventory;

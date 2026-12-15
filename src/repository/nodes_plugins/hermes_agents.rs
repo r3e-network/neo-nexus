@@ -95,6 +95,12 @@ impl Repository {
 
     pub fn list_hermes_agents(&self) -> Result<Vec<HermesAgentAssociation>> {
         let connection = self.connection()?;
+        Self::list_hermes_agents_on(&connection)
+    }
+
+    pub(in crate::repository) fn list_hermes_agents_on(
+        connection: &Connection,
+    ) -> Result<Vec<HermesAgentAssociation>> {
         let mut stmt = connection.prepare(
             "SELECT node_id, enabled, autonomous_healing, last_heartbeat, agent_version
              FROM node_hermes_agents",

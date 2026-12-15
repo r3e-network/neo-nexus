@@ -151,42 +151,11 @@ pub struct FleetPayload {
 }
 
 pub async fn fleet(State(state): State<WebState>) -> Response {
-    // Three reads decide whether a node is reported as having a duty, a signer
-    // and a live agent. A failed read is not an absent one: a monitor polling
-    // this endpoint through a database stall would otherwise raise "signer
-    // lost" and "every agent offline" for the whole fleet at once, for a
-    // condition none of its nodes has.
-    let all_signers = match state.workspace.list_all_signer_bindings() {
-        Ok(bindings) => bindings,
-        Err(error) => return error_response(&error),
-    };
-    let all_hermes = match state.workspace.list_hermes_agents() {
-        Ok(agents) => agents,
-        Err(error) => return error_response(&error),
-    };
-    let all_wallets: std::collections::BTreeMap<String, String> =
-        match state.workspace.list_all_node_wallets() {
-            Ok(pairs) => pairs.into_iter().collect(),
-            Err(error) => return error_response(&error),
-        };
-    let all_roles = match state.workspace.list_node_roles() {
-        Ok(roles) => roles,
-        Err(error) => return error_response(&error),
-    };
-    let all_labels = match state.workspace.list_node_labels() {
-        Ok(labels) => labels,
-        Err(error) => return error_response(&error),
-    };
-    // The per-node restart hold and runtime pin are guardrails a script must
-    // be able to read from the inventory. A failed read is an error, not a
-    // fleet where every node is free to restart or upgrade.
-    let engine = state.engine_state();
-    let all_holds = match engine.repository.list_node_restart_holds() {
-        Ok(holds) => holds,
-        Err(error) => return error_response(&error),
-    };
-    let all_pins = match engine.repository.list_runtime_pins() {
-        Ok(pins) => pins,
+    // One connection reads every per-node fact this endpoint publishes. A
+    // failed read fails the whole answer: a monitor polling through a database
+    // stall must not see every signer unbound and every agent offline.
+    let inventory = match state.workspace.workspace_node_inventory() {
+        Ok(inventory) => inventory,
         Err(error) => return error_response(&error),
     };
     let now = std::time::SystemTime::now()
@@ -194,94 +163,96 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
         .unwrap_or_default()
         .as_secs() as i64;
     let signer_registry = state.custody().registry();
-    match Fleet::load(&state.workspace) {
-        Ok(fleet) => Json(FleetPayload {
-            nodes: fleet
-                .rows
-                .iter()
-                .map(|row| {
-                    let role = all_roles
+    let fleet = Fleet::from_parts(inventory.nodes, &inventory.latest_rpc_health);
+    Json(FleetPayload {
+        nodes: fleet
+            .rows
+            .iter()
+            .map(|row| {
+                let role = inventory
+                    .roles
+                    .get(&row.node.id)
+                    .copied()
+                    // `None` is not a duty. It was reported as "standard"
+                    // here, "observer" in five IaC generators, "Node" over
+                    // MCP and "Observer" on the detail page — four
+                    // different inventions of the same absence, one of them
+                    // naming a real duty with real plugin effects.
+                    .map_or_else(String::new, |role| role.slug().to_string());
+                let flavor = match role.as_str() {
+                    "rpc-api" => "8 vCPU · 32 GB RAM · 1 Gbps",
+                    "relay" => "2 vCPU · 4 GB RAM · Low Latency",
+                    "validator" => "4 vCPU · 16 GB RAM · NVMe · Leased Signer",
+                    "auditor" => "Allow disk space for state and execution history",
+                    "indexer" => "16 vCPU · 64 GB RAM · 2 TB NVMe",
+                    "oracle" => "4 vCPU · 16 GB RAM · HTTPS Outbound",
+                    "observer" => "2 vCPU · 8 GB RAM · 500 GB SSD",
+                    _ => "General Purpose VM",
+                };
+                let binding = inventory.signer_bindings.get(&row.node.id);
+                let signer =
+                    binding.map(|binding| format!("{}/{}", binding.backend_id, binding.key_id));
+                let backend =
+                    binding.and_then(|binding| signer_registry.backend(&binding.backend_id).ok());
+                let signer_backend_loaded = binding.map(|_| backend.is_some());
+                let signer_backend_ready =
+                    binding.map(|_| backend.is_some_and(|backend| backend.signing_ready()));
+                let signer_backend_label = backend.map(|backend| backend.profile().label.clone());
+                let signer_backend_kind = backend.map(|backend| backend.profile().kind.slug());
+                let wallet_binding = inventory.node_wallets.get(&row.node.id).cloned();
+                let hermes = inventory.hermes_agents.get(&row.node.id);
+                let hermes_connected = hermes.is_some_and(|h| h.is_alive(now));
+                let hermes_agent = hermes.map(|h| h.summary(now));
+                let labels = inventory
+                    .labels
+                    .get(&row.node.id)
+                    .cloned()
+                    .unwrap_or_default();
+                let restart_hold =
+                    inventory
+                        .restart_holds
                         .get(&row.node.id)
-                        .copied()
-                        // `None` is not a duty. It was reported as "standard"
-                        // here, "observer" in five IaC generators, "Node" over
-                        // MCP and "Observer" on the detail page — four
-                        // different inventions of the same absence, one of them
-                        // naming a real duty with real plugin effects.
-                        .map_or_else(String::new, |role| role.slug().to_string());
-                    let flavor = match role.as_str() {
-                        "rpc-api" => "8 vCPU · 32 GB RAM · 1 Gbps",
-                        "relay" => "2 vCPU · 4 GB RAM · Low Latency",
-                        "validator" => "4 vCPU · 16 GB RAM · NVMe · Leased Signer",
-                        "auditor" => "Allow disk space for state and execution history",
-                        "indexer" => "16 vCPU · 64 GB RAM · 2 TB NVMe",
-                        "oracle" => "4 vCPU · 16 GB RAM · HTTPS Outbound",
-                        "observer" => "2 vCPU · 8 GB RAM · 500 GB SSD",
-                        _ => "General Purpose VM",
-                    };
-                    let binding = all_signers
-                        .iter()
-                        .find(|(nid, _)| nid == &row.node.id)
-                        .map(|(_, binding)| binding);
-                    let signer =
-                        binding.map(|binding| format!("{}/{}", binding.backend_id, binding.key_id));
-                    let backend = binding
-                        .and_then(|binding| signer_registry.backend(&binding.backend_id).ok());
-                    let signer_backend_loaded = binding.map(|_| backend.is_some());
-                    let signer_backend_ready =
-                        binding.map(|_| backend.is_some_and(|backend| backend.signing_ready()));
-                    let signer_backend_label =
-                        backend.map(|backend| backend.profile().label.clone());
-                    let signer_backend_kind = backend.map(|backend| backend.profile().kind.slug());
-                    let wallet_binding = all_wallets.get(&row.node.id).cloned();
-                    let hermes = all_hermes.iter().find(|h| h.node_id == row.node.id);
-                    let hermes_connected = hermes.is_some_and(|h| h.is_alive(now));
-                    let hermes_agent = hermes.map(|h| h.summary(now));
-                    let labels = all_labels.get(&row.node.id).cloned().unwrap_or_default();
-                    let restart_hold = all_holds.get(&row.node.id).map(|(held_at_unix, reason)| {
-                        FleetRestartHold {
+                        .map(|(held_at_unix, reason)| FleetRestartHold {
                             held_at_unix: *held_at_unix,
                             reason: reason.clone(),
-                        }
-                    });
-                    let version_pin =
-                        all_pins
-                            .get(&row.node.id)
-                            .map(|(reason, at_unix)| FleetVersionPin {
-                                reason: reason.clone(),
-                                at_unix: *at_unix,
-                            });
-                    FleetNode {
-                        id: row.node.id.clone(),
-                        name: row.node.name.clone(),
-                        role,
-                        flavor: flavor.to_string(),
-                        client: row.node.node_type.to_string(),
-                        runtime_version: row.node.runtime_version.clone(),
-                        storage_engine: row.node.storage_engine.to_string(),
-                        status: row.node.status.label().to_string(),
-                        network: row.node.network.to_string(),
-                        p2p_port: row.node.p2p_port,
-                        rpc_port: row.node.rpc_port,
-                        rpc_health: row.rpc_health.clone(),
-                        wallet_binding,
-                        signer_binding: signer,
-                        signer_backend_loaded,
-                        signer_backend_ready,
-                        signer_backend_label,
-                        signer_backend_kind,
-                        hermes_connected,
-                        hermes_agent,
-                        labels: FleetLabels::from(labels),
-                        restart_hold,
-                        version_pin,
-                    }
-                })
-                .collect(),
-        })
-        .into_response(),
-        Err(error) => error_response(&error),
-    }
+                        });
+                let version_pin =
+                    inventory
+                        .runtime_pins
+                        .get(&row.node.id)
+                        .map(|(reason, at_unix)| FleetVersionPin {
+                            reason: reason.clone(),
+                            at_unix: *at_unix,
+                        });
+                FleetNode {
+                    id: row.node.id.clone(),
+                    name: row.node.name.clone(),
+                    role,
+                    flavor: flavor.to_string(),
+                    client: row.node.node_type.to_string(),
+                    runtime_version: row.node.runtime_version.clone(),
+                    storage_engine: row.node.storage_engine.to_string(),
+                    status: row.node.status.label().to_string(),
+                    network: row.node.network.to_string(),
+                    p2p_port: row.node.p2p_port,
+                    rpc_port: row.node.rpc_port,
+                    rpc_health: row.rpc_health.clone(),
+                    wallet_binding,
+                    signer_binding: signer,
+                    signer_backend_loaded,
+                    signer_backend_ready,
+                    signer_backend_label,
+                    signer_backend_kind,
+                    hermes_connected,
+                    hermes_agent,
+                    labels: FleetLabels::from(labels),
+                    restart_hold,
+                    version_pin,
+                }
+            })
+            .collect(),
+    })
+    .into_response()
 }
 
 /// The fleet's current verdict.

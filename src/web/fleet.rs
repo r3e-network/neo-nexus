@@ -36,6 +36,14 @@ impl Fleet {
     pub fn load(workspace: &WorkspaceQueries) -> Result<Self> {
         let nodes = workspace.list_nodes()?;
         let latest = workspace.latest_node_rpc_health_by_node()?;
+        Ok(Self::from_parts(nodes, &latest))
+    }
+
+    /// Build the rows from a node list and the latest probes already read.
+    pub(crate) fn from_parts(
+        nodes: Vec<NodeConfig>,
+        latest: &std::collections::BTreeMap<String, RpcHealthRecord>,
+    ) -> Self {
         let rows = nodes
             .into_iter()
             .map(|node| {
@@ -50,7 +58,7 @@ impl Fleet {
                 FleetRow { node, rpc_health }
             })
             .collect();
-        Ok(Self { rows })
+        Self { rows }
     }
 
     pub fn count_by_status(&self) -> FleetCounts {

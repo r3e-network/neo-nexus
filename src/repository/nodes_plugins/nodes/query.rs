@@ -20,6 +20,13 @@ impl Repository {
 
     fn query_nodes(&self, selector: Option<&str>) -> Result<Vec<NodeConfig>> {
         let connection = self.connection()?;
+        Self::query_nodes_on(&connection, selector)
+    }
+
+    pub(in crate::repository) fn query_nodes_on(
+        connection: &Connection,
+        selector: Option<&str>,
+    ) -> Result<Vec<NodeConfig>> {
         let columns = "SELECT id, name, node_type, network, binary_path, args,
                     runtime_version, storage_engine, rpc_port, p2p_port, ws_port, status, pid
              FROM nodes";

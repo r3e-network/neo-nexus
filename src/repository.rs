@@ -69,6 +69,7 @@ pub use self::model::QuarantinedRuntimeSpec;
 pub use self::model::{
     RestoreNodeOutcome, RestoredRuntimeEvent, WorkspaceSetting, WorkspaceWriteFence,
 };
+pub use self::nodes_plugins::WorkspaceNodeInventory;
 use self::rows::*;
 pub(crate) use self::schema::create_schema;
 

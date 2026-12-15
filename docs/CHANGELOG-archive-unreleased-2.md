@@ -675,3 +675,14 @@ source-quality gate enforces. Newer unreleased fixes stay in
   version history points at it. The install is now refused before anything is
   downloaded, and the refusal names the record in the way and how to replace it.
   The scheduled upgrade path already refused this.
+- **A node whose runtime was reinstalled can be bound again instead of being
+  stranded.** Reinstalling a release after removing its record puts a different
+  file at the same path, so the stamp the node's version history points at stops
+  matching any registered package. The console then refused to start the node
+  *and* refused to rebind that package as "already using the selected version",
+  and the node page hid the option entirely — so a node stayed down until someone
+  edited the workspace by hand. A switch is now refused only when the node is
+  registered to exactly that package, the preview says the binding is being
+  re-registered, and the page offers the package. Scheduled, rollback and
+  recovery plans keep the old rule, because nothing may re-bind a node to its own
+  slot by itself.

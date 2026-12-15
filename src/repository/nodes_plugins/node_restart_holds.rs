@@ -103,6 +103,12 @@ impl Repository {
         &self,
     ) -> Result<std::collections::BTreeMap<String, (u64, String)>> {
         let connection = self.connection()?;
+        Self::list_node_restart_holds_on(&connection)
+    }
+
+    pub(in crate::repository) fn list_node_restart_holds_on(
+        connection: &Connection,
+    ) -> Result<std::collections::BTreeMap<String, (u64, String)>> {
         let mut statement =
             connection.prepare("SELECT node_id, held_at_unix, reason FROM node_restart_holds")?;
         let rows = statement.query_map([], |row| {

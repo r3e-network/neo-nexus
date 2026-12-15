@@ -89,7 +89,13 @@ impl Repository {
 
     pub(crate) fn lab_groups(&self) -> Result<HashMap<String, u32>> {
         let db = self.connection()?;
-        let mut query = db.prepare("SELECT node_id,magic FROM lab_members")?;
+        Self::lab_groups_on(&db)
+    }
+
+    pub(in crate::repository) fn lab_groups_on(
+        connection: &Connection,
+    ) -> Result<HashMap<String, u32>> {
+        let mut query = connection.prepare("SELECT node_id,magic FROM lab_members")?;
         let groups = query
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
