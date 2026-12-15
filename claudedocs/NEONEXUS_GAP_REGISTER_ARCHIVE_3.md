@@ -9,6 +9,22 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and sixty-second round
+
+* **A workspace backup dropped the alert routing policy entirely.** The export
+  whitelist omitted every `alert_routing.*` setting, so restoring a workspace
+  silently lost its provider, severity floor, timeout, kind filters, node
+  scope and enabled flag. Those non-secret settings now travel in the backup.
+  The webhook URL remains a credential and is exported as a blank value;
+  restore refuses a backup whose webhook setting carries any non-empty value
+  and writes the blank value so an existing target webhook is cleared. An
+  enabled route restored without a URL is reported by the policy validation so
+  the operator can supply one instead of routing to the wrong place.
+* **Three tests pin it**: repository tests require the non-secret routing
+  fields in exported settings with no stored URL, round-trip them to a target
+  that previously had a webhook (which ends blank and warns), and refuse a
+  setting that carries a webhook URL. Reverted, all three fail.
+
 ### Closed in the hundred and sixty-third round
 
 * **Private lab launch-pack export had no production path and dropped the

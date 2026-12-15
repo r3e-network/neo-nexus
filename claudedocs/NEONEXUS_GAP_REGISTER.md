@@ -624,21 +624,16 @@ Nothing in them is open work.
   recorded `source_path` to hold the uploaded bytes inside the upload
   directory, and require removing the package to delete that managed archive.
   Reverted, both fail.
-### Closed in the hundred and sixty-second round
+### Closed in the two hundred and thirty-first round
 
-* **A workspace backup dropped the alert routing policy entirely.** The export
-  whitelist omitted every `alert_routing.*` setting, so restoring a workspace
-  silently lost its provider, severity floor, timeout, kind filters, node
-  scope and enabled flag. Those non-secret settings now travel in the backup.
-  The webhook URL remains a credential and is exported as a blank value;
-  restore refuses a backup whose webhook setting carries any non-empty value
-  and writes the blank value so an existing target webhook is cleared. An
-  enabled route restored without a URL is reported by the policy validation so
-  the operator can supply one instead of routing to the wrong place.
-* **Three tests pin it**: repository tests require the non-secret routing
-  fields in exported settings with no stored URL, round-trip them to a target
-  that previously had a webhook (which ends blank and warns), and refuse a
-  setting that carries a webhook URL. Reverted, all three fail.
+* **The chat log command reported missing, empty and windowless logs as zero
+  matches.** It rendered the 64 KiB snapshot without checking whether the file
+  existed, was empty or held no complete line, and read failures lost their
+  cause. Each case now has its own sentence, a truncated file states that only
+  its tail was searched, and a read error names the error.
+* **One web test pins it**: a node with no log, an empty log, a 70 KB line with
+  no newline and a truncated log each answer distinctly; collapsing the checks
+  back to the old output fails the test.
 ### Closed in the two hundred and thirtieth round
 
 * **Integrity checks ignored an index predicate and expression columns.**

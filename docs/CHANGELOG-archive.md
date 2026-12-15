@@ -326,6 +326,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   in one archive restored once and the count was short. A restore now counts
   matching rows already here before inserting and consumes one per archived
   occurrence, so duplicates restore and re-importing the same archive adds none.
+- **Integrity checks now compare an index's definition, not just its columns.**
+  A named index was checked by uniqueness and column list only, so dropping the
+  `WHERE` predicate from `active_upgrade_by_network` or rewriting an expression
+  still satisfied the reference. The stored creation SQL is normalized and
+  compared too, so a rewritten partial or expression index is reported missing.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

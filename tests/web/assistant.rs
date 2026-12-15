@@ -288,6 +288,44 @@ fn chat_log_command_accepts_the_same_line_bound_as_the_agent_tool() {
     assert!(too_many.contains("1 至 500"), "{too_many}");
 }
 
+/// The console log command used to report a missing file, a window with no
+/// complete line and an empty file all as zero matching lines.
+#[test]
+fn chat_log_command_separates_missing_empty_and_unreadable_windows_from_zero_matches() {
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path).unwrap();
+    let id = node(&repo, NodeType::NeoXGeth);
+    let path = neo_nexus::supervisor::log_path_for(
+        server.state.workspace_child_dir("logs"),
+        &repo.node_by_name_or_id(&id).unwrap(),
+    );
+    let chat = Chat::new(&server, &id);
+    let missing = chat.ask("日志");
+    assert!(missing.contains("还没有日志文件"), "{missing}");
+    assert!(!missing.contains("匹配 0 行"), "{missing}");
+
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "").unwrap();
+    let empty = chat.ask("日志");
+    assert!(empty.contains("日志文件为空"), "{empty}");
+
+    // Larger than one window, with no newline anywhere: nothing in the window is a line.
+    std::fs::write(&path, vec![b'x'; 70_000]).unwrap();
+    let windowless = chat.ask("日志");
+    assert!(windowless.contains("没有完整行"), "{windowless}");
+    assert!(!windowless.contains("匹配 0 行"), "{windowless}");
+
+    // Truncated but readable: the answer says only the tail was searched.
+    let mut content = String::new();
+    for index in 0..35_000 {
+        content.push_str(&format!("line-{index:05}\n"));
+    }
+    std::fs::write(&path, content).unwrap();
+    let tail = chat.ask("日志 500");
+    assert!(tail.contains("仅检索文件末尾 64 KiB"), "{tail}");
+    assert!(tail.contains("line-34999"), "{tail}");
+}
+
 /// The conversation table caps at 64 sessions. The submit handler collapsed
 /// that refusal and an unavailable store into "busy, refresh", so an operator
 /// was sent to retry a request that could not succeed.

@@ -292,8 +292,17 @@ pub(super) fn read(
             );
             let path = crate::supervisor::log_path_for(state.workspace_child_dir("logs"), n);
             let snapshot = crate::logs::LogReader::snapshot(path, 65536)
-                .map_err(|_| anyhow::anyhow!("暂时没有可读日志。"))?;
+                .map_err(|error| anyhow::anyhow!("无法读取日志：{error}"))?;
+            if !snapshot.exists {
+                return Ok(Some("该节点还没有日志文件，无法检索日志。".to_string()));
+            }
+            if snapshot.holds_no_complete_line() {
+                return Ok(Some("最近 64 KiB 窗口内没有完整行：日志最后一行超过窗口大小，无法检索匹配；请在日志页查看或等该行写完后再试。".to_string()));
+            }
             let safe = crate::redaction::redact_multiline(&snapshot.lines.join("\n"));
+            if snapshot.lines.is_empty() {
+                return Ok(Some("日志文件为空，没有可检索的行。".to_string()));
+            }
             let query = filter.trim().to_lowercase();
             let mut lines = safe
                 .lines()
@@ -302,8 +311,13 @@ pub(super) fn read(
                 .take(count)
                 .collect::<Vec<_>>();
             lines.reverse();
+            let window = if snapshot.truncated {
+                "日志较大，仅检索文件末尾 64 KiB；"
+            } else {
+                ""
+            };
             format!(
-                "最近 64 KiB 内匹配 {} 行，已脱敏\n{}",
+                "{window}最近 64 KiB 内匹配 {} 行，已脱敏\n{}",
                 lines.len(),
                 lines.join("\n")
             )
