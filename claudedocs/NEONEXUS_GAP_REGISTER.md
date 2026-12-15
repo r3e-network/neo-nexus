@@ -155,6 +155,21 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and ninety-fourth round
+
+* **An agent could not read the whole runtime inventory or binary presence.**
+  `get_runtime_history` listed only packages compatible with the calling node,
+  so a wide agent could not answer which runtimes were installed, which were
+  signed, or whether a recorded binary was still a regular file on disk.
+  `get_runtime_inventory` now lists every installation with client, version,
+  digest, size, signature state, signer key, install time and live binary state
+  label from `RuntimeInstallation::binary_state()`, with no host path; a
+  confined credential is neither offered nor allowed to call it.
+* **One web test pins it**: a wide agent lists two installations, reads on-disk
+  and missing-on-disk states for present and missing binaries, checks no host
+  path leaks, has extra arguments refused with -32602, and a confined credential
+  sees neither the tool nor a permitted call. Dropping the binary state or the
+  confinement guard, the assertions fail.
 ### Closed in the two hundred and ninety-third round
 
 * **An agent could not sample the workspace NeoFS monitors.** NeoFS services
@@ -979,14 +994,3 @@ Nothing in them is open work.
 * **One web test pins it**: a node with no log, an empty log, a 70 KB line with
   no newline and a truncated log each answer distinctly; collapsing the checks
   back to the old output fails the test.
-### Closed in the two hundred and thirtieth round
-
-* **Integrity checks ignored an index predicate and expression columns.**
-  `table_index_specs` compared only uniqueness and ordered column names, so an
-  index recreated with the same name and columns but without its `WHERE`
-  predicate (or with a changed expression) still satisfied the reference.
-  The normalized `sqlite_master.sql` definition is now part of the index spec
-  on both sides, so a rewritten partial or expression index is reported missing.
-* **One unit test pins it**: dropping `active_upgrade_by_network` and recreating
-  it without `WHERE pending=1` makes the integrity check report the index
-  missing; comparing only the first two fields still reports it present.

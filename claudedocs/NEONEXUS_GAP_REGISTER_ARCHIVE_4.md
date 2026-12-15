@@ -460,3 +460,15 @@ Nothing in this archive is open work; earlier closures stay in
 * **One repository test pins it**: restoring two identical events inserts both
   and a second restore of the same pair adds nothing; checking existence per
   insert restores only one.
+
+### Closed in the two hundred and thirtieth round
+
+* **Integrity checks ignored an index predicate and expression columns.**
+  `table_index_specs` compared only uniqueness and ordered column names, so an
+  index recreated with the same name and columns but without its `WHERE`
+  predicate (or with a changed expression) still satisfied the reference.
+  The normalized `sqlite_master.sql` definition is now part of the index spec
+  on both sides, so a rewritten partial or expression index is reported missing.
+* **One unit test pins it**: dropping `active_upgrade_by_network` and recreating
+  it without `WHERE pending=1` makes the integrity check report the index
+  missing; comparing only the first two fields still reports it present.

@@ -315,6 +315,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_runtime_inventory",
+            "description": "Read the runtime installations registered in this workspace with package id, label, client, version, SHA-256 digest, size, signature state, install time, whether the recorded binary is present now and its binary state label. No host path is returned. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -2281,6 +2286,89 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_runtime_inventory" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_runtime_inventory")
+                                    .unwrap_or("lists every runtime installation in the workspace")
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let installations = workspace.list_runtime_installations()?;
+                let rows = installations
+                    .into_iter()
+                    .map(|installation| {
+                        let binary = installation.binary_state();
+                        json!({
+                            "package_id": installation.package_id,
+                            "label": installation.label,
+                            "client": installation.node_type.to_string(),
+                            "version": installation.version,
+                            "sha256": installation.sha256,
+                            "size_bytes": installation.bytes,
+                            "signature_verified": installation.signature_verified,
+                            "signer_public_key": installation.signer_public_key,
+                            "installed_at_unix": installation.installed_at_unix,
+                            "binary_present": binary.is_present(),
+                            "binary_state": binary.label(),
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                Ok(json!({
+                    "installation_count": rows.len(),
+                    "installations": rows,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text = serde_json::to_string_pretty(&payload)
+                        .unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the runtime inventory", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "runtime inventory read task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -2465,6 +2553,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_signer_profiles" => "lists every signer backend in the workspace",
         "get_wallet_profiles" => "lists every wallet profile in the workspace",
         "get_neofs_status" => "samples every NeoFS monitor in the workspace",
+        "get_runtime_inventory" => "lists every runtime installation in the workspace",
         _ => return None,
     })
 }

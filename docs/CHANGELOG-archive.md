@@ -641,6 +641,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   now lists every registered profile with its address, account counts, version,
   digest, validation and last-use times and current lease, with no source path
   or secret; a confined credential is refused.
+- **An agent can sample the workspace's NeoFS monitors.** NeoFS services were
+  visible to the operator and chat but not to Hermes, so a copilot could not
+  tell a storage node that was ready from one whose metrics failed. The new
+  `get_neofs_status` tool reports each registered endpoint's kind, port,
+  lifecycle state, reachability, health, epoch and placement flags, naming a
+  failed sample as unreachable with its error; a confined credential is refused.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

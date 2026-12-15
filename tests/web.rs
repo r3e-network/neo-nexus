@@ -19565,3 +19565,114 @@ fn an_agent_can_read_the_wallet_profile_catalogue() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_runtime_inventory_and_binary_state() {
+    use neo_nexus::runtime::{RuntimeInstallation, RuntimePlatform};
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node_id = create_node(&server.db_path, "runtime-agent-node", 31934);
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let present_path = server.db_path.with_file_name("runtime-present-binary");
+    std::fs::write(&present_path, b"neo-go fixture").expect("runtime fixture");
+    let missing_path = server.db_path.with_file_name("runtime-missing-binary");
+    let package = |id: &str, version: &str, path: PathBuf, signed: bool| RuntimeInstallation {
+        package_id: id.to_string(),
+        label: format!("{id} label"),
+        node_type: NodeType::NeoGo,
+        version: version.to_string(),
+        platform: RuntimePlatform::current(),
+        binary_path: path,
+        sha256: neo_nexus::snapshots::sha256_bytes(id.as_bytes()),
+        bytes: id.len() as u64,
+        installed_at_unix: 1_770_000_000,
+        signature_verified: signed,
+        signer_public_key: None,
+    };
+    repo.upsert_runtime_installation(&package(
+        "go-present",
+        "0.122.0",
+        present_path.clone(),
+        true,
+    ))
+    .expect("present package");
+    repo.upsert_runtime_installation(&package("go-missing", "0.117.0", missing_path, false))
+        .expect("missing package");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-runtime-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-runtime-inventory",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_runtime_inventory","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_runtime_inventory"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["installation_count"], 2, "{answer}");
+    let installations = answer["installations"].as_array().expect("installations");
+    let present = installations
+        .iter()
+        .find(|row| row["package_id"] == "go-present")
+        .expect("present installation");
+    assert_eq!(present["client"], "neo-go", "{present}");
+    assert_eq!(present["version"], "0.122.0", "{present}");
+    assert_eq!(present["signature_verified"], true, "{present}");
+    assert_eq!(present["binary_present"], true, "{present}");
+    assert_eq!(present["binary_state"], "on disk", "{present}");
+    let missing = installations
+        .iter()
+        .find(|row| row["package_id"] == "go-missing")
+        .expect("missing installation");
+    assert_eq!(missing["binary_present"], false, "{missing}");
+    assert_eq!(missing["binary_state"], "missing on disk", "{missing}");
+    assert!(
+        !body.contains(&present_path.to_string_lossy().to_string()),
+        "the inventory must not leak a host path: {body}"
+    );
+    let (status, refused_arguments) = call(&wide_secret, 3, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_runtime_inventory"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 5, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("lists every runtime installation in the workspace"),
+        "{confined_call}"
+    );
+}

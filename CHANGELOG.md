@@ -957,12 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent can sample the workspace's NeoFS monitors.** NeoFS services were
-  visible to the operator and chat but not to Hermes, so a copilot could not
-  tell a storage node that was ready from one whose metrics failed. The new
-  `get_neofs_status` tool reports each registered endpoint's kind, port,
-  lifecycle state, reachability, health, epoch and placement flags, naming a
-  failed sample as unreachable with its error; a confined credential is refused.
+- **An agent can read the runtime inventory and binary state.** A copilot could
+  see compatible packages only for its own node client and never whether a
+  recorded runtime binary was still on disk. `get_runtime_inventory` now lists
+  every registered installation's client, version, digest, signature state,
+  install time and live binary state (`on disk`, `missing on disk`, unreadable
+  or not a regular file), with no host path; a confined credential is refused.
 
 ### Removed
 
