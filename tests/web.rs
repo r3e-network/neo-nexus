@@ -22447,6 +22447,22 @@ fn an_unknown_log_level_filter_is_reported() {
     );
 }
 #[test]
+fn an_unknown_node_role_filter_is_reported() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let _node = create_node(&server.db_path, "Role Filter Node", 33233);
+    let session = signed_in(&http, base);
+    let page = get_page(&http, &session, &format!("{base}/nodes?role=bogus"))
+        .into_string()
+        .expect("nodes page");
+    assert!(
+        page.contains("role filter &#39;bogus&#39; is not one this build knows"),
+        "an unknown role filter must be reported, not ignored: {page}"
+    );
+    assert!(page.contains("rpc-api"), "{page}");
+}
+#[test]
 fn operators_can_download_an_exported_support_bundle_archive() {
     let server = spawn_server();
     let http = agent();

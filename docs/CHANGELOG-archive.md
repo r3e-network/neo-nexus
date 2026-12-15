@@ -952,6 +952,13 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   so a mistyped `?level=` showed or downloaded the whole window. Unknown
   levels now render a warning naming the value and accepted choices on the
   page, show no line there, and answer a web download with `400`.
+- **An exported support bundle could not be downloaded from the console.**
+  The Operations page wrote support bundles to the export directory but only
+  returned the host path in a flash, so an operator without a shell still
+  could not attach the archive to a ticket. The page now lists exported
+  support bundle archives newest first with a download endpoint that serves
+  only regular bundle archives from that directory and refuses other names,
+  temporary files, directories, symlinks and path traversal.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

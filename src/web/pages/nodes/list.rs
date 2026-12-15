@@ -161,8 +161,24 @@ fn list_body(
         .collect();
     let all_labels = inventory.labels.clone();
     let role_query = params.role.trim();
+    let role_known = role_query.is_empty()
+        || crate::roles::NodeRole::ALL
+            .iter()
+            .any(|role| role.slug() == role_query || role.persist_key() == role_query);
+    if !role_known {
+        let known = crate::roles::NodeRole::ALL
+            .iter()
+            .map(|role| role.slug())
+            .collect::<Vec<_>>()
+            .join(", ");
+        filter_problems.push(format!(
+            "The role filter '{role_query}' is not one this build knows ({known}), so no instance is listed."
+        ));
+    }
     let visible = if role_query.is_empty() {
         visible
+    } else if !role_known {
+        Vec::new()
     } else {
         visible
             .into_iter()

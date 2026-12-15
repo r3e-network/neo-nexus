@@ -469,3 +469,17 @@ Nothing in this archive is open work; earlier closures stay in
   unchanged on refusal; a web test clicks through the page buttons, the
   refused relay, the clear action and the journal count. Skipping the key
   insertion, the route assertion fails.
+
+### Closed in the two hundred and seventy-seventh round
+
+* **The fleet API could not tell whether a bound signer backend was loaded.**
+  `/api/fleet` exposed only the `backend/key` binding, so a monitor polling
+  the inventory saw a removed or replaced backend as an ordinary binding. Each
+  fleet node now carries `signer_backend_loaded`, `signer_backend_label` and
+  `signer_backend_kind` read from the current console registry (all null when
+  unbound), and the OpenAPI schema, examples and agent API reference name
+  them.
+* **One web test pins it**: a node bound to a loaded local signer reports true,
+  label and kind on the fleet endpoint, then reports false with null label and
+  kind after the registry reloads a different backend. Hardcoding loaded true,
+  the assertion fails.

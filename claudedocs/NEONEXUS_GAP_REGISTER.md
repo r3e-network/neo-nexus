@@ -157,6 +157,15 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fortieth round
+
+* **An unknown node duty filter was silently empty.** The instance list
+  filtered by the role query without checking it named a duty this build
+  knows, so a role typo showed no instances and no reason. An unknown role now
+  adds a warning naming the value and the available duty slugs and still lists
+  no instance, alongside the existing status and network checks.
+* **One web test pins it**: asking for role=bogus reports the warning and the
+  accepted duty slugs.
 ### Closed in the three hundred and thirty-ninth round
 
 * **An exported support bundle could not be downloaded from the console.** The
@@ -977,16 +986,3 @@ Nothing in them is open work.
   change holds the registry lock leaves the document untouched until the lock is
   released, and the file ends holding both backends. Dropping the lock around
   the file edit, the assertion fails.
-### Closed in the two hundred and seventy-seventh round
-
-* **The fleet API could not tell whether a bound signer backend was loaded.**
-  `/api/fleet` exposed only the `backend/key` binding, so a monitor polling
-  the inventory saw a removed or replaced backend as an ordinary binding. Each
-  fleet node now carries `signer_backend_loaded`, `signer_backend_label` and
-  `signer_backend_kind` read from the current console registry (all null when
-  unbound), and the OpenAPI schema, examples and agent API reference name
-  them.
-* **One web test pins it**: a node bound to a loaded local signer reports true,
-  label and kind on the fleet endpoint, then reports false with null label and
-  kind after the registry reloads a different backend. Hardcoding loaded true,
-  the assertion fails.
