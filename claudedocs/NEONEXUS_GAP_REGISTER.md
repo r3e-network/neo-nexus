@@ -419,19 +419,18 @@ Nothing in them is open work.
   PermissionDenied metadata to the classifier and requires the skip in the
   first case and an error naming the path and reason in the second. Reverted,
   the permission failure is read as a skipped entry.
-### Closed in the hundred and forty-sixth round
+### Closed in the two hundred and forty-eighth round
 
-* **A support bundle entry whose metadata could not be read was silently left
-  out of the archive.** `add_zip_entries` asked `Path::is_dir()` and
-  `Path::is_file()` about each entry, both of which answer false for a failed
-  stat, so the file vanished from the `.zip` with no warning and the bundle
-  looked complete. One metadata read now classifies each entry: directories
-  recurse, regular files are added, other kinds and NotFound entries are
-  skipped, and any other failure stops the archive with the path and reason.
-* **One test pins it**: a unit test passes a NotFound metadata and a
-  PermissionDenied metadata to the classifier and requires the skip in the
-  first case and an error naming the path and reason in the second. Reverted,
-  the permission failure is read as a skipped entry.
+* **The node editor swallowed a failed journal write.** Creating or editing a
+  node recorded its `node-created` / `node-updated` event with `let _ =`, so a
+  refused insert still flashed a clean success even though the registration
+  left no audit trail. Both paths now log the failure and append the missing
+  entry to the flash, which still reports the saved node and any settings the
+  editor could not apply.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  the create and edit forms still save the node and its port change and both
+  flashes name the missing entry. Reverted to returning nothing from the
+  journal helper, the create flash assertion fails.
 ### Closed in the two hundred and forty-seventh round
 
 * **Node binding and detail actions swallowed a failed journal write.** Signer

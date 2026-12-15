@@ -11424,6 +11424,62 @@ fn a_wallet_delete_against_an_unreadable_workspace_is_not_a_404() {
     let response = post_form_as(&http, &session, &format!("{base}/wallets/ops/delete"), "");
     assert_eq!(response.status(), 500);
 }
+/// Creating and editing a node still complete when the journal insert fails,
+/// and name the missing entry.
+#[test]
+fn node_editor_actions_name_a_missing_journal_entry() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+    let created = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/new"),
+        &node_form("journal-editor", "neo-rs", "33962", "33963"),
+    );
+    assert_eq!(created.status(), 303);
+    let location = created.header("location").unwrap_or("");
+    assert!(location.contains("journal-editor%20added"), "{location}");
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo
+        .list_nodes()
+        .expect("nodes")
+        .into_iter()
+        .find(|node| node.name == "journal-editor")
+        .expect("created");
+    let edited = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}/edit", node.id),
+        &node_form("journal-editor", "neo-rs", "33972", "33973"),
+    );
+    assert_eq!(edited.status(), 303);
+    let location = edited.header("location").unwrap_or("");
+    assert!(location.contains("journal-editor%20updated"), "{location}");
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "{location}"
+    );
+    let updated = repo
+        .list_nodes()
+        .expect("nodes")
+        .into_iter()
+        .find(|stored| stored.id == node.id)
+        .expect("still there");
+    assert_eq!(updated.rpc_port, 33972);
+}
 /// Node binding and detail actions still complete when the journal insert
 /// fails, and name the missing entry.
 #[test]

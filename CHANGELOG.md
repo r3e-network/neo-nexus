@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Node binding and detail actions now name a failed journal write.** Signer
-  and wallet binding changes, the autonomous-healing toggle, Hermes token
-  provisioning and the node page RPC console discarded their audit result, so
-  a refused insert showed a plain answer. Each now keeps the completed action
-  and names the missing entry in its flash or page notice.
+- **Creating or editing a node now names an audit entry it could not write.**
+  The node editor recorded `node-created` and `node-updated` with the result
+  discarded, so a refused insert still flashed that the node was added or
+  updated as a clean success. Both answers now keep the saved node and append
+  the missing journal entry to the flash beside any settings left unapplied.
 
 ### Removed
 

@@ -384,18 +384,18 @@ fn save_new(
                 }
             }
 
-            journal(
+            let journal_note = journal(
                 state,
                 &node.id,
                 &node.name,
                 EventKind::NodeCreated,
                 format!("{name} registered"),
             );
-            Redirect::to(&redirect_to(
-                &node.id,
-                &outcome_message(&format!("{name} added."), &unapplied),
-            ))
-            .into_response()
+            let mut flash = outcome_message(&format!("{name} added."), &unapplied);
+            if let Some(note) = journal_note {
+                flash.message.push_str(&note);
+            }
+            Redirect::to(&redirect_to(&node.id, &flash)).into_response()
         }
         Err(error) => {
             let mut errors = FieldErrors::new();
@@ -445,18 +445,18 @@ fn save_edit(
                     "guest agent left unchanged: the stored association could not be read ({error})"
                 )),
             }
-            journal(
+            let journal_note = journal(
                 state,
                 &node.id,
                 &node.name,
                 EventKind::NodeUpdated,
                 format!("{name} configuration updated"),
             );
-            Redirect::to(&redirect_to(
-                &node.id,
-                &outcome_message(&format!("{name} updated."), &unapplied),
-            ))
-            .into_response()
+            let mut flash = outcome_message(&format!("{name} updated."), &unapplied);
+            if let Some(note) = journal_note {
+                flash.message.push_str(&note);
+            }
+            Redirect::to(&redirect_to(&node.id, &flash)).into_response()
         }
         Err(error) => {
             let mut errors = FieldErrors::new();
@@ -804,13 +804,28 @@ fn duty_refusal(
 }
 
 /// The journal is an audit trail, not a precondition: a failed write must not
-/// make a completed registration look like it never happened.
-fn journal(state: &WebState, node_id: &str, node_name: &str, kind: EventKind, message: String) {
-    let _ = state.commands.record_event(NewRuntimeEvent {
+/// make a completed registration look like it never happened. It answers the
+/// note to append to the flash instead, so the missing entry is still named.
+fn journal(
+    state: &WebState,
+    node_id: &str,
+    node_name: &str,
+    kind: EventKind,
+    message: String,
+) -> Option<String> {
+    match state.commands.record_event(NewRuntimeEvent {
         node_id: Some(node_id.to_string()),
         node_name: Some(node_name.to_string()),
         kind,
         severity: EventSeverity::Info,
         message,
-    });
+    }) {
+        Ok(_) => None,
+        Err(error) => {
+            log::warn!("node editor action was not journalled: {error}");
+            Some(format!(
+                " — the journal entry could not be recorded: {error}"
+            ))
+        }
+    }
 }

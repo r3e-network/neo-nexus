@@ -411,6 +411,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   policy saves and operations buttons such as the integrity check discarded
   their audit result, so a refused insert showed an ordinary answer. Each now
   keeps the completed action and names the missing entry in its answer.
+- **Node binding and detail actions now name a failed journal write.** Signer
+  and wallet binding changes, the autonomous-healing toggle, Hermes token
+  provisioning and the node page RPC console discarded their audit result, so
+  a refused insert showed a plain answer. Each now keeps the completed action
+  and names the missing entry in its flash or page notice.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

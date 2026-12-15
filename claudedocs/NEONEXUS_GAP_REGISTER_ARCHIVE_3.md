@@ -9,6 +9,20 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and forty-sixth round
+
+* **A support bundle entry whose metadata could not be read was silently left
+  out of the archive.** `add_zip_entries` asked `Path::is_dir()` and
+  `Path::is_file()` about each entry, both of which answer false for a failed
+  stat, so the file vanished from the `.zip` with no warning and the bundle
+  looked complete. One metadata read now classifies each entry: directories
+  recurse, regular files are added, other kinds and NotFound entries are
+  skipped, and any other failure stops the archive with the path and reason.
+* **One test pins it**: a unit test passes a NotFound metadata and a
+  PermissionDenied metadata to the classifier and requires the skip in the
+  first case and an error naming the path and reason in the second. Reverted,
+  the permission failure is read as a skipped entry.
+
 ### Closed in the hundred and forty-seventh round
 
 * **A snapshot import treated a dangling link as a free name and followed one
