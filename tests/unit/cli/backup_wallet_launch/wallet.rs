@@ -91,6 +91,62 @@ fn wallet_profile_import_cli_validates_and_persists_encrypted_metadata() -> Resu
 }
 
 #[test]
+fn wallet_profile_import_cli_refuses_a_wallet_outside_the_workspace() -> Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    let db_path = workspace.path().join("neonexus.db");
+    Repository::open(&db_path)?;
+    let db_arg = db_path.display().to_string();
+    let outside_path = outside.path().join("outside.wallet.json");
+    std::fs::write(&outside_path, valid_nep6_wallet_json())?;
+    let outside_arg = outside_path.display().to_string();
+    let refused = action_from_args([
+        "neo-nexus",
+        "--import-wallet-profile",
+        &db_arg,
+        &outside_arg,
+        "outside-wallet",
+        "Outside wallet",
+    ]);
+    let error = refused.expect_err("a wallet outside the workspace must be refused");
+    assert!(
+        error.to_string().contains("within the workspace directory"),
+        "{error}"
+    );
+    assert_eq!(
+        Repository::open(&db_path)?
+            .list_neo_wallet_profiles()?
+            .len(),
+        0,
+        "a refused import must store nothing"
+    );
+
+    // A path inside the workspace is stored as its canonical form, the same
+    // one the console's verify resolves later.
+    let inside = workspace.path().join("inside.wallet.json");
+    std::fs::write(&inside, valid_nep6_wallet_json())?;
+    let inside_arg = inside.display().to_string();
+    let action = action_from_args([
+        "neo-nexus",
+        "--import-wallet-profile",
+        &db_arg,
+        &inside_arg,
+        "inside-wallet",
+        "Inside wallet",
+    ])?;
+    assert!(matches!(
+        action,
+        CliAction::PrintWithExitCode { exit_code: 0, .. }
+    ));
+    let profiles = Repository::open(&db_path)?.list_neo_wallet_profiles()?;
+    assert_eq!(
+        profiles[0].source_path,
+        inside.canonicalize()?.display().to_string()
+    );
+    Ok(())
+}
+
+#[test]
 fn wallet_validation_cli_rejects_plaintext_secret_material() -> Result<()> {
     let temp_dir = tempfile::tempdir()?;
     let wallet_path = temp_dir.path().join("plaintext.wallet.json");

@@ -281,6 +281,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   probe even though the fallback method was supported; the Neo N3 path already
   fell back. The probe now falls back for an unreadable reply as well as a
   failed call, so a pool that is readable through txpool_status is reported.
+- **Verifying a wallet now says when it passed with warnings and records
+  when it was checked.** A stored profile's Verified column kept showing the
+  import time, and a file that validated with warnings was answered as all
+  checks passed. The POST now stores the fresh verification time, keeps the
+  last-used time, and names the warnings; a failed save is reported as such.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

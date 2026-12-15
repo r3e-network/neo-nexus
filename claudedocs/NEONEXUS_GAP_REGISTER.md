@@ -671,6 +671,19 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and twenty-second round
+
+* **The CLI wallet import bypassed the console path rule.**
+  `--import-wallet-profile` called the profile loader with the raw argument,
+  accepting a wallet outside the workspace database directory and storing a
+  relative or external path, which the console's verify then refused. Both
+  surfaces now resolve through one shared function requiring the file under
+  the workspace and storing the canonical path.
+* **One CLI unit test pins it**: a wallet in another directory is refused with
+  the rule and stores nothing; a wallet inside the workspace is stored as its
+  canonical path.
+* **One web unit test follows the moved helper**: the unresolved-path message is
+  now tested at the shared wallet module.
 ### Closed in the two hundred and twenty-first round
 
 * **Wallet verification ignored warnings and never refreshed its timestamp.**
@@ -983,17 +996,3 @@ Nothing in them is open work.
   and legacy archives load without removing them; and empty ids, duplicates,
   bad checksums or unknown runtimes are refused. Reverted to skipping the
   restore write, two tests fail.
-
-### Closed in the hundred and ninety-fifth round
-
-* **Workspace backups dropped every node's identity watches.** Watch entries
-  live in `identity_watches`, so an archive restored a workspace whose identity
-  monitoring had silently stopped watching every selected identity. `NodeBackup`
-  now carries a defaulted `identity_watches` list (legacy archives still load),
-  export reads the stored watches, restore validates duties and fingerprints
-  and replaces the overwritten node's list in the same transaction, and the
-  summaries and confirmation page count the entries.
-* **Three domain tests pin it**: watches survive a snapshot and import round
-  trip and are counted; a legacy archive without the field validates and clears
-  the overwritten watches; and an unknown duty, duplicate watch or list above
-  32 entries is refused. Reverted to skipping the restore write, two tests fail.

@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Verifying a wallet now says when it passed with warnings and records
-  when it was checked.** A stored profile's Verified column kept showing the
-  import time, and a file that validated with warnings was answered as all
-  checks passed. The POST now stores the fresh verification time, keeps the
-  last-used time, and names the warnings; a failed save is reported as such.
+- **The CLI wallet import now applies the console's path rule.** Importing a
+  wallet outside the workspace database directory used to succeed and store
+  the path as typed, so the console's later verify refused a profile the CLI
+  had accepted. Both surfaces now share one resolver that requires the file
+  to be under the workspace and stores the canonical path.
 
 ### Removed
 

@@ -1,4 +1,4 @@
-use super::*;
+use crate::wallet::wallet_file_unresolved_message;
 
 #[test]
 fn a_wallet_path_that_cannot_be_resolved_says_why() {

@@ -9,6 +9,20 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and ninety-fifth round
+
+* **Workspace backups dropped every node's identity watches.** Watch entries
+  live in `identity_watches`, so an archive restored a workspace whose identity
+  monitoring had silently stopped watching every selected identity. `NodeBackup`
+  now carries a defaulted `identity_watches` list (legacy archives still load),
+  export reads the stored watches, restore validates duties and fingerprints
+  and replaces the overwritten node's list in the same transaction, and the
+  summaries and confirmation page count the entries.
+* **Three domain tests pin it**: watches survive a snapshot and import round
+  trip and are counted; a legacy archive without the field validates and clears
+  the overwritten watches; and an unknown duty, duplicate watch or list above
+  32 entries is refused. Reverted to skipping the restore write, two tests fail.
+
 ### Closed in the hundred and ninety-fourth round
 
 * **Workspace backups dropped every automatic cache source.** The per-network

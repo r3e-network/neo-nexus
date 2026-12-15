@@ -41,47 +41,8 @@ fn canonicalize_under_data_dir(
     data_dir: &std::path::Path,
     raw_path: &str,
 ) -> Result<std::path::PathBuf, Refusal> {
-    let trimmed = raw_path.trim();
-    if trimmed.is_empty() {
-        return Err(Refusal::at(
-            WALLET_PATH,
-            "Give the path of the wallet file to validate.",
-        ));
-    }
-    let path = std::path::Path::new(trimmed);
-    // Security check: ensure the resolved wallet path is under the workspace
-    // data directory. Canonicalize both sides so the comparison holds on
-    // Windows, where `canonicalize` yields an extended-length prefix.
-    let canonical_wallet = path.canonicalize().map_err(|error| {
-        Refusal::at(
-            WALLET_PATH,
-            wallet_file_unresolved_message(raw_path, &error),
-        )
-    })?;
-    let canonical_root = data_dir
-        .canonicalize()
-        .unwrap_or_else(|_| data_dir.to_path_buf());
-    if !canonical_wallet.starts_with(&canonical_root) {
-        return Err(Refusal::at(
-            WALLET_PATH,
-            format!("wallet path must be within the workspace directory: {raw_path}"),
-        ));
-    }
-    Ok(canonical_wallet)
-}
-
-/// Why a wallet path could not be resolved.
-///
-/// `canonicalize` fails for a missing file and for everything else the system
-/// refuses — permissions, a name it cannot resolve, a link that loops. Only the
-/// first is "not found": telling an operator a file they can see is missing sent
-/// them looking for a typo instead of at the path the console could not read.
-fn wallet_file_unresolved_message(raw_path: &str, error: &std::io::Error) -> String {
-    if error.kind() == std::io::ErrorKind::NotFound {
-        format!("wallet file not found: {raw_path}")
-    } else {
-        format!("wallet file could not be read: {raw_path}: {error}")
-    }
+    crate::wallet::canonical_wallet_path_under(data_dir, raw_path)
+        .map_err(|message| Refusal::at(WALLET_PATH, message))
 }
 
 /// POST /wallets/import — Import a new wallet profile from a local server-side file path.
