@@ -747,6 +747,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   and modification time, skipping temp files without exposing host paths;
   extra arguments are refused and a confined credential is neither offered
   nor allowed to call it.
+- **The backup page did not list the archives in its export directory.** It
+  said the directory existed while leaving the operator to find file names
+  by hand. It now lists completed backup archives newest first with size and
+  modification time, says when the directory has none yet, and reports an
+  unreadable listing as an error rather than as an empty directory.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

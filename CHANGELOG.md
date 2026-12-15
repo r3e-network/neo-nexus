@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The backup page did not list the archives in its export directory.** It
-  said the directory existed while leaving the operator to find file names
-  by hand. It now lists completed backup archives newest first with size and
-  modification time, says when the directory has none yet, and reports an
-  unreadable listing as an error rather than as an empty directory.
+- **A listed backup archive can now be checked without retyping its path.**
+  The backup page lists the archives in its export directory, and each row
+  now has a Check archive form that submits the exact listed path to the
+  existing read-only validation route, so the archive can be checked before
+  any restore review starts.
 
 ### Removed
 

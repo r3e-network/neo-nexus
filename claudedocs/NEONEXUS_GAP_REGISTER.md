@@ -155,6 +155,16 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and eighth round
+
+* **A listed backup archive had to be typed back in to check it.** The
+  backup page listed completed archives, but validating one meant copying its
+  full path into the restore field. Each listed archive row now carries a
+  Check archive form posting the exact listed path to the existing read-only
+  validation route, so checking changes nothing and starts no restore.
+* **One web test pins it**: the listing page now renders one check control per
+  listed archive and three forms posting to the import route, alongside the
+  restore form. Dropping the per-archive form fails the assertion.
 ### Closed in the three hundred and seventh round
 
 * **The backup page did not list archives in its export directory.** It only
@@ -976,15 +986,3 @@ Nothing in them is open work.
 * **One unit test pins it**: a node with a ws port renders the ws flag and both
   API lists, and one without renders none. Reverted to omitting the ws lines,
   the test fails.
-### Closed in the two hundred and forty-eighth round
-
-* **The node editor swallowed a failed journal write.** Creating or editing a
-  node recorded its `node-created` / `node-updated` event with `let _ =`, so a
-  refused insert still flashed a clean success even though the registration
-  left no audit trail. Both paths now log the failure and append the missing
-  entry to the flash, which still reports the saved node and any settings the
-  editor could not apply.
-* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
-  the create and edit forms still save the node and its port change and both
-  flashes name the missing entry. Reverted to returning nothing from the
-  journal helper, the create flash assertion fails.

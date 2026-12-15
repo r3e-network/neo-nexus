@@ -694,3 +694,16 @@ Nothing in this archive is open work; earlier closures stay in
   both bindings clear, the healing grant flips, token provisioning still shows
   its page and the console still answers, and each response names the missing
   entry. Reverted to dropping the signer note, the signer flash fails.
+
+### Closed in the two hundred and forty-eighth round
+
+* **The node editor swallowed a failed journal write.** Creating or editing a
+  node recorded its `node-created` / `node-updated` event with `let _ =`, so a
+  refused insert still flashed a clean success even though the registration
+  left no audit trail. Both paths now log the failure and append the missing
+  entry to the flash, which still reports the saved node and any settings the
+  editor could not apply.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  the create and edit forms still save the node and its port change and both
+  flashes name the missing entry. Reverted to returning nothing from the
+  journal helper, the create flash assertion fails.
