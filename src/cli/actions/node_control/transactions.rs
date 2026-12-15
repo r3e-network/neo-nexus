@@ -5,8 +5,16 @@ use super::workspace::{node_by_name, open_workspace};
 use crate::core::node_transaction::Plan;
 
 pub(in crate::cli::actions) fn node_transaction_action(args: &[String]) -> Result<CliAction> {
+    let submit = args[1] == "--node-tx-submit-json";
     let sign = args[1] == "--node-tx-sign-json";
-    require_arg_count(args, if sign { 6 } else { 5 }, &args[1])?;
+    let expected_args = if submit {
+        7
+    } else if sign {
+        6
+    } else {
+        5
+    };
+    require_arg_count(args, expected_args, &args[1])?;
     let repo = open_workspace(&args[2])?;
     let node = node_by_name(&repo, &args[3])?;
     let key = repo
@@ -20,7 +28,14 @@ pub(in crate::cli::actions) fn node_transaction_action(args: &[String]) -> Resul
         .read_to_end(&mut document)?;
     anyhow::ensure!(document.len() <= 8192, "transaction intent exceeds 8 KiB");
     let plan = Plan::prepare(node, key, &document)?;
-    let report = if sign {
+    let report = if submit {
+        let registry = crate::signing::SignerRegistry::from_process_environment()?;
+        let submission = plan.confirm_and_submit(&repo, &registry, &args[5], args[6].trim())?;
+        let mut report = plan.preview();
+        report["broadcast"] = serde_json::Value::Bool(true);
+        report["submission"] = serde_json::Value::String(submission);
+        report
+    } else if sign {
         plan.confirm(&args[5])?;
         let registry = crate::signing::SignerRegistry::from_process_environment()?;
         plan.sign(&repo, &registry, &args[5])?

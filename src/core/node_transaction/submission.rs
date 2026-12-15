@@ -43,6 +43,39 @@ impl Quote {
     }
 }
 
+impl Plan {
+    /// Sign the approved intent afresh and submit it once the caller confirms
+    /// both the reviewed approval hash and the transaction id from the preview.
+    ///
+    /// Nothing is read from a signed-transaction file: the bytes sent are the
+    /// ones this call built, simulated and verified itself.
+    pub(crate) fn confirm_and_submit(
+        &self,
+        repository: &Repository,
+        registry: &SignerRegistry,
+        approval: &str,
+        confirmed_id: &str,
+    ) -> Result<String> {
+        let id = self.txid();
+        ensure!(confirmed_id == id, "交易 ID 与预演不匹配。");
+        let report = self.sign(repository, registry, approval)?;
+        let signed = report["signed_transaction_base64"]
+            .as_str()
+            .context("缺少签名结果。")?;
+        let (height, _) = Self::chain_window(&self.node)?;
+        ensure!(
+            height < u64::from(self.intent.valid_until_block),
+            "交易已过期。"
+        );
+        ensure!(
+            repository.node_by_name_or_id(&self.node.id)? == self.node
+                && repository.load_node_signer_key(&self.node.id)?.as_ref() == Some(&self.key),
+            "节点或签名器已更改。"
+        );
+        submit_verified(repository, &self.node, signed, &id)
+    }
+}
+
 pub(super) fn submit_verified(
     repository: &Repository,
     node: &NodeConfig,

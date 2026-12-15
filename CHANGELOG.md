@@ -234,6 +234,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A headless signed transaction can be submitted once from the CLI.** The
+  signing command printed `signed_transaction_base64` and stopped, so an
+  operator working without the browser had to hand the transaction to another
+  tool. `--node-tx-submit-json <db> <node> <intent.json> <approval-sha256>
+  <confirmed-txid>` requires both the reviewed approval hash and the full
+  transaction ID from the preview, simulates and signs the intent afresh,
+  verifies the witness, expiry and node binding again, and sends one
+  `sendrawtransaction` request through the same submission path as the
+  assistant. It journals `transaction-submission` before and after the request,
+  reports the node's own refusal reason, and leaves an unknown outcome as
+  unknown rather than inviting a retry. The node page and transactions guide
+  now name the command.
 - **A shared block-cache path that cannot be inspected is no longer reported as
   no cache.** The block-cache helpers asked `Path::is_file()` and
   `Path::is_symlink()`, which turn a metadata error into `false`: a permission or
@@ -941,27 +953,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the status endpoint returns every field unknown and keeps the database
   detail in the log, the toggle says nothing was changed, and the form
   leaves the association alone and names it in the flash.
-- **A workspace archive no longer drops the agent and the procedures it was
-  taken with.** `node_hermes_agents` and `hermes_skills` were not carried by
-  the backup schema at all, so an operator who enrolled a copilot, let it
-  write down procedures, exported a workspace and restored it after a disk
-  loss got the fleet back with the copilot silently un-enrolled and everything
-  it had been taught erased — and the import summary reported the nodes and
-  plugin states as fully restored, because no counter existed that could come
-  back zero. Archives are now schema 8 and carry each node's agent
-  registration and stored procedures, and the export summary, the validation
-  summary, the import summary, the CLI text and the restore confirmation page
-  all count them. The one thing an archive records and never restores is the
-  autonomous-healing grant: an agent comes back without the authority to
-  restart or stop a node until an operator grants it again on the restored
-  workspace, and the summary reports how many grants were withheld. The
-  heartbeat and the agent version the archive recorded are not restored
-  either: they are reports from an agent the restored workspace has never
-  heard from, and the instance page reads both as measurements it took. An
-  archive whose procedures collide — one id under two nodes, or two names on
-  one node that differ only in case — is refused before anything is written,
-  rather than failing inside the restore on a constraint error that names
-  nothing an operator can act on.
 
 ### Removed
 

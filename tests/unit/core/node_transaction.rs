@@ -325,6 +325,92 @@ fn single_signature_witness_uses_the_bound_base64_wallet() -> Result<()> {
     let records = repo.list_recent_events(10)?;
     assert!(records.iter().any(|e| e.node_id.as_ref() == Some(&node.id)
         && e.message.contains("transaction signing allowed")));
+
+    // Confirmation requires the exact transaction id before any signing or
+    // submission happens; a mistyped id stops here without touching the node.
+    let mismatch = plan
+        .confirm_and_submit(&repo, &registry, &plan.approval, "0xnot-the-txid")
+        .err()
+        .context("a mismatched transaction id must be refused")?;
+    assert!(
+        mismatch.to_string().contains("交易 ID 与预演不匹配"),
+        "{mismatch}"
+    );
+    assert!(!repo
+        .list_recent_events(20)?
+        .iter()
+        .any(|event| event.message.contains("已批准提交交易")));
+
+    // The submit path signs afresh, checks the expiry and node binding, and
+    // sends exactly one sendrawtransaction whose bytes are the reviewed plan.
+    let listener = std::net::TcpListener::bind(("127.0.0.1", node.rpc_port))?;
+    let expected_txid = plan.txid();
+    let unsigned = plan.unsigned.clone();
+    let approval = plan.approval.clone();
+    let mock = std::thread::spawn(move || -> Result<()> {
+        use std::io::{BufRead, BufReader, Read, Write};
+        for (method, result) in [
+            (
+                "getversion",
+                json!({"protocol":{"network":1230000,"maxvaliduntilblockincrement":200}}),
+            ),
+            ("getblockcount", json!(10)),
+            (
+                "invokescript",
+                json!({"state":"HALT","gasconsumed":"12000"}),
+            ),
+            ("calculatenetworkfee", json!({"networkfee":"900000"})),
+            (
+                "getversion",
+                json!({"protocol":{"network":1230000,"maxvaliduntilblockincrement":200}}),
+            ),
+            ("getblockcount", json!(10)),
+            ("sendrawtransaction", json!({"hash": expected_txid})),
+        ] {
+            let (mut stream, _) = listener.accept()?;
+            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+            let mut reader = BufReader::new(&stream);
+            let mut length = 0;
+            for line in reader.by_ref().lines() {
+                let line = line?;
+                if line.is_empty() {
+                    break;
+                }
+                if let Some(len) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = len.trim().parse::<usize>()?;
+                }
+            }
+            let mut bytes = vec![0; length];
+            reader.read_exact(&mut bytes)?;
+            let request: Value = serde_json::from_slice(&bytes)?;
+            assert_eq!(request["method"], method);
+            if method == "sendrawtransaction" {
+                let raw = request["params"][0].as_str().expect("signed transaction");
+                let decoded = STANDARD.decode(raw)?;
+                assert!(
+                    decoded.starts_with(&unsigned),
+                    "the submitted bytes must be the reviewed transaction"
+                );
+            }
+            let body = json!({"jsonrpc":"2.0","id":request["id"],"result":result}).to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )?;
+        }
+        Ok(())
+    });
+    let submitted = plan.confirm_and_submit(&repo, &registry, &approval, &plan.txid())?;
+    mock.join().expect("RPC mock")?;
+    assert!(
+        submitted.contains("节点已返回匹配的交易哈希"),
+        "{submitted}"
+    );
+    let records = repo.list_recent_events(20)?;
+    assert!(records
+        .iter()
+        .any(|event| event.message.contains("已批准提交交易")));
     Ok(())
 }
 

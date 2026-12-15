@@ -10990,13 +10990,13 @@ fn a_runtime_catalog_change_is_journalled_under_its_own_kind() {
     );
 }
 
-/// The headless panel says what the operator must do with a signed transaction.
+/// The headless panel says how a signed transaction can be submitted.
 ///
-/// The CLI signs and stops. The panel said so, but not what happens next, so an
-/// operator who had signed from a shell had no idea which value to submit or
-/// whether this console could send it for them.
+/// Signing prints the transaction without sending it, and the submit command
+/// sends the exact reviewed intent once. The panel must name both so an
+/// operator knows what signing produced and how the console and CLI split.
 #[test]
-fn the_cli_panel_names_the_signed_transaction_and_says_it_is_not_broadcast() {
+fn the_cli_panel_names_the_signed_transaction_and_the_submit_command() {
     let server = spawn_server();
     let http = agent();
     let base = &server.base_url;
@@ -11011,8 +11011,12 @@ fn the_cli_panel_names_the_signed_transaction_and_says_it_is_not_broadcast() {
         "the panel must name the field the CLI prints"
     );
     assert!(
-        detail.contains("it has no broadcast step"),
-        "the panel must say the CLI cannot send the transaction"
+        detail.contains("To sign without broadcasting"),
+        "the panel must say signing alone does not send the transaction"
+    );
+    assert!(
+        detail.contains("--node-tx-submit-json"),
+        "the panel must name the CLI submit command"
     );
     assert!(
         detail.contains("read-only and cannot send it"),

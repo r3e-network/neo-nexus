@@ -124,6 +124,7 @@ pub(super) const KNOWN_OPTIONS: &[&str] = &[
     "--node-tx-preview-json",
     "--node-tx-check-json",
     "--node-tx-sign-json",
+    "--node-tx-submit-json",
     "--node-logs-diagnose",
     "--node-logs-diagnose-json",
     "--node-hold-restarts",

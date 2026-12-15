@@ -10,6 +10,27 @@ These entries were written for the unreleased line and moved here verbatim
 so [CHANGELOG.md](../CHANGELOG.md) stays within the maintenance-file size
 limit; the newest unreleased entries stay in that file.
 
+- **A workspace archive no longer drops the agent and the procedures it was
+  taken with.** `node_hermes_agents` and `hermes_skills` were not carried by
+  the backup schema at all, so an operator who enrolled a copilot, let it
+  write down procedures, exported a workspace and restored it after a disk
+  loss got the fleet back with the copilot silently un-enrolled and everything
+  it had been taught erased — and the import summary reported the nodes and
+  plugin states as fully restored, because no counter existed that could come
+  back zero. Archives are now schema 8 and carry each node's agent
+  registration and stored procedures, and the export summary, the validation
+  summary, the import summary, the CLI text and the restore confirmation page
+  all count them. The one thing an archive records and never restores is the
+  autonomous-healing grant: an agent comes back without the authority to
+  restart or stop a node until an operator grants it again on the restored
+  workspace, and the summary reports how many grants were withheld. The
+  heartbeat and the agent version the archive recorded are not restored
+  either: they are reports from an agent the restored workspace has never
+  heard from, and the instance page reads both as measurements it took. An
+  archive whose procedures collide — one id under two nodes, or two names on
+  one node that differ only in case — is refused before anything is written,
+  rather than failing inside the restore on a constraint error that names
+  nothing an operator can act on.
 - **A stored procedure this build can no longer run says so wherever it is
   offered.** A procedure is checked against the tool catalogue when it is
   written and again when an operator switches it on, but the catalogue moves

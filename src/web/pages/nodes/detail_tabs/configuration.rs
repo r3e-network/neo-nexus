@@ -932,7 +932,7 @@ fn render_cli_commands_card(
             <p><a href="/assistant?node={assistant_node}">Review a transaction in AI assistant</a>. Choose Transfer, Vote or Unvote. The assistant can estimate fees and compare a second node before you approve signing. Submission requires a separate choice.</p>
             <p>Bind the account under Security &amp; Signer. Save the public transaction details in <code>intent.json</code> on the node host. Keep keys and passwords out of this file.</p>
             {preview}
-            <p>Review the network, sender, action, fees and expiry. To sign, use <code>--node-tx-sign-json</code> with the same arguments followed by the reviewed <code>approval_sha256</code>. The CLI verifies the witness and prints <code>signed_transaction_base64</code>; it has no broadcast step, so submit that transaction with a client you control. The console queries on this page are read-only and cannot send it.</p>
+            <p>Review the network, sender, action, fees and expiry. To sign without broadcasting, use <code>--node-tx-sign-json</code> with the same arguments followed by the reviewed <code>approval_sha256</code>; the CLI verifies the witness and prints <code>signed_transaction_base64</code>. To submit that exact intent from the CLI, use <code>--node-tx-submit-json</code> with the same arguments followed by <code>approval_sha256</code> and the full transaction ID from the preview: it simulates, signs afresh, verifies the approval and transaction ID, and sends one request. The console queries on this page are read-only and cannot send it.</p>
             </details>"#
         )
     } else if node.node_type.family() == ChainFamily::NeoX {

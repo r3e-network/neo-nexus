@@ -140,9 +140,10 @@ pub(in crate::cli) fn action_from_args_vec(args: &[String]) -> Result<CliAction>
         "--chain-disputes-json" | "--audit-progress-json" => {
             node_control::chain_disputes_action(args)
         }
-        "--node-tx-preview-json" | "--node-tx-check-json" | "--node-tx-sign-json" => {
-            node_transaction_action(args)
-        }
+        "--node-tx-preview-json"
+        | "--node-tx-check-json"
+        | "--node-tx-sign-json"
+        | "--node-tx-submit-json" => node_transaction_action(args),
         "--node-logs-diagnose" => node_logs_diagnose_action(args),
         "--node-logs-diagnose-json" => node_logs_diagnose_json_action(args),
         "--node-hold-restarts" => node_hold_restarts_action(args),

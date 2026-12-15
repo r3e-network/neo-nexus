@@ -82,7 +82,17 @@ neo-nexus --node-tx-sign-json neonexus.db NODE_ID intent.json APPROVAL_SHA256
 1. Preview works offline. Verify the sender, network magic, signer binding, action, amount, expiry, witness scope and total fee. Save the displayed `approval_sha256` only after review. It covers the unsigned bytes, node, network magic, backend and key.
 2. Check requires a running RPC node. It verifies the network, expiry, successful VM execution and system fee. A successful simulation does not guarantee admission or settlement. The network fee is still unverified.
 3. Sign repeats the simulation, verifies signer identity, asks the node to estimate the network fee with a placeholder witness, then checks the returned signature locally. Any change to the reviewed fields requires another preview. Approval binds the reviewed content and does not authenticate the operator. Configure access control in the signer itself.
-4. Protect the output. Anyone with `signed_transaction_base64` may submit it until expiry. Avoid shared terminals, CI logs and chat. No broadcast step is included.
+4. Protect the output. Anyone with `signed_transaction_base64` may submit it until expiry. Avoid shared terminals, CI logs and chat. Signing alone does not broadcast; use the submit command below only after deciding to send it.
+
+## Submit from the command line
+
+After reviewing the preview and deciding to send the transaction, broadcast that exact intent once:
+
+```text
+neo-nexus --node-tx-submit-json neonexus.db NODE_ID intent.json APPROVAL_SHA256 TXID
+```
+
+The command requires the reviewed `approval_sha256` and the full transaction ID printed by the preview. It checks both, repeats the simulation and signer checks, verifies the returned signature locally, checks the expiry and node binding again, then sends one `sendrawtransaction` request. It journals a `TransactionSubmission` event before the request and another with the node's acknowledgement, refusal reason or an unknown result. A refused or unknown outcome is reported as such: check the transaction receipt and pool before signing again, never retry blindly.
 
 Currently supported scripts use `CalledByEntry` and assert success. Arbitrary VM instructions, multisignature witnesses, committee-signed policy changes, custom private magic and Neo X transactions are outside this CLI flow.
 
