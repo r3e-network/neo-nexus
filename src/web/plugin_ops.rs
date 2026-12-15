@@ -332,6 +332,7 @@ fn install_plugin_job(
             "target node changed before plugin installation"
         );
         reporter.stage("writing the package into the node workspace");
+        let mut upload_cleanup_warning: Option<String> = None;
         let installation = PluginPackageManager::install_guarded(
             manifest,
             node,
@@ -380,7 +381,7 @@ fn install_plugin_job(
                     })?;
                 if let Some(previous_source) = previous_source {
                     if previous_source != installation.source_path {
-                        remove_managed_upload(state, &previous_source);
+                        upload_cleanup_warning = remove_managed_upload(state, &previous_source);
                     }
                 }
                 Ok(())
@@ -391,6 +392,9 @@ fn install_plugin_job(
             "installed {} ({}) on {} — {} files; package written, not confirmed loaded. Save the required launch configuration and start the node to apply it.",
             installation.plugin_id, manifest.label, node.name, installation.installed_files
         );
+        if let Some(warning) = upload_cleanup_warning {
+            message.push_str(&format!(" — {warning}"));
+        }
         // The install already happened; a journal failure must not be reported
         // as if the install itself had failed, but the answer has to name it.
         if let Err(error) = state.commands.record_event(NewRuntimeEvent {
@@ -419,14 +423,33 @@ fn install_plugin_job(
 /// names a file that exists; only files directly inside this workspace's
 /// upload directory are removed, leaving paths installed by CLI or restored
 /// from another host untouched.
-pub(super) fn remove_managed_upload(state: &WebState, source_path: &Path) {
-    let Ok(upload_dir) = state.workspace_child_dir(UPLOAD_DIR).canonicalize() else {
-        return;
+pub(super) fn remove_managed_upload(state: &WebState, source_path: &Path) -> Option<String> {
+    let upload_dir = match state.workspace_child_dir(UPLOAD_DIR).canonicalize() {
+        Ok(dir) => dir,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            log::warn!("plugin upload directory could not be resolved for cleanup: {error}");
+            return Some(format!(
+                "the previous uploaded package archive could not be cleaned up: {error}"
+            ));
+        }
     };
     if source_path.parent() != Some(upload_dir.as_path()) {
-        return;
+        return None;
     }
-    let _ = fs::remove_file(source_path);
+    match fs::remove_file(source_path) {
+        Ok(()) => None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            log::warn!(
+                "plugin upload archive {} could not be removed: {error}",
+                source_path.display()
+            );
+            Some(format!(
+                "the previous uploaded package archive could not be removed: {error}"
+            ))
+        }
+    }
 }
 
 /// Send the browser back to the plugins page for the node it was working on,

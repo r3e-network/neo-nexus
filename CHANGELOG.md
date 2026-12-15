@@ -957,12 +957,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Hermes could not audit the workspace API access keys.** A wide agent could
-  inspect policies and nodes but not which API keys exist, what they grant or
-  whether one had expired. The new workspace-only tool
-  `get_workspace_access_keys` lists key ids, names, grants, creation and expiry
-  times and expiry state without any secret hash or plaintext; confined
-  credentials are neither offered nor allowed to call it.
+- **Cleanup of a replaced plugin upload was silently ignored.** When a new
+  package replaced an earlier one, or a package was removed, failure to delete
+  the previous uploaded archive was dropped. The install and removal results
+  now say the previous uploaded package archive could not be removed and why.
 
 ### Removed
 

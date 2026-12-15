@@ -343,7 +343,9 @@ pub async fn remove_package(
     {
         Ok(_) => {
             if let Some(source) = managed_source {
-                plugin_ops::remove_managed_upload(&state, &source);
+                if let Some(warning) = plugin_ops::remove_managed_upload(&state, &source) {
+                    message.push_str(&format!(" — {warning}"));
+                }
             }
             if let Err(error) = state.commands.record_event(NewRuntimeEvent {
                 node_id: Some(node.id.clone()),

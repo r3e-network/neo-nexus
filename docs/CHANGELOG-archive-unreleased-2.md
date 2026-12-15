@@ -899,3 +899,10 @@ source-quality gate enforces. Newer unreleased fixes stay in
   lifetime in days (1 to 3650, blank still means never); invalid values return
   to the form with the reason.
 
+- **The console could issue an API token but not rotate its secret.** An
+  operator who suspected a leak had to revoke the key and create a replacement
+  from scratch, losing its identity and grants. Each token now has a Rotate
+  confirmation page and POST that replaces the secret in one transaction,
+  keeps name, grants and expiry, shows the new secret once and journals
+  `api-token-rotated`; expired keys are refused.
+

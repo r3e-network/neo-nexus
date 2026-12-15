@@ -982,12 +982,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **The console could issue an API token but not rotate its secret.** An
-  operator who suspected a leak had to revoke the key and create a replacement
-  from scratch, losing its identity and grants. Each token now has a Rotate
-  confirmation page and POST that replaces the secret in one transaction,
-  keeps name, grants and expiry, shows the new secret once and journals
-  `api-token-rotated`; expired keys are refused.
+- **Hermes could not audit the workspace API access keys.** A wide agent could
+  inspect policies and nodes but not which API keys exist, what they grant or
+  whether one had expired. The new workspace-only tool
+  `get_workspace_access_keys` lists key ids, names, grants, creation and expiry
+  times and expiry state without any secret hash or plaintext; confined
+  credentials are neither offered nor allowed to call it.
 
 ## Released versions
 

@@ -23119,3 +23119,70 @@ fn an_agent_can_read_workspace_access_key_metadata() {
         "{confined_call}"
     );
 }
+#[test]
+fn a_plugin_package_removal_reports_an_upload_archive_it_cannot_clean() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node = repo
+        .create_node(NewNode {
+            name: "cleanup-warning-node".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 32732,
+            p2p_port: 32733,
+            ws_port: None,
+        })
+        .expect("node");
+    let work_dir = neo_nexus::types::node_workspace_path(
+        server.db_path.parent().expect("root").join("nodes"),
+        &node.id,
+    )
+    .expect("work dir");
+    let package_dir = work_dir.join("Plugins").join("RpcServer");
+    std::fs::create_dir_all(&package_dir).expect("package dir");
+    std::fs::write(package_dir.join("RpcServer.dll"), b"assembly").expect("assembly");
+    let upload_dir = server.state.workspace_child_dir("plugin-uploads");
+    std::fs::create_dir_all(&upload_dir).expect("uploads dir");
+    let stuck_archive = upload_dir.join("plugin-cleanup-warning.zip");
+    std::fs::create_dir_all(&stuck_archive).expect("directory where archive was");
+    let stuck_archive = stuck_archive
+        .canonicalize()
+        .expect("canonical archive path");
+    repo.upsert_plugin_installation(&neo_nexus::plugins::PluginInstallation {
+        node_id: node.id.clone(),
+        plugin_id: neo_nexus::catalog::PluginId::RpcServer,
+        installed_path: package_dir.clone(),
+        manifest_path: package_dir.join(".neonexus").join("manifest.json"),
+        source_path: stuck_archive.clone(),
+        sha256: "cd".repeat(32),
+        package_bytes: 8,
+        installed_files: 1,
+        expanded_bytes: 8,
+        installed_at_unix: 1_760_000_000,
+    })
+    .expect("record");
+    let url = format!("{base}/plugins/{}/packages/RpcServer/remove", node.id);
+    let removed = post_form_as(&http, &session, &url, "");
+    assert_eq!(removed.status(), 303);
+    let location = removed.header("location").unwrap_or_default().to_string();
+    assert!(
+        location.contains("removed%20the%20RpcServer%20package"),
+        "{location}"
+    );
+    let page = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("plugins page");
+    assert!(
+        page.contains("the previous uploaded package archive could not be removed"),
+        "cleanup failure must be reported: {page}"
+    );
+    assert!(!package_dir.exists(), "the package directory is removed");
+    assert!(stuck_archive.is_dir(), "the unremovable path stays on disk");
+}

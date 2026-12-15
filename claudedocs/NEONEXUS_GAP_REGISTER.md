@@ -157,6 +157,15 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fifty-eighth round
+
+* **A failed plugin upload cleanup was silently swallowed.** Replacing or
+  removing a package ignored a failure to delete the previous uploaded archive,
+  leaving it on disk with no notice. Install and removal messages now report
+  when that archive could not be removed and why, and a missing upload directory
+  still counts as nothing left to clean.
+* **One web test pins it**: a package removal whose recorded archive path is now
+  a directory still removes the package but reports the cleanup failure.
 ### Closed in the three hundred and fifty-seventh round
 
 * **Hermes could not audit workspace API access keys.** A wide agent could
