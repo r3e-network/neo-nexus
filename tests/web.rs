@@ -22558,3 +22558,25 @@ fn operators_can_download_an_exported_support_bundle_archive() {
         assert_eq!(refused.status(), 404, "refused {name}");
     }
 }
+#[test]
+fn unknown_node_filters_on_config_and_snapshot_pages_are_reported() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let _node = create_node(&server.db_path, "Known Node", 33333);
+    let session = signed_in(&http, base);
+    let config_page = get_page(&http, &session, &format!("{base}/config?node=bogus"))
+        .into_string()
+        .expect("config page");
+    assert!(
+        config_page.contains("No instance named bogus is registered in this workspace"),
+        "the config page must report the unknown node: {config_page}"
+    );
+    let snapshots_page = get_page(&http, &session, &format!("{base}/snapshots?node=bogus"))
+        .into_string()
+        .expect("snapshots page");
+    assert!(
+        snapshots_page.contains("No instance named bogus is registered in this workspace"),
+        "the snapshots page must report the unknown node: {snapshots_page}"
+    );
+}

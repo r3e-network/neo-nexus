@@ -157,6 +157,15 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and forty-first round
+
+* **Configuration and snapshot pages ignored an unknown node filter.** A
+  node parameter naming a deleted or mistyped instance fell through to the
+  whole workspace view, so the URL named one instance while every row
+  appeared. Both pages now show a warning naming the missing instance and
+  list no row, matching alerts, logs and host health.
+* **One web test pins it**: config and snapshots requests with node=bogus both
+  report the missing instance.
 ### Closed in the three hundred and fortieth round
 
 * **An unknown node duty filter was silently empty.** The instance list

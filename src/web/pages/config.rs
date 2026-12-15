@@ -200,8 +200,21 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], focused_query: &str) -> S
             .iter()
             .find(|node| node.id == focused_query || node.name == focused_query)
     };
+    let focused_missing = !focused_query.is_empty() && focused_node.is_none();
+    let node_problem = if focused_missing {
+        html::notice(
+            "warn",
+            &format!(
+                "No instance named {focused_query} is registered in this workspace. It may have been deleted, or the link may be out of date, so no configuration row is shown."
+            ),
+        )
+    } else {
+        String::new()
+    };
     let visible_rows: Vec<&ConfigRow> = if let Some(target) = focused_node {
         rows.iter().filter(|row| row.node.id == target.id).collect()
+    } else if focused_missing {
+        Vec::new()
     } else {
         rows.iter().collect()
     };
@@ -227,6 +240,7 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], focused_query: &str) -> S
 {head}
 {tiles}
 {node_banner}
+{node_problem}
 <div class="section-head" style="margin-top: 20px;">
     <h2>Managed configuration</h2>
     <span class="muted" style="font-size: 12px;">Each file is hashed against what this workspace would generate now.</span>

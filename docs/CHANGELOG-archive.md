@@ -959,6 +959,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   support bundle archives newest first with a download endpoint that serves
   only regular bundle archives from that directory and refuses other names,
   temporary files, directories, symlinks and path traversal.
+- **An unknown node duty filter was silently empty.** The instance list
+  filtered by the role query without checking it named a duty this build
+  knows, so a `?role=` typo showed no instances and no reason. An unknown
+  role now adds a warning naming the value and the available duty slugs and
+  still lists no instance, alongside the existing status and network checks.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -981,16 +986,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   so a busy journal cannot push the exports out of the window, and the
   export takes the workspace lock rather than one node, so two instances
   cannot each read a count under the limit and both act.
-- **An agent lifecycle action no longer costs it two of its five.** The
-  breaker counts lifecycle transitions in the journal, and `restart_node`,
-  `start_node` and `stop_node` each wrote a second entry of the counted
-  kind beside the one the supervision layer had already written. An agent
-  could therefore bounce a node three times rather than five, and the
-  refusal it then read named a count twice the actions it had taken — a
-  number the node page repeated. The entry the agent writes now records
-  who asked and why under `agent-action-executed`, which the breaker does
-  not count, so one action is one unit and the journal still says which
-  credential did it.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

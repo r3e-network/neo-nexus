@@ -263,12 +263,26 @@ fn render_body(
     catalog: Option<(&SnapshotCatalogDraft, &SnapshotCatalogOutcome)>,
 ) -> String {
     let problems = snapshot_filter_problems(params);
-    let filter_problem = if problems.is_empty() {
+    let node_missing = !params.node.trim().is_empty() && focused_node.is_none();
+    let mut filter_problem = if problems.is_empty() {
         String::new()
     } else {
         html::notice("warn", &problems.join(" "))
     };
-    let visible: &[FastSyncSnapshot] = if problems.is_empty() { visible } else { &[] };
+    if node_missing {
+        filter_problem.push_str(&html::notice(
+            "warn",
+            &format!(
+                "No instance named {} is registered in this workspace, so no snapshot is listed.",
+                params.node.trim()
+            ),
+        ));
+    }
+    let visible: &[FastSyncSnapshot] = if problems.is_empty() && !node_missing {
+        visible
+    } else {
+        &[]
+    };
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Fast-sync archives", "")]);
     let head = html::page_head(
         "Fast-sync archives",

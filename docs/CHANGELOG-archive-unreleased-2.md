@@ -801,3 +801,13 @@ source-quality gate enforces. Newer unreleased fixes stay in
   the status endpoint returns every field unknown and keeps the database
   detail in the log, the toggle says nothing was changed, and the form
   leaves the association alone and names it in the flash.
+- **An agent lifecycle action no longer costs it two of its five.** The
+  breaker counts lifecycle transitions in the journal, and `restart_node`,
+  `start_node` and `stop_node` each wrote a second entry of the counted
+  kind beside the one the supervision layer had already written. An agent
+  could therefore bounce a node three times rather than five, and the
+  refusal it then read named a count twice the actions it had taken — a
+  number the node page repeated. The entry the agent writes now records
+  who asked and why under `agent-action-executed`, which the breaker does
+  not count, so one action is one unit and the journal still says which
+  credential did it.
