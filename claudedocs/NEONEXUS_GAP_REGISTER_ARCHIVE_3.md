@@ -9,6 +9,19 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and ninetieth round
+
+* **Workspace backups dropped the per-node restart hold.** The hold lives in
+  `node_restart_holds`, so a restore brought a held node back eligible for the
+  watchdog while the summary reported the node fully restored. `NodeBackup` now
+  carries a defaulted `restart_hold` block (legacy archives still load), export
+  reads the stored hold, restore writes or clears it in the same transaction,
+  and export, validation, import and the console confirmation count held nodes.
+* **Three domain tests pin it**: a hold survives a snapshot and import round
+  trip with its timestamp and reason and is counted; an archive without the
+  field validates and clears the overwritten node's hold; and labels and holds
+  round-trip together. Reverted to skipping the restore write, all three fail.
+
 ### Closed in the hundred and eighty-ninth round
 
 * **Workspace backups dropped every node's grouping labels.** Labels live in the

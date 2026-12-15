@@ -194,14 +194,8 @@ fn filter_form(state: &WebState, params: &EventsQuery, limit: usize) -> anyhow::
     // A read that failed is not "no kind has occurred": an operator who cannot
     // see the kinds that happened cannot tell a quiet workspace from a broken
     // filter. The read is answered or the page says it failed.
-    let mut present: Vec<EventKind> = state
-        .workspace
-        .list_events(RuntimeEventFilter::new(None, "", 500))?
-        .into_iter()
-        .map(|event| event.kind)
-        .collect();
+    let mut present = state.workspace.event_kinds_present()?;
     present.sort_by_key(|kind| kind.label());
-    present.dedup();
     let kinds = std::iter::once(String::from(r#"<option value="">All kinds</option>"#))
         .chain(present.into_iter().map(|kind| {
             let selected = if kind.label() == params.kind.trim() {

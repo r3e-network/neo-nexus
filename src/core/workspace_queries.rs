@@ -110,6 +110,11 @@ impl WorkspaceQueries {
         self.repository.count_events(filter)
     }
 
+    /// Every event kind the journal holds, for the journal filter.
+    pub fn event_kinds_present(&self) -> Result<Vec<crate::events::EventKind>> {
+        self.repository.event_kinds_present()
+    }
+
     /// Count one kind of event after a cutoff, optionally for one node.
     pub fn count_events_since(
         &self,

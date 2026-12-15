@@ -241,6 +241,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   them in memory, and a busier journal could cap the count. A SQLite count
   over the kind and node indexes now returns the exact hourly total in one
   query for every lifecycle action and workspace export budget.
+- **The watchdog tile said a node was past its retry budget forever.** Its
+  query read the newest 200 exhausted entries, so a busy journal could push
+  a node out, and an old exhaustion marker survived the start or stop that
+  settled it. The lookup now asks SQLite whether any later start, restart or
+  stop cleared the marker and only counts nodes still in Error.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

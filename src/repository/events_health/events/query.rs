@@ -107,6 +107,29 @@ impl Repository {
         Ok(count)
     }
 
+    /// Every event kind the journal actually holds, without a row window.
+    ///
+    /// The journal filter used to read the newest five hundred events and
+    /// derive the kinds from them, so a kind that happened earlier disappeared
+    /// from the filter once enough newer entries arrived. An unknown stored
+    /// kind still fails the read rather than being dropped: a filter that
+    /// silently omitted rows it could not decode would look complete.
+    pub fn event_kinds_present(&self) -> Result<Vec<crate::events::EventKind>> {
+        let connection = self.connection()?;
+        let mut statement =
+            connection.prepare("SELECT DISTINCT kind FROM runtime_events ORDER BY kind")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let mut kinds = Vec::new();
+        for row in rows {
+            let raw = row?;
+            let kind = raw
+                .parse::<crate::events::EventKind>()
+                .with_context(|| format!("failed to decode event kind {raw}"))?;
+            kinds.push(kind);
+        }
+        Ok(kinds)
+    }
+
     /// Node ids that have an event of `kind` with no later event in
     /// `clearing_kinds`, across the whole journal.
     ///

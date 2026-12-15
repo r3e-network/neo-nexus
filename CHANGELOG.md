@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The watchdog tile said a node was past its retry budget forever.** Its
-  query read the newest 200 exhausted entries, so a busy journal could push
-  a node out, and an old exhaustion marker survived the start or stop that
-  settled it. The lookup now asks SQLite whether any later start, restart or
-  stop cleared the marker and only counts nodes still in Error.
+- **The journal filter forgot kinds that happened earlier.** Its dropdown came
+  from the newest 500 events, so once five hundred newer entries arrived an
+  older watch or alert kind disappeared from the list and looked as though it
+  had never happened. The list now asks SQLite for every distinct stored kind
+  and still fails the page rather than dropping one it cannot decode.
 
 ### Removed
 

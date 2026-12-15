@@ -671,6 +671,18 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and fourteenth round
+
+* **The journal filter forgot kinds older than the newest five hundred events.**
+  Its kind dropdown was derived from the newest 500 rows, so after enough
+  newer entries arrived an older event kind disappeared from the filter and
+  looked as though it had never happened. The list now reads every distinct
+  stored kind through SQLite and still fails the page when one cannot be
+  decoded.
+* **Two web tests pin it**: an older exhausted kind survives 501 newer events
+  in the filter, and a corrupt stored kind still fails the filter instead of
+  showing an empty list. Reverted to the 500-row query, the first test fails.
+
 ### Closed in the two hundred and thirteenth round
 
 * **The watchdog tile reported old retries as still exhausted.** The lookup
@@ -977,16 +989,3 @@ Nothing in them is open work.
   with its reason and timestamp and is counted; and an archive without the
   field validates and clears the overwritten node's pin. Reverted to skipping
   the restore write, the round-trip test fails.
-
-### Closed in the hundred and ninetieth round
-
-* **Workspace backups dropped the per-node restart hold.** The hold lives in
-  `node_restart_holds`, so a restore brought a held node back eligible for the
-  watchdog while the summary reported the node fully restored. `NodeBackup` now
-  carries a defaulted `restart_hold` block (legacy archives still load), export
-  reads the stored hold, restore writes or clears it in the same transaction,
-  and export, validation, import and the console confirmation count held nodes.
-* **Three domain tests pin it**: a hold survives a snapshot and import round
-  trip with its timestamp and reason and is counted; an archive without the
-  field validates and clears the overwritten node's hold; and labels and holds
-  round-trip together. Reverted to skipping the restore write, all three fail.

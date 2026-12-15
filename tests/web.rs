@@ -14815,7 +14815,7 @@ fn an_unreadable_journal_kind_list_is_not_rendered_as_no_kinds() {
     let db = rusqlite::Connection::open(&server.db_path).expect("sqlite");
     let filtered = format!("{base}/events?kind=node-updated");
 
-    // An event the unfiltered kind list must read, with a severity that cannot
+    // An event the unfiltered kind list must read, with a kind that cannot
     // be decoded. The kind-filtered journal query never touches it.
     db.execute(
         "INSERT INTO runtime_events (occurred_at_unix, node_id, node_name, kind, severity, message) VALUES (1, NULL, NULL, 'node-created', 'info', 'node created')",
@@ -14823,7 +14823,7 @@ fn an_unreadable_journal_kind_list_is_not_rendered_as_no_kinds() {
     )
     .expect("record an event");
     db.execute(
-        "UPDATE runtime_events SET severity = 'unreadable' WHERE kind = 'node-created' AND node_id IS NULL",
+        "UPDATE runtime_events SET kind = 'unreadable-kind' WHERE kind = 'node-created' AND node_id IS NULL",
         [],
     )
     .expect("corrupt the event");
@@ -14839,7 +14839,7 @@ fn an_unreadable_journal_kind_list_is_not_rendered_as_no_kinds() {
         "a filter was rendered without the kinds it could not read: {page}"
     );
     db.execute(
-        "DELETE FROM runtime_events WHERE kind = 'node-created' AND node_id IS NULL",
+        "DELETE FROM runtime_events WHERE message = 'node created' AND node_id IS NULL",
         [],
     )
     .expect("remove the corrupted event");
@@ -14850,6 +14850,37 @@ fn an_unreadable_journal_kind_list_is_not_rendered_as_no_kinds() {
     assert!(
         restored.contains("<select name=\"kind\">"),
         "the journal filters did not come back: {restored}"
+    );
+}
+
+/// Kinds are listed from the whole journal, not from the newest five hundred
+/// rows: an older kind disappearing from the filter reads as never having
+/// happened.
+#[test]
+fn journal_kind_filter_lists_kinds_older_than_the_newest_five_hundred_events() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let db = rusqlite::Connection::open(&server.db_path).expect("sqlite");
+    db.execute(
+        "INSERT INTO runtime_events (occurred_at_unix, node_id, node_name, kind, severity, message) VALUES (1, NULL, NULL, 'watchdog-exhausted', 'critical', 'older event')",
+        [],
+    )
+    .expect("record the older kind");
+    for index in 0..501 {
+        db.execute(
+            "INSERT INTO runtime_events (occurred_at_unix, node_id, node_name, kind, severity, message) VALUES (?1, NULL, NULL, 'node-updated', 'info', 'newer event')",
+            rusqlite::params![1_000 + index],
+        )
+        .expect("record a newer event");
+    }
+    let page = get_page(&http, &session, &format!("{base}/events"))
+        .into_string()
+        .expect("html");
+    assert!(
+        page.contains("value=\"watchdog-exhausted\""),
+        "the older kind disappeared from the filter: {page}"
     );
 }
 /// The node filter is built from the fleet. A failed fleet read fell back to an
