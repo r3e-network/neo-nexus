@@ -93,7 +93,7 @@ pub async fn smoke_test_node(State(state): State<WebState>, Path(id): Path<Strin
         node_id: Some(id.clone()),
         node_name: Some(node.name.clone()),
         kind: EventKind::RuntimeSmokeTested,
-        severity: smoke_severity(report.status),
+        severity: report.status.journal_severity(),
         message: message.clone(),
     });
 
@@ -103,21 +103,6 @@ pub async fn smoke_test_node(State(state): State<WebState>, Path(id): Path<Strin
         _ => html::Flash::danger(message),
     };
     back_to_node(&id, &flash)
-}
-
-/// The severity a smoke outcome is journalled at.
-///
-/// `Review` is not a pass: the probe exited cleanly, but nothing in its output
-/// identified the runtime, so the package has to be looked at. This page used
-/// to journal it at Info beside a banner that said "passed", while the assistant
-/// surface journalled the same outcome at Warning — one probe, two answers.
-fn smoke_severity(status: RuntimeSmokeStatus) -> EventSeverity {
-    match status {
-        RuntimeSmokeStatus::Passed => EventSeverity::Info,
-        RuntimeSmokeStatus::Review => EventSeverity::Warning,
-        // A failed smoke test is a failure of the runtime, not a neutral outcome.
-        _ => EventSeverity::Critical,
-    }
 }
 
 pub(crate) fn control_redirect(state: &WebState, id: &str, action: LaunchAction) -> Response {
@@ -250,7 +235,7 @@ pub async fn batch_node_action(State(state): State<WebState>, RawForm(body): Raw
                             node_id: Some(id.clone()),
                             node_name: Some(node_name),
                             kind: EventKind::RuntimeSmokeTested,
-                            severity: smoke_severity(report.status),
+                            severity: report.status.journal_severity(),
                             message: format!(
                                 "Batch smoke test: {} — {}",
                                 report.status.label(),

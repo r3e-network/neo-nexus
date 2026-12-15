@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::{preflight::RuntimeBinaryPreflight, types::NodeType};
+use crate::{events::EventSeverity, preflight::RuntimeBinaryPreflight, types::NodeType};
 
 use super::text::single_line;
 
@@ -29,6 +29,20 @@ impl RuntimeSmokeStatus {
 
     pub fn is_success(self) -> bool {
         matches!(self, Self::Passed | Self::Review)
+    }
+
+    /// The severity every surface journals this outcome at.
+    ///
+    /// A review is not a pass, and a failed, timed-out or blocked probe is a
+    /// runtime failure that must alert like the console reports it. Keeping
+    /// one mapping here stops the node page, the batch bar and the agent tool
+    /// from giving the same probe three different journal severities.
+    pub fn journal_severity(self) -> EventSeverity {
+        match self {
+            Self::Passed => EventSeverity::Info,
+            Self::Review => EventSeverity::Warning,
+            Self::Failed | Self::TimedOut | Self::Blocked => EventSeverity::Critical,
+        }
     }
 }
 

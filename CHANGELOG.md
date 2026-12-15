@@ -947,14 +947,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a quiet node. Both now record the refused tool and the reason under the kind
   the breaker already uses, with the hold reason redacted exactly as the
   answer redacts it.
-- **Rotating one API token permission could delete a token that also held an
-  unknown grant.** `rotate_api_token_for_permission` parsed stored permissions
-  into the variants this build knows and then treated a token whose parsed set
-  matched only the rotated permission as carrying that permission alone, so a
-  token issued with a newer build's permission beside `hermes_agent:<node>`
-  was revoked instead of reported as retained. Rotation now compares the raw
-  stored grants and counts any unrecognised grant as broader; reading and
-  authentication still ignore unknown variants rather than failing the token.
+- **An agent smoke failure was journalled below the console severity.** The
+  console and batch smoke sweeps journal `Review` at Warning and a failed,
+  timed-out or blocked probe at Critical, while the agent's `smoke_test_node`
+  mapped every non-pass outcome to Warning — so a binary the agent found
+  missing or broken did not reach alert rules keyed to Critical. The mapping
+  now lives on `RuntimeSmokeStatus::journal_severity` and is called by the
+  node page, the batch bar and the agent tool; a test pins the agent answer at
+  Critical.
 
 ### Removed
 

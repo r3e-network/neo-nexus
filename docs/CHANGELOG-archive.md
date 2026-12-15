@@ -49,6 +49,14 @@ limit; the newest unreleased entries stay in that file.
   list page names the unreadable leases, `/api/fleet` answers 500, and editor
   failures keep the cause chain in the notice. A workspace with a healthy
   lease list is unchanged.
+- **Rotating one API token permission could delete a token that also held an
+  unknown grant.** `rotate_api_token_for_permission` parsed stored permissions
+  into the variants this build knows and then treated a token whose parsed set
+  matched only the rotated permission as carrying that permission alone, so a
+  token issued with a newer build's permission beside `hermes_agent:<node>`
+  was revoked instead of reported as retained. Rotation now compares the raw
+  stored grants and counts any unrecognised grant as broader; reading and
+  authentication still ignore unknown variants rather than failing the token.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

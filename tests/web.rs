@@ -16460,3 +16460,40 @@ fn fleet_api_reports_grouping_labels_and_refuses_unreadable_labels() {
         "an unreadable labels table must fail the fleet answer instead of reporting no labels"
     );
 }
+
+/// The agent sweep and the console smoke button run the same probe; a failing
+/// binary must alert at the same Critical severity whichever surface ran it.
+#[test]
+fn an_agent_smoke_failure_is_journalled_at_critical_severity_like_the_console() {
+    let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();
+    let http = agent();
+    let base = &server.base_url;
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let mut assoc = neo_nexus::agents::HermesAgentAssociation::enrolled(&node_a);
+    assoc.autonomous_healing = true;
+    repository
+        .save_hermes_agent(&assoc)
+        .expect("enable autonomous healing");
+    let (status, body) = mcp_call(
+        &http,
+        base,
+        &node_a,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"smoke_test_node"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let event = repository
+        .list_events(RuntimeEventFilter::of_kind(
+            neo_nexus::events::EventKind::RuntimeSmokeTested,
+            100,
+        ))
+        .expect("events")
+        .into_iter()
+        .find(|event| event.node_id.as_deref() == Some(node_a.as_str()))
+        .expect("the agent smoke sweep must be journalled");
+    assert_eq!(
+        event.severity,
+        EventSeverity::Critical,
+        "an agent smoke failure must alert like the console: {body}"
+    );
+}

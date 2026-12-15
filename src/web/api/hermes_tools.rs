@@ -1252,7 +1252,6 @@ pub(super) async fn call(
                     e.to_string(),
                 ),
             };
-            let pass = status == crate::runtime_smoke::RuntimeSmokeStatus::Passed;
             let label = status.label().to_ascii_uppercase();
 
             let text = format!(
@@ -1263,11 +1262,7 @@ pub(super) async fn call(
                 node_id: Some(node.id.clone()),
                 node_name: Some(node.name.clone()),
                 kind: EventKind::RuntimeSmokeTested,
-                severity: if pass {
-                    EventSeverity::Info
-                } else {
-                    EventSeverity::Warning
-                },
+                severity: status.journal_severity(),
                 message: format!("Hermes autonomous smoke sweep: {} — {}", label, msg),
             });
             Json(json!({

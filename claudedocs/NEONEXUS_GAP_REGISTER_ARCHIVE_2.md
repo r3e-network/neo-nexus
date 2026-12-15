@@ -1,14 +1,27 @@
 # NeoNexus Gap Register — archive, second volume
 
 The round-by-round closure entries from the seventy-seventh through one
-hundred and nineteenth rounds, moved here verbatim from
+hundred and twentieth rounds, moved here verbatim from
 [`NEONEXUS_GAP_REGISTER.md`](NEONEXUS_GAP_REGISTER.md) so that file stays inside
 the maintenance-file line limit the source-quality gate enforces. Nothing in
 this archive is open work: the live register keeps the status table, the
-entries that are still open, and the closures from the hundred and twentieth
+entries that are still open, and the closures from the hundred and twenty-first
 round onwards. The earlier closures from the thirty-second through seventy-sixth
 rounds are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md).
+
+### Closed in the hundred and twentieth round
+
+* **A skill step the dispatcher would refuse passed validation.** Schema
+  validation only checked the JSON-schema keywords the catalogue publishes, so
+  a step could pass it and still fail at execution: `get_workspace_events` with
+  an unknown event kind label, `query_node_rpc` with a method outside the
+  read-only allowlist, and `plan_runtime_change` with neither or both of
+  `package_id` and `rollback`. `propose_skill`, `list_skills`, the instance
+  panel and the enable gate now apply those dispatcher constraints too.
+* **One test pins it**: four refused proposals followed by a valid one, plus a
+  stored row with a refused step that must list as not runnable and refuse to
+  be enabled. Reverted, the unknown-kind proposal is stored and the test fails.
 
 ### Closed in the hundred and nineteenth round
 

@@ -669,6 +669,18 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and eighty-third round
+
+* **The agent smoke sweep journalled a failed binary below the console
+  severity.** The node page and batch bar journalled a failed, timed-out or
+  blocked smoke probe at Critical and a review at Warning, while the agent
+  tool mapped every non-pass outcome to Warning, hiding a broken binary from
+  Critical alert rules. `RuntimeSmokeStatus::journal_severity` now holds the
+  single mapping and the console, batch bar and agent tool all call it.
+* **One web test pins it**: an agent `smoke_test_node` call against a node
+  whose binary is missing reports `BLOCKED` and requires its journal entry at
+  Critical. Reverted to the agent's own Info/Warning branch, the test fails.
+
 ### Closed in the hundred and eighty-second round
 
 * **Rotating a token permission could revoke a token carrying an unknown
@@ -982,16 +994,3 @@ Nothing in them is open work.
   started and running, call `shutdown_owned`, and require an error naming the
   node and that phrase while the process is no longer managed. Reverted, the
   call returns `Ok` and the test fails at `expect_err`.
-
-### Closed in the hundred and twentieth round
-
-* **A skill step the dispatcher would refuse passed validation.** Schema
-  validation only checked the JSON-schema keywords the catalogue publishes, so
-  a step could pass it and still fail at execution: `get_workspace_events` with
-  an unknown event kind label, `query_node_rpc` with a method outside the
-  read-only allowlist, and `plan_runtime_change` with neither or both of
-  `package_id` and `rollback`. `propose_skill`, `list_skills`, the instance
-  panel and the enable gate now apply those dispatcher constraints too.
-* **One test pins it**: four refused proposals followed by a valid one, plus a
-  stored row with a refused step that must list as not runnable and refuse to
-  be enabled. Reverted, the unknown-kind proposal is stored and the test fails.
