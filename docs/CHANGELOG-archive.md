@@ -371,6 +371,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   `runtime-install.json` was written, so a failed write reported a failed
   install over the new binary. The manifest now stages beside its destination
   and the previous binary is restored on failure, naming whether it was.
+- **A CLI node action that cannot be journaled no longer reports a plain
+  success.** Start, restart and stop, restart-hold and release, and the local
+  RPC query wrote their audit entry with the result discarded, so an operator
+  got a clean answer with nothing in the journal. Each now names the missing
+  entry in its answer (or on stderr for JSON output) while keeping the outcome.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

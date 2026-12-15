@@ -357,19 +357,24 @@ pub async fn export_all(State(state): State<WebState>) -> Response {
                 &paired,
                 env!("CARGO_PKG_VERSION"),
             )?;
-            let message = format!(
+            let mut message = format!(
                 "exported {} node configs ({} files) to {}",
                 export.report.node_count,
                 export.report.exported_file_count,
                 export.output_dir.display()
             );
-            let _ = state.commands.record_event(NewRuntimeEvent {
+            if let Err(error) = state.commands.record_event(NewRuntimeEvent {
                 node_id: None,
                 node_name: None,
                 kind: EventKind::ConfigExported,
                 severity: EventSeverity::Info,
                 message: message.clone(),
-            });
+            }) {
+                log::warn!("config export was not journalled: {error}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error}"
+                ));
+            }
             Ok(message)
         })();
         let flash = match outcome {

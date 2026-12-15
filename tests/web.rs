@@ -11338,6 +11338,104 @@ fn a_wallet_delete_against_an_unreadable_workspace_is_not_a_404() {
     let response = post_form_as(&http, &session, &format!("{base}/wallets/ops/delete"), "");
     assert_eq!(response.status(), 500);
 }
+/// A wallet import, wallet delete and config export still complete when the
+/// journal insert fails, but their flashes must name the missing entry.
+#[test]
+fn wallet_and_config_audit_failures_are_named_in_their_flashes() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let root = server.db_path.parent().expect("data dir");
+    let wallet_path = root.join("journal-wallet.nep6.json");
+    let wallet_json = serde_json::json!({
+        "name": "NeoNexus journal wallet",
+        "version": "3.0",
+        "scrypt": { "n": 16384, "r": 8, "p": 8 },
+        "accounts": [{
+            "address": "Nemocn5HwBYXiDarSFQ2nJnUC8gHTR2vC3",
+            "label": "journal-1",
+            "isDefault": true,
+            "lock": false,
+            "key": "6PYWB8m1bCnu5bQkRUKAwbZp2BHNvQ3BQRLbpLdTuizpyLkQPSZbtZfoxx",
+            "contract": {
+                "script": "0c21036dc4bf8f0405dcf5d12a38487b359cb4bd693357a387d74fc438ffc7757948b04156e7b327",
+                "parameters": [],
+                "deployed": false
+            }
+        }]
+    });
+    std::fs::write(
+        &wallet_path,
+        serde_json::to_string_pretty(&wallet_json).expect("json"),
+    )
+    .expect("write wallet");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block journal writes");
+    let encoded_path = html::urlencoding_lite(&wallet_path.to_string_lossy());
+    let imported = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/wallets/import"),
+        &format!("file_path={encoded_path}&id=journal-wallet&label=Journal+Wallet"),
+    );
+    assert_eq!(imported.status(), 303);
+    let location = imported.header("location").unwrap_or("");
+    assert!(
+        location.contains("imported%20successfully"),
+        "wallet import flash: {location}"
+    );
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "wallet import flash: {location}"
+    );
+    assert!(Repository::open(&server.db_path)
+        .expect("workspace")
+        .list_neo_wallet_profiles()
+        .expect("profiles")
+        .iter()
+        .any(|profile| profile.id == "journal-wallet"));
+
+    let deleted = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/wallets/journal-wallet/delete"),
+        "",
+    );
+    assert_eq!(deleted.status(), 303);
+    let location = deleted.header("location").unwrap_or("");
+    assert!(
+        location.contains("deleted%20wallet"),
+        "wallet delete flash: {location}"
+    );
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "wallet delete flash: {location}"
+    );
+    assert!(Repository::open(&server.db_path)
+        .expect("workspace")
+        .list_neo_wallet_profiles()
+        .expect("profiles")
+        .is_empty());
+
+    let exported = post_form_as(&http, &session, &format!("{base}/config/export"), "");
+    assert_eq!(exported.status(), 303);
+    let location = exported.header("location").unwrap_or("");
+    assert!(
+        location.contains("exported%20"),
+        "config export flash: {location}"
+    );
+    assert!(
+        location.contains("journal%20entry%20could%20not%20be%20recorded"),
+        "config export flash: {location}"
+    );
+}
+
 /// Plugin toggles and runtime catalogue changes still take effect when the
 /// journal cannot be written, but their flashes must name the missing entry.
 #[test]

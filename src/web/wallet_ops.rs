@@ -69,7 +69,7 @@ pub async fn import_wallet_profile(
     // afterwards, to draw the page again if the import is refused.
     let state_for_task = state.clone();
     let outcome = spawn_blocking(
-        move || -> Result<(crate::wallet::NeoWalletProfile, crate::wallet::NeoWalletValidationReport), Refusal> {
+        move || -> Result<(crate::wallet::NeoWalletProfile, crate::wallet::NeoWalletValidationReport, Option<String>), Refusal> {
         let canonical_wallet =
             canonicalize_under_data_dir(&state_for_task.data_dir, &input.file_path)?;
 
@@ -97,8 +97,10 @@ pub async fn import_wallet_profile(
             .upsert_neo_wallet_profile(&profile)
             .map_err(|error| Refusal::at(GENERAL, error))?;
 
-        // Record event immediately, before leaving the closure
-        let _ = state_for_task.commands.record_event(NewRuntimeEvent {
+        // Record event immediately, before leaving the closure. A failed write
+        // still leaves the profile imported, so the missing entry is reported
+        // beside the success rather than dropped.
+        let journal_warning = match state_for_task.commands.record_event(NewRuntimeEvent {
             node_id: None,
             node_name: None,
             kind: EventKind::NeoWalletProfileImported,
@@ -107,21 +109,29 @@ pub async fn import_wallet_profile(
                 "wallet '{}' imported ({})",
                 profile.label, profile.primary_address
             ),
-        });
+        }) {
+            Ok(_) => None,
+            Err(error) => {
+                log::warn!("wallet import was not journalled: {error}");
+                Some(format!(
+                    "the journal entry could not be recorded: {error}"
+                ))
+            }
+        };
 
-        Ok((profile, report))
+        Ok((profile, report, journal_warning))
     })
     .await;
 
     match outcome {
-        Ok(Ok((profile, report))) => {
+        Ok(Ok((profile, report, journal_warning))) => {
             let warnings: Vec<String> = report
                 .checks
                 .iter()
                 .filter(|check| check.status == crate::wallet::NeoWalletValidationStatus::Warn)
                 .map(|check| format!("{}: {}", check.label, check.message))
                 .collect();
-            let message = if warnings.is_empty() {
+            let mut message = if warnings.is_empty() {
                 format!("wallet '{}' imported successfully", profile.label)
             } else {
                 format!(
@@ -130,6 +140,9 @@ pub async fn import_wallet_profile(
                     warnings.join("; ")
                 )
             };
+            if let Some(warning) = journal_warning {
+                message.push_str(&format!(" — {warning}"));
+            }
             let flash = html::Flash::ok(message);
             Redirect::to(&flash.redirect("/wallets")).into_response()
         }
@@ -224,15 +237,20 @@ pub async fn delete_wallet_profile(
     // Execute synchronous delete (single row, small transaction).
     let flash = match state.commands.delete_neo_wallet_profile(&id) {
         Ok(()) => {
-            let message = format!("deleted wallet '{id}'");
+            let mut message = format!("deleted wallet '{id}'");
             // Record the deletion only once it has actually happened.
-            let _ = state.commands.record_event(NewRuntimeEvent {
+            if let Err(error) = state.commands.record_event(NewRuntimeEvent {
                 node_id: None,
                 node_name: None,
                 kind: EventKind::NeoWalletProfileDeleted,
                 severity: EventSeverity::Info,
                 message: message.clone(),
-            });
+            }) {
+                log::warn!("wallet deletion was not journalled: {error}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error}"
+                ));
+            }
             html::Flash::ok(message)
         }
         Err(error) => html::Flash::danger(format!("failed to delete wallet: {error}")),

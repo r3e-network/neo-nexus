@@ -514,19 +514,18 @@ Nothing in them is open work.
   PermissionDenied, NotFound and a real regular file and require the inspection
   error, the not-found wording and a successful path. Reverted, the permission
   failure says it is not a file.
-### Closed in the hundred and fifty-third round
+### Closed in the two hundred and fortieth round
 
-* **A cached snapshot whose metadata could not be read after canonicalization
-  was reported as not a file.** `FastSyncSnapshotManager::verify` asked
-  `canonical.is_file()` after resolving the cached path, which returns false for
-  a failed stat and for a removal race as well as for a directory. A shared
-  classifier now reads the metadata: a regular file proceeds, another existing
-  kind says it is not a file, NotFound says the file is no longer on disk, and
-  any other failure names the inspection error.
-* **One test pins it**: a unit test passes PermissionDenied, NotFound and a real
-  regular file to the classifier and requires the inspection error, the
-  no-longer-on-disk wording and a successful path. Reverted, the permission
-  failure says it is not a file.
+* **Wallet and config export actions swallowed a failed journal write.**
+  Importing a wallet profile, deleting one and exporting every node config
+  recorded their audit event with `let _ =`, so a refused insert still showed
+  a plain success flash with nothing in the journal. Each now logs the error
+  and appends the missing entry to its flash while keeping the completed
+  action.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  the import, delete and config export flashes all name the missing entry and
+  the profile is still imported then deleted. Reverted to the discarded write,
+  the delete flash assertion fails.
 ### Closed in the two hundred and thirty-ninth round
 
 * **CLI node actions swallowed a failed journal write.** Starting, restarting
