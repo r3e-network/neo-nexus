@@ -23506,3 +23506,27 @@ fn the_configuration_page_checks_a_signer_role_with_the_stored_duty() {
         "a signer duty without a binding must fail the drift check instead of reading as in sync: {page}"
     );
 }
+
+#[test]
+fn the_access_key_page_names_only_workspace_capabilities() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let page = get_page(&http, &session, &format!("{base}/settings/api-tokens"))
+        .into_string()
+        .expect("access key page");
+    for absent in ["CloudTrail", "IAM", "Signed Bearer", "RPC endpoints"] {
+        assert!(
+            !page.contains(absent),
+            "the page must not claim a capability or integration it does not have ({absent}): {page}"
+        );
+    }
+    assert!(
+        page.contains("Scoped Permissions")
+            && page.contains("stored SHA-256 hash")
+            && page.contains("protected workspace API endpoints")
+            && page.contains("No access keys have been generated yet."),
+        "the page should describe grants, hashing and endpoint scope accurately: {page}"
+    );
+}

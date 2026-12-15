@@ -973,3 +973,17 @@ source-quality gate enforces. Newer unreleased fixes stay in
   clamped to 500. The page now warns naming the value and what is shown
   instead, and exporting with such a limit is refused with 400.
 
+
+- **The agent configuration tool did not report identity bindings or watches.**
+  `get_node_config` showed labels, signer lease, hold and pin but not the
+  node's inspection source, identity witness or identity watch list, so a
+  copilot could not explain who verifies identity for this node. All three are
+  now returned: the source and witness report configured state, chain magic and
+  liveness, with the other instance's id and name hidden from a confined
+  credential, and identity watches list duty and fingerprint; a failed read is
+  an error and the tool description names the fields.
+- **The CLI could create API tokens only without an expiry.** `--create-api-token`
+  now accepts an optional fourth argument, a lifetime in days from 1 to 3650
+  (omitted stays permanent), sharing the console's expiry parser; an invalid
+  value refuses before any token is stored.
+

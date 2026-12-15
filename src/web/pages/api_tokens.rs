@@ -479,7 +479,7 @@ fn render_body_with_form_values(
 {head}
 <div class="cards" style="margin-bottom: 20px;">
     <div class="card"><div class="stat-label">Active Access Keys</div><div class="stat-value">{}</div><div class="stat-detail">Programmatic service credentials</div></div>
-    <div class="card"><div class="stat-label">Permission Enforcement</div><div class="stat-value" style="color: var(--jade);">Strict RBAC</div><div class="stat-detail">Signed Bearer token verification</div></div>
+    <div class="card"><div class="stat-label">Permission Enforcement</div><div class="stat-value" style="color: var(--jade);">Scoped Grants</div><div class="stat-detail">Bearer tokens checked against a stored SHA-256 hash</div></div>
     <div class="card"><div class="stat-label">Cryptographic Storage</div><div class="stat-value" style="color: var(--cyan);">SHA-256</div><div class="stat-detail">Zero raw secrets in persistent store</div></div>
 </div>
 <div class="grid" style="grid-template-columns: minmax(300px, 1fr) minmax(420px, 2fr); gap: 20px;">
@@ -490,7 +490,7 @@ fn render_body_with_form_values(
     </section>
     <section class="panel" style="padding: 18px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;">
         <h2 style="margin-top: 0; font-size: 16px;">Access Keys Inventory</h2>
-        <div class="muted" style="font-size: 12px; margin-bottom: 14px;">Existing cryptographic access credentials authorized for RPC endpoints.</div>
+        <div class="muted" style="font-size: 12px; margin-bottom: 14px;">Existing access credentials authorized for protected workspace API endpoints.</div>
         {token_table}
     </section>
 </div>"#,
@@ -623,7 +623,7 @@ fn create_token_form(values: Option<FormValues>) -> String {
     <div class="form-group">
         <label for="token-name" style="font-weight: 600; font-size: 13px; display: block; margin-bottom: 4px;">Access Key Name</label>
         <input type="text" id="token-name" name="name" value="{name}" placeholder="e.g. CI-CD-Deployer or Hermes-Autonomic" required style="width: 100%;">
-        <div class="muted" style="font-size: 11px; margin-top: 4px;">Descriptive identifier for IAM audit tracking in CloudTrail.</div>
+        <div class="muted" style="font-size: 11px; margin-top: 4px;">Shown in the access key inventory, confirmation pages and audit journal.</div>
     </div>
 
     <div class="form-group">
@@ -634,7 +634,7 @@ fn create_token_form(values: Option<FormValues>) -> String {
 
     <div class="form-group">
         <fieldset style="border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px;">
-        <legend style="font-weight: 600; font-size: 13px; padding: 0 6px;">IAM Permission Boundary Policies</legend>
+        <legend style="font-weight: 600; font-size: 13px; padding: 0 6px;">Scoped Permissions</legend>
         <div style="display: flex; flex-direction: column; gap: 8px;">
             <label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer;">
                 <input type="checkbox" name="read_fleet" value="true"{read_fleet}> <code>read_fleet</code> — every node's configuration and state, read only
@@ -646,7 +646,7 @@ fn create_token_form(values: Option<FormValues>) -> String {
                 <input type="checkbox" name="admin_all" value="true"{admin_all}> <code>admin_all</code> — everything, including starting and stopping nodes
             </label>
         </div>
-        <div class="muted" style="font-size: 11px; margin-top: 4px;">Assign least-privilege permission grants required for programmatic caller.</div>
+        <div class="muted" style="font-size: 11px; margin-top: 4px;">Assign the least-privilege grants the calling program needs.</div>
         </fieldset>
     </div>
 
@@ -664,8 +664,8 @@ fn render_token_table(tokens: &[crate::wallet::ApiToken]) -> String {
     if tokens.is_empty() {
         return html::empty_state(
             "No access keys yet",
-            "No IAM access key credentials have been generated yet. Create one above to \
-             let a program authenticate against this workspace.",
+            "No access keys have been generated yet. Create one above to let a program \
+             authenticate against this workspace.",
             r##"<a class="btn primary" href="#token-name">Create an access key</a>"##,
         );
     }
@@ -726,7 +726,7 @@ fn render_token_table(tokens: &[crate::wallet::ApiToken]) -> String {
             "Access Key ID",
             "Created",
             "Expires",
-            "Policy Grants",
+            "Grants",
             "Status",
             "Actions",
         ],

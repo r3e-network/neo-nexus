@@ -157,6 +157,18 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and seventy-second round
+
+* **The access key page still borrowed AWS service names it does not use.** The
+  form promised IAM audit tracking in CloudTrail, labelled the grants as IAM
+  permission boundary policies, called the credentials IAM access keys and
+  described bearer tokens as signed, though tokens are opaque secrets verified
+  against a stored SHA-256 hash and nothing here talks to AWS. The page now
+  names scoped permissions, verified bearer tokens and protected workspace API
+  endpoints.
+* **One web test pins it**: the page contains no CloudTrail, IAM, Signed Bearer
+  or RPC endpoint wording and states its actual scope and hashing.
+
 ### Closed in the three hundred and seventy-first round
 
 * **The CLI could not create an API token with an expiry.** --create-api-token
@@ -969,20 +981,3 @@ Nothing in them is open work.
   incident count, has extra arguments refused with -32602, and a confined
   credential sees neither the tool nor a permitted call. Dropping the fields,
   the guard or the confinement guard, the assertions fail.
-### Closed in the two hundred and ninety-seventh round
-
-* **An agent could not list the workspace nodes.** Hermes could inspect only
-  the selected node, so a copilot could not answer which instances exist,
-  what duties they carry or how the fleet is split by status. The new
-  `get_workspace_nodes` tool returns every node with its recorded duty (null
-  when none), client, version, process status, network, RPC, P2P and
-  WebSocket ports, lab magic, grouping labels, stored observation health
-  label (null when never observed), restart hold and runtime version pin,
-  with no host path; a confined credential is neither offered nor allowed to
-  call it.
-* **One web test pins it**: two created nodes are listed with a count and
-  status summary, one carries a duty, labels and ports while the other
-  reports a null duty and empty labels, extra arguments are refused with
-  -32602, and a confined credential sees neither the tool nor a permitted
-  call. Dropping the fields, the confinement guard or the argument check,
-  the assertions fail.

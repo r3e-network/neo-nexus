@@ -949,18 +949,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `ws_port` independently of HTTP RPC. The row now reports the configured
   port (or `Not configured` when none), so an operator can see the listener a
   node will open.
-- **The agent configuration tool did not report identity bindings or watches.**
-  `get_node_config` showed labels, signer lease, hold and pin but not the
-  node's inspection source, identity witness or identity watch list, so a
-  copilot could not explain who verifies identity for this node. All three are
-  now returned: the source and witness report configured state, chain magic and
-  liveness, with the other instance's id and name hidden from a confined
-  credential, and identity watches list duty and fingerprint; a failed read is
-  an error and the tool description names the fields.
-- **The CLI could create API tokens only without an expiry.** `--create-api-token`
-  now accepts an optional fourth argument, a lifetime in days from 1 to 3650
-  (omitted stays permanent), sharing the console's expiry parser; an invalid
-  value refuses before any token is stored.
+- **The access key page no longer claims AWS services that do not exist.**
+  Its form promised "IAM audit tracking in CloudTrail", labelled grants as
+  "IAM Permission Boundary Policies", called the credentials "IAM access keys"
+  and described bearer tokens as "Signed", although tokens are opaque secrets
+  verified against a stored SHA-256 hash and nothing here talks to AWS. The
+  page now names plain scoped permissions, verified bearer tokens and the
+  protected workspace API endpoints the keys actually authorize.
 
 ### Removed
 

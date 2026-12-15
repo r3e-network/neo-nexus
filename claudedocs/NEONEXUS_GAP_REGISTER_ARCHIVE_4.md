@@ -739,3 +739,20 @@ Nothing in this archive is open work; earlier closures stay in
   with -32602, and a confined credential sees neither the tool nor a
   permitted call. Dropping the tool, the quorum or the confinement guard,
   the assertions fail.
+### Closed in the two hundred and ninety-seventh round
+
+* **An agent could not list the workspace nodes.** Hermes could inspect only
+  the selected node, so a copilot could not answer which instances exist,
+  what duties they carry or how the fleet is split by status. The new
+  `get_workspace_nodes` tool returns every node with its recorded duty (null
+  when none), client, version, process status, network, RPC, P2P and
+  WebSocket ports, lab magic, grouping labels, stored observation health
+  label (null when never observed), restart hold and runtime version pin,
+  with no host path; a confined credential is neither offered nor allowed to
+  call it.
+* **One web test pins it**: two created nodes are listed with a count and
+  status summary, one carries a duty, labels and ports while the other
+  reports a null duty and empty labels, extra arguments are refused with
+  -32602, and a confined credential sees neither the tool nor a permitted
+  call. Dropping the fields, the confinement guard or the argument check,
+  the assertions fail.
