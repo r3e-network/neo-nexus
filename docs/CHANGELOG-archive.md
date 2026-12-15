@@ -79,6 +79,14 @@ limit; the newest unreleased entries stay in that file.
   listener is written. The detail page now passes the plugin state into the
   networking facts, and a disabled plugin shows the RPC port as reserved-not-
   listening and the endpoints card as reserved only.
+- **Two nodes could hold one wallet profile in the database.** The application
+  path and backup validation refused a second lease, but `node_wallets` had no
+  unique constraint, so an older workspace, a hand-edited database or a
+  restored archive could hold the same profile on two nodes — two nodes able
+  to sign with one NEP-6 key. Schema version 25 adds a unique index on
+  `wallet_profile_id`; existing workspaces with conflicting rows release the
+  lease from every claimant and journal why instead of guessing which node
+  should keep it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

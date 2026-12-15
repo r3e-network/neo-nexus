@@ -142,12 +142,14 @@ package is installed, and the caller adds what would happen to it.
 
 ### Closed in the thirty-second through one hundred and tenth rounds
 
-Those entries are kept verbatim in two archives:
+Those entries are kept verbatim in three archives:
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) holds the
-thirty-second through seventy-sixth rounds, and
+thirty-second through seventy-sixth rounds,
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md) holds the
-seventy-seventh through one hundred and tenth rounds, so this file stays
-inside the maintenance-file line limit the source-quality gate enforces.
+seventy-seventh through one hundred and twenty-third rounds, and
+[`NEONEXUS_GAP_REGISTER_ARCHIVE_3.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_3.md) holds the
+hundred and twenty-fourth round onwards, so this file stays inside the
+maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
 ### Closed in the hundred and twenty-sixth round
@@ -669,6 +671,18 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and eighty-eighth round
+
+* **An unreadable token store was reported as an invalid credential.** Bearer
+  authentication matched only `Ok(Some(token))` from `verify_token_secret`, so
+  a database read failure fell through to 401 and told API clients a valid
+  token had been rejected. The middleware now logs the error and answers 500
+  `internal server error` for a verification failure, keeping 401 for an
+  unknown or expired token.
+* **One web test pins it**: with the `api_tokens` table dropped, a request
+  presenting a Bearer token gets 500 `internal server error` rather than
+  `authentication required`. Reverted to the `if let Ok`, the test gets 401.
+
 ### Closed in the hundred and eighty-seventh round
 
 * **The database did not enforce one wallet profile per node.** The application
@@ -981,20 +995,3 @@ Nothing in them is open work.
   not exist, and a web test drops `node_samples` before posting the check and
   requires the redirected page to name `missing table node_samples`. Reverted,
   both fail.
-
-### Closed in the hundred and twenty-fourth round
-
-* **A plugin record called every failed check files missing.**
-  `PluginInstallation::is_on_disk` used `is_dir() && is_file()`, which folds
-  NotFound, a path of the wrong kind and a failed metadata read into the same
-  `false`, and the Plugins page and node configuration tab labelled all three
-  `record only — files missing`. `PluginFilesState` now separates installed,
-  missing, not the expected kind (directory or manifest) and unreadable with
-  the error text; both surfaces render that state through `label()` and keep
-  `is_on_disk()` as the installed-only predicate.
-* **One test pins it**: a unit test walks missing, directory-is-a-file,
-  manifest-is-a-directory and installed with real paths plus the pure
-  classifier for a refused read; a web test loads the Plugins page over a
-  record whose package path is a plain file and then whose manifest path is a
-  directory and requires the page to name each kind and never say files
-  missing. Reverted, the page says files missing and the test fails.

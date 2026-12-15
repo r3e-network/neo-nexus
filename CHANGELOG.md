@@ -953,15 +953,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `ws_port` independently of HTTP RPC. The row now reports the configured
   port (or `Not configured` when none), so an operator can see the listener a
   node will open.
-
-- **Two nodes could hold one wallet profile in the database.** The application
-  path and backup validation refused a second lease, but `node_wallets` had no
-  unique constraint, so an older workspace, a hand-edited database or a
-  restored archive could hold the same profile on two nodes — two nodes able
-  to sign with one NEP-6 key. Schema version 25 adds a unique index on
-  `wallet_profile_id`; existing workspaces with conflicting rows release the
-  lease from every claimant and journal why instead of guessing which node
-  should keep it.
+- **An unreadable token store was reported as an invalid credential.** Bearer
+  authentication called `verify_token_secret` and matched only `Ok(Some(token))`;
+  a database read error fell through to the ordinary 401, telling an API client
+  its credential was rejected while the workspace could not be read, which
+  could send automation rotating a valid key. The middleware now logs the
+  failure and answers 500 `internal server error` for a token verification
+  error, keeping 401 only for an unknown or expired token.
 
 ### Removed
 

@@ -516,42 +516,56 @@ async fn require_session(
             request.extensions_mut().insert(AuthIdentity::Session);
             return next.run(request).await;
         }
-        if let Ok(Some(token)) = state.workspace.verify_token_secret(&token_secret) {
-            // The token authenticates the caller; per-route `require_permission`
-            // layers then authorize the specific endpoint against its grants.
-            if is_api {
-                let identity = AuthIdentity::Token(Box::new(token));
-                // A token confined to one instance never leaves that instance's
-                // own namespace. Without this, "authenticated" was enough to
-                // reach any route that happened to carry no permission layer,
-                // so a guest agent issued to one node could read another node's
-                // logs. Deciding here rather than per route means the default
-                // for anything added later is denial.
-                if let Some(node_ids) = identity.confined_to_nodes() {
-                    let path = request.uri().path();
-                    if !node_ids
-                        .iter()
-                        .any(|node_id| api_tokens::path_is_within_node_namespace(path, node_id))
-                    {
-                        let listed = node_ids.join(", ");
-                        return (
-                            StatusCode::FORBIDDEN,
-                            format!(
-                                "this credential is scoped to instance(s) {listed} and may only address /api/nodes/<one of them>/*"
-                            ),
-                        )
-                            .into_response();
+        match state.workspace.verify_token_secret(&token_secret) {
+            Ok(Some(token)) => {
+                // The token authenticates the caller; per-route `require_permission`
+                // layers then authorize the specific endpoint against its grants.
+                if is_api {
+                    let identity = AuthIdentity::Token(Box::new(token));
+                    // A token confined to one instance never leaves that instance's
+                    // own namespace. Without this, "authenticated" was enough to
+                    // reach any route that happened to carry no permission layer,
+                    // so a guest agent issued to one node could read another node's
+                    // logs. Deciding here rather than per route means the default
+                    // for anything added later is denial.
+                    if let Some(node_ids) = identity.confined_to_nodes() {
+                        let path = request.uri().path();
+                        if !node_ids
+                            .iter()
+                            .any(|node_id| api_tokens::path_is_within_node_namespace(path, node_id))
+                        {
+                            let listed = node_ids.join(", ");
+                            return (
+                                StatusCode::FORBIDDEN,
+                                format!(
+                                    "this credential is scoped to instance(s) {listed} and may only address /api/nodes/<one of them>/*"
+                                ),
+                            )
+                                .into_response();
+                        }
                     }
+                    request.extensions_mut().insert(identity);
+                    return next.run(request).await;
                 }
-                request.extensions_mut().insert(identity);
-                return next.run(request).await;
+                // Browser routes stay session-only so their CSRF-origin proof holds.
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    "Bearer tokens are only accepted on /api/* endpoints",
+                )
+                    .into_response();
             }
-            // Browser routes stay session-only so their CSRF-origin proof holds.
-            return (
-                StatusCode::UNAUTHORIZED,
-                "Bearer tokens are only accepted on /api/* endpoints",
-            )
-                .into_response();
+            Ok(None) => {}
+            // A workspace that cannot be read did not reject the token. Reporting
+            // 401 sends a CI client to rotate a credential that may be valid while
+            // the database is unavailable, so name the server failure instead.
+            Err(error) => {
+                log::error!("failed to verify an API token: {error:#}");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    axum::Json(serde_json::json!({ "error": "internal server error" })),
+                )
+                    .into_response();
+            }
         }
     }
 

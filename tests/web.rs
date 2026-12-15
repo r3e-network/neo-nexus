@@ -16659,3 +16659,31 @@ fn details_tab_reports_websocket_port_when_http_rpc_is_disabled() {
         "a configured WebSocket port was hidden by the disabled RPC port: {page}"
     );
 }
+
+/// A workspace read failure during Bearer authentication is a server error,
+/// not proof that the presented token is invalid.
+#[test]
+fn an_unreadable_token_store_is_not_reported_as_an_invalid_token() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute_batch("DROP TABLE api_tokens;")
+        .expect("drop token table");
+    let response = into_response(
+        http.get(&format!("{base}/api/fleet"))
+            .set("authorization", "Bearer any-token")
+            .call(),
+    );
+    assert_eq!(
+        response.status(),
+        500,
+        "a token-store read failure must not be answered as an invalid credential"
+    );
+    let body = response.into_string().unwrap_or_default();
+    assert!(
+        body.contains("internal server error") && !body.contains("authentication required"),
+        "the answer must name the server error, not bare authentication required: {body}"
+    );
+}
