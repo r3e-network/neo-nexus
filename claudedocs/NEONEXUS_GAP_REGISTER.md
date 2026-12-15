@@ -61,9 +61,10 @@ is the fourth: *core capability ⇒ declared surfaces*.
   readout. Without that argument the private chain spec gate still blocks
   launch; the neox-rs `--chain` spec file remains opaque, so its chain id is not
   read.
-* **G23** — partly. WebSocket is now actually requested for Neo X geth. Peer
-  lists are still empty, `NodeConfig` still has no peer field, and reth gets no
-  WebSocket or API flags.
+* **G23** — partly. WebSocket is now actually requested for Neo X geth, and the
+  neox-rs launch plan passes the HTTP and WebSocket listeners with their API
+  namespaces. Peer lists are still empty and `NodeConfig` still has no peer
+  field.
 * **G24** — closed in the hundred and sixty-fifth round: the node security tab
   links a confirmation page and POST that copy the runtime tree beside the
   binary into the node's working directory, refuse links, missing plugin
@@ -406,19 +407,20 @@ Nothing in them is open work.
   output directory and requires an error naming the path and reason, then checks
   an occupied name still shifts to the next sequence. Reverted, the first case
   returns the base name.
-### Closed in the hundred and forty-fifth round
+### Closed in the two hundred and forty-ninth round
 
-* **A backup file whose metadata could not be read was silently skipped when
-  finding the latest workspace backup.** `latest_backup_path` asked
-  `Path::is_file()` about each directory entry, which returns false for a
-  failed stat as well as for a directory, so an unreadable newer backup fell
-  out of the scan and an older one could be offered as the latest. A shared
-  classifier now keeps regular files listed, skips directories and NotFound
-  entries, and returns any other failure with the path and reason.
-* **One test pins it**: a unit test passes a NotFound metadata and a
-  PermissionDenied metadata to the classifier and requires the skip in the
-  first case and an error naming the path and reason in the second. Reverted,
-  the permission failure is read as a skipped entry.
+* **The neox-rs config header named neither the WebSocket listener nor the API
+  namespaces.** The launch plan already passes `--http.api` and, when a ws
+  port is configured, `--ws`, `--ws.addr`, `--ws.port` and `--ws.api`, but the
+  header comment in the managed config listed only HTTP and P2P, so an operator
+  reading the file could not tell what would listen. The header now names the
+  API namespaces and the WebSocket flags exactly as the launch plan passes
+  them, and omits them when no ws port is configured. The register note that
+  G23 still lacks reth WebSocket/API flags was corrected: what remains is empty
+  peer lists and no peer field on a node.
+* **One unit test pins it**: a node with a ws port renders the ws flag and both
+  API lists, and one without renders none. Reverted to omitting the ws lines,
+  the test fails.
 ### Closed in the two hundred and forty-eighth round
 
 * **The node editor swallowed a failed journal write.** Creating or editing a

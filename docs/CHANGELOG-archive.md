@@ -416,6 +416,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   provisioning and the node page RPC console discarded their audit result, so
   a refused insert showed a plain answer. Each now keeps the completed action
   and names the missing entry in its flash or page notice.
+- **Creating or editing a node now names an audit entry it could not write.**
+  The node editor recorded `node-created` and `node-updated` with the result
+  discarded, so a refused insert still flashed that the node was added or
+  updated as a clean success. Both answers now keep the saved node and append
+  the missing journal entry to the flash beside any settings left unapplied.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

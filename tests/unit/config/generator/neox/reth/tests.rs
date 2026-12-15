@@ -65,6 +65,23 @@ fn the_header_records_the_flags_the_file_cannot_hold() {
     assert!(!text.contains("--disable-discovery"));
 }
 
+/// The header names the WebSocket listener and the API namespaces the launch
+/// plan passes when a ws port is configured, and none when it is not.
+#[test]
+fn the_header_records_the_websocket_and_api_flags_when_configured() {
+    let mut n = node(Network::Mainnet);
+    n.ws_port = Some(18334);
+    let text = reth_toml(&n, None).expect("renders");
+    assert!(text.contains("--http.api eth,net,web3,txpool"), "{text}");
+    assert!(
+        text.contains("--ws --ws.addr 127.0.0.1 --ws.port 18334"),
+        "{text}"
+    );
+    assert!(text.contains("--ws.api eth,net,web3,txpool"), "{text}");
+    let without = reth_toml(&node(Network::Mainnet), None).expect("renders");
+    assert!(!without.contains("--ws"), "{without}");
+}
+
 #[test]
 fn disabled_rpc_does_not_suggest_an_ephemeral_listener() {
     let mut n = node(Network::Testnet);

@@ -74,13 +74,22 @@ fn preamble(node: &NodeConfig) -> String {
     let http = if node.rpc_port == 0 {
         "HTTP RPC disabled in the managed launch plan".to_owned()
     } else {
-        format!("--http --http.addr 127.0.0.1 --http.port {}", node.rpc_port)
+        format!(
+            "--http --http.addr 127.0.0.1 --http.port {} --http.api eth,net,web3,txpool",
+            node.rpc_port
+        )
+    };
+    let ws = match node.ws_port.filter(|port| *port > 0) {
+        Some(port) => {
+            format!("\n#   --ws --ws.addr 127.0.0.1 --ws.port {port} --ws.api eth,net,web3,txpool")
+        }
+        None => String::new(),
     };
     format!(
         "neox-rs takes its chain, data directory and ports as flags, not as\n\
          # config keys. The launch plan passes:\n\
          #   node --chain {chain}\n\
-         #   {http}\n\
+         #   {http}{ws}\n\
          #   --port {p2p}{discovery}\n\
          # The chain spec is compiled into the client, so unlike Neo X Geth\n\
          # this node needs no genesis file.",

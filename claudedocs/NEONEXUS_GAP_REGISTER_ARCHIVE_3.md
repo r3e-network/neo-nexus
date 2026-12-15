@@ -9,6 +9,20 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and forty-fifth round
+
+* **A backup file whose metadata could not be read was silently skipped when
+  finding the latest workspace backup.** `latest_backup_path` asked
+  `Path::is_file()` about each directory entry, which returns false for a
+  failed stat as well as for a directory, so an unreadable newer backup fell
+  out of the scan and an older one could be offered as the latest. A shared
+  classifier now keeps regular files listed, skips directories and NotFound
+  entries, and returns any other failure with the path and reason.
+* **One test pins it**: a unit test passes a NotFound metadata and a
+  PermissionDenied metadata to the classifier and requires the skip in the
+  first case and an error naming the path and reason in the second. Reverted,
+  the permission failure is read as a skipped entry.
+
 ### Closed in the hundred and forty-sixth round
 
 * **A support bundle entry whose metadata could not be read was silently left
