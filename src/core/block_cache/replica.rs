@@ -248,21 +248,37 @@ impl Replica {
             "role":if self.target.node_type==NodeType::NeoRs {"auditor"} else {"observer"},"tip":self.tip,"manifest":self.manifest,"summary":self.summary()})
     }
     pub fn execute(&self, repo: &Repository) -> Result<Value> {
-        let result = self.build(repo);
-        if let Err(err) = &result {
-            let _ = repo.record_event(NewRuntimeEvent {
-                node_id: Some(self.source.id.clone()),
-                node_name: Some(self.source.name.clone()),
-                kind: EventKind::ReplicaRejected,
-                severity: EventSeverity::Warning,
-                message: format!(
+        match self.build(repo) {
+            Ok(value) => Ok(value),
+            Err(err) => {
+                let message = format!(
                     "验证副本 {} 未发布。{}",
                     self.target.name,
                     crate::redaction::redact_multiline(&err.to_string())
-                ),
-            });
+                );
+                match repo.record_event(NewRuntimeEvent {
+                    node_id: Some(self.source.id.clone()),
+                    node_name: Some(self.source.name.clone()),
+                    kind: EventKind::ReplicaRejected,
+                    severity: EventSeverity::Warning,
+                    message,
+                }) {
+                    Ok(_) => Err(err),
+                    // The replica is not published either way. Say that the
+                    // rejection itself went unrecorded instead of returning an
+                    // error that looks as though the journal entry exists.
+                    Err(write_error) => {
+                        log::warn!(
+                            "could not record the rejected verified replica {}: {write_error}",
+                            self.target.name
+                        );
+                        Err(anyhow::anyhow!(
+                            "{err}\n审计事件未能记录：验证副本未发布的记录未能写入事件日志（{write_error}）。"
+                        ))
+                    }
+                }
+            }
         }
-        result
     }
     fn build(&self, repo: &Repository) -> Result<Value> {
         RuntimePackageManager::verify_installation(&self.package)?;

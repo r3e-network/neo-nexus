@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An unreported watchdog policy read failure is retried.** When the
-  watchdog could not read its policy and the journal write for that warning
-  was also refused, the failure was marked as announced anyway, so the outage
-  went unrecorded until the policy could be read again. The entry is now
-  retried on each tick until the journal accepts it, logging each attempt.
+- **A rejected verified replica names an unrecorded rejection.** When a
+  replica build failed and the `replica-rejected` journal write was refused,
+  the refusal was discarded and the operator saw only the build error. The
+  error now keeps that reason and states that the rejection was not recorded,
+  while the replica stays unpublished either way.
 
 ### Removed
 

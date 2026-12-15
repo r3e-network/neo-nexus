@@ -257,18 +257,20 @@ Nothing in them is open work.
   and four release tests pass a directory as the sidecar manifest, the archive,
   the checksum and the detached signature and require each message to name the
   wrong kind and never call the path missing. Reverted, each fails.
-### Closed in the hundred and thirty-third round
+### Closed in the two hundred and sixtieth round
 
-* **A plugin, runtime or snapshot source that cannot be inspected was called
-  missing.** `verified_plugin_source`, the runtime and snapshot
-  `verified_source_path` helpers and both cached-snapshot checks asked
-  `canonicalize()` and folded every error into not found or no longer on disk.
-  Only NotFound keeps that wording now; any other failure says the path could
-  not be inspected and carries the reason.
-* **Five tests pin it**: domain tests pass a NUL-containing path to plugin
-  install, runtime verify, snapshot source verify, cached snapshot verify and
-  snapshot apply and require the refusal to name the failed inspection and
-  never call the path missing. Reverted, each fails.
+* **A rejected verified replica lost the record that it was rejected.** When
+  the replica build failed, the `replica-rejected` warning write was dropped
+  with `let _`, so an operator whose journal refused the insert saw only the
+  build error and could not tell the rejection was never recorded. The error
+  returned by `Replica::execute` now keeps the original refusal and appends
+  that the audit entry could not be recorded, while the replica stays
+  unpublished either way.
+* **One unit test pins it**: under a trigger rejecting `runtime_events`
+  inserts, `execute` on an installation with a missing binary names the
+  journal failure and the trigger message; after dropping the trigger the
+  same call returns the baseline error and records `replica-rejected`.
+  Dropping the write again, the naming assertion fails.
 ### Closed in the two hundred and fifty-ninth round
 
 * **A refused journal write silenced the watchdog policy outage notice.** The

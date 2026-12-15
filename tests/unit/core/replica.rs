@@ -157,3 +157,103 @@ fn supplemental_prefix_respects_creation_time_and_detects_damage() -> Result<()>
     assert_eq!(read(&db)?.checkpoints, 4);
     Ok(())
 }
+
+#[test]
+fn replica_rejection_names_a_failed_journal_write() -> Result<()> {
+    use crate::events::EventKind;
+    use crate::types::{Network, NodeConfig, NodeStatus, StorageEngine};
+    let home = tempfile::tempdir()?;
+    let repo = Repository::open(home.path().join("replica-audit.db"))?;
+    let source = NodeConfig {
+        id: "node-source".to_string(),
+        name: "source".to_string(),
+        node_type: NodeType::NeoGo,
+        network: Network::Private,
+        binary_path: home.path().join("neo-go"),
+        args: vec![],
+        runtime_version: "0.106.0".to_string(),
+        storage_engine: StorageEngine::LevelDb,
+        rpc_port: 30332,
+        p2p_port: 30333,
+        ws_port: None,
+        status: NodeStatus::Stopped,
+        pid: None,
+    };
+    let replica = Replica {
+        source,
+        target: NewNode {
+            name: "replica-target".to_string(),
+            node_type: NodeType::NeoGo,
+            network: Network::Private,
+            binary_path: home.path().join("missing-neo-go"),
+            args: vec![],
+            runtime_version: "0.106.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 30334,
+            p2p_port: 30335,
+            ws_port: None,
+        },
+        package: RuntimeInstallation {
+            package_id: "missing-package".to_string(),
+            label: "missing".to_string(),
+            node_type: NodeType::NeoGo,
+            version: "0.106.0".to_string(),
+            platform: RuntimePlatform::current(),
+            binary_path: home.path().join("missing-neo-go"),
+            sha256: "0".repeat(64),
+            signature_verified: false,
+            signer_public_key: None,
+            bytes: 0,
+            installed_at_unix: 0,
+        },
+        profile: None,
+        tip: Tip {
+            magic: 42,
+            height: 128,
+            genesis: format!("0x{:064x}", 0),
+            hash: format!("0x{:064x}", 128),
+            bytes: 1000,
+            transactions: 1,
+        },
+        manifest: Manifest {
+            backfilled_through: None,
+            checkpoints: 1,
+            cross_client: 0,
+            digest: "0".repeat(64),
+        },
+    };
+    // The build refuses a missing installation binary before touching the
+    // workspace, and that refusal is journalled as a rejected replica.
+    let baseline = replica
+        .execute(&repo)
+        .expect_err("missing installation binary is refused")
+        .to_string();
+    assert!(!baseline.is_empty());
+    let db = rusqlite::Connection::open(repo.db_path())?;
+    db.execute_batch(
+        "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+    )?;
+    let error = replica
+        .execute(&repo)
+        .expect_err("missing installation binary is refused")
+        .to_string();
+    assert!(
+        error.contains(&baseline),
+        "the refusal reason stays: {error}"
+    );
+    assert!(error.contains("审计事件未能记录"), "{error}");
+    assert!(error.contains("journal unavailable test"), "{error}");
+    db.execute_batch("DROP TRIGGER refuse_journal")?;
+    let recovered = replica
+        .execute(&repo)
+        .expect_err("missing installation binary is refused")
+        .to_string();
+    assert_eq!(recovered, baseline);
+    let recorded = repo
+        .list_recent_events(20)?
+        .iter()
+        .filter(|event| event.kind == EventKind::ReplicaRejected)
+        .count();
+    assert_eq!(recorded, 2, "baseline and the retried attempt are recorded");
+    Ok(())
+}

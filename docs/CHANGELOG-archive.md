@@ -471,6 +471,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   `api-token-created` / `api-token-deleted` entries the Web settings page
   records. Both now record their event and name a failed journal write in
   their output while keeping the created token secret or revoked token.
+- **An unreported watchdog policy read failure is retried.** When the
+  watchdog could not read its policy and the journal write for that warning
+  was also refused, the failure was marked as announced anyway, so the outage
+  went unrecorded until the policy could be read again. The entry is now
+  retried on each tick until the journal accepts it, logging each attempt.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

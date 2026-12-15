@@ -9,6 +9,19 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and thirty-third round
+
+* **A plugin, runtime or snapshot source that cannot be inspected was called
+  missing.** `verified_plugin_source`, the runtime and snapshot
+  `verified_source_path` helpers and both cached-snapshot checks asked
+  `canonicalize()` and folded every error into not found or no longer on disk.
+  Only NotFound keeps that wording now; any other failure says the path could
+  not be inspected and carries the reason.
+* **Five tests pin it**: domain tests pass a NUL-containing path to plugin
+  install, runtime verify, snapshot source verify, cached snapshot verify and
+  snapshot apply and require the refusal to name the failed inspection and
+  never call the path missing. Reverted, each fails.
+
 ### Closed in the hundred and thirty-fourth round
 
 * **A sidecar binary that cannot be inspected was called missing.** The
