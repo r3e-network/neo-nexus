@@ -125,6 +125,24 @@ FleetNode:
       description: Bound signer backend/key pair (`<backend_id>/<key_id>`)
       example: local-wallet/wallet-N123
 
+    signer_backend_loaded:
+      type: boolean
+      nullable: true
+      description: Whether the bound signer backend is loaded in this workbench, or null when no signer is bound
+      example: true
+
+    signer_backend_label:
+      type: string
+      nullable: true
+      description: Loaded label of the bound signer backend, or null when unbound or not loaded
+      example: local-wallet
+
+    signer_backend_kind:
+      type: string
+      nullable: true
+      description: Loaded backend kind of the bound signer backend, or null when unbound or not loaded
+      example: local-wallet
+
     hermes_connected:
       type: boolean
       description: Whether a guest Hermes agent heartbeat is active
@@ -210,6 +228,9 @@ FleetPayload:
           rpc_port: 10332
           rpc_health: healthy
           signer_binding: local-wallet/wallet-N123
+          signer_backend_loaded: true
+          signer_backend_label: Local encrypted wallet
+          signer_backend_kind: local-wallet
           hermes_connected: false
           labels:
             environment: production

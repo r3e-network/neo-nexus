@@ -155,6 +155,19 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and seventy-seventh round
+
+* **The fleet API could not tell whether a bound signer backend was loaded.**
+  `/api/fleet` exposed only the `backend/key` binding, so a monitor polling
+  the inventory saw a removed or replaced backend as an ordinary binding. Each
+  fleet node now carries `signer_backend_loaded`, `signer_backend_label` and
+  `signer_backend_kind` read from the current console registry (all null when
+  unbound), and the OpenAPI schema, examples and agent API reference name
+  them.
+* **One web test pins it**: a node bound to a loaded local signer reports true,
+  label and kind on the fleet endpoint, then reports false with null label and
+  kind after the registry reloads a different backend. Hardcoding loaded true,
+  the assertion fails.
 ### Closed in the two hundred and seventy-sixth round
 
 * **The console could add and remove signer backends but not choose the
@@ -981,15 +994,3 @@ Nothing in them is open work.
 * **One web test pins it**: asking for 500 lines returns log output and asking
   for 501 is refused with the 1 to 500 range. Reverted to the 200 bound, the
   test fails.
-
-### Closed in the two hundred and ninth round
-
-* **The console journal command was fixed at twenty entries.** The assistant
-  read twenty events with no count argument while the agent tool accepted 1 to
-  100, so the newest entry an operator needed could be cut off. The command
-  and its journal and English spellings now take the same 1 to 100 bound,
-  refuse anything outside it with the range named, and the command help lists
-  the counted form.
-* **One web test pins it**: with 25 events the default shows the newest twenty,
-  an explicit `事件记录 100` reaches the oldest, and `事件记录 101` is refused
-  with the range. Reverted to a fixed twenty, the test fails.

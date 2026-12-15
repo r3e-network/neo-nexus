@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A kept assistant confirmation no longer reads as spent.** After a mistyped
-  fee or approval the plan is put back, but the refusal page still said the
-  confirmation had expired and the restore check could not tell whether it was
-  kept. The page now states the confirmation stays valid only when the flow was
-  actually restored, and names why when it could not be.
+- **The fleet API says whether a bound signer backend is loaded.** Each node
+  carried only the `backend/key` binding, so a monitor could not tell a usable
+  binding from one whose backend was removed or replaced until signing failed.
+  Fleet nodes now also carry `signer_backend_loaded`, label and kind from the
+  live registry, and both OpenAPI and agent API docs describe them.
 
 ### Removed
 

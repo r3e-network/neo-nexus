@@ -218,3 +218,15 @@ Nothing in this archive is open work; earlier closures stay in
 * **One web test pins it**: after five recorded lifecycle events the status
   reports `5/5`, and dropping the journal table reports unknown rather than
   `0/5`. Reverted to no budget line, the test fails.
+
+### Closed in the two hundred and ninth round
+
+* **The console journal command was fixed at twenty entries.** The assistant
+  read twenty events with no count argument while the agent tool accepted 1 to
+  100, so the newest entry an operator needed could be cut off. The command
+  and its journal and English spellings now take the same 1 to 100 bound,
+  refuse anything outside it with the range named, and the command help lists
+  the counted form.
+* **One web test pins it**: with 25 events the default shows the newest twenty,
+  an explicit `事件记录 100` reaches the oldest, and `事件记录 101` is refused
+  with the range. Reverted to a fixed twenty, the test fails.

@@ -18758,6 +18758,25 @@ fn agent_configuration_reports_whether_the_bound_signer_backend_is_loaded() {
         )
         .expect("agent token")
         .1;
+    let session = signed_in(&http, base);
+    let fleet_row = || {
+        let body = get_page(&http, &session, &format!("{base}/api/fleet"))
+            .into_string()
+            .expect("fleet answer");
+        let fleet: serde_json::Value = serde_json::from_str(&body).expect("fleet json");
+        fleet["nodes"]
+            .as_array()
+            .expect("fleet nodes")
+            .iter()
+            .find(|row| row["id"] == node_id)
+            .cloned()
+            .expect("this node in the fleet")
+    };
+    let loaded = fleet_row();
+    assert_eq!(loaded["signer_binding"], format!("local-signer/{key}"));
+    assert_eq!(loaded["signer_backend_loaded"], true, "{loaded}");
+    assert_eq!(loaded["signer_backend_label"], "Local signer", "{loaded}");
+    assert_eq!(loaded["signer_backend_kind"], "local-signer", "{loaded}");
 
     let call =
         r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_node_config"}}"#;
@@ -18800,6 +18819,19 @@ fn agent_configuration_reports_whether_the_bound_signer_backend_is_loaded() {
         lease["signing_capabilities"],
         serde_json::Value::Null,
         "{lease}"
+    );
+    let missing = fleet_row();
+    assert_eq!(missing["signer_binding"], format!("local-signer/{key}"));
+    assert_eq!(missing["signer_backend_loaded"], false, "{missing}");
+    assert_eq!(
+        missing["signer_backend_label"],
+        serde_json::Value::Null,
+        "{missing}"
+    );
+    assert_eq!(
+        missing["signer_backend_kind"],
+        serde_json::Value::Null,
+        "{missing}"
     );
 }
 

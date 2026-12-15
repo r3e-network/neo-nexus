@@ -91,6 +91,9 @@ paths:
                     rpc_port: 10332
                     rpc_health: healthy
                     signer_binding: local-wallet/wallet-N123
+                    signer_backend_loaded: true
+                    signer_backend_label: Local encrypted wallet
+                    signer_backend_kind: local-wallet
                     hermes_connected: false
                   - id: testnet-seeder-02
                     name: Testnet Beta
@@ -103,6 +106,9 @@ paths:
                     rpc_port: 20332
                     rpc_health: unreachable
                     signer_binding: null
+                    signer_backend_loaded: null
+                    signer_backend_label: null
+                    signer_backend_kind: null
                     hermes_connected: false
         
         "401":

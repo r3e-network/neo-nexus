@@ -540,6 +540,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   and fee, so one typo forced a fresh preview. Validation now runs before any
   signer is asked; a refused plan is put back with the reason on the page,
   while an actual sign or submit failure still spends it.
+- **A kept assistant confirmation no longer reads as spent.** After a mistyped
+  fee or approval the plan is put back, but the refusal page still said the
+  confirmation had expired and the restore check could not tell whether it was
+  kept. The page now states the confirmation stays valid only when the flow was
+  actually restored, and names why when it could not be.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

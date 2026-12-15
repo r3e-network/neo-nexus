@@ -134,6 +134,9 @@ pub struct FleetNode {
     pub rpc_health: String,
     pub wallet_binding: Option<String>,
     pub signer_binding: Option<String>,
+    pub signer_backend_loaded: Option<bool>,
+    pub signer_backend_label: Option<String>,
+    pub signer_backend_kind: Option<&'static str>,
     pub hermes_connected: bool,
     pub labels: FleetLabels,
     pub restart_hold: Option<FleetRestartHold>,
@@ -188,6 +191,7 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64;
+    let signer_registry = state.custody().registry();
     match Fleet::load(&state.workspace) {
         Ok(fleet) => Json(FleetPayload {
             nodes: fleet
@@ -213,10 +217,18 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                         "observer" => "2 vCPU · 8 GB RAM · 500 GB SSD",
                         _ => "General Purpose VM",
                     };
-                    let signer = all_signers
+                    let binding = all_signers
                         .iter()
                         .find(|(nid, _)| nid == &row.node.id)
-                        .map(|(_, b)| format!("{}/{}", b.backend_id, b.key_id));
+                        .map(|(_, binding)| binding);
+                    let signer =
+                        binding.map(|binding| format!("{}/{}", binding.backend_id, binding.key_id));
+                    let backend = binding
+                        .and_then(|binding| signer_registry.backend(&binding.backend_id).ok());
+                    let signer_backend_loaded = binding.map(|_| backend.is_some());
+                    let signer_backend_label =
+                        backend.map(|backend| backend.profile().label.clone());
+                    let signer_backend_kind = backend.map(|backend| backend.profile().kind.slug());
                     let wallet_binding = all_wallets.get(&row.node.id).cloned();
                     let hermes_connected = all_hermes
                         .iter()
@@ -251,6 +263,9 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                         rpc_health: row.rpc_health.clone(),
                         wallet_binding,
                         signer_binding: signer,
+                        signer_backend_loaded,
+                        signer_backend_label,
+                        signer_backend_kind,
                         hermes_connected,
                         labels: FleetLabels::from(labels),
                         restart_hold,
