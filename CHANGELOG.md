@@ -947,14 +947,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a quiet node. Both now record the refused tool and the reason under the kind
   the breaker already uses, with the hold reason redacted exactly as the
   answer redacts it.
-- **An agent smoke failure was journalled below the console severity.** The
-  console and batch smoke sweeps journal `Review` at Warning and a failed,
-  timed-out or blocked probe at Critical, while the agent's `smoke_test_node`
-  mapped every non-pass outcome to Warning — so a binary the agent found
-  missing or broken did not reach alert rules keyed to Critical. The mapping
-  now lives on `RuntimeSmokeStatus::journal_severity` and is called by the
-  node page, the batch bar and the agent tool; a test pins the agent answer at
-  Critical.
+- **The health tab re-read the restart hold and restored quarantine after the
+  page had already loaded them.** Both panels opened their own SQLite
+  connection and folded a failed read into no panel, so a transient failure on
+  the second read hid a held watchdog or a restored launch command the page
+  had just confirmed. The detail page now passes the loaded hold and quarantine
+  spec into `HealthTabFacts`; the panels render from that one read, saving two
+  connections per page render.
 
 ### Removed
 

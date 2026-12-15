@@ -669,6 +669,17 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and eighty-fourth round
+
+* **The health tab re-read restart hold and restored quarantine state.** Both
+  panels opened SQLite again and folded a read failure into an absent panel,
+  so a race could hide a held watchdog or a restored launch command the detail
+  page had already loaded. The page passes the loaded facts into
+  `HealthTabFacts`, and the panels render from that single read.
+* **One web test pins it**: a stopped node with a held restart and a restored
+  launch command renders both panels and the launch command, then shows the
+  hold control after release. Reverted to passing no facts, the test fails.
+
 ### Closed in the hundred and eighty-third round
 
 * **The agent smoke sweep journalled a failed binary below the console
@@ -980,17 +991,3 @@ Nothing in them is open work.
   and distinct P2P ports, validate the snapshot (expecting two nodes counted)
   and import it into a fresh repository (expecting both restored). Reverted,
   validation fails with `duplicate backup node port 0`.
-
-### Closed in the hundred and twenty-first round
-
-* **A shutdown that could not read a node row reported success.**
-  `shutdown_owned` stops each process only this workbench owns and then reads
-  the node row to settle it to `Stopped` only when the row still names that
-  generation. The read was an `else if let Ok(node)`, so a failed read left
-  the failure list empty and shutdown returned clean while the row could keep
-  saying the node runs. It is now a `match` whose `Err` arm records
-  `could not read the node to settle its stopped process` against the node id.
-* **One test pins it**: drop the `nodes` table after an owned process is
-  started and running, call `shutdown_owned`, and require an error naming the
-  node and that phrase while the process is no longer managed. Reverted, the
-  call returns `Ok` and the test fails at `expect_err`.

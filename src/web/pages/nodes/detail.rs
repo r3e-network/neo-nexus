@@ -666,11 +666,10 @@ fn render_detail(
         .load_hermes_agent(&node.id)?
         .unwrap_or_else(|| crate::agents::HermesAgentAssociation::unenrolled(&node.id));
     let role = state.workspace.load_node_role(&node.id)?;
-    let restart_held = state.workspace.node_restart_hold(&node.id)?.is_some();
-    let quarantined = state
-        .workspace
-        .quarantined_runtime_spec(&node.id)?
-        .is_some();
+    let restart_hold = state.workspace.node_restart_hold(&node.id)?;
+    let quarantine = state.workspace.quarantined_runtime_spec(&node.id)?;
+    let restart_held = restart_hold.is_some();
+    let quarantined = quarantine.is_some();
 
     let repo = state.engine_state().repository;
     let labs = repo.lab_groups()?;
@@ -717,6 +716,8 @@ fn render_detail(
             view: chain.as_ref(),
             timeline: &timeline,
             assoc: &assoc,
+            restart_hold: restart_hold.as_ref(),
+            quarantine: quarantine.as_ref(),
             now,
         },
     );

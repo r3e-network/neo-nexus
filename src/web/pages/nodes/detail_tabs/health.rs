@@ -33,6 +33,8 @@ pub struct HealthTabFacts<'a> {
     pub view: Option<&'a NodeChainView>,
     pub timeline: &'a [HealthTransition],
     pub assoc: &'a HermesAgentAssociation,
+    pub restart_hold: Option<&'a (u64, String)>,
+    pub quarantine: Option<&'a crate::repository::QuarantinedRuntimeSpec>,
     pub now: i64,
 }
 
@@ -47,6 +49,8 @@ pub fn render_tab_health(
         view,
         timeline,
         assoc,
+        restart_hold,
+        quarantine,
         now,
     } = *facts;
     let now_unix = now.max(0) as u64;
@@ -196,8 +200,8 @@ pub fn render_tab_health(
   <a href="/logs?node={enc_id}" class="btn small">Read the log</a>
 </div>
 </div>"#,
-        quarantine = quarantine_panel(state, node),
-        restart_hold = restart_hold_panel(state, node),
+        quarantine = quarantine_panel(node, quarantine),
+        restart_hold = restart_hold_panel(node, restart_hold),
         process_badge = html::status_badge(node.status.label()),
         process_line = html::escape(&process_line(node)),
         timeline = chain_view::timeline(timeline, now_unix),
@@ -212,8 +216,11 @@ pub fn render_tab_health(
 /// `WorkspaceQueries`, and read only by the backup exporter, so the operator
 /// retyped argv the database was already holding. The word "quarantine"
 /// appeared nowhere in `src/web/`, and the preflight message named a CLI flag.
-fn quarantine_panel(state: &WebState, node: &NodeConfig) -> String {
-    let Ok(Some(held)) = state.workspace.quarantined_runtime_spec(&node.id) else {
+fn quarantine_panel(
+    node: &NodeConfig,
+    held: Option<&crate::repository::QuarantinedRuntimeSpec>,
+) -> String {
+    let Some(held) = held else {
         return String::new();
     };
     let enc_id = html::urlencoding_lite(&node.id);
@@ -242,8 +249,7 @@ fn quarantine_panel(state: &WebState, node: &NodeConfig) -> String {
 /// watchdog relaunching *this* node meant disabling automatic restart for the
 /// whole fleet — on a page this one does not link to, and with every other node
 /// left unsupervised until someone remembered to undo it.
-fn restart_hold_panel(state: &WebState, node: &NodeConfig) -> String {
-    let held = state.workspace.node_restart_hold(&node.id).ok().flatten();
+fn restart_hold_panel(node: &NodeConfig, held: Option<&(u64, String)>) -> String {
     let enc_id = html::urlencoding_lite(&node.id);
     match held {
         Some((at, reason)) => format!(
@@ -254,7 +260,7 @@ fn restart_hold_panel(state: &WebState, node: &NodeConfig) -> String {
   <form method="post" action="/nodes/{enc_id}/restart-hold" style="margin-top: 8px;"><input type="hidden" name="hold" value="no"><button type="submit" class="btn small">Let the watchdog manage it again</button>{pending}</form>
 </div>"#,
             when = html::escape(&crate::web::time::relative(
-                at,
+                *at,
                 crate::web::time::now_unix()
             )),
             because = if reason.trim().is_empty() {

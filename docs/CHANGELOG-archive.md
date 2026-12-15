@@ -57,6 +57,14 @@ limit; the newest unreleased entries stay in that file.
   was revoked instead of reported as retained. Rotation now compares the raw
   stored grants and counts any unrecognised grant as broader; reading and
   authentication still ignore unknown variants rather than failing the token.
+- **An agent smoke failure was journalled below the console severity.** The
+  console and batch smoke sweeps journal `Review` at Warning and a failed,
+  timed-out or blocked probe at Critical, while the agent's `smoke_test_node`
+  mapped every non-pass outcome to Warning — so a binary the agent found
+  missing or broken did not reach alert rules keyed to Critical. The mapping
+  now lives on `RuntimeSmokeStatus::journal_severity` and is called by the
+  node page, the batch bar and the agent tool; a test pins the agent answer at
+  Critical.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

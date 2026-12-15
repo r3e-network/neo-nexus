@@ -1,7 +1,7 @@
 # NeoNexus Gap Register — archive, second volume
 
 The round-by-round closure entries from the seventy-seventh through one
-hundred and twentieth rounds, moved here verbatim from
+hundred and twenty-first rounds, moved here verbatim from
 [`NEONEXUS_GAP_REGISTER.md`](NEONEXUS_GAP_REGISTER.md) so that file stays inside
 the maintenance-file line limit the source-quality gate enforces. Nothing in
 this archive is open work: the live register keeps the status table, the
@@ -9,6 +9,20 @@ entries that are still open, and the closures from the hundred and twenty-first
 round onwards. The earlier closures from the thirty-second through seventy-sixth
 rounds are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md).
+
+### Closed in the hundred and twenty-first round
+
+* **A shutdown that could not read a node row reported success.**
+  `shutdown_owned` stops each process only this workbench owns and then reads
+  the node row to settle it to `Stopped` only when the row still names that
+  generation. The read was an `else if let Ok(node)`, so a failed read left
+  the failure list empty and shutdown returned clean while the row could keep
+  saying the node runs. It is now a `match` whose `Err` arm records
+  `could not read the node to settle its stopped process` against the node id.
+* **One test pins it**: drop the `nodes` table after an owned process is
+  started and running, call `shutdown_owned`, and require an error naming the
+  node and that phrase while the process is no longer managed. Reverted, the
+  call returns `Ok` and the test fails at `expect_err`.
 
 ### Closed in the hundred and twentieth round
 

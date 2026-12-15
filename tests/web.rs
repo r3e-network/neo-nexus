@@ -16497,3 +16497,61 @@ fn an_agent_smoke_failure_is_journalled_at_critical_severity_like_the_console() 
         "an agent smoke failure must alert like the console: {body}"
     );
 }
+
+/// The health tab renders the restart hold and restored-launch quarantine from
+/// the facts the page already loaded, without a second read that could hide
+/// either panel on a race.
+#[test]
+fn health_tab_renders_restart_hold_and_restored_quarantine_from_loaded_facts() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "held-restored".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: vec!["--verbose".to_string()],
+            runtime_version: "0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 33232,
+            p2p_port: 33233,
+            ws_port: None,
+        })
+        .expect("node");
+    repository
+        .hold_node_restarts(&node.id, "maintenance window", 1_700_000_000)
+        .expect("hold restarts");
+    repository
+        .restore_node_with_plugins(&node, &[])
+        .expect("restore quarantines the launch command");
+
+    let page = get_page(&http, &session, &format!("{base}/nodes/{}", node.id))
+        .into_string()
+        .expect("detail page");
+    assert!(
+        page.contains("This node was restored from a backup and cannot start yet")
+            && page.contains("./neo-node --verbose"),
+        "the quarantine panel must show the stored launch command: {page}"
+    );
+    assert!(
+        page.contains("Automatic restart is held for this node")
+            && page.contains("maintenance window"),
+        "the restart hold panel must show the stored reason: {page}"
+    );
+
+    repository
+        .release_node_restarts(&node.id)
+        .expect("release restarts");
+    let page = get_page(&http, &session, &format!("{base}/nodes/{}", node.id))
+        .into_string()
+        .expect("detail page after release");
+    assert!(
+        !page.contains("Automatic restart is held for this node")
+            && page.contains("Hold automatic restart for this node"),
+        "releasing the hold must show the hold control again: {page}"
+    );
+}
