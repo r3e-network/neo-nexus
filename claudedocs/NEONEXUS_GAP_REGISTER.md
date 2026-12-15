@@ -155,6 +155,22 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and ninth round
+
+* **An agent could not read background job progress.** Runtime installs and
+  other long work reported stage and outcome only through the jobs page and
+  GET /api/jobs, so a copilot asked to wait for an install could not tell
+  whether it was running, stuck or failed. `get_workspace_jobs` now returns
+  the same job list newest first with id, lane, description, status, detail,
+  progress counts/percent/summary and timestamps plus status counts;
+  reading starts nothing and a confined credential is neither offered nor
+  allowed to call it.
+* **One web test pins it**: a held job reports running with its stage, count,
+  percent and summary, then after release reports done with its detail and
+  finish time and updated counts, extra arguments are refused with -32602,
+  and a confined credential sees neither the tool nor a permitted call.
+  Dropping the progress fields, counts or confinement guard fails the
+  assertions.
 ### Closed in the three hundred and eighth round
 
 * **A listed backup archive had to be typed back in to check it.** The
@@ -972,17 +988,3 @@ Nothing in them is open work.
   the export still returns the JSON archive with the warning header and the
   release verification still reports what it found beside the notice. Removed
   from the export response, the header assertion fails.
-### Closed in the two hundred and forty-ninth round
-
-* **The neox-rs config header named neither the WebSocket listener nor the API
-  namespaces.** The launch plan already passes `--http.api` and, when a ws
-  port is configured, `--ws`, `--ws.addr`, `--ws.port` and `--ws.api`, but the
-  header comment in the managed config listed only HTTP and P2P, so an operator
-  reading the file could not tell what would listen. The header now names the
-  API namespaces and the WebSocket flags exactly as the launch plan passes
-  them, and omits them when no ws port is configured. The register note that
-  G23 still lacks reth WebSocket/API flags was corrected: what remains is empty
-  peer lists and no peer field on a node.
-* **One unit test pins it**: a node with a ws port renders the ws flag and both
-  API lists, and one without renders none. Reverted to omitting the ws lines,
-  the test fails.

@@ -707,3 +707,18 @@ Nothing in this archive is open work; earlier closures stay in
   the create and edit forms still save the node and its port change and both
   flashes name the missing entry. Reverted to returning nothing from the
   journal helper, the create flash assertion fails.
+
+### Closed in the two hundred and forty-ninth round
+
+* **The neox-rs config header named neither the WebSocket listener nor the API
+  namespaces.** The launch plan already passes `--http.api` and, when a ws
+  port is configured, `--ws`, `--ws.addr`, `--ws.port` and `--ws.api`, but the
+  header comment in the managed config listed only HTTP and P2P, so an operator
+  reading the file could not tell what would listen. The header now names the
+  API namespaces and the WebSocket flags exactly as the launch plan passes
+  them, and omits them when no ws port is configured. The register note that
+  G23 still lacks reth WebSocket/API flags was corrected: what remains is empty
+  peer lists and no peer field on a node.
+* **One unit test pins it**: a node with a ws port renders the ws flag and both
+  API lists, and one without renders none. Reverted to omitting the ws lines,
+  the test fails.

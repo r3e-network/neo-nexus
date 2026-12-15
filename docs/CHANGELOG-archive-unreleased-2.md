@@ -595,3 +595,10 @@ source-quality gate enforces. Newer unreleased fixes stay in
   now one step per node, held from before the count is read until the action has
   finished. Nodes never wait on each other and the read-only tools never take
   the lock.
+- **A failed check stays failed when its output is piped into a reader that
+  closes early.** A write failure on stdout exited 0 whatever the command had
+  concluded, so `neo-nexus --fleet-health … | head` reported success for a fleet
+  that needed attention. The exit code now belongs to the command.
+- **A busy database no longer blocks starting, stopping or restarting a node
+  from the browser.** The external-process sweep held the supervisor lock across
+  its database read on every tick; the read now happens before the lock is taken.

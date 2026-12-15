@@ -752,6 +752,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   by hand. It now lists completed backup archives newest first with size and
   modification time, says when the directory has none yet, and reports an
   unreadable listing as an error rather than as an empty directory.
+- **A listed backup archive can now be checked without retyping its path.**
+  The backup page lists the archives in its export directory, and each row
+  now has a Check archive form that submits the exact listed path to the
+  existing read-only validation route, so the archive can be checked before
+  any restore review starts.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -983,13 +988,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   security tab read a failure to resolve a validator key as "this lab member does
   not sign blocks". The tab, the banner and the health tab now say the signing
   identity could not be read and that the stored lab profile has to be fixed.
-- **A failed check stays failed when its output is piped into a reader that
-  closes early.** A write failure on stdout exited 0 whatever the command had
-  concluded, so `neo-nexus --fleet-health … | head` reported success for a fleet
-  that needed attention. The exit code now belongs to the command.
-- **A busy database no longer blocks starting, stopping or restarting a node
-  from the browser.** The external-process sweep held the supervisor lock across
-  its database read on every tick; the read now happens before the lock is taken.
 
 ## Released versions
 

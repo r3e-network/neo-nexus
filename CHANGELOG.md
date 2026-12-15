@@ -957,11 +957,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A listed backup archive can now be checked without retyping its path.**
-  The backup page lists the archives in its export directory, and each row
-  now has a Check archive form that submits the exact listed path to the
-  existing read-only validation route, so the archive can be checked before
-  any restore review starts.
+- **An agent could not read background job progress.** Runtime installs and
+  other long work reported their stage and outcome only through the jobs
+  page and GET /api/jobs, so a copilot asked to wait for an install could
+  not tell whether it was running, stuck or failed. The new
+  `get_workspace_jobs` tool returns the same job list newest first with
+  stage, counts, percent, result or failure detail and status counts;
+  reading starts nothing, extra arguments are refused and a confined
+  credential is neither offered nor allowed to call it.
 
 ### Removed
 

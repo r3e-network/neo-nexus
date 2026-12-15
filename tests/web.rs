@@ -21069,3 +21069,135 @@ fn backup_page_lists_written_archives_and_skips_other_files() {
         "the restore form and both archive check forms post to the import route: {page}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_workspace_background_jobs() {
+    use std::sync::mpsc;
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let node_id = create_node(&server.db_path, "Jobs Node", 20332);
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let job = server
+        .state
+        .jobs
+        .submit(
+            "tool-lane",
+            "Inspect background work".to_string(),
+            move |reporter| {
+                reporter.stage("fetching");
+                reporter.count(1, Some(4), "downloaded");
+                let _ = started_tx.send(());
+                let _ = release_rx.recv();
+                Ok("finished detail".to_string())
+            },
+        )
+        .expect("job lane");
+    started_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("worker started");
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-jobs-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-jobs-reader",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_workspace_jobs","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_workspace_jobs"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let running = &envelope["result"]["structuredContent"];
+    assert_eq!(running["job_count"], 1, "{running}");
+    assert_eq!(running["running"], 1, "{running}");
+    assert_eq!(running["succeeded"], 0, "{running}");
+    assert_eq!(running["failed"], 0, "{running}");
+    let row = &running["jobs"][0];
+    assert_eq!(row["id"], job.id.as_str(), "{running}");
+    assert_eq!(row["lane"], "tool-lane", "{running}");
+    assert_eq!(row["description"], "Inspect background work", "{running}");
+    assert_eq!(row["status"], "running", "{running}");
+    assert_eq!(row["detail"], "", "{running}");
+    assert_eq!(row["progress"]["stage"], "downloaded", "{running}");
+    assert_eq!(row["progress"]["completed"], 1, "{running}");
+    assert_eq!(row["progress"]["total"], 4, "{running}");
+    assert_eq!(row["progress"]["percent"], 25, "{running}");
+    assert_eq!(
+        row["progress"]["summary"], "downloaded (1/4, 25%)",
+        "{running}"
+    );
+    assert!(row["finished_at_unix"].is_null(), "{running}");
+    release_tx.send(()).expect("release worker");
+    let mut settled = false;
+    for _ in 0..100 {
+        if !server.state.jobs.is_busy("tool-lane") {
+            settled = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(settled, "job did not finish");
+    let (status, body) = call(&wide_secret, 3, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let finished = &envelope["result"]["structuredContent"];
+    assert_eq!(finished["job_count"], 1, "{finished}");
+    assert_eq!(finished["running"], 0, "{finished}");
+    assert_eq!(finished["succeeded"], 1, "{finished}");
+    assert_eq!(finished["failed"], 0, "{finished}");
+    assert_eq!(finished["jobs"][0]["status"], "done", "{finished}");
+    assert_eq!(
+        finished["jobs"][0]["detail"], "finished detail",
+        "{finished}"
+    );
+    assert!(finished["jobs"][0]["progress"].is_null(), "{finished}");
+    assert!(
+        finished["jobs"][0]["finished_at_unix"].is_number(),
+        "{finished}"
+    );
+    let (status, refused_arguments) = call(&wide_secret, 4, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_workspace_jobs"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 6, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("reads the workspace background jobs and progress"),
+        "{confined_call}"
+    );
+}

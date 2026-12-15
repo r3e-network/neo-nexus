@@ -370,6 +370,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_workspace_jobs",
+            "description": "Read workspace background jobs newest first with id, lane, description, status (running, done or failed), result or failure detail, progress stage, counts, percent and summary while running, and start and finish times, plus counts by status. Returns what GET /api/jobs returns; reading does not start, stop or change a job. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -3431,6 +3436,86 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_workspace_jobs" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_workspace_jobs").unwrap_or(
+                                    "reads the workspace background jobs and progress"
+                                )
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let state_for_task = state.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let jobs = state_for_task.jobs.recent();
+                let payload = super::jobs::JobListPayload::from_jobs(&jobs);
+                let mut running = 0usize;
+                let mut succeeded = 0usize;
+                let mut failed = 0usize;
+                for job in &payload.jobs {
+                    match job.status.as_str() {
+                        "running" => running += 1,
+                        "done" => succeeded += 1,
+                        "failed" => failed += 1,
+                        _ => {}
+                    }
+                }
+                Ok(json!({
+                    "job_count": payload.jobs.len(),
+                    "running": running,
+                    "succeeded": succeeded,
+                    "failed": failed,
+                    "jobs": serde_json::to_value(&payload.jobs)?,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the workspace background jobs", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "workspace jobs task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -3632,6 +3717,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
             "lists every fast-sync snapshot and cached file state in the workspace"
         }
         "get_workspace_backups" => "lists workspace backup archives written on this host",
+        "get_workspace_jobs" => "reads the workspace background jobs and progress",
         _ => return None,
     })
 }
