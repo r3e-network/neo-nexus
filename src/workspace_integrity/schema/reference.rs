@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, Result};
 use rusqlite::Connection;
 
+use crate::workspace_integrity::IndexSpec;
+
 /// The tables and indexes a workspace this build creates will have.
 pub(in crate::workspace_integrity) struct ReferenceSchema {
     /// Table name → its columns.
@@ -31,7 +33,7 @@ pub(in crate::workspace_integrity) struct ReferenceSchema {
     /// definitions rather than something a migration can forget.
     pub(in crate::workspace_integrity) indexes: BTreeMap<String, BTreeSet<String>>,
     /// `(table, index)` → `(unique, ordered columns)`.
-    pub(in crate::workspace_integrity) index_specs: BTreeMap<(String, String), (bool, Vec<String>)>,
+    pub(in crate::workspace_integrity) index_specs: BTreeMap<(String, String), IndexSpec>,
 }
 
 impl ReferenceSchema {
@@ -61,7 +63,7 @@ impl ReferenceSchema {
         }
 
         let mut indexes: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let mut index_specs: BTreeMap<(String, String), (bool, Vec<String>)> = BTreeMap::new();
+        let mut index_specs: BTreeMap<(String, String), IndexSpec> = BTreeMap::new();
         let mut statement = connection.prepare(
             "SELECT name, tbl_name FROM sqlite_master
              WHERE type = 'index' AND name NOT LIKE 'sqlite_autoindex_%'",

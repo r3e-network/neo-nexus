@@ -9,9 +9,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
-use crate::workspace_integrity::{RequiredIndexCheck, RequiredTableCheck};
+use crate::workspace_integrity::{IndexSpec, RequiredIndexCheck, RequiredTableCheck};
 
 use super::super::schema::ReferenceSchema;
 use super::sqlite;
@@ -77,10 +77,14 @@ fn table_columns(connection: &Connection, table: &str) -> Result<BTreeSet<String
     Ok(columns.into_iter().collect())
 }
 
+/// What defines a named index: uniqueness, ordered columns, and the stored
+/// definition SQL. The SQL is part of the spec because a partial index's
+/// `WHERE` predicate or an expression column decides what rows it constrains;
+/// the same name and column list without the predicate is a different index.
 pub(in crate::workspace_integrity) fn table_index_specs(
     connection: &Connection,
     table: &str,
-) -> Result<BTreeMap<String, (bool, Vec<String>)>> {
+) -> Result<BTreeMap<String, IndexSpec>> {
     let mut statement =
         connection.prepare(&format!("PRAGMA index_list({})", sqlite::identifier(table)))?;
     let rows = statement.query_map([], |row| {
@@ -100,7 +104,24 @@ pub(in crate::workspace_integrity) fn table_index_specs(
             .into_iter()
             .map(|col| col.unwrap_or_default())
             .collect::<Vec<_>>();
-        specs.insert(name, (unique, columns));
+        let sql = connection
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='index' AND name=?1",
+                [&name],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        specs.insert(name, (unique, columns, normalized_index_sql(sql)));
     }
     Ok(specs)
+}
+
+fn normalized_index_sql(sql: Option<String>) -> Option<String> {
+    sql.map(|text| {
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase()
+    })
 }

@@ -321,6 +321,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   removal, and log clearing wrote their journal event with the result
   discarded, so a failed insert still looked like plain success. Each now logs
   the failure and names the missing entry in its web flash or CLI warning.
+- **Restoring an archive keeps the duplicate events inside it.** Deduplication
+  checked only whether a matching row existed at all, so two identical events
+  in one archive restored once and the count was short. A restore now counts
+  matching rows already here before inserting and consumes one per archived
+  occurrence, so duplicates restore and re-importing the same archive adds none.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

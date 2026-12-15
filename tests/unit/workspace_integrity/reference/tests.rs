@@ -115,3 +115,33 @@ fn a_database_path_that_is_not_a_file_is_not_reported_as_missing() {
     let message = format!("{error:#}");
     assert!(message.contains("does not exist"), "{message}");
 }
+
+/// An index is more than its name, uniqueness and column list: a partial index
+/// constrains only the rows its WHERE predicate matches. Dropping the predicate
+/// or rewriting it kept the same name and columns while admitting rows the
+/// schema meant to exclude, and the check still called the index present.
+#[test]
+fn an_index_whose_predicate_was_rewritten_is_reported_missing() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("rewritten-index.db");
+    drop(crate::repository::Repository::open(&path).expect("a fresh workspace"));
+    rusqlite::Connection::open(&path)
+        .expect("open workspace")
+        .execute_batch(
+            "DROP INDEX active_upgrade_by_network; \
+             CREATE UNIQUE INDEX active_upgrade_by_network ON node_upgrade_reviews(scope);",
+        )
+        .expect("rewrite the index without its predicate");
+
+    let report = crate::workspace_integrity::WorkspaceIntegrityChecker::check(&path, "test")
+        .expect("the check runs");
+    let check = report
+        .required_indexes
+        .iter()
+        .find(|check| check.index == "active_upgrade_by_network")
+        .expect("the partial index is expected");
+    assert!(
+        !check.present,
+        "an index without its partial predicate must not satisfy the reference"
+    );
+}

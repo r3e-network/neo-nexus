@@ -639,6 +639,17 @@ Nothing in them is open work.
   fields in exported settings with no stored URL, round-trip them to a target
   that previously had a webhook (which ends blank and warns), and refuse a
   setting that carries a webhook URL. Reverted, all three fail.
+### Closed in the two hundred and thirtieth round
+
+* **Integrity checks ignored an index predicate and expression columns.**
+  `table_index_specs` compared only uniqueness and ordered column names, so an
+  index recreated with the same name and columns but without its `WHERE`
+  predicate (or with a changed expression) still satisfied the reference.
+  The normalized `sqlite_master.sql` definition is now part of the index spec
+  on both sides, so a rewritten partial or expression index is reported missing.
+* **One unit test pins it**: dropping `active_upgrade_by_network` and recreating
+  it without `WHERE pending=1` makes the integrity check report the index
+  missing; comparing only the first two fields still reports it present.
 ### Closed in the two hundred and twenty-ninth round
 
 * **Duplicate events inside one archive restored only once.** The event restore

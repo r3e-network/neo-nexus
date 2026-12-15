@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Restoring an archive keeps the duplicate events inside it.** Deduplication
-  checked only whether a matching row existed at all, so two identical events
-  in one archive restored once and the count was short. A restore now counts
-  matching rows already here before inserting and consumes one per archived
-  occurrence, so duplicates restore and re-importing the same archive adds none.
+- **Integrity checks now compare an index's definition, not just its columns.**
+  A named index was checked by uniqueness and column list only, so dropping the
+  `WHERE` predicate from `active_upgrade_by_network` or rewriting an expression
+  still satisfied the reference. The stored creation SQL is normalized and
+  compared too, so a rewritten partial or expression index is reported missing.
 
 ### Removed
 
