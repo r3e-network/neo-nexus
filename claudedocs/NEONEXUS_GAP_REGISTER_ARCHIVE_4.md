@@ -129,3 +129,26 @@ Nothing in this archive is open work; earlier closures stay in
   held running node's skip entry carries both the hold reason and the refused
   write, and the row stays as it was. Reverted to ignoring the write, the test
   fails.
+
+### Closed in the two hundred and second round
+
+* **The fleet API omitted each node's runtime version and storage engine.**
+  `/api/fleet` listed client, ports and guards but not the recorded runtime
+  version or storage engine, so version dashboards could not read them from the
+  inventory endpoint. Fleet nodes now carry `runtime_version` and
+  `storage_engine`, and the OpenAPI schema describes both fields.
+* **One web test pins it**: the fleet answer's runtime version and storage
+  engine match the stored node record. Reverted to empty strings, the test
+  fails.
+
+### Closed in the two hundred and third round
+
+* **Neither the agent configuration tool nor the fleet API reported a node's
+  wallet binding.** Both showed the signer lease while the bound Neo N3 wallet
+  profile id was invisible, so a copilot or script could not tell which wallet
+  a node would load. `get_node_config` and `/api/fleet` nodes now carry
+  `wallet_binding` (null when unbound), a failed read is an error or 500 rather
+  than null, and the OpenAPI schema and agent API docs describe it.
+* **Two web tests pin it**: confined and operator config answers carry the
+  binding, fleet guarded and free nodes carry it or null, and dropping the
+  wallet table fails the fleet answer with 500. Reverted to null, both fail.

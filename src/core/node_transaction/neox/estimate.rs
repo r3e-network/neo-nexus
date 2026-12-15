@@ -234,19 +234,17 @@ impl Sample {
             chain_comparison::verify_open_dispute(repo, node, peer, &proof)?;
             proof.left.state_root.context("缺少状态根。")
         })();
-        if let Err(e) = &result {
-            use crate::events::{EventKind, EventSeverity, NewRuntimeEvent};
-            let _ = repo.record_event(NewRuntimeEvent {
-                node_id: Some(node.id.clone()),
-                node_name: Some(node.name.clone()),
-                kind: EventKind::ChainComparisonChanged,
-                severity: EventSeverity::Warning,
-                message: format!(
-                    "Neo X transaction cross-check with {} at {} stopped. {e}",
+        match result {
+            Ok(root) => Ok(root),
+            Err(error) => {
+                let message = format!(
+                    "Neo X transaction cross-check with {} at {} stopped. {error}",
                     peer.id, self.height
-                ),
-            });
+                );
+                Err(crate::core::node_transaction::record_cross_check_failure(
+                    repo, node, message, error,
+                ))
+            }
         }
-        result
     }
 }

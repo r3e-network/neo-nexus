@@ -1,9 +1,6 @@
 //! Check a second client's execution without ever giving it a signature.
 use super::*;
-use crate::{
-    core::chain_comparison,
-    events::{EventKind, EventSeverity, NewRuntimeEvent},
-};
+use crate::core::chain_comparison;
 use serde::Serialize;
 
 #[derive(Serialize, PartialEq, Eq)]
@@ -71,20 +68,18 @@ impl CrossCheck {
         gas: i64,
         network_fee: i64,
     ) -> Result<Proof> {
-        let result = self.verify_inner(repo, plan, identity, height, gas, network_fee);
-        if let Err(error) = &result {
-            let _ = repo.record_event(NewRuntimeEvent {
-                node_id: Some(plan.node.id.clone()),
-                node_name: Some(plan.node.name.clone()),
-                kind: EventKind::ChainComparisonChanged,
-                severity: EventSeverity::Warning,
-                message: format!(
+        match self.verify_inner(repo, plan, identity, height, gas, network_fee) {
+            Ok(proof) => Ok(proof),
+            Err(error) => {
+                let message = format!(
                     "Transaction cross-check stopped at block {height} with witness {}. {error}",
                     self.peer.id
-                ),
-            });
+                );
+                Err(super::record_cross_check_failure(
+                    repo, &plan.node, message, error,
+                ))
+            }
         }
-        result
     }
 
     fn verify_inner(

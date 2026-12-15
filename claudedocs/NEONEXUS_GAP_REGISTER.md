@@ -155,6 +155,20 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and seventy-first round
+
+* **A stopped transaction cross-check dropped its journal entry when the write
+  failed.** The N3 witness cross-check and the Neo X estimate cross-check both
+  wrote `chain-comparison-changed` through an error branch that discarded the
+  write result, so a momentary journal refusal left only the failure with no
+  audit entry. A shared helper now journals the redacted warning and, when the
+  journal refuses it, returns an error that keeps the original reason and says
+  the audit entry was not recorded.
+* **One unit test pins it**: the helper records a warning event named for the
+  node when the journal accepts it and returns the error unchanged; under a
+  trigger refusing inserts the returned error carries the original reason, the
+  missing-entry note and the trigger message while no event is added.
+  Dropping the note, the assertion fails.
 ### Closed in the two hundred and seventieth round
 
 * **Fleet runtime upgrade events were dropped when the journal refused them.**
@@ -974,27 +988,4 @@ Nothing in them is open work.
   stating that it does not mean no samples were recorded.
 * **One unit test pins it**: the chart helper renders the warning for an error
   and never the no-history message. Reverted to the old wording, the test
-  fails.
-
-### Closed in the two hundred and third round
-
-* **Neither the agent configuration tool nor the fleet API reported a node's
-  wallet binding.** Both showed the signer lease while the bound Neo N3 wallet
-  profile id was invisible, so a copilot or script could not tell which wallet
-  a node would load. `get_node_config` and `/api/fleet` nodes now carry
-  `wallet_binding` (null when unbound), a failed read is an error or 500 rather
-  than null, and the OpenAPI schema and agent API docs describe it.
-* **Two web tests pin it**: confined and operator config answers carry the
-  binding, fleet guarded and free nodes carry it or null, and dropping the
-  wallet table fails the fleet answer with 500. Reverted to null, both fail.
-
-### Closed in the two hundred and second round
-
-* **The fleet API omitted each node's runtime version and storage engine.**
-  `/api/fleet` listed client, ports and guards but not the recorded runtime
-  version or storage engine, so version dashboards could not read them from the
-  inventory endpoint. Fleet nodes now carry `runtime_version` and
-  `storage_engine`, and the OpenAPI schema describes both fields.
-* **One web test pins it**: the fleet answer's runtime version and storage
-  engine match the stored node record. Reverted to empty strings, the test
   fails.

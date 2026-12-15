@@ -529,3 +529,53 @@ fn candidate_calls_refuse_a_key_the_sender_does_not_own() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn a_cross_check_failure_names_a_failed_journal_write() -> Result<()> {
+    use crate::events::{EventKind, EventSeverity};
+    let dir = tempfile::tempdir()?;
+    let repo = Repository::open(dir.path().join("workspace.db"))?;
+    let node = node(&repo)?;
+    let recorded = record_cross_check_failure(
+        &repo,
+        &node,
+        "Transaction cross-check stopped at block 8 with witness peer.".to_string(),
+        anyhow::anyhow!("witness disagree"),
+    );
+    assert_eq!(recorded.to_string(), "witness disagree");
+    let events = repo.list_recent_events(10)?;
+    let logged = events
+        .iter()
+        .find(|event| event.kind == EventKind::ChainComparisonChanged)
+        .expect("the stopped cross-check is journalled");
+    assert_eq!(logged.severity, EventSeverity::Warning);
+    assert_eq!(logged.node_id.as_deref(), Some(node.id.as_str()));
+    assert!(
+        logged.message.contains("witness peer"),
+        "{}",
+        logged.message
+    );
+
+    rusqlite::Connection::open(repo.db_path())?.execute_batch(
+        "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+    )?;
+    let error = record_cross_check_failure(
+        &repo,
+        &node,
+        "Neo X transaction cross-check with peer at 8 stopped.".to_string(),
+        anyhow::anyhow!("estimate disagree"),
+    );
+    let text = error.to_string();
+    assert!(text.contains("estimate disagree"), "{text}");
+    assert!(text.contains("审计事件未能记录"), "{text}");
+    assert!(text.contains("journal unavailable test"), "{text}");
+    assert_eq!(
+        repo.list_recent_events(10)?
+            .iter()
+            .filter(|event| event.kind == EventKind::ChainComparisonChanged)
+            .count(),
+        1,
+        "the refused write adds no event"
+    );
+    Ok(())
+}

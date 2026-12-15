@@ -343,6 +343,33 @@ impl Plan {
     }
 }
 
+/// Journal a warning when a live cross-check stops, and say so in the error
+/// when the journal refuses the entry. The check failed either way; the error
+/// must not read as though the warning was recorded.
+pub(super) fn record_cross_check_failure(
+    repo: &Repository,
+    node: &NodeConfig,
+    message: String,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    if let Err(write_error) = repo.record_event(crate::events::NewRuntimeEvent {
+        node_id: Some(node.id.clone()),
+        node_name: Some(node.name.clone()),
+        kind: crate::events::EventKind::ChainComparisonChanged,
+        severity: crate::events::EventSeverity::Warning,
+        message: crate::redaction::redact_multiline(&message),
+    }) {
+        log::warn!(
+            "could not record the stopped cross-check of {}: {write_error}",
+            node.id
+        );
+        return anyhow::anyhow!(
+            "{error}\n审计事件未能记录：交叉核验停止的原因未能写入事件日志（{write_error}）。"
+        );
+    }
+    error
+}
+
 #[cfg(test)]
 #[path = "../../tests/unit/core/node_transaction.rs"]
 mod tests;

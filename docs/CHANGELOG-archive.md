@@ -516,6 +516,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   write was refused, the critical entry was dropped and the operator saw only
   the refusal. The error now keeps the refusal text and states the audit entry
   was not recorded, while the batch stays refused.
+- **Fleet runtime upgrade events refused by the journal are retried.** The
+  automatic upgrade worker dropped failed `runtime-upgrade-policy-run` and
+  `runtime-fleet-upgrade-run` writes, losing the only record that a pass was
+  triggered or completed. Refused events are now kept and written on a later
+  pass, once each, while the pass itself still runs.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
