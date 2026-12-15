@@ -26,6 +26,7 @@ use axum::{
 };
 
 use crate::events::{EventKind, EventSeverity, RuntimeEvent, RuntimeEventFilter};
+use crate::types::NodeConfig;
 
 use super::super::{html, time, WebState};
 
@@ -89,28 +90,44 @@ pub async fn events(State(state): State<WebState>, Query(params): Query<EventsQu
 }
 
 fn render(state: &WebState, params: &EventsQuery) -> anyhow::Result<String> {
-    let filter = params.to_filter()?;
-    let limit = filter.limit;
-    let total = state.workspace.count_events(&filter)?;
-    let scope = scope_label(state, &filter);
-    let events = state.workspace.list_events(filter)?;
+    let nodes = state.workspace.list_nodes()?;
+    let problems = filter_problems(params, &nodes);
+    let limit = parse_limit(&params.limit);
+    let (total, scope, events) = if problems.is_empty() {
+        let filter = params.to_filter()?;
+        let total = state.workspace.count_events(&filter)?;
+        let scope = scope_label(&nodes, &filter);
+        let events = state.workspace.list_events(filter)?;
+        (total, scope, events)
+    } else {
+        // A filter this build cannot evaluate must not read as a broken journal
+        // or as a quiet one: report each unrecognised value and list nothing.
+        (0, "unrecognised filter".to_string(), Vec::new())
+    };
+    let problem_notice = if problems.is_empty() {
+        String::new()
+    } else {
+        html::notice("warn", &problems.join(" "))
+    };
 
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Journal", "")]);
 
     Ok(format!(
         r#"{breadcrumb}
 {head}
+{problem_notice}
 {summary}
 {filters}
 {journal}"#,
         breadcrumb = breadcrumb,
         head = page_header(),
+        problem_notice = problem_notice,
         summary = html::cards(&[
             ("Matching entries", total.to_string()),
             ("Shown", events.len().to_string()),
             ("Scope", scope),
         ]),
-        filters = filter_form(state, params, limit)?,
+        filters = filter_form(state, &nodes, params, limit)?,
         journal = journal(&events),
     ))
 }
@@ -126,23 +143,16 @@ fn page_header() -> String {
 }
 
 /// What the current filter narrows to, said in one phrase.
-fn scope_label(state: &WebState, filter: &RuntimeEventFilter) -> String {
+fn scope_label(nodes: &[NodeConfig], filter: &RuntimeEventFilter) -> String {
     let mut parts = Vec::new();
     if let Some(kind) = filter.kind {
         parts.push(kind.label().to_string());
     }
     if let Some(node_id) = &filter.node_id {
-        let name = state
-            .workspace
-            .list_nodes()
-            .ok()
-            .and_then(|nodes| {
-                nodes
-                    .into_iter()
-                    .find(|node| &node.id == node_id)
-                    .map(|node| node.name)
-            })
-            .unwrap_or_else(|| node_id.clone());
+        let name = nodes
+            .iter()
+            .find(|node| &node.id == node_id)
+            .map_or_else(|| node_id.clone(), |node| node.name.clone());
         parts.push(name);
     }
     if let Some(severity) = filter.severity {
@@ -163,7 +173,12 @@ fn parse_kind(raw: &str) -> anyhow::Result<Option<EventKind>> {
     EventKind::from_str(raw).map(Some)
 }
 
-fn filter_form(state: &WebState, params: &EventsQuery, limit: usize) -> anyhow::Result<String> {
+fn filter_form(
+    state: &WebState,
+    nodes: &[NodeConfig],
+    params: &EventsQuery,
+    limit: usize,
+) -> anyhow::Result<String> {
     let severities = [
         ("", "All severities"),
         ("info", "Info"),
@@ -211,7 +226,7 @@ fn filter_form(state: &WebState, params: &EventsQuery, limit: usize) -> anyhow::
         .collect::<String>();
 
     let nodes = std::iter::once(String::from(r#"<option value="">All nodes</option>"#))
-        .chain(state.workspace.list_nodes()?.into_iter().map(|node| {
+        .chain(nodes.iter().map(|node| {
             let selected = if node.id == params.node.trim() {
                 " selected"
             } else {
@@ -307,6 +322,56 @@ fn parse_limit(raw: &str) -> usize {
         .clamp(1, MAX_LIMIT)
 }
 
+/// Why the severity filter names nothing this build can select, if it does.
+fn severity_problem(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() || parse_severity(raw).is_ok() {
+        return None;
+    }
+    Some(format!(
+        "The severity filter '{raw}' is not one this build knows (info, warning, critical), so no entry is listed."
+    ))
+}
+
+/// Why the kind filter names no event kind this build knows, if it does.
+fn kind_problem(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() || parse_kind(raw).is_ok() {
+        return None;
+    }
+    Some(format!(
+        "The kind filter '{raw}' is not one this build knows, so no entry is listed."
+    ))
+}
+
+/// Why the node filter names no registered instance, if it does.
+fn node_problem(raw: &str, nodes: &[NodeConfig]) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() || nodes.iter().any(|node| node.id == raw) {
+        return None;
+    }
+    Some(format!(
+        "No instance named {raw} is registered in this workspace. It may have been deleted, or the link may be out of date, so no entry is listed."
+    ))
+}
+
+/// Every filter value on the journal page or export that this build cannot
+/// evaluate. A value that is not recognised used to fail the whole page as a
+/// journal read error (severity, kind) or quietly match nothing (node).
+fn filter_problems(params: &EventsQuery, nodes: &[NodeConfig]) -> Vec<String> {
+    let mut problems = Vec::new();
+    if let Some(problem) = severity_problem(&params.severity) {
+        problems.push(problem);
+    }
+    if let Some(problem) = kind_problem(&params.kind) {
+        problems.push(problem);
+    }
+    if let Some(problem) = node_problem(&params.node, nodes) {
+        problems.push(problem);
+    }
+    problems
+}
+
 #[cfg(test)]
 #[path = "../../../tests/unit/web/events/tests.rs"]
 mod tests;
@@ -326,20 +391,36 @@ pub async fn export_events(
 ) -> Response {
     use axum::http::{header, HeaderValue, StatusCode};
 
-    let report = (|| -> anyhow::Result<String> {
-        let filter = crate::event_journal_report::export_scope(&params.to_filter()?);
-        let matched = state.workspace.count_events(&filter)?;
-        let events = state.workspace.list_events(filter.clone())?;
-        crate::event_journal_report::EventJournalReport::from_events(
-            state.workspace_child_dir(""),
-            events,
-            matched,
-            &filter,
-            env!("CARGO_PKG_VERSION"),
-            time::now_unix(),
-        )
-        .to_json_text()
+    // A filter this build cannot evaluate is refused rather than exported as an
+    // empty journal: a 500 read failure and a 400 unknown filter are different
+    // answers, and the operator should be told which one they got.
+    let checked = (|| -> anyhow::Result<Vec<String>> {
+        let nodes = state.workspace.list_nodes()?;
+        Ok(filter_problems(&params, &nodes))
     })();
+    let (report, invalid_filter) = match checked {
+        Ok(problems) if !problems.is_empty() => {
+            (Err(anyhow::anyhow!("{}", problems.join(" "))), true)
+        }
+        Ok(_) => {
+            let report = (|| -> anyhow::Result<String> {
+                let filter = crate::event_journal_report::export_scope(&params.to_filter()?);
+                let matched = state.workspace.count_events(&filter)?;
+                let events = state.workspace.list_events(filter.clone())?;
+                crate::event_journal_report::EventJournalReport::from_events(
+                    state.workspace_child_dir(""),
+                    events,
+                    matched,
+                    &filter,
+                    env!("CARGO_PKG_VERSION"),
+                    time::now_unix(),
+                )
+                .to_json_text()
+            })();
+            (report, false)
+        }
+        Err(error) => (Err(error), false),
+    };
 
     // `--export-event-journal` never journalled either, so the one operation
     // that takes a copy of the audit trail left no mark in it.
@@ -387,7 +468,12 @@ pub async fn export_events(
                 }
                 None => format!("failed to export the journal: {error:#}"),
             };
-            (StatusCode::INTERNAL_SERVER_ERROR, message).into_response()
+            let status = if invalid_filter {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            (status, message).into_response()
         }
     }
 }

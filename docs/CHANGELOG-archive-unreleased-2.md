@@ -811,3 +811,16 @@ source-quality gate enforces. Newer unreleased fixes stay in
   who asked and why under `agent-action-executed`, which the breaker does
   not count, so one action is one unit and the journal still says which
   credential did it.
+- **A failed safety snapshot no longer reads as a snapshot that exists,
+  and the export budget is the workspace own.** `take_snapshot` returned a
+  failed export as an ordinary tool result, so a model reading the text as
+  success went on to the irreversible step the snapshot was taken for; every
+  sibling tool already set `isError`. The budget was counted from one node
+  journal while the tool description promised an operator own exports
+  counted too — the console journals its `/backup` export with no node at
+  all, so it never appeared, and a fleet of N instances could take 3N
+  plaintext archives of every node configuration, API-token digests and
+  signer bindings in an hour. The count is now workspace-wide, read by kind
+  so a busy journal cannot push the exports out of the window, and the
+  export takes the workspace lock rather than one node, so two instances
+  cannot each read a count under the limit and both act.

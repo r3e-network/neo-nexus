@@ -970,6 +970,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   Both pages now show a warning naming the missing instance and list no row,
   matching alerts, logs and host health.
 
+- **The host health page treated an unknown process state filter as all states.**
+  A `?state=` value other than `observed` or `missing` fell through to the
+  unfiltered list, so a typo showed every managed process with nothing saying
+  the filter was ignored. The page now warns with the accepted values and lists
+  no process, matching alerts, logs and the instance list.
+
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -979,19 +985,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   and refused to enable it — one stored row carrying two opposite verdicts
   about the one question `runnable` exists to answer. The answer is now
   judged against the instance credential, and the tool description says so.
-- **A failed safety snapshot no longer reads as a snapshot that exists,
-  and the export budget is the workspace own.** `take_snapshot` returned a
-  failed export as an ordinary tool result, so a model reading the text as
-  success went on to the irreversible step the snapshot was taken for; every
-  sibling tool already set `isError`. The budget was counted from one node
-  journal while the tool description promised an operator own exports
-  counted too — the console journals its `/backup` export with no node at
-  all, so it never appeared, and a fleet of N instances could take 3N
-  plaintext archives of every node configuration, API-token digests and
-  signer bindings in an hour. The count is now workspace-wide, read by kind
-  so a busy journal cannot push the exports out of the window, and the
-  export takes the workspace lock rather than one node, so two instances
-  cannot each read a count under the limit and both act.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

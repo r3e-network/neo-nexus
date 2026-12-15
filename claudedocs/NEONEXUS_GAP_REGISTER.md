@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and forty-third round
+
+* **An unknown journal filter read as a journal failure.** A severity or kind
+  value the journal does not know failed the whole page as a journal read
+  error, and an unknown node silently listed nothing. Each unrecognised value
+  now warns by name and lists no entry; export refuses such a filter with 400.
+* **One web test pins it**: the journal page reports an unknown severity, kind
+  and node, and export with an unknown severity answers 400.
 ### Closed in the three hundred and forty-second round
 
 * **An unknown process state filter listed every managed process.** The host

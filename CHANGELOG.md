@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The host health page treated an unknown process state filter as all states.**
-  A `?state=` value other than `observed` or `missing` fell through to the
-  unfiltered list, so a typo showed every managed process with nothing saying
-  the filter was ignored. The page now warns with the accepted values and lists
-  no process, matching alerts, logs and the instance list.
+- **Journal filters this build cannot evaluate no longer read as a read failure.**
+  A `?severity=` or `?kind=` value outside what the journal knows failed the
+  page with "failed to load event journal", and an unknown `?node=` silently
+  listed nothing. The page now warns naming each unrecognised value and lists
+  no entry, and export refuses the filter with 400 instead of 500.
 
 ### Removed
 

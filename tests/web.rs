@@ -22600,3 +22600,51 @@ fn an_unknown_monitor_state_filter_is_reported() {
         "an unknown state filter must not list every managed process: {page}"
     );
 }
+#[test]
+fn unknown_journal_filters_are_reported() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/events?severity=urgent&kind=bogus&node=missing-node"),
+    )
+    .into_string()
+    .expect("events page");
+    assert!(
+        page.contains(
+            "severity filter &#39;urgent&#39; is not one this build knows (info, warning, critical)"
+        ),
+        "an unknown severity filter must be reported: {page}"
+    );
+    assert!(
+        page.contains("kind filter &#39;bogus&#39; is not one this build knows"),
+        "an unknown kind filter must be reported: {page}"
+    );
+    assert!(
+        page.contains("No instance named missing-node is registered in this workspace"),
+        "an unknown node filter must be reported: {page}"
+    );
+    assert!(
+        !page.contains("failed to load event journal"),
+        "an unknown filter is not a journal read failure: {page}"
+    );
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/events/export"),
+        "severity=urgent",
+    );
+    assert_eq!(
+        refused.status(),
+        400,
+        "an unknown filter is refused on export"
+    );
+    let body = refused.into_string().expect("export refusal");
+    assert!(
+        body.contains("severity filter 'urgent' is not one this build knows"),
+        "the refusal names the unknown filter: {body}"
+    );
+}
