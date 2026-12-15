@@ -313,18 +313,17 @@ fn render_runtime_switch_section(state: &WebState, node: &NodeConfig) -> String 
     );
     // A schedule that could not be read is not an absent schedule: the note
     // says so instead of rendering nothing.
-    let policy = state.workspace.load_runtime_upgrade_policy().ok();
-    let mut policy_note = policy.as_ref().map_or_else(
-        || {
-            r#"<div class="muted" style="font-size: 11px; margin-top: 6px;">Fleet upgrade schedule could not be read.</div>"#.to_string()
-        },
-        |policy| {
-            format!(
-                r#"<div class="muted" style="font-size: 11px; margin-top: 6px;">Fleet upgrade schedule: {} · <a href="/settings">Settings</a> · <a href="/runtimes">Manage runtimes</a></div>"#,
-                html::escape(&policy.describe())
-            )
-        },
-    );
+    let policy = state.workspace.load_runtime_upgrade_policy();
+    let mut policy_note = match &policy {
+        Ok(policy) => format!(
+            r#"<div class="muted" style="font-size: 11px; margin-top: 6px;">Fleet upgrade schedule: {} · <a href="/settings">Settings</a> · <a href="/runtimes">Manage runtimes</a></div>"#,
+            html::escape(&policy.describe())
+        ),
+        Err(error) => format!(
+            r#"<div class="muted" style="font-size: 11px; margin-top: 6px;">Fleet upgrade schedule could not be read ({error}), so this panel cannot say whether scheduled upgrades would apply.</div>"#,
+            error = html::escape(&format!("{error:#}"))
+        ),
+    };
     let repo = state.engine_state().repository;
     let review = repo.upgrade_review(&node.id);
     match &review {
@@ -381,7 +380,7 @@ fn render_runtime_switch_section(state: &WebState, node: &NodeConfig) -> String 
                 html::escape(&plan.from_version),
                 html::escape(&plan.to_version)
             );
-            let why = match (&pin, held, policy.as_ref().map(|policy| policy.enabled)) {
+            let why = match (&pin, held, policy.as_ref().ok().map(|policy| policy.enabled)) {
                 (Ok(Some(_)), _, _) => Some(
                     "This node's version is pinned, so no scheduled upgrade will apply it. Unpin it or switch the runtime yourself.",
                 ),

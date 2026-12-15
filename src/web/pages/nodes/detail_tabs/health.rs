@@ -117,7 +117,10 @@ pub fn render_tab_health(
                 view["notice"].as_str().unwrap_or("身份巡检不可用。"),
             ),
             Ok(_) => String::new(),
-            Err(_) => html::notice("warn", "无法读取身份巡检记录。"),
+            Err(error) => html::notice(
+                "warn",
+                &format!("无法读取身份巡检记录（{error:#}），这不代表没有巡检记录。"),
+            ),
         }
     } else {
         String::new()
@@ -138,7 +141,9 @@ pub fn render_tab_health(
                     .as_str()
                     .unwrap_or("Witness check unavailable"),
             ),
-            Err(_) => html::note("Unable to load the last consensus witness check."),
+            Err(error) => html::note(&format!(
+                "Unable to load the last consensus witness check ({error:#}), so this panel does not say none was recorded."
+            )),
         }
     } else {
         String::new()

@@ -8749,6 +8749,46 @@ fn a_refused_agent_action_is_journalled_as_itself_and_spends_no_budget() {
     }
 }
 
+/// A panel that could not read what it depends on must name the failure: a
+/// bare "unavailable" leaves an operator unable to tell a corrupt table, a
+/// refused store or a missing feature apart.
+#[test]
+fn node_detail_panels_name_a_settings_read_failure() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "settings-read", 27362);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .set_node_role(&node_id, Some(neo_nexus::roles::NodeRole::Consensus))
+        .expect("role");
+    let db = rusqlite::Connection::open(&server.db_path).expect("sqlite");
+    db.execute_batch("DROP TABLE workspace_settings")
+        .expect("drop settings");
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}?tab=tab-status"),
+    )
+    .into_string()
+    .expect("html");
+    assert!(
+        page.contains("Fleet upgrade schedule could not be read (")
+            && page.contains("no such table: workspace_settings"),
+        "the schedule failure did not name its cause: {page}"
+    );
+    assert!(
+        page.contains("无法读取身份巡检记录（") && page.contains("这不代表没有巡检记录。"),
+        "the identity panel did not name its cause or caveat: {page}"
+    );
+    assert!(
+        page.contains("Unable to load the last consensus witness check (")
+            && page.contains("does not say none was recorded."),
+        "the witness panel did not name its cause or caveat: {page}"
+    );
+}
+
 /// The page describes the breaker the tools enforce, and stays silent when
 /// there is nothing autonomous to permit.
 ///

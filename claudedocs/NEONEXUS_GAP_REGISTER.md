@@ -671,6 +671,17 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and fifteenth round
+
+* **Node detail panels hid why a check could not be read.** The health tab
+  identity patrol and consensus witness notes and the runtime switch panel
+  fleet schedule note dropped the error, so a failed store looked like a
+  missing feature. They now carry the cause, and the identity and witness
+  notes state that a failed read does not mean no record exists.
+* **One web test pins it**: with workspace_settings dropped, the page names the
+  failed table in the schedule, identity and witness notes. Reverted to the
+  bare messages, the test fails.
+
 ### Closed in the two hundred and fourteenth round
 
 * **The journal filter forgot kinds older than the newest five hundred events.**
@@ -975,17 +986,3 @@ Nothing in them is open work.
   port held by a kept monitor is refused before any write; and malformed,
   duplicate or legacy archives are handled as documented. Reverted to skipping
   the restore write, three tests fail.
-
-### Closed in the hundred and ninety-first round
-
-* **Workspace backups dropped the per-node runtime pin.** The pin excluding a
-  node from scheduled upgrades lives in `node_runtime_pins`, so a restore
-  brought a pinned node back eligible for the next upgrade wave while the
-  summary reported it fully restored. `NodeBackup` now carries a defaulted
-  `runtime_pin` block (legacy archives still load), export reads the stored
-  pin, restore writes or clears it in the same transaction, and export,
-  validation, import and the console confirmation count pinned nodes.
-* **Two domain tests pin it**: a pin survives a snapshot and import round trip
-  with its reason and timestamp and is counted; and an archive without the
-  field validates and clears the overwritten node's pin. Reverted to skipping
-  the restore write, the round-trip test fails.

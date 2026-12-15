@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The journal filter forgot kinds that happened earlier.** Its dropdown came
-  from the newest 500 events, so once five hundred newer entries arrived an
-  older watch or alert kind disappeared from the list and looked as though it
-  had never happened. The list now asks SQLite for every distinct stored kind
-  and still fails the page rather than dropping one it cannot decode.
+- **Node panels said unavailable without the reason.** The health tab identity
+  and consensus witness checks and the runtime switch panel fleet schedule
+  note dropped the read error, so a failed database read looked like a missing
+  feature. They now include the cause, and the identity and witness notes say
+  that a failed read does not mean no record exists.
 
 ### Removed
 

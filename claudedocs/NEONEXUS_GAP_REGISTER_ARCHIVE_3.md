@@ -9,6 +9,20 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and ninety-first round
+
+* **Workspace backups dropped the per-node runtime pin.** The pin excluding a
+  node from scheduled upgrades lives in `node_runtime_pins`, so a restore
+  brought a pinned node back eligible for the next upgrade wave while the
+  summary reported it fully restored. `NodeBackup` now carries a defaulted
+  `runtime_pin` block (legacy archives still load), export reads the stored
+  pin, restore writes or clears it in the same transaction, and export,
+  validation, import and the console confirmation count pinned nodes.
+* **Two domain tests pin it**: a pin survives a snapshot and import round trip
+  with its reason and timestamp and is counted; and an archive without the
+  field validates and clears the overwritten node's pin. Reverted to skipping
+  the restore write, the round-trip test fails.
+
 ### Closed in the hundred and ninetieth round
 
 * **Workspace backups dropped the per-node restart hold.** The hold lives in
