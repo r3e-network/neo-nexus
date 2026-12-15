@@ -671,6 +671,15 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and twenty-third round
+
+* **Mempool capacity use counted an unread unverified depth as zero.** The
+  derivation used `unwrap_or(0)` when the unverified count had never been
+  sampled, so a pool whose reply carried only verified transactions showed a
+  percentage computed from half the pool; the ratio now requires both counts
+  and stays unknown until both are sampled.
+* **One unit test pins it**: a sample with capacity and verified count but an
+  unread unverified count derives no utilisation; reverting to zero fails it.
 ### Closed in the two hundred and twenty-second round
 
 * **The CLI wallet import bypassed the console path rule.**
@@ -979,20 +988,3 @@ Nothing in them is open work.
 * **One web test pins it**: the backup page and import review are checked for
   the records-not-files wording, the exclusion list and the restored webhook
   note, and the review must no longer claim alert routing never travels.
-
-### Closed in the hundred and ninety-sixth round
-
-* **Workspace backups dropped the installed runtime registry.** Runtime package
-  records live in `runtime_installations`, so an archive restored a workspace
-  whose runtime list was empty and whose upgrade planning and rollback baseline
-  had no registered packages. The archive now carries a defaulted
-  `runtime_installations` list (legacy archives still load), export records
-  each package path, checksum and signature evidence, validation refuses
-  malformed or duplicate records, restore upserts the records it names in the
-  same transaction while other records stay, and the summaries and confirmation
-  page count them and say the files themselves are not carried.
-* **Three domain tests pin it**: records survive a snapshot and import round
-  trip with every field intact and are counted; unrelated target records stay
-  and legacy archives load without removing them; and empty ids, duplicates,
-  bad checksums or unknown runtimes are refused. Reverted to skipping the
-  restore write, two tests fail.

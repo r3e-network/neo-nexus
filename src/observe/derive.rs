@@ -214,9 +214,10 @@ fn mempool_utilisation(history: &[NodeSample]) -> Option<f64> {
         return None;
     }
     let verified = carry_forward(history, |sample| &sample.mempool_verified).copied()?;
-    let unverified = carry_forward(history, |sample| &sample.mempool_unverified)
-        .copied()
-        .unwrap_or(0);
+    // Running out of unverified count means the pool depth is unknown: a
+    // ratio built from verified alone reports an unread pool as emptier than
+    // it is.
+    let unverified = carry_forward(history, |sample| &sample.mempool_unverified).copied()?;
     Some((verified + unverified) as f64 / capacity as f64)
 }
 

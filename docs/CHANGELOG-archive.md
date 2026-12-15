@@ -286,6 +286,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   import time, and a file that validated with warnings was answered as all
   checks passed. The POST now stores the fresh verification time, keeps the
   last-used time, and names the warnings; a failed save is reported as such.
+- **The CLI wallet import now applies the console's path rule.** Importing a
+  wallet outside the workspace database directory used to succeed and store
+  the path as typed, so the console's later verify refused a profile the CLI
+  had accepted. Both surfaces now share one resolver that requires the file
+  to be under the workspace and stores the canonical path.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

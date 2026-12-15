@@ -162,6 +162,14 @@ fn mempool_pressure_is_relative_to_the_capacity_the_node_reported() {
         "500 of 50000 is 1%, not congestion: {utilisation}"
     );
 
+    // A pool whose unverified depth was not read has no known total depth;
+    // counting it as zero would report the pool as emptier than it is.
+    sample.mempool_unverified = Observation::Unknown(crate::observe::NotSampled::NeverSampled);
+    assert_eq!(
+        derive(&[sample.clone()], &ReferenceHead::SelfOnly, NOW).mempool_utilisation,
+        None
+    );
+
     // Without a reported capacity there is no ratio, and none is invented.
     sample.mempool_capacity = Observation::Unknown(crate::observe::NotSampled::NeverSampled);
     assert_eq!(

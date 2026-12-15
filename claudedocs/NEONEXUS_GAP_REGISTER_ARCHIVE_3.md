@@ -9,6 +9,23 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and ninety-sixth round
+
+* **Workspace backups dropped the installed runtime registry.** Runtime package
+  records live in `runtime_installations`, so an archive restored a workspace
+  whose runtime list was empty and whose upgrade planning and rollback baseline
+  had no registered packages. The archive now carries a defaulted
+  `runtime_installations` list (legacy archives still load), export records
+  each package path, checksum and signature evidence, validation refuses
+  malformed or duplicate records, restore upserts the records it names in the
+  same transaction while other records stay, and the summaries and confirmation
+  page count them and say the files themselves are not carried.
+* **Three domain tests pin it**: records survive a snapshot and import round
+  trip with every field intact and are counted; unrelated target records stay
+  and legacy archives load without removing them; and empty ids, duplicates,
+  bad checksums or unknown runtimes are refused. Reverted to skipping the
+  restore write, two tests fail.
+
 ### Closed in the hundred and ninety-fifth round
 
 * **Workspace backups dropped every node's identity watches.** Watch entries
