@@ -290,6 +290,28 @@ impl Repository {
         template: PrivateNetworkTemplate,
         runtime: &RuntimeInstallation,
     ) -> Result<Vec<NodeConfig>> {
+        self.create_private_lab_recorded(root, template, runtime)
+            .map(|(nodes, _)| nodes)
+    }
+
+    /// Like [`Self::create_private_lab`], and answers the warning when the
+    /// `private-network-materialized` event could not be journalled, so a
+    /// caller that talks to an operator can append it to the answer.
+    pub fn create_private_lab_journalled(
+        &self,
+        root: &Path,
+        template: PrivateNetworkTemplate,
+        runtime: &RuntimeInstallation,
+    ) -> Result<(Vec<NodeConfig>, Option<String>)> {
+        self.create_private_lab_recorded(root, template, runtime)
+    }
+
+    fn create_private_lab_recorded(
+        &self,
+        root: &Path,
+        template: PrivateNetworkTemplate,
+        runtime: &RuntimeInstallation,
+    ) -> Result<(Vec<NodeConfig>, Option<String>)> {
         ensure!(
             runtime.node_type == NodeType::NeoGo,
             "a neo-go installation is required"
@@ -370,7 +392,7 @@ impl Repository {
             Ok(())
         })?;
         pending.committed = true;
-        let _ = self.record_event(crate::events::NewRuntimeEvent {
+        let note = match self.record_event(crate::events::NewRuntimeEvent {
             node_id: None,
             node_name: None,
             kind: crate::events::EventKind::PrivateNetworkMaterialized,
@@ -380,8 +402,17 @@ impl Repository {
                 nodes.len(),
                 template.label()
             ),
-        });
-        Ok(nodes)
+        }) {
+            Ok(_) => None,
+            Err(error) => {
+                log::warn!(
+                    "private network {magic:08x} was created with {} node(s) but its journal entry could not be recorded: {error}",
+                    nodes.len()
+                );
+                Some(format!("The journal entry could not be recorded: {error}"))
+            }
+        };
+        Ok((nodes, note))
     }
 }
 

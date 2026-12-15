@@ -18911,3 +18911,63 @@ fn agent_status_and_diagnosis_name_an_unloaded_signer_backend() {
         "{text}"
     );
 }
+
+#[test]
+fn a_private_lab_whose_materialized_event_fails_says_so_in_its_answer() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let binary = stub_runtime::stub_runtime_binary();
+    let package = std::fs::read(&binary).expect("stub bytes");
+    repo.upsert_runtime_installation(&neo_nexus::runtime::RuntimeInstallation {
+        package_id: "lab-go".to_string(),
+        label: "neo-go".to_string(),
+        version: "0.122".to_string(),
+        node_type: NodeType::NeoGo,
+        platform: neo_nexus::runtime::RuntimePlatform::current(),
+        binary_path: binary,
+        sha256: neo_nexus::snapshots::sha256_bytes(&package),
+        signature_verified: false,
+        signer_public_key: None,
+        bytes: package.len() as u64,
+        installed_at_unix: 1_760_000_000,
+    })
+    .expect("installation");
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "CREATE TRIGGER refuse_materialized BEFORE INSERT ON runtime_events WHEN NEW.kind = 'private-network-materialized' BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+            [],
+        )
+        .expect("block materialized event");
+    let response = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/private-network"),
+        "action=1&package=lab-go",
+    );
+    assert_eq!(response.status(), 303);
+    let location = response.header("location").expect("location").to_string();
+    let flash = neo_nexus::web::html::percent_decode(&location);
+    assert!(flash.contains("Started 1 of 1 lab nodes."), "{flash}");
+    assert!(
+        flash.contains("journal entry could not be recorded"),
+        "{flash}"
+    );
+    assert!(flash.contains("journal unavailable test"), "{flash}");
+    assert!(!location.contains("flash_kind=danger"), "{location}");
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    assert_eq!(repo.list_nodes().expect("nodes").len(), 1);
+    assert!(repo
+        .list_recent_events(20)
+        .expect("events")
+        .iter()
+        .all(|event| event.kind != neo_nexus::events::EventKind::PrivateNetworkMaterialized));
+    server
+        .state
+        .engine_state()
+        .shutdown_owned()
+        .expect("shutdown");
+}

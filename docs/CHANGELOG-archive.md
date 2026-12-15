@@ -501,6 +501,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   whether a signer was bound. The status line now says whether the backend is
   loaded, diagnosis reports `signer_backend_loaded` and adds a next check when
   it is missing, and both follow a live registry reload.
+- **A NeoFS shutdown whose event could not be written is reported.** Stopping a
+  hosted NeoFS service during shutdown dropped the failed ledger write, so the
+  shutdown could answer success with no entry saying the service had stopped.
+  The refusal is now part of the error shutdown returns, naming the service
+  and the write error while the process is still stopped.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

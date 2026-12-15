@@ -486,6 +486,7 @@ pub(super) fn operate_reviewed(
     } else {
         None
     };
+    let mut materialized_note: Option<String> = None;
     let nodes = if matches!(req.action.as_str(), "start" | "stop") {
         members.context("Select a lab")?
     } else {
@@ -507,7 +508,13 @@ pub(super) fn operate_reviewed(
             "运行版本已变化，请重新确认。"
         );
         if let Some(template) = template {
-            repo.create_private_lab(&state.workspace_child_dir("nodes"), template, &runtime)?
+            let (created, note) = repo.create_private_lab_journalled(
+                &state.workspace_child_dir("nodes"),
+                template,
+                &runtime,
+            )?;
+            materialized_note = note;
+            created
         } else {
             vec![repo.add_lab_replica(req.magic.context("Choose a lab")?, &runtime)?]
         }
@@ -545,13 +552,23 @@ pub(super) fn operate_reviewed(
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n");
+        let note = materialized_note
+            .as_ref()
+            .map(|note| format!("\n{note}"))
+            .unwrap_or_default();
         anyhow::bail!(
-            "{} of {} lab operations failed. Completed {changed}, skipped {}. Check each affected node before retrying.\n{details}",
+            "{} of {} lab operations failed. Completed {changed}, skipped {}. Check each affected node before retrying.\n{details}{note}",
             errors.len(),
             nodes.len(),
             nodes.len() - changed - errors.len()
         );
     }
     let action = if stop { "Stopped" } else { "Started" };
-    Ok(format!("{action} {changed} of {} lab nodes.", nodes.len()))
+    let note = materialized_note
+        .map(|note| format!(" {note}"))
+        .unwrap_or_default();
+    Ok(format!(
+        "{action} {changed} of {} lab nodes.{note}",
+        nodes.len()
+    ))
 }

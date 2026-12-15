@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A NeoFS shutdown whose event could not be written is reported.** Stopping a
-  hosted NeoFS service during shutdown dropped the failed ledger write, so the
-  shutdown could answer success with no entry saying the service had stopped.
-  The refusal is now part of the error shutdown returns, naming the service
-  and the write error while the process is still stopped.
+- **A private lab creation whose event could not be written says so.** Creating
+  a private lab dropped the failed `private-network-materialized` write, so a
+  green flash claimed success with no journal entry. The database helper now
+  answers the warning and the lab page appends it to its success or failure
+  message while the lab and its members stay created.
 
 ### Removed
 
