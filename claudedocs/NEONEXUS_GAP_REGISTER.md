@@ -157,6 +157,15 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and forty-fourth round
+
+* **An unknown duty filter fell through to the empty-planner prompt.** The
+  duty planner treated any unrecognised role value as though none had been
+  chosen, so a typo looked like a page that had not been asked. An unknown
+  value now warns naming the value and the accepted duty keys, and shows no
+  plan.
+* **One web test pins it**: the duties page with role=bogus reports the
+  warning and lists validator and oracle.
 ### Closed in the three hundred and forty-third round
 
 * **An unknown journal filter read as a journal failure.** A severity or kind
@@ -986,14 +995,3 @@ Nothing in them is open work.
   arguments refused with -32602, and a confined credential sees neither the
   tool nor a permitted call. Hiding the tool from wide credentials or dropping
   the confinement guard, the assertion fails.
-### Closed in the two hundred and seventy-ninth round
-
-* **Console registry edits could delete comments they promised to keep.**
-  Removing a backend cut to the next `[[backends]]` header or the end of the
-  document, dropping a trailing note or a comment between tables; changing a
-  route rewrote the line without its inline comment. Removal now stops at the
-  last key of the table and route replacement carries the inline comment over.
-* **One unit test pins it**: route change on a line with an inline comment and
-  two removals around inter-table and end-of-file comments keep all three
-  comments while dropping the removed backends. Cutting to the raw range or
-  rewriting the route line without its comment, the assertion fails.

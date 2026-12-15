@@ -149,6 +149,23 @@ fn role_planner(nodes: &[NodeConfig], params: &RoleQuery) -> String {
     };
     let filters = planner_form(nodes, node, &params.role);
     let Some(role) = pick_role(&params.role) else {
+        if !params.role.trim().is_empty() {
+            let known = NodeRole::ALL
+                .iter()
+                .map(|role| role.persist_key())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return format!(
+                "<h2>Role planner</h2>\n{filters}\n{}",
+                html::notice(
+                    "warn",
+                    &format!(
+                        "The duty filter '{}' is not one this build knows ({known}), so no plan is shown.",
+                        params.role.trim()
+                    )
+                )
+            );
+        }
         return format!(
             "<h2>Role planner</h2>\n{filters}\n{}",
             html::note("Choose a duty to see what adopting it would change.")

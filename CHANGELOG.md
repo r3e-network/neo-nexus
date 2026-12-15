@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Journal filters this build cannot evaluate no longer read as a read failure.**
-  A `?severity=` or `?kind=` value outside what the journal knows failed the
-  page with "failed to load event journal", and an unknown `?node=` silently
-  listed nothing. The page now warns naming each unrecognised value and lists
-  no entry, and export refuses the filter with 400 instead of 500.
+- **The duty planner ignored an unknown duty filter.** A `?role=` value the
+  planner does not know fell through to "Choose a duty", the same prompt shown
+  when none was chosen, so a typo or stale bookmark looked like a request the
+  page never received. The page now warns naming the value and the duty keys
+  it accepts, and shows no plan.
 
 ### Removed
 

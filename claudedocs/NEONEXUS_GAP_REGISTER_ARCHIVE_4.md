@@ -497,3 +497,14 @@ Nothing in this archive is open work; earlier closures stay in
   change holds the registry lock leaves the document untouched until the lock is
   released, and the file ends holding both backends. Dropping the lock around
   the file edit, the assertion fails.
+### Closed in the two hundred and seventy-ninth round
+
+* **Console registry edits could delete comments they promised to keep.**
+  Removing a backend cut to the next `[[backends]]` header or the end of the
+  document, dropping a trailing note or a comment between tables; changing a
+  route rewrote the line without its inline comment. Removal now stops at the
+  last key of the table and route replacement carries the inline comment over.
+* **One unit test pins it**: route change on a line with an inline comment and
+  two removals around inter-table and end-of-file comments keep all three
+  comments while dropping the removed backends. Cutting to the raw range or
+  rewriting the route line without its comment, the assertion fails.

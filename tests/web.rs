@@ -22648,3 +22648,22 @@ fn unknown_journal_filters_are_reported() {
         "the refusal names the unknown filter: {body}"
     );
 }
+#[test]
+fn an_unknown_role_plan_filter_is_reported() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let _node = create_node(&server.db_path, "Duty Plan Node", 33433);
+    let session = signed_in(&http, base);
+    let page = get_page(&http, &session, &format!("{base}/roles?role=bogus"))
+        .into_string()
+        .expect("duties page");
+    assert!(
+        page.contains("duty filter &#39;bogus&#39; is not one this build knows"),
+        "an unknown duty filter must be reported: {page}"
+    );
+    assert!(
+        page.contains("validator") && page.contains("oracle"),
+        "the accepted duties must be named: {page}"
+    );
+}

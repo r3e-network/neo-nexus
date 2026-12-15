@@ -976,6 +976,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   the filter was ignored. The page now warns with the accepted values and lists
   no process, matching alerts, logs and the instance list.
 
+- **Journal filters this build cannot evaluate no longer read as a read failure.**
+  A `?severity=` or `?kind=` value outside what the journal knows failed the
+  page with "failed to load event journal", and an unknown `?node=` silently
+  listed nothing. The page now warns naming each unrecognised value and lists
+  no entry, and export refuses the filter with 400 instead of 500.
+
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
