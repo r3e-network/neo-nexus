@@ -156,10 +156,15 @@ fn sign_only_the_reviewed_native_call_and_keep_the_download_out_of_chat() {
             post_form_as(&chat.http, &chat.session, &url, &body).status(),
             303
         );
-        assert_eq!(
-            post_form_as(&chat.http, &chat.session, &url, &body).status(),
-            409
-        );
+        // A successful preview rotates the nonce, so repeating the old body is
+        // refused. A failed preview keeps the blank form and its nonce, so the
+        // repeat fails again instead of reporting an expired request.
+        let repeat = post_form_as(&chat.http, &chat.session, &url, &body);
+        if chat.page().contains("name=\"approval\"") {
+            assert_eq!(repeat.status(), 409);
+        } else {
+            assert_eq!(repeat.status(), 303);
+        }
         chat.page()
     };
     let sign = |chat: &Chat, page: &str, fee: &str, token: &str| {
@@ -175,6 +180,31 @@ fn sign_only_the_reviewed_native_call_and_keep_the_download_out_of_chat() {
         )
     };
     let transfer = "recipient=NepwUjd9GhqgNkrfXaxj9mmsFhFzGoFuWM&asset=GAS&amount=0.00000128";
+    let page = chat.ask("转账");
+    let bad = post_form_as(
+        &chat.http,
+        &chat.session,
+        &format!("{}/preview", chat.url),
+        &format!(
+            "node={id}&nonce={}&recipient=NepwUjd9GhqgNkrfXaxj9mmsFhFzGoFuWM&asset=GAS&amount=nope",
+            hidden(&page, "nonce")
+        ),
+    );
+    assert_eq!(bad.status(), 303);
+    let kept = chat.page();
+    assert!(
+        kept.contains("预演失败") && kept.contains("表单已保留"),
+        "a mistyped preview field must keep the blank form so the operator can fix it: {kept}"
+    );
+    assert_eq!(hidden(&kept, "nonce"), hidden(&page, "nonce"));
+    let retried = post_form_as(
+        &chat.http,
+        &chat.session,
+        &format!("{}/preview", chat.url),
+        &format!("node={id}&nonce={}&{transfer}", hidden(&kept, "nonce")),
+    );
+    assert_eq!(retried.status(), 303);
+    assert!(chat.page().contains("name=\"approval\""));
     let preview = review("转账", transfer);
     assert!(preview.contains("转账 0.00000128 GAS"));
     assert!(preview.contains("手续费合计 0.00912 GAS"));

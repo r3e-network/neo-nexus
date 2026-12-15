@@ -574,6 +574,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   version. `get_runtime_history` now includes `compatible_installations` for the
   node's client and platform, with package id, label, version, digest, size,
   signature state, install time and whether that package is the current binding.
+- **A mistyped submission confirmation no longer spends a reviewed plan.** The
+  assistant signing step took its single-use confirmation before checking the
+  transaction ID, signing digest or a stray `broadcast_txid` on a download
+  request, so a typo cost the reviewed preview without signing anything. Those
+  values are now checked before any signer is asked; on refusal the flow is
+  restored and the page says the confirmation stays valid.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

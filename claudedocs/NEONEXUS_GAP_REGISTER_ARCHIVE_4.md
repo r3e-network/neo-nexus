@@ -298,3 +298,22 @@ Nothing in this archive is open work; earlier closures stay in
 * **One web test pins it**: with workspace_settings dropped, the page names the
   failed table in the schedule, identity and witness notes. Reverted to the
   bare messages, the test fails.
+
+### Closed in the two hundred and sixteenth round
+
+* **The CLI log command silently clamped its line count.** `--node-logs`
+  turned a request for 99999 lines or 0 lines into 2000 or 1 without saying
+  so, so a script read the result as the window it asked for. Out-of-range
+  values are now refused with the accepted 1 to 2000 range, matching the agent
+  and console surfaces.
+* **One CLI unit test pins it**: zero, 2001 and 99999 lines are refused with
+  the range in the message, while 10 still returns the redacted tail.
+
+### Closed in the two hundred and seventeenth round
+
+* **Nine agent tools were missing from the protocol reference.** The catalogue
+  offered guarded route, replica, consensus and chain-dispute tools that
+  `docs/AGENT_API.md` did not name, so an operator reading the contract could
+  not know they exist. All nine are now documented in the inspection table.
+* **One parity test pins it**: every tool in the offered catalogue must be
+  named in the reference; dropping one row fails the test.

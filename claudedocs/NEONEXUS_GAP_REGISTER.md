@@ -155,6 +155,20 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and eighty-third round
+
+* **A mistyped preview field discarded the assistant transaction form.** The
+  preview handler removed the pending blank flow before validating the amount,
+  recipient, candidate or delivery choice, so one invalid field returned only a
+  failure note and the operator had to issue the transaction command again and
+  retype every field. A failed preview now keeps the same form and nonce while
+  the request is still valid, states that the form was kept, and accepts the
+  corrected submission; a plan that changed or expired is still dropped.
+* **One web test pins it**: a transfer preview with a non-numeric amount keeps
+  the same nonce, shows the failure beside the blank form, and accepts a
+  corrected preview with that nonce; a successful preview still refuses a
+  repeated old body while a failed one fails again. Dropping the restored flow,
+  the assertion fails.
 ### Closed in the two hundred and eighty-second round
 
 * **A mistyped submission confirmation consumed a reviewed transaction plan.**
@@ -978,21 +992,3 @@ Nothing in them is open work.
   page now renders the token and its shown-once notice beside the read error.
 * **One web test pins it**: with every inventory route refused, create and rotate
   still return the new token with `no-store`; reverting the call fails the test.
-### Closed in the two hundred and seventeenth round
-
-* **Nine agent tools were missing from the protocol reference.** The catalogue
-  offered guarded route, replica, consensus and chain-dispute tools that
-  `docs/AGENT_API.md` did not name, so an operator reading the contract could
-  not know they exist. All nine are now documented in the inspection table.
-* **One parity test pins it**: every tool in the offered catalogue must be
-  named in the reference; dropping one row fails the test.
-
-### Closed in the two hundred and sixteenth round
-
-* **The CLI log command silently clamped its line count.** `--node-logs`
-  turned a request for 99999 lines or 0 lines into 2000 or 1 without saying
-  so, so a script read the result as the window it asked for. Out-of-range
-  values are now refused with the accepted 1 to 2000 range, matching the agent
-  and console surfaces.
-* **One CLI unit test pins it**: zero, 2001 and 99999 lines are refused with
-  the range in the message, while 10 still returns the redacted tail.

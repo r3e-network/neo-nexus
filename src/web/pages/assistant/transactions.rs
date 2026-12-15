@@ -389,6 +389,59 @@ fn failure() -> Response {
         r#"<p>交易请求已过期或无法验证。请返回助手重新预演。</p><a class="btn" href="/assistant">返回助手</a>"#))).into_response()
 }
 
+fn preview_quote(state: &WebState, flow: &mut Flow, input: &Draft) -> Result<()> {
+    let witness = if input.witness.is_empty() {
+        None
+    } else {
+        Some(
+            state
+                .workspace
+                .list_nodes()?
+                .into_iter()
+                .find(|n| n.id == input.witness)
+                .context("找不到独立核验节点。")?,
+        )
+    };
+    flow.submit = match input.delivery.as_str() {
+        "" | "download" => false,
+        "submit" => true,
+        _ => bail!("请选择签名结果的处理方式。"),
+    };
+    let engine = state.engine_state();
+    let signer_registry = engine.signer_registry();
+    let quote = match flow.node.node_type.family() {
+        ChainFamily::NeoX => {
+            ensure!(
+                flow.action == Action::Transfer
+                    && input.asset == "GAS"
+                    && input.candidate.is_empty(),
+                "Neo X 仅支持原生 GAS 转账。"
+            );
+            Review::X(Box::new(neox::Quote::build(
+                &engine.repository,
+                &signer_registry,
+                flow.node.clone(),
+                &flow.key,
+                &input.recipient,
+                &input.amount,
+                witness,
+            )?))
+        }
+        ChainFamily::NeoN3 => Review::N3(Box::new(Quote::build(
+            &engine.repository,
+            &signer_registry,
+            flow.node.clone(),
+            &flow.key,
+            input.payment(flow.action)?,
+            witness,
+        )?)),
+    };
+    flow.quote = Some(quote);
+    flow.created = Instant::now();
+    flow.nonce = uuid::Uuid::new_v4().simple().to_string();
+    Ok(())
+}
+
 pub(crate) async fn preview(
     State(state): State<WebState>,
     headers: HeaderMap,
@@ -403,75 +456,50 @@ pub(crate) async fn preview(
     let _reservation = super::Reservation(&state.conversations, &key);
     let worker = state.clone();
     let node = input.node.clone();
-    let outcome = tokio::task::spawn_blocking(move || -> Result<Flow> {
-        flow.check(&worker)?;
-        let witness = if input.witness.is_empty() {
-            None
-        } else {
-            Some(
-                worker
-                    .workspace
-                    .list_nodes()?
-                    .into_iter()
-                    .find(|n| n.id == input.witness)
-                    .context("找不到独立核验节点。")?,
-            )
-        };
-        flow.submit = match input.delivery.as_str() {
-            "" | "download" => false,
-            "submit" => true,
-            _ => bail!("请选择签名结果的处理方式。"),
-        };
-        let engine = worker.engine_state();
-        let signer_registry = engine.signer_registry();
-        let quote = match flow.node.node_type.family() {
-            ChainFamily::NeoX => {
-                ensure!(
-                    flow.action == Action::Transfer
-                        && input.asset == "GAS"
-                        && input.candidate.is_empty(),
-                    "Neo X 仅支持原生 GAS 转账。"
-                );
-                Review::X(Box::new(neox::Quote::build(
-                    &engine.repository,
-                    &signer_registry,
-                    flow.node.clone(),
-                    &flow.key,
-                    &input.recipient,
-                    &input.amount,
-                    witness,
-                )?))
+    // A failed preview keeps the blank form when the request itself is still
+    // valid: a mistyped amount or address should be corrected, not answered
+    // with a lost form and a command to start over.
+    let outcome =
+        tokio::task::spawn_blocking(move || -> Result<Flow, Box<(Flow, bool, anyhow::Error)>> {
+            if let Err(error) = flow.check(&worker) {
+                return Err(Box::new((flow, false, error)));
             }
-            ChainFamily::NeoN3 => Review::N3(Box::new(Quote::build(
-                &engine.repository,
-                &signer_registry,
-                flow.node.clone(),
-                &flow.key,
-                input.payment(flow.action)?,
-                witness,
-            )?)),
-        };
-        flow.check(&worker)?;
-        flow.quote = Some(quote);
-        flow.created = Instant::now();
-        flow.nonce = uuid::Uuid::new_v4().simple().to_string();
-        Ok(flow)
-    })
-    .await;
+            if let Err(error) = preview_quote(&worker, &mut flow, &input) {
+                let retryable = !flow.expired();
+                return Err(Box::new((flow, retryable, error)));
+            }
+            match flow.check(&worker) {
+                Ok(()) => Ok(flow),
+                Err(error) => Err(Box::new((flow, false, error))),
+            }
+        })
+        .await;
     let updated = state.conversations.with(&key, |chat| {
         ensure!(chat.busy, "会话已关闭。");
         chat.updated = Instant::now();
         match outcome {
             Ok(Ok(flow)) => chat.transaction = Some(flow),
-            other => {
-                let message = match other {
-                    Ok(Err(error)) => format!("预演失败。{error}"),
-                    _ => "预演未完成，请重新提问。".into(),
-                };
+            Ok(Err(failure)) => {
+                let (flow, retryable, error) = *failure;
+                let kept = retryable && !flow.expired();
+                if kept {
+                    chat.transaction = Some(flow);
+                }
+                let mut message = format!("预演失败。{error}");
+                if kept {
+                    message.push_str(" 表单已保留，可修改后重新提交。");
+                }
                 chat.turns.push_back((
                     "交易预演".into(),
                     crate::redaction::redact_sensitive_text(&message),
                 ));
+                if chat.turns.len() > 6 {
+                    chat.turns.pop_front();
+                }
+            }
+            Err(_) => {
+                chat.turns
+                    .push_back(("交易预演".into(), "预演未完成，请重新提问。".into()));
                 if chat.turns.len() > 6 {
                     chat.turns.pop_front();
                 }
