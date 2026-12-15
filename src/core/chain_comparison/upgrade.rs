@@ -629,6 +629,58 @@ pub(crate) fn report(repo: &Repository, node: &NodeConfig, confined: bool) -> Re
         "summary":lines.join("\n")}))
 }
 
+/// Every stored runtime-upgrade acceptance review in the workspace, with the
+/// nodes whose scheduled upgrades each pending review holds back.
+///
+/// A workspace-wide reader is allowed to see each subject and held node by id
+/// and name; the confined node report keeps that boundary for one instance.
+pub(crate) fn workspace_reviews(repo: &Repository, nodes: &[NodeConfig]) -> Result<Value> {
+    let reviews = repo.list_upgrade_reviews()?;
+    let labs = repo.lab_groups()?;
+    let name = |id: &str| {
+        nodes
+            .iter()
+            .find(|node| node.id == id)
+            .map(|node| node.name.clone())
+    };
+    let mut rows = Vec::new();
+    let mut pending_count = 0usize;
+    for (node_id, review) in &reviews {
+        let pending = review.pending();
+        if pending {
+            pending_count += 1;
+        }
+        rows.push(json!({
+            "node_id": node_id,
+            "node_name": name(node_id),
+            "pending": pending,
+            "review": review.render(false)?,
+        }));
+    }
+    let mut scope_holds = Vec::new();
+    for (node_id, review) in &reviews {
+        if !review.pending() {
+            continue;
+        }
+        let held_nodes = nodes
+            .iter()
+            .filter(|node| &node.id != node_id && scope(node, &labs) == review.baseline.scope)
+            .map(|node| json!({"node_id": node.id, "node_name": node.name}))
+            .collect::<Vec<_>>();
+        scope_holds.push(json!({
+            "scope": review.baseline.scope,
+            "subject": {"node_id": node_id, "node_name": name(node_id)},
+            "held_nodes": held_nodes,
+        }));
+    }
+    Ok(json!({
+        "review_count": rows.len(),
+        "pending_count": pending_count,
+        "reviews": rows,
+        "scope_holds": scope_holds,
+    }))
+}
+
 #[cfg(test)]
 #[path = "../../../tests/unit/core/upgrade_review.rs"]
 mod tests;

@@ -878,6 +878,13 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   lists every tool the confined credential is offered, and a unit test walks
   the live confined catalogue so a later tool cannot be added without the
   snippet following.
+- **Listed backup archives could not be downloaded from the console.** The
+  backup page showed each export's name, size and modification time and
+  offered check and restore, but an operator using a browser had no way to
+  take the archive off the host. Each row now links to a download endpoint
+  that serves only a regular backup archive already in the export directory
+  and refuses other names, temporary files, directories, symlinks and path
+  traversal.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -980,14 +987,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   had been done from a browser. Both `--import-backup` and
   `--import-backup-json` now record the same entry, carrying the counts the
   import reported.
-- **A read-only node with a dormant signer binding starts again from the
-  browser and the watchdog.** `launch_node` resolved the signer
-  unconditionally, so a node that merely carried a binding demanded a
-  registered backend even when its duty never signs — and the browser and the
-  watchdog refused to start a node the CLI had always started. The launch now
-  resolves only for a signing duty, exactly as the CLI does and as
-  `prepare_node_signer_launch` and `expected_config_context` already assumed;
-  a signing duty with no key bound is still refused.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

@@ -957,13 +957,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Listed backup archives could not be downloaded from the console.** The
-  backup page showed each export's name, size and modification time and
-  offered check and restore, but an operator using a browser had no way to
-  take the archive off the host. Each row now links to a download endpoint
-  that serves only a regular backup archive already in the export directory
-  and refuses other names, temporary files, directories, symlinks and path
-  traversal.
+- **A wide copilot could not survey pending upgrade acceptances.** Stored
+  runtime-upgrade reviews, and the peer whose pending acceptance holds a
+  node's scheduled upgrade, were visible only one node at a time through
+  `get_upgrade_review`. The new `get_workspace_upgrade_reviews` tool lists
+  every stored review with its detail and groups each pending review with
+  the subject and the other nodes on the same client, network and lab scope
+  it holds, reading the reviews once instead of per node.
 
 ### Removed
 

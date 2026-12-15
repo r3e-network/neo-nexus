@@ -345,6 +345,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_workspace_upgrade_reviews",
+            "description": "Read every stored runtime-upgrade acceptance review in this workspace with node id and name, whether it is still pending, and the review detail (sequence, scope, baseline witness, starting height, replacement, status, progress and required heights, common tip, conflicts and summary), plus each pending review's scope hold naming the subject node and the other nodes on the same client-family, network and lab scope whose scheduled upgrades it holds. Read only; nothing is restarted or upgraded. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "get_read_routes",
             "description": "Read every read route configured in this workspace with its name, current target node id and name, network id, genesis, saved checkpoint (height, block hash, state root), optional guard witness and standby node ids and names, and unresolved query incident count. This does not verify the route live: use verify_route_view or query_read_route. No process or route is changed. A confined credential is not offered it.",
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
@@ -3004,6 +3009,70 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_workspace_upgrade_reviews" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_workspace_upgrade_reviews")
+                                    .unwrap_or("reads every node's runtime upgrade acceptance review in the workspace")
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let repository = state.engine_state().repository;
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let nodes = workspace.list_nodes()?;
+                crate::core::chain_comparison::upgrade::workspace_reviews(&repository, &nodes)
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text = serde_json::to_string_pretty(&payload)
+                        .unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => {
+                    read_failed(req.id.as_ref(), "the workspace runtime upgrade reviews", &err)
+                }
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "workspace runtime upgrade reviews read task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_read_routes" => {
             if confined {
                 return (
@@ -4265,6 +4334,9 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_workspace_nodes" => "lists every node in the workspace",
         "get_workspace_identity" => "reads every node identity binding and watch in the workspace",
         "get_workspace_skills" => "reads every node's stored agent skills",
+        "get_workspace_upgrade_reviews" => {
+            "reads every node's runtime upgrade acceptance review in the workspace"
+        }
         "get_read_routes" => "lists every read route in the workspace",
         "get_fleet_readiness" => "reads the readiness verdict of every node in the workspace",
         "get_plugin_inventory" => {

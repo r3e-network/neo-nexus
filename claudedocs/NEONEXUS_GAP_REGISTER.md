@@ -155,6 +155,21 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and twenty-eighth round
+
+* **A wide copilot could not survey pending upgrade acceptances.** Stored
+  runtime-upgrade reviews, and the peer whose pending acceptance holds a
+  node scheduled upgrade, were visible only one node at a time through
+  get_upgrade_review. The new get_workspace_upgrade_reviews tool lists every
+  stored review with its detail and groups each pending review with its
+  subject and the other nodes on the same client, network and lab scope it
+  holds, reading the table once instead of per node; the repository gained
+  a list_upgrade_reviews reader.
+* **One web test pins it**: a pending review and a closed verified review on
+  two nodes appear with their details, the pending one lists the other node
+  as held on its scope while excluding its own subject, extra arguments are
+  refused with -32602, and a confined credential is neither offered nor
+  allowed the tool.
 ### Closed in the three hundred and twenty-seventh round
 
 * **Listed backup archives could not be downloaded from the console.** The
@@ -981,15 +996,3 @@ Nothing in them is open work.
   the member, reports success, names the unrecorded event and trigger in the
   flash and leaves no materialized event. Discarding the note, the assertion
   fails.
-### Closed in the two hundred and sixty-seventh round
-
-* **A hosted NeoFS shutdown whose event could not be written was silent.**
-  `shutdown_owned` stopped the service, removed its slot and then dropped the
-  failed `neofs-health-changed` insert with `let _`, so the shutdown could
-  report success while the journal held no entry saying the service stopped.
-  The refusal is now collected into the shutdown failure list, naming the
-  service id and the write error while the process stays stopped.
-* **One web test pins it**: a hosted NeoFS service is started, a trigger
-  refuses `runtime_events` inserts, and `shutdown_owned` returns an error
-  naming the service, the unrecorded event and the trigger while the service
-  is no longer managed. Dropping the failure, the error assertion fails.

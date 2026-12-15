@@ -969,3 +969,16 @@ Nothing in this archive is open work; earlier closures stay in
   registry, status names it not loaded and diagnosis reports false with the next
   check; restoring the registry flips both to loaded and true. Hardcoding the
   diagnostic flag true, the assertion fails.
+
+### Closed in the two hundred and sixty-seventh round
+
+* **A hosted NeoFS shutdown whose event could not be written was silent.**
+  `shutdown_owned` stopped the service, removed its slot and then dropped the
+  failed `neofs-health-changed` insert with `let _`, so the shutdown could
+  report success while the journal held no entry saying the service stopped.
+  The refusal is now collected into the shutdown failure list, naming the
+  service id and the write error while the process stays stopped.
+* **One web test pins it**: a hosted NeoFS service is started, a trigger
+  refuses `runtime_events` inserts, and `shutdown_owned` returns an error
+  naming the service, the unrecorded event and the trigger while the service
+  is no longer managed. Dropping the failure, the error assertion fails.

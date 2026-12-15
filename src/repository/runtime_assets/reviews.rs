@@ -4,7 +4,7 @@ use crate::{
     events::EventKind,
     types::NodeConfig,
 };
-use anyhow::ensure;
+use anyhow::{ensure, Context};
 use rusqlite::OptionalExtension;
 
 impl Repository {
@@ -33,6 +33,25 @@ impl Repository {
         }
         Ok(pending)
     }
+    /// Every stored upgrade acceptance review, keyed by node id.
+    pub(crate) fn list_upgrade_reviews(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, Review>> {
+        let db = self.connection()?;
+        let mut q =
+            db.prepare("SELECT node_id,report FROM node_upgrade_reviews ORDER BY node_id")?;
+        let mut rows = q.query([])?;
+        let mut reviews = std::collections::BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let node_id: String = row.get(0)?;
+            let report: String = row.get(1)?;
+            let review: Review = serde_json::from_str(&report)
+                .with_context(|| format!("node {node_id} has an unreadable upgrade review"))?;
+            reviews.insert(node_id, review);
+        }
+        Ok(reviews)
+    }
+
     pub(crate) fn allow_upgrade(&self, node: &NodeConfig) -> Result<()> {
         let scope = upgrade::scope(node, &self.lab_groups()?);
         ensure!(!self.connection()?.query_row(

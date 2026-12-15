@@ -723,3 +723,11 @@ source-quality gate enforces. Newer unreleased fixes stay in
   deletes, named `<file>.generate-bak.<timestamp>` — and both the text and JSON
   reports list what it saved. A first generation has nothing to lose and reports
   `backup: none` rather than littering a directory with empty copies.
+- **A read-only node with a dormant signer binding starts again from the
+  browser and the watchdog.** `launch_node` resolved the signer
+  unconditionally, so a node that merely carried a binding demanded a
+  registered backend even when its duty never signs — and the browser and the
+  watchdog refused to start a node the CLI had always started. The launch now
+  resolves only for a signing duty, exactly as the CLI does and as
+  `prepare_node_signer_launch` and `expected_config_context` already assumed;
+  a signing duty with no key bound is still refused.

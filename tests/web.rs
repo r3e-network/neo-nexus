@@ -22121,3 +22121,133 @@ fn the_fleet_api_reports_websocket_lab_magic_and_stored_health() {
     assert!(empty["lab_magic"].is_null(), "{empty}");
     assert!(empty["health"].is_null(), "{empty}");
 }
+#[test]
+fn an_agent_can_read_the_workspace_upgrade_reviews() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let alpha = create_node(&server.db_path, "Upgrade Alpha", 32933);
+    let beta = create_node(&server.db_path, "Upgrade Beta", 32943);
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&alpha))
+        .expect("enrol the agent");
+    let nodes = repo.list_nodes().expect("nodes");
+    let alpha_node = nodes.iter().find(|node| node.id == alpha).expect("alpha");
+    let scope = format!(
+        "{}/{}/-",
+        alpha_node.node_type.family().slug(),
+        alpha_node.network
+    );
+    let review = |sequence: i64, status: &str, height: u64| {
+        serde_json::json!({
+            "sequence": sequence,
+            "baseline": {
+                "scope": scope,
+                "witness": null,
+                "magic": 860833102u64,
+                "genesis": "0x00",
+                "point": {"height": height, "hash": "0xaa", "root": "0xbb"}
+            },
+            "replacement": null,
+            "witness_revision": 0,
+            "started_at": 1_800_000_000u64,
+            "checked_at": 1_800_000_010u64,
+            "status": status,
+            "progress": null,
+            "common_tip": null,
+            "required_through": height + 16,
+            "conflict": null,
+            "last_conflict": null,
+            "checked_version": null,
+            "pid": null,
+            "advanced_at": 1_800_000_000u64
+        })
+        .to_string()
+    };
+    let conn = rusqlite::Connection::open(&server.db_path).expect("sqlite");
+    conn.execute(
+        "INSERT INTO node_upgrade_reviews (node_id, scope, pending, report) VALUES (?1, ?2, 1, ?3)",
+        rusqlite::params![alpha.clone(), scope.clone(), review(1, "pending", 100)],
+    )
+    .expect("pending review");
+    conn.execute(
+        "INSERT INTO node_upgrade_reviews (node_id, scope, pending, report) VALUES (?1, ?2, 0, ?3)",
+        rusqlite::params![beta.clone(), scope.clone(), review(2, "verified", 300)],
+    )
+    .expect("closed review");
+    let wide_secret = repo
+        .create_api_token("wide-upgrades-view", vec![TokenPermission::AdminAll], None)
+        .expect("wide token")
+        .1;
+    let secret = repo
+        .create_api_token(
+            "agent-upgrades-view",
+            vec![TokenPermission::HermesAgent(alpha.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_workspace_upgrade_reviews","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &alpha, token, &body)
+    };
+    let (status, body) = call(&wide_secret, 1, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json envelope");
+    let payload = &envelope["result"]["structuredContent"];
+    assert_eq!(payload["review_count"], 2, "{payload}");
+    assert_eq!(payload["pending_count"], 1, "{payload}");
+    let reviews = payload["reviews"].as_array().expect("reviews");
+    let alpha_row = reviews
+        .iter()
+        .find(|row| row["node_id"] == alpha)
+        .expect("alpha review");
+    assert_eq!(alpha_row["node_name"], "Upgrade Alpha", "{alpha_row}");
+    assert_eq!(alpha_row["pending"], true, "{alpha_row}");
+    assert_eq!(alpha_row["review"]["status"], "pending", "{alpha_row}");
+    assert_eq!(
+        alpha_row["review"]["baseline"]["point"]["height"], 100,
+        "{alpha_row}"
+    );
+    assert!(
+        alpha_row["review"]["summary"].as_str().is_some(),
+        "{alpha_row}"
+    );
+    let beta_row = reviews
+        .iter()
+        .find(|row| row["node_id"] == beta)
+        .expect("beta review");
+    assert_eq!(beta_row["pending"], false, "{beta_row}");
+    assert_eq!(beta_row["review"]["status"], "verified", "{beta_row}");
+    let holds = payload["scope_holds"].as_array().expect("scope holds");
+    assert_eq!(holds.len(), 1, "{payload}");
+    assert_eq!(holds[0]["scope"], scope, "{payload}");
+    assert_eq!(holds[0]["subject"]["node_id"], alpha, "{payload}");
+    let held = holds[0]["held_nodes"].as_array().expect("held nodes");
+    assert!(held.iter().any(|row| row["node_id"] == beta), "{holds:?}");
+    assert!(!held.iter().any(|row| row["node_id"] == alpha), "{holds:?}");
+    let (status, refused_arguments) = call(&wide_secret, 2, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &alpha,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_workspace_upgrade_reviews"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 4, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call
+            .contains("reads every node's runtime upgrade acceptance review in the workspace"),
+        "{confined_call}"
+    );
+}
