@@ -70,10 +70,26 @@ fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Res
             )
         })
         .unwrap_or_default();
-    let visible = filter_alert_deliveries(
-        &deliveries,
-        &AlertDeliveryFilter::new(status_filter(&params.status), params.q.trim()),
-    );
+    let requested_status = params.status.trim();
+    let wanted_status = status_filter(requested_status);
+    let status_problem = if !requested_status.is_empty() && wanted_status.is_none() {
+        html::notice(
+            "warn",
+            &format!(
+                "The delivery status filter '{requested_status}' is not one this build knows (delivered, failed, skipped), so no delivery is listed."
+            ),
+        )
+    } else {
+        String::new()
+    };
+    let visible = if status_problem.is_empty() {
+        filter_alert_deliveries(
+            &deliveries,
+            &AlertDeliveryFilter::new(wanted_status, params.q.trim()),
+        )
+    } else {
+        Vec::new()
+    };
     let node_banner = focused_node.map_or_else(String::new, |node| {
         format!(
             r#"<div class="notice info" style="margin-bottom: 12px;">Showing alert deliveries for <strong>{}</strong> — <a href="/nodes/{}">View node</a> · <a href="/alerts">All deliveries</a></div>"#,
@@ -127,6 +143,7 @@ fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Res
         r#"{breadcrumb}
 {head}
 {node_banner}
+{status_problem}
 {tiles}
 {queue_note}
 {no_alarms}
@@ -167,6 +184,7 @@ fn render_body(workspace: &WorkspaceQueries, params: &AlertQuery) -> anyhow::Res
         queue_note=html::notice("info",&format!("{pause}{} in flight · {} waiting to retry · earliest retry {}. Delivered, Failed and Skipped count the latest {} delivery attempts recorded in this window, whether or not the filters below match them; Pending is the whole queue, not a window of it. An accepted request confirms HTTP delivery only.",queue.in_flight,queue.delayed,queue.next_retry.map(time::utc_label).unwrap_or_else(||"none".into()),deliveries.len())),
         policy_form = policy_form(&policy, &nodes),
         node_banner = node_banner,
+        status_problem = status_problem,
         filters = html::typed_filter_form(
             "/alerts",
             &hidden_node,

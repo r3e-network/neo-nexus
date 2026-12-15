@@ -911,6 +911,13 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   client, network and lab scope it held back. The Operations page now lists
   each pending acceptance with its subject link, scope, summary and the
   nodes it holds, using the same workspace reviews the copilot tool reads.
+- **Readiness diagnostics queried duties and lab membership per node.** The
+  dashboard, Operations page and `/api/readiness` already load every node's
+  duty and can load lab membership once, yet each node's configuration
+  context opened SQLite again for both, adding two reads per node on every
+  visit. `ConfigContextSource::with_fleet_context` now takes those maps and
+  `expected_config_context_with_parts` builds the same context without
+  re-reading them, while existing per-node callers keep their lookup.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -981,15 +988,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   one node that differ only in case — is refused before anything is written,
   rather than failing inside the restore on a constraint error that names
   nothing an operator can act on.
-- **A stored procedure this build can no longer run says so wherever it is
-  offered.** A procedure is checked against the tool catalogue when it is
-  written and again when an operator switches it on, but the catalogue moves
-  with the build: a tool a later version no longer offers leaves an enabled
-  procedure whose step can never run, and nothing re-reads it. `list_skills`
-  now carries `runnable` and `blocked_reason` on every entry, and the instance
-  panel names the step that cannot run, so neither an agent nor an operator
-  reads "enabled" as "the agent can follow this". A read changes nothing:
-  the stored state stays what the operator decided.
 ## Released versions
 
 The 4.4.0 and earlier release entries moved verbatim to

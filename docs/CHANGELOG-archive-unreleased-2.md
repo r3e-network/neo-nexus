@@ -754,3 +754,12 @@ source-quality gate enforces. Newer unreleased fixes stay in
   instead, which is where a procedure this build cannot run belongs, and the
   validation summary, the import summary, the CLI text and the restore
   confirmation page all report how many were restored that way.
+- **A stored procedure this build can no longer run says so wherever it is
+  offered.** A procedure is checked against the tool catalogue when it is
+  written and again when an operator switches it on, but the catalogue moves
+  with the build: a tool a later version no longer offers leaves an enabled
+  procedure whose step can never run, and nothing re-reads it. `list_skills`
+  now carries `runnable` and `blocked_reason` on every entry, and the instance
+  panel names the step that cannot run, so neither an agent nor an operator
+  reads "enabled" as "the agent can follow this". A read changes nothing:
+  the stored state stays what the operator decided.

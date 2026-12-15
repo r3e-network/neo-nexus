@@ -957,13 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Readiness diagnostics queried duties and lab membership per node.** The
-  dashboard, Operations page and `/api/readiness` already load every node's
-  duty and can load lab membership once, yet each node's configuration
-  context opened SQLite again for both, adding two reads per node on every
-  visit. `ConfigContextSource::with_fleet_context` now takes those maps and
-  `expected_config_context_with_parts` builds the same context without
-  re-reading them, while existing per-node callers keep their lookup.
+- **An unknown alert delivery status filter was silently ignored.** The
+  Alerts page passed `?status=` straight to a helper that turned anything
+  other than delivered, failed or skipped into no filter, so a mistyped URL
+  showed every delivery while the filter form offered no value. An unknown
+  filter now renders a warning naming the value and lists no delivery,
+  matching how the instance list treats unknown filters.
 
 ### Removed
 

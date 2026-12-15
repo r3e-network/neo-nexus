@@ -394,3 +394,15 @@ Nothing in this archive is open work; earlier closures stay in
   trigger refusing inserts the returned error carries the original reason, the
   missing-entry note and the trigger message while no event is added.
   Dropping the note, the assertion fails.
+
+### Closed in the two hundred and seventy-second round
+
+* **An assistant signing refusal hid its reason behind one generic page.** The
+  assistant signing endpoint answered every failed or refused signature with
+  the same page, so a mistyped fee, a changed node or a signer policy refusal
+  were indistinguishable. The page now shows the redacted error in a danger
+  notice above the single-use warning and receipt advice, covering both a
+  returned failure and a join error, with no token or payload disclosure.
+* **One web test pins it**: signing a reviewed vote with the wrong fee still
+  answers conflict, and the page now states the signature did not complete and
+  names the fee mismatch. Removing the reason notice, the assertion fails.

@@ -157,6 +157,16 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and thirty-third round
+
+* **An unknown alert delivery status filter was silently ignored.** The Alerts
+  page passed status straight to a helper that turned anything other than
+  delivered, failed or skipped into no filter, so a mistyped URL showed every
+  delivery while the filter form offered no value. An unknown filter now
+  renders a warning naming the value and lists no delivery, matching how the
+  instance list treats unknown filters.
+* **One web test pins it**: asking for status=bogus shows the warning naming
+  the value and the accepted choices instead of an unfiltered table.
 ### Closed in the three hundred and thirty-second round
 
 * **Readiness diagnostics queried duties and lab membership per node.** The
@@ -978,14 +988,3 @@ Nothing in them is open work.
   the engine without rebuilding it, and a directly constructed engine still
   reports its own empty snapshot. Ignoring the shared source, the assertion
   fails.
-### Closed in the two hundred and seventy-second round
-
-* **An assistant signing refusal hid its reason behind one generic page.** The
-  assistant signing endpoint answered every failed or refused signature with
-  the same page, so a mistyped fee, a changed node or a signer policy refusal
-  were indistinguishable. The page now shows the redacted error in a danger
-  notice above the single-use warning and receipt advice, covering both a
-  returned failure and a join error, with no token or payload disclosure.
-* **One web test pins it**: signing a reviewed vote with the wrong fee still
-  answers conflict, and the page now states the signature did not complete and
-  names the fee mismatch. Removing the reason notice, the assertion fails.
