@@ -671,6 +671,17 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and twenty-sixth round
+
+* **An archive replaced between review and confirmation was imported anyway.**
+  The restore review page carried only the archive path and the confirmation
+  handler re-read that path and imported it, so another archive written there
+  after review was applied under the earlier approval. The review now embeds
+  the archive SHA-256 and size, and a confirmation whose fingerprint does not
+  match the file at that path (or is missing) is refused and redrawn.
+* **One web test pins it**: a second workspace archive copied over the path
+  after review is refused with the changed-archive message and imports nothing;
+  skipping the comparison imports it instead.
 ### Closed in the two hundred and twenty-fifth round
 
 * **A backup carrying an unknown non-empty duty restored the node as no duty.**
@@ -981,16 +992,3 @@ Nothing in them is open work.
 * **One web test pins it**: the fleet answer carries both fields for a guarded
   node and nulls for a free one, and dropping either table fails the answer
   with 500. Reverted to returning nulls, the test fails.
-
-### Closed in the hundred and ninety-eighth round
-
-* **The agent configuration tool hid the node's restart hold and runtime pin.**
-  `get_node_config` returned labels and the signer lease but not two own-node
-  guardrails a copilot must respect before proposing restarts or upgrades, so
-  it could not tell a held or pinned node from a free one. Both are now
-  returned (`restart_hold` with time and reason, `version_pin` with reason and
-  time) for confined and operator callers, a failed read is an error rather
-  than null, and the tool description and agent API docs name them.
-* **One web test pins it**: the confined and operator answers are checked for
-  both fields while the confined answer still hides host paths. Reverted to
-  omitting the fields, the test fails.

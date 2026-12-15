@@ -9,6 +9,19 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and ninety-eighth round
+
+* **The agent configuration tool hid the node's restart hold and runtime pin.**
+  `get_node_config` returned labels and the signer lease but not two own-node
+  guardrails a copilot must respect before proposing restarts or upgrades, so
+  it could not tell a held or pinned node from a free one. Both are now
+  returned (`restart_hold` with time and reason, `version_pin` with reason and
+  time) for confined and operator callers, a failed read is an error rather
+  than null, and the tool description and agent API docs name them.
+* **One web test pins it**: the confined and operator answers are checked for
+  both fields while the confined answer still hides host paths. Reverted to
+  omitting the fields, the test fails.
+
 ### Closed in the hundred and ninety-seventh round
 
 * **The backup page claimed every artifact was captured and the review page

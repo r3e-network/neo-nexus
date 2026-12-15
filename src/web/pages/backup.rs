@@ -229,6 +229,7 @@ fn restore_panel(restore: Option<(&str, &FieldErrors)>) -> String {
 pub(crate) fn import_confirmation_page(
     path: &str,
     validation: &crate::backup::WorkspaceBackupValidation,
+    fingerprint: &str,
 ) -> Response {
     let counts = [
         ("Nodes", validation.node_count),
@@ -303,6 +304,7 @@ pub(crate) fn import_confirmation_page(
 </ul>
 <form method="post" action="/backup/import">
 <input type="hidden" name="archive_path" value="{path}">
+<input type="hidden" name="archive_fingerprint" value="{fingerprint}">
 <input type="hidden" name="mode" value="import">
 <input type="hidden" name="confirm" value="yes">
 <div class="form-actions">
@@ -318,6 +320,7 @@ pub(crate) fn import_confirmation_page(
             "Confirming this overwrites this workspace with the archive below. The list is what the archive holds, not what it will change: a row already here is replaced, a row only here stays.",
         ),
         path = html::escape(path),
+        fingerprint = html::escape(fingerprint),
         version = html::escape(&validation.application_version),
         schema = validation.schema_version,
         exported = crate::web::time::time_cell(Some(validation.exported_at_unix)),

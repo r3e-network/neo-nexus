@@ -35,6 +35,19 @@ impl WorkspaceBackupImporter {
         Ok(result)
     }
 
+    /// A content identity for an archive file, so a reviewed archive can be
+    /// told apart from a different one later written at the same path.
+    pub fn archive_fingerprint(path: impl AsRef<Path>) -> Result<String> {
+        let path = path.as_ref();
+        let bytes = std::fs::read(path)
+            .with_context(|| format!("failed to read backup {}", path.display()))?;
+        Ok(format!(
+            "{}:{}",
+            crate::snapshots::sha256_bytes(&bytes),
+            bytes.len()
+        ))
+    }
+
     pub fn read(path: impl AsRef<Path>) -> Result<WorkspaceBackup> {
         reader::read_backup(path.as_ref())
     }

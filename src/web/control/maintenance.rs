@@ -394,6 +394,15 @@ pub async fn handle_backup_import(
             if !form.confirmed() {
                 return Ok(ImportOutcome::Confirm(Box::new(validation)));
             }
+            let fingerprint = crate::backup::WorkspaceBackupImporter::archive_fingerprint(&path)?;
+            anyhow::ensure!(
+                !form.archive_fingerprint.trim().is_empty(),
+                "the archive was not confirmed from a review page; review it again before importing"
+            );
+            anyhow::ensure!(
+                form.archive_fingerprint.trim() == fingerprint,
+                "the archive at {path} changed after it was reviewed; review it again before importing"
+            );
             let imported = state_for_task.commands.import_backup(&path)?;
             let message = format!(
                 "workspace backup imported — {} nodes created, {} updated, {} duties, {} labelled nodes, {} restart holds, {} version pins, {} inspection sources, {} identity witnesses, {} identity watches, {} signer bindings, {} runtime records, {} NeoFS monitors, {} automatic cache sources, {} events, {} agent registrations, {} agent procedures ({} healing grants not restored, {} procedures restored proposed because this build cannot run them)",
@@ -433,9 +442,17 @@ pub async fn handle_backup_import(
                 let flash = html::Flash::ok(message);
                 Redirect::to(&flash.redirect("/backup")).into_response()
             }
-            Ok(ImportOutcome::Confirm(validation)) => {
-                backup::import_confirmation_page(&path, &validation)
-            }
+            Ok(ImportOutcome::Confirm(validation)) => match crate::backup::WorkspaceBackupImporter::archive_fingerprint(&path) {
+                Ok(fingerprint) => {
+                    backup::import_confirmation_page(&path, &validation, &fingerprint)
+                }
+                Err(error) => {
+                    let flash = html::Flash::danger(format!(
+                        "the archive could not be fingerprinted for review: {error}"
+                    ));
+                    Redirect::to(&flash.redirect("/backup")).into_response()
+                }
+            },
             // A path typed on a server is long, and the one control on this
             // panel is the path: refusing a restore by throwing it away and
             // redirecting is how an operator pastes the wrong archive the second
@@ -475,6 +492,8 @@ fn redraw_restore(state: &WebState, path: &str, message: &str) -> Response {
 pub struct BackupImportForm {
     #[serde(default)]
     pub archive_path: String,
+    #[serde(default)]
+    pub archive_fingerprint: String,
     /// Present only on the request that follows the confirmation page.
     #[serde(default)]
     pub confirm: String,

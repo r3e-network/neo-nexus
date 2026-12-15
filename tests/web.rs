@@ -12796,6 +12796,12 @@ fn an_import_is_reviewed_before_it_writes() {
         "the review must list what an archive does not carry: {page}"
     );
 
+    let fingerprint = page
+        .split(r#"name="archive_fingerprint" value=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the review page carries the archive fingerprint");
+
     let backup_response = get_page(&http, &session, &format!("{base}/backup"));
     assert_eq!(backup_response.status(), 200, "backup page renders");
     let backup_page = backup_response.into_string().expect("utf-8 body");
@@ -12814,7 +12820,7 @@ fn an_import_is_reviewed_before_it_writes() {
         &http,
         &session,
         &format!("{base}/backup/import"),
-        &format!("{body}&confirm=yes"),
+        &format!("{body}&confirm=yes&archive_fingerprint={fingerprint}"),
     );
     assert_eq!(applied.status(), 303, "a confirmed import redirects");
     assert!(
@@ -12824,6 +12830,66 @@ fn an_import_is_reviewed_before_it_writes() {
             .iter()
             .any(|event| event.kind == neo_nexus::events::EventKind::BackupImported),
         "a confirmed import should be journalled"
+    );
+}
+
+/// An archive reviewed as A must not be applied as B if the file at that path
+/// is replaced between the review and the confirmation.
+#[test]
+fn an_import_refuses_an_archive_replaced_after_review() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let archive = neo_nexus::backup::WorkspaceBackupExporter::write(
+        &repository,
+        server.state.data_dir.join("swap-export"),
+        "4.4.0",
+    )
+    .expect("export an archive")
+    .path;
+    let body = format!(
+        "archive_path={}&mode=import",
+        html::urlencoding_lite(&archive.display().to_string())
+    );
+    let review = post_form_as(&http, &session, &format!("{base}/backup/import"), &body);
+    assert_eq!(review.status(), 200);
+    let page = review.into_string().expect("review page");
+    let fingerprint = page
+        .split(r#"name="archive_fingerprint" value=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the review page carries the archive fingerprint");
+
+    // A different workspace archive is written at the same path after review.
+    create_node(&server.db_path, "replacement-node", 31432);
+    let replacement = neo_nexus::backup::WorkspaceBackupExporter::write(
+        &Repository::open(&server.db_path).expect("reopen"),
+        server.state.data_dir.join("swap-replacement"),
+        "4.4.0",
+    )
+    .expect("replacement export")
+    .path;
+    std::fs::copy(&replacement, &archive).expect("overwrite archive after review");
+    let nodes_before = repository.list_nodes().expect("nodes").len();
+
+    let refused = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/backup/import"),
+        &format!("{body}&confirm=yes&archive_fingerprint={fingerprint}"),
+    );
+    assert_eq!(refused.status(), 200, "a changed archive is refused");
+    let page = refused.into_string().expect("refusal page");
+    assert!(
+        page.contains("changed after it was reviewed"),
+        "the refusal should name the replaced archive: {page}"
+    );
+    assert_eq!(
+        repository.list_nodes().expect("nodes").len(),
+        nodes_before,
+        "the replacement archive must not be imported"
     );
 }
 

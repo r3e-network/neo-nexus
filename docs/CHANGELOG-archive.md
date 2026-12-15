@@ -301,6 +301,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   change or export whose journal insert failed still showed plain success.
   The role banner now turns into a warning and the export answer names the
   missing entry, with the failure logged.
+- **A backup carrying an unknown duty is refused instead of restoring as
+  no duty.** An unparseable non-empty role was folded into none, so a
+  validator restored as a relay and any duty the target node held was cleared,
+  with the summary reporting zero duties. Import validation now fails with the
+  node and value named; absent or empty roles still restore as no duty.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

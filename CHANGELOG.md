@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A backup carrying an unknown duty is refused instead of restoring as
-  no duty.** An unparseable non-empty role was folded into none, so a
-  validator restored as a relay and any duty the target node held was cleared,
-  with the summary reporting zero duties. Import validation now fails with the
-  node and value named; absent or empty roles still restore as no duty.
+- **Confirming a backup restore now checks it is the archive that was
+  reviewed.** The review page returned only the path, so a file replaced
+  between review and confirmation applied a different archive under the
+  earlier approval. The review embeds a SHA-256 and size fingerprint, and a
+  confirmation without a matching fingerprint is refused and must be reviewed.
 
 ### Removed
 
