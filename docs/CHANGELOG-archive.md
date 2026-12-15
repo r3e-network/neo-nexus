@@ -799,6 +799,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   connections, so a fleet of N nodes cost 2N+2 reads for one answer. Both
   tables are now read once as grouped maps and the tool answers from those,
   keeping the same output.
+- **The workspace node inventory omitted bindings and the duty slug.** A
+  copilot could see a node duty label but not its stable slug, wallet profile
+  lease or signer binding, so it could not tell which node signs with which
+  backend or whether that backend was ready. Each node row now carries
+  role_slug, wallet_profile_id and signer_binding with loaded and ready flags.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

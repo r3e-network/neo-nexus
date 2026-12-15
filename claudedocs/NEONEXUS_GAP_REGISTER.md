@@ -155,6 +155,22 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and sixteenth round
+
+* **An agent could not read identity bindings or watches across nodes.**
+  Inspection sources, identity witnesses and watched duties were visible only
+  per node through get_node_config, so a wide copilot could not survey which
+  nodes rely on which reader. `get_workspace_identity` now lists each node
+  with its source and witness (id, name, running, magic, genesis) and watched
+  duties ordered by duty and fingerprint, using three bulk table queries
+  instead of per-node reads; a confined credential is neither offered nor
+  allowed to call it.
+* **One web test pins it**: a node bound to a source and witness with two
+  watches reports both readers with names and chain identity and watches in
+  duty order while unbound nodes report nulls and empty watches, extra
+  arguments are refused with -32602, and a confined credential sees neither
+  the tool nor a permitted call. Dropping the binding fields or guard fails
+  the assertions.
 ### Closed in the three hundred and fifteenth round
 
 * **The workspace node inventory omitted bindings and the duty slug.** A
@@ -976,15 +992,3 @@ Nothing in them is open work.
   entry to exist, and two new tests under a trigger refusing `runtime_events`
   inserts require the stored change and the warning line. Reverted to dropping
   the write, the wallet import warning assertion fails.
-### Closed in the two hundred and fifty-sixth round
-
-* **CLI backup export left no audit entry.** The Web backup button recorded
-  `backup-exported` after writing an archive while `--export-backup` and
-  `--export-backup-json` wrote the same archive and recorded nothing. Both now
-  record the export with its node count, bytes written and path, and when the
-  journal write fails they name the missing entry in the text output or on
-  stderr for JSON while the archive stays written.
-* **Two unit tests pin it**: the existing export test requires the journal
-  entry to exist, and a new test under a trigger refusing `runtime_events`
-  inserts requires the archive and the warning line for text and a valid JSON
-  report for JSON. Reverted to dropping the write, the warning assertion fails.

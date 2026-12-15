@@ -957,11 +957,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The workspace node inventory omitted bindings and the duty slug.** A
-  copilot could see a node duty label but not its stable slug, wallet profile
-  lease or signer binding, so it could not tell which node signs with which
-  backend or whether that backend was ready. Each node row now carries
-  role_slug, wallet_profile_id and signer_binding with loaded and ready flags.
+- **An agent could not read identity bindings or watches across nodes.**
+  Inspection sources, identity witnesses and watched duties were shown per
+  node, so a wide copilot could not survey which nodes rely on which reader.
+  The new `get_workspace_identity` tool lists each node with its source and
+  witness (id, name, running, magic, genesis) and watches ordered by duty
+  and fingerprint, reading the three tables once instead of per node.
 
 ### Removed
 

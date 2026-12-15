@@ -335,6 +335,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_workspace_identity",
+            "description": "Read every node identity binding in this workspace: each node id and name, its inspection source and identity witness (id, name, whether that reader node is running, chain magic and genesis) when configured, and the watched duty and fingerprint list ordered by duty and fingerprint. Unconfigured bindings are null and a node with no watches reports an empty list. No host path is returned. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "get_read_routes",
             "description": "Read every read route configured in this workspace with its name, current target node id and name, network id, genesis, saved checkpoint (height, block hash, state root), optional guard witness and standby node ids and names, and unresolved query incident count. This does not verify the route live: use verify_route_view or query_read_route. No process or route is changed. A confined credential is not offered it.",
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
@@ -2765,6 +2770,111 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_workspace_identity" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_workspace_identity").unwrap_or(
+                                    "reads every node identity binding and watch in the workspace"
+                                )
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let repository = state.engine_state().repository;
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let nodes = workspace.list_nodes()?;
+                let sources = repository.workspace_inspection_sources()?;
+                let witnesses = repository.workspace_identity_witnesses()?;
+                let watches = repository.workspace_identity_watches()?;
+                let describe = |binding: Option<&(String, u32, String)>| {
+                    binding.map(|(source_id, magic, genesis)| {
+                        let reader = nodes.iter().find(|node| &node.id == source_id);
+                        json!({
+                            "id": source_id,
+                            "name": reader.map(|node| node.name.clone()),
+                            "running": reader.is_some_and(|node| node.status.is_running()),
+                            "magic": magic,
+                            "genesis": genesis,
+                        })
+                    })
+                };
+                let rows = nodes
+                    .iter()
+                    .map(|node| {
+                        let node_watches = watches
+                            .get(&node.id)
+                            .map(|list| {
+                                list.iter()
+                                    .map(|(duty, fingerprint)| {
+                                        json!({"duty": duty, "fingerprint": fingerprint})
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        json!({
+                            "node_id": node.id.clone(),
+                            "node_name": node.name.clone(),
+                            "inspection_source": describe(sources.get(&node.id)),
+                            "identity_witness": describe(witnesses.get(&node.id)),
+                            "watches": node_watches,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                Ok(json!({
+                    "node_count": rows.len(),
+                    "nodes": rows,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => {
+                    read_failed(req.id.as_ref(), "the workspace identity bindings", &err)
+                }
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "workspace identity task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_read_routes" => {
             if confined {
                 return (
@@ -4024,6 +4134,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_runtime_inventory" => "lists every runtime installation in the workspace",
         "get_private_labs" => "reads every managed private lab in the workspace",
         "get_workspace_nodes" => "lists every node in the workspace",
+        "get_workspace_identity" => "reads every node identity binding and watch in the workspace",
         "get_read_routes" => "lists every read route in the workspace",
         "get_fleet_readiness" => "reads the readiness verdict of every node in the workspace",
         "get_plugin_inventory" => {

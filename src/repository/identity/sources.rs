@@ -1,6 +1,7 @@
 use super::*;
 use crate::core::inspection::{Change, ReaderState, Source};
 use crate::events::{EventKind, EventSeverity};
+use std::collections::BTreeMap;
 
 pub(super) fn source(db: &Connection, id: &str) -> Result<Option<Source>> {
     selected(db, id, false)
@@ -48,9 +49,77 @@ fn selected(db: &Connection, id: &str, is_witness: bool) -> Result<Option<Source
     }))
 }
 
+fn all_bindings(
+    db: &Connection,
+    is_witness: bool,
+) -> Result<BTreeMap<String, (String, u32, String)>> {
+    let table = table(is_witness);
+    let mut query = db.prepare(&format!(
+        "SELECT node_id, source_id, magic, genesis FROM {table} ORDER BY node_id"
+    ))?;
+    let rows = query.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            (
+                row.get::<_, String>(1)?,
+                row.get::<_, u32>(2)?,
+                row.get::<_, String>(3)?,
+            ),
+        ))
+    })?;
+    let mut bindings = BTreeMap::new();
+    for row in rows {
+        let (node_id, binding) = row?;
+        bindings.insert(node_id, binding);
+    }
+    Ok(bindings)
+}
+
 impl Repository {
     pub(crate) fn inspection_source(&self, id: &str) -> Result<Option<Source>> {
         source(&self.connection()?, id)
+    }
+
+    pub(crate) fn workspace_inspection_sources(
+        &self,
+    ) -> Result<BTreeMap<String, (String, u32, String)>> {
+        all_bindings(&self.connection()?, false)
+    }
+
+    pub(crate) fn workspace_identity_witnesses(
+        &self,
+    ) -> Result<BTreeMap<String, (String, u32, String)>> {
+        all_bindings(&self.connection()?, true)
+    }
+
+    pub(crate) fn workspace_identity_watches(
+        &self,
+    ) -> Result<BTreeMap<String, Vec<(String, String)>>> {
+        let db = self.connection()?;
+        let mut query = db.prepare(
+            "SELECT node_id, duty, fingerprint FROM identity_watches
+             ORDER BY node_id, duty, fingerprint",
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut grouped: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        for row in rows {
+            let (node_id, duty, fingerprint) = row?;
+            let duty = crate::core::identity::Duty::parse(&duty)?;
+            anyhow::ensure!(
+                fingerprint.len() == 32 && fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "Invalid identity watch record"
+            );
+            let watches = grouped.entry(node_id).or_default();
+            anyhow::ensure!(watches.len() < 32, "每个节点最多关注 32 项。");
+            watches.push((duty.slug().to_string(), fingerprint));
+        }
+        Ok(grouped)
     }
 
     pub(crate) fn identity_witness(&self, id: &str) -> Result<Option<Source>> {

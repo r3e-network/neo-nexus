@@ -21554,3 +21554,125 @@ fn an_agent_can_read_the_runtime_catalog_profiles() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_workspace_identity_bindings() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let target = create_node(&server.db_path, "Identity Target", 20332);
+    let source = create_node(&server.db_path, "Identity Source", 20334);
+    let witness = create_node(&server.db_path, "Identity Witness", 20336);
+    let db = rusqlite::Connection::open(&server.db_path).expect("workspace database");
+    db.execute(
+        "INSERT INTO inspection_sources(node_id,source_id,magic,genesis,generation) VALUES(?1,?2,12345,'0xgenesis','gen-1')",
+        rusqlite::params![&target, &source],
+    )
+    .expect("inspection source");
+    db.execute(
+        "INSERT INTO identity_witnesses(node_id,source_id,magic,genesis,generation) VALUES(?1,?2,12345,'0xgenesis','gen-2')",
+        rusqlite::params![&target, &witness],
+    )
+    .expect("identity witness");
+    for (duty, fingerprint) in [
+        ("validator", "cd".repeat(16)),
+        ("committee", "ab".repeat(16)),
+    ] {
+        db.execute(
+            "INSERT INTO identity_watches(node_id,duty,fingerprint) VALUES(?1,?2,?3)",
+            rusqlite::params![&target, duty, &fingerprint],
+        )
+        .expect("identity watch");
+    }
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &target,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-identity-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-identity-reader",
+            vec![TokenPermission::HermesAgent(target.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_workspace_identity","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &target, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &target,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_workspace_identity"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["node_count"], 3, "{answer}");
+    let rows = answer["nodes"].as_array().expect("nodes");
+    let find = |id: &str| {
+        rows.iter()
+            .find(|row| row["node_id"] == id)
+            .expect("identity row missing")
+    };
+    let bound = find(&target);
+    assert_eq!(bound["node_name"], "Identity Target", "{bound}");
+    assert_eq!(bound["inspection_source"]["id"], source.as_str(), "{bound}");
+    assert_eq!(
+        bound["inspection_source"]["name"], "Identity Source",
+        "{bound}"
+    );
+    assert_eq!(bound["inspection_source"]["magic"], 12_345, "{bound}");
+    assert_eq!(
+        bound["inspection_source"]["genesis"], "0xgenesis",
+        "{bound}"
+    );
+    assert_eq!(bound["inspection_source"]["running"], false, "{bound}");
+    assert_eq!(bound["identity_witness"]["id"], witness.as_str(), "{bound}");
+    assert_eq!(
+        bound["identity_witness"]["name"], "Identity Witness",
+        "{bound}"
+    );
+    let watches = bound["watches"].as_array().expect("watches");
+    assert_eq!(watches.len(), 2, "{bound}");
+    assert_eq!(watches[0]["duty"], "committee", "{bound}");
+    assert_eq!(watches[0]["fingerprint"], "ab".repeat(16), "{bound}");
+    assert_eq!(watches[1]["duty"], "validator", "{bound}");
+    assert_eq!(watches[1]["fingerprint"], "cd".repeat(16), "{bound}");
+    let plain = find(&source);
+    assert!(plain["inspection_source"].is_null(), "{plain}");
+    assert!(plain["identity_witness"].is_null(), "{plain}");
+    assert_eq!(plain["watches"], serde_json::json!([]), "{plain}");
+    let (status, refused_arguments) = call(&wide_secret, 3, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &target,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_workspace_identity"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 5, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("reads every node identity binding and watch in the workspace"),
+        "{confined_call}"
+    );
+}

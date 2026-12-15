@@ -811,3 +811,16 @@ Nothing in this archive is open work; earlier closures stay in
   refusing `runtime_events` inserts requires both commands to keep their files
   and name the missing entry. Reverted to dropping the write, the export
   journal assertion fails.
+
+### Closed in the two hundred and fifty-sixth round
+
+* **CLI backup export left no audit entry.** The Web backup button recorded
+  `backup-exported` after writing an archive while `--export-backup` and
+  `--export-backup-json` wrote the same archive and recorded nothing. Both now
+  record the export with its node count, bytes written and path, and when the
+  journal write fails they name the missing entry in the text output or on
+  stderr for JSON while the archive stays written.
+* **Two unit tests pin it**: the existing export test requires the journal
+  entry to exist, and a new test under a trigger refusing `runtime_events`
+  inserts requires the archive and the warning line for text and a valid JSON
+  report for JSON. Reverted to dropping the write, the warning assertion fails.
