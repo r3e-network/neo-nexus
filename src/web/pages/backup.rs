@@ -86,7 +86,7 @@ fn render_body(state: &WebState, restore: Option<(&str, &FieldErrors)>) -> anyho
                     .map(|archive| {
                         let path = export_dir.join(&archive.file_name);
                         let check = format!(
-                            r#"<form method="post" action="/backup/import" style="display:inline"><input type="hidden" name="archive_path" value="{}"><button type="submit" name="mode" value="validate" class="btn small">Check archive</button></form>"#,
+                            r#"<form method="post" action="/backup/import" style="display:inline"><input type="hidden" name="archive_path" value="{}"><button type="submit" name="mode" value="validate" class="btn small">Check archive</button> <button type="submit" name="mode" value="import" class="btn small danger">Review restore</button></form>"#,
                             html::escape(&path.to_string_lossy())
                         );
                         html::row(&[

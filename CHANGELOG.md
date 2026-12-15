@@ -957,14 +957,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent could not see which node logs existed.** Log files and their
-  sizes were visible only on the logs page, so a copilot could not say which
-  nodes had written a log or whether a log path had gone. The new
-  `get_workspace_logs` tool reports each node log state (file, missing,
-  not_a_file or unreadable) with size and modification time when regular, an
-  inspection error when unreadable and no host path; extra arguments are
-  refused and a confined credential is neither offered nor allowed to call
-  it.
+- **Restoring from a listed backup still required typing its path.** Each
+  archive row also offers a Review restore form that posts the exact listed
+  path to the existing confirmation flow, which still changes nothing until
+  the review page is confirmed.
 
 ### Removed
 

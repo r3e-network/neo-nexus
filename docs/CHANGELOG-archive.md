@@ -765,6 +765,14 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   stage, counts, percent, result or failure detail and status counts;
   reading starts nothing, extra arguments are refused and a confined
   credential is neither offered nor allowed to call it.
+- **An agent could not see which node logs existed.** Log files and their
+  sizes were visible only on the logs page, so a copilot could not say which
+  nodes had written a log or whether a log path had gone. The new
+  `get_workspace_logs` tool reports each node log state (file, missing,
+  not_a_file or unreadable) with size and modification time when regular, an
+  inspection error when unreadable and no host path; extra arguments are
+  refused and a confined credential is neither offered nor allowed to call
+  it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
@@ -979,14 +987,6 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   `Start-Process -ArgumentList $Args` joins an array with spaces and quotes
   nothing, so a `--config` path under `C:\Users\First Last` reached the node as
   two arguments. The script now passes one pre-quoted command line.
-- **A stored federation probe is no longer presented as a peer's state now.** A
-  peer that was switched off, whose URL changed, that the monitor no longer polls
-  or that aged out was still badged healthy and counted. A record now carries why
-  it is not current (`Disabled`, `Monitor off`, `Old URL`, `Stale`).
-- **A peer with one node up out of twenty is no longer probed healthy.** The
-  remote verdict asked only whether *one* node was running. A peer is healthy
-  only when every node it publishes is running, none is catching up and none is
-  in error; the message names how many are syncing.
 
 ## Released versions
 

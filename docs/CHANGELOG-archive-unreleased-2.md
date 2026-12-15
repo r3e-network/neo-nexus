@@ -611,3 +611,11 @@ source-quality gate enforces. Newer unreleased fixes stay in
   security tab read a failure to resolve a validator key as "this lab member does
   not sign blocks". The tab, the banner and the health tab now say the signing
   identity could not be read and that the stored lab profile has to be fixed.
+- **A stored federation probe is no longer presented as a peer's state now.** A
+  peer that was switched off, whose URL changed, that the monitor no longer polls
+  or that aged out was still badged healthy and counted. A record now carries why
+  it is not current (`Disabled`, `Monitor off`, `Old URL`, `Stale`).
+- **A peer with one node up out of twenty is no longer probed healthy.** The
+  remote verdict asked only whether *one* node was running. A peer is healthy
+  only when every node it publishes is running, none is catching up and none is
+  in error; the message names how many are syncing.

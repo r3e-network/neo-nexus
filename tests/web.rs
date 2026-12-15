@@ -21064,6 +21064,11 @@ fn backup_page_lists_written_archives_and_skips_other_files() {
         "each listed archive needs its own check control: {page}"
     );
     assert_eq!(
+        page.matches("Review restore").count(),
+        2,
+        "each listed archive needs its own review control: {page}"
+    );
+    assert_eq!(
         page.matches(r#"action="/backup/import""#).count(),
         3,
         "the restore form and both archive check forms post to the import route: {page}"

@@ -155,6 +155,17 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and eleventh round
+
+* **Restoring from a listed backup still required typing its path.** The
+  backup page listed archives and let them be checked, but a full restore
+  review still needed the full path copied into the restore field. Each
+  archive row now also carries a Review restore form posting the exact
+  listed path to the existing confirmation flow, which still changes nothing
+  until the review page is confirmed.
+* **One web test pins it**: the listing page renders one Review restore
+  control per listed archive alongside its Check archive control. Dropping
+  the per-archive restore form fails the assertion.
 ### Closed in the three hundred and tenth round
 
 * **An agent could not see which node logs existed.** Log files and their
@@ -978,15 +989,3 @@ Nothing in them is open work.
   entry to exist after a successful run, and a new test under a trigger
   refusing `runtime_events` inserts requires both report files and the warning
   line. Reverted to the plain return, the warning assertion fails.
-### Closed in the two hundred and fifty-first round
-
-* **The instance list silently ignored filter values it could not decode.**
-  `/nodes?status=paused`, an unknown network or an unknown client parsed to
-  `None`, which the filters treated as no filter, so the page listed the
-  whole fleet under a URL that claimed a filter. Each filter is now decoded
-  first: an unknown value produces a warning naming the accepted choices and
-  the list shows no instance until it is cleared, while a valid filter still
-  narrows the fleet.
-* **One web test pins it**: unknown status, client and network queries each
-  warn and hide the registered node, and a valid network filter still lists
-  it. With the notice removed, the warning assertion fails.

@@ -737,3 +737,16 @@ Nothing in this archive is open work; earlier closures stay in
   the export still returns the JSON archive with the warning header and the
   release verification still reports what it found beside the notice. Removed
   from the export response, the header assertion fails.
+
+### Closed in the two hundred and fifty-first round
+
+* **The instance list silently ignored filter values it could not decode.**
+  `/nodes?status=paused`, an unknown network or an unknown client parsed to
+  `None`, which the filters treated as no filter, so the page listed the
+  whole fleet under a URL that claimed a filter. Each filter is now decoded
+  first: an unknown value produces a warning naming the accepted choices and
+  the list shows no instance until it is cleared, while a valid filter still
+  narrows the fleet.
+* **One web test pins it**: unknown status, client and network queries each
+  warn and hide the registered node, and a valid network filter still lists
+  it. With the notice removed, the warning assertion fails.
