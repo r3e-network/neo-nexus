@@ -712,7 +712,7 @@ fn find_node(state: &WebState, id: &str) -> anyhow::Result<Option<NodeConfig>> {
 fn unreadable_form(what: &str, error: &anyhow::Error) -> Response {
     let body = format!(
         r#"<div class="notice warn">{what} could not be read, so this form was not shown and nothing was saved: {}</div>"#,
-        html::escape(&error.to_string())
+        html::escape(&format!("{error:#}"))
     );
     Html(html::layout("Node", "nodes", "", &body)).into_response()
 }

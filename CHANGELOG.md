@@ -947,18 +947,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a quiet node. Both now record the refused tool and the reason under the kind
   the breaker already uses, with the hold reason redacted exactly as the
   answer redacts it.
-- **A restart policy nobody could read is not the built-in default.** The
-  supervision loop read the watchdog policy once at startup and fell back to
-  `default_restart_policy()` on a failed read — and that default has automatic
-  restarts on. A workspace that did not answer therefore relaunched a crashed
-  node under a budget no operator chose, including every node of an operator
-  who had switched automatic restarts off. The loop now runs under
-  `unreadable_restart_policy()` — the same numbers with automatic restarts off
-  — until the workspace answers, journals `watchdog-policy-unreadable` once,
-  and settles a crash in that state with the reason rather than claiming that
-  restarts are off. A read that starts failing later keeps the last policy it
-  read, because cancelling a scheduled retry would leave a node down, and says
-  in the journal that a change saved now does not take effect.
+- **A corrupt signer binding was reported as an unbound node.** The fleet list,
+  `/api/fleet`, the signer binding page and the node editor read leases through
+  `list_all_signer_bindings`, which silently skipped any row it could not turn
+  into a `SignerKeyRef`. A stored binding broken by an older build or a manual
+  edit therefore disappeared from the inventory while the node still held a
+  key — the double-signing hazard the lease table exists to stop — and the
+  editor rendered a form with no lease until a second read happened to catch
+  it. Listing now fails with the node id and `invalid signer binding`; the
+  list page names the unreadable leases, `/api/fleet` answers 500, and editor
+  failures keep the cause chain in the notice. A workspace with a healthy
+  lease list is unchanged.
 
 ### Removed
 

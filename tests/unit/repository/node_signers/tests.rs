@@ -224,3 +224,29 @@ fn find_node_by_signer_key_and_list_all_bindings() {
     assert!(all.iter().any(|(nid, k)| nid == &node1.id && k == &key1));
     assert!(all.iter().any(|(nid, k)| nid == &node2.id && k == &key2));
 }
+
+#[test]
+fn a_stored_binding_this_build_cannot_construct_is_not_silently_dropped() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::open(directory.path().join("workspace.db")).unwrap();
+    let node = node(&repository);
+    let bound = SignerKeyRef::new("vault-primary", "validator-one").unwrap();
+    repository
+        .set_node_signer_key(&node.id, Some(&bound))
+        .unwrap();
+    rusqlite::Connection::open(directory.path().join("workspace.db"))
+        .unwrap()
+        .execute(
+            "UPDATE node_signer_bindings SET backend_id = '', key_id = '' WHERE node_id = ?1",
+            rusqlite::params![node.id],
+        )
+        .unwrap();
+    let error = repository
+        .list_all_signer_bindings()
+        .expect_err("an invalid binding must not be skipped like an unbound node");
+    let text = error.to_string();
+    assert!(
+        text.contains("invalid signer binding") && text.contains(&node.id),
+        "the error must name the corrupt binding and its node: {text}"
+    );
+}

@@ -119,9 +119,13 @@ impl Repository {
         let mut results = Vec::new();
         for row in rows {
             let (node_id, backend_id, key_id) = row?;
-            if let Ok(k) = SignerKeyRef::new(backend_id, key_id) {
-                results.push((node_id, k));
-            }
+            // A binding this build cannot construct is the double-signing
+            // hazard this table exists to prevent. Dropping it from the list
+            // made the fleet list and /api/fleet report the node as unbound
+            // while the row still claimed its key.
+            let key = SignerKeyRef::new(backend_id, key_id)
+                .with_context(|| format!("node {node_id} has an invalid signer binding"))?;
+            results.push((node_id, key));
         }
         Ok(results)
     }

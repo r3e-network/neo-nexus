@@ -669,6 +669,21 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and eighty-first round
+
+* **A corrupt signer binding was listed as no binding.**
+  `list_all_signer_bindings` dropped any stored row whose `SignerKeyRef` could
+  not be constructed, so the instance list and `/api/fleet` reported the node
+  as unbound while the lease row still held a key. Listing now returns the
+  invalid binding error with the node id; the list page names the unreadable
+  leases, `/api/fleet` fails with 500, and the editor notice includes the cause
+  chain instead of only the outer read context.
+* **Two tests pin it**: a repository test corrupts a bound row and requires the
+  listing error to name the node and invalid binding; a web test corrupts a
+  binding and requires `/api/fleet` 500 and the nodes page to name the
+  unreadable leases until the row is removed. Reverted to skipping invalid
+  rows, both fail.
+
 ### Closed in the hundred and eightieth round
 
 * **Grouping labels did not reach the fleet API or the agent config.** The
@@ -982,16 +997,3 @@ Nothing in them is open work.
 * **One test pins it**: rows with zero and nine steps inserted directly into
   `hermes_skills`, checked through `list_skills` and the enable endpoint.
   Reverted, the empty procedure reads as runnable and the test fails.
-
-### Closed in the hundred and eighteenth round
-
-* **A full journal window reset an agent action budget.** The hourly breaker
-  for lifecycle tools and skill proposals and outcomes read the newest 500
-  rows of the node journal of any kind and filtered in Rust; the event filter
-  clamps any limit to 500. Heavy logging, including the `AgentActionRefused`
-  entries written by refusals themselves, evicted the counted actions, the
-  breaker read zero and the next action was allowed. Each counted kind is now
-  read through a kind-filtered query, so unrelated entries cannot push it out.
-* **One test pins it**: five restarts followed by 520 unrelated console
-  command entries, then a restart tool call must still answer with the
-  tripped breaker. Reverted, the restart is allowed and the test fails.

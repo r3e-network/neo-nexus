@@ -1,14 +1,27 @@
 # NeoNexus Gap Register — archive, second volume
 
 The round-by-round closure entries from the seventy-seventh through one
-hundred and seventeenth rounds, moved here verbatim from
+hundred and eighteenth rounds, moved here verbatim from
 [`NEONEXUS_GAP_REGISTER.md`](NEONEXUS_GAP_REGISTER.md) so that file stays inside
 the maintenance-file line limit the source-quality gate enforces. Nothing in
 this archive is open work: the live register keeps the status table, the
-entries that are still open, and the closures from the hundred and eighteenth
+entries that are still open, and the closures from the hundred and nineteenth
 round onwards. The earlier closures from the thirty-second through seventy-sixth
 rounds are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md).
+
+### Closed in the hundred and eighteenth round
+
+* **A full journal window reset an agent action budget.** The hourly breaker
+  for lifecycle tools and skill proposals and outcomes read the newest 500
+  rows of the node journal of any kind and filtered in Rust; the event filter
+  clamps any limit to 500. Heavy logging, including the `AgentActionRefused`
+  entries written by refusals themselves, evicted the counted actions, the
+  breaker read zero and the next action was allowed. Each counted kind is now
+  read through a kind-filtered query, so unrelated entries cannot push it out.
+* **One test pins it**: five restarts followed by 520 unrelated console
+  command entries, then a restart tool call must still answer with the
+  tripped breaker. Reverted, the restart is allowed and the test fails.
 
 ### Closed in the hundred and seventeenth round
 

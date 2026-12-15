@@ -14433,8 +14433,8 @@ fn an_unreadable_node_setting_is_refused_by_the_editor_instead_of_rendering_defa
     )
     .expect("restore the plugin state");
 
-    // A signer binding this build cannot construct. The fleet list skips it; the
-    // editor must not go on to render it as no lease.
+    // A signer binding this build cannot construct is a corrupt lease, not an
+    // unbound node: the editor must refuse it instead of rendering no lease.
     db.execute(
         "INSERT INTO node_signer_bindings (node_id, backend_id, key_id) VALUES (?1, '', '')",
         rusqlite::params![node_id],
@@ -14444,7 +14444,7 @@ fn an_unreadable_node_setting_is_refused_by_the_editor_instead_of_rendering_defa
         .into_string()
         .expect("html");
     assert!(
-        page.contains("The stored settings of this node could not be read")
+        page.contains("failed to read the signer leases")
             && page.contains("invalid signer binding"),
         "an unreadable signer lease was rendered as no lease: {page}"
     );
@@ -16347,6 +16347,58 @@ fn grouping_labels_are_edited_on_the_tags_tab_and_filter_the_instance_list() {
     );
 }
 
+/// A stored signer binding this build cannot construct is the double-signing
+/// hazard the lease table exists to prevent. The fleet list and /api/fleet
+/// must report the unreadable lease rather than showing every node unbound.
+#[test]
+fn a_corrupt_signer_binding_fails_the_fleet_list_and_api_instead_of_unbinding() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "corrupt-lease", 33132);
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "INSERT INTO node_signer_bindings (node_id, backend_id, key_id) VALUES (?1, '', '')",
+            rusqlite::params![node_id],
+        )
+        .expect("corrupt the lease");
+
+    let fleet = into_response(
+        http.get(&format!("{base}/api/fleet"))
+            .set("cookie", &session)
+            .call(),
+    );
+    assert_eq!(
+        fleet.status(),
+        500,
+        "an invalid signer binding must fail the fleet answer instead of reporting no binding"
+    );
+    let list = get_page(&http, &session, &format!("{base}/nodes"))
+        .into_string()
+        .expect("nodes page");
+    assert!(
+        list.contains("signer leases could not be read")
+            && list.contains("invalid signer binding"),
+        "the instance list must name the corrupt lease instead of showing every node unbound: {list}"
+    );
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute(
+            "DELETE FROM node_signer_bindings WHERE node_id = ?1",
+            rusqlite::params![node_id],
+        )
+        .expect("restore the lease");
+    let recovered = get_page(&http, &session, &format!("{base}/nodes"))
+        .into_string()
+        .expect("nodes page after restore");
+    assert!(
+        recovered.contains("corrupt-lease")
+            && !recovered.contains("signer leases could not be read"),
+        "the list must render again once the corrupt binding is gone: {recovered}"
+    );
+}
 /// The fleet JSON is the scripting surface; grouping labels stored for a node
 /// are part of that inventory and an unreadable label table is an error rather
 /// than a fleet where every node has no labels.
