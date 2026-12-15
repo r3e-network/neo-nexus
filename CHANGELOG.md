@@ -957,14 +957,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent could not read the fast-sync snapshot inventory.** Registered
-  snapshots, their stage and whether the cached archive was still usable were
-  visible only on the Snapshots page, so a copilot could not tell which
-  archive was ready to apply or which cached file had gone. The new
-  `get_workspace_snapshots` tool lists each snapshot with digest, sizes,
-  stage, import mode, cached file state and compatible nodes, with no host
-  path or URL; extra arguments are refused and a confined credential is
-  neither offered nor allowed to call it.
+- **An agent could not read the workspace backup archives.** Safety
+  snapshots written to the workspace export directory were not visible to
+  Hermes, so a copilot could not say whether a backup archive already existed
+  or how large it was. The new `get_workspace_backups` tool reports the
+  export directory state and lists completed archives newest first with size
+  and modification time, skipping temp files without exposing host paths;
+  extra arguments are refused and a confined credential is neither offered
+  nor allowed to call it.
 
 ### Removed
 

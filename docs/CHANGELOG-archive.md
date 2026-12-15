@@ -731,6 +731,14 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   describes the peer now and the reason when it does not, with no host path;
   extra arguments are refused and a confined credential is neither offered
   nor allowed to call it.
+- **An agent could not read the fast-sync snapshot inventory.** Registered
+  snapshots, their stage and whether the cached archive was still usable were
+  visible only on the Snapshots page, so a copilot could not tell which
+  archive was ready to apply or which cached file had gone. The new
+  `get_workspace_snapshots` tool lists each snapshot with digest, sizes,
+  stage, import mode, cached file state and compatible nodes, with no host
+  path or URL; extra arguments are refused and a confined credential is
+  neither offered nor allowed to call it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

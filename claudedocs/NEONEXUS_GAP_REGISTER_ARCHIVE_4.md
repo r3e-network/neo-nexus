@@ -653,3 +653,31 @@ Nothing in this archive is open work; earlier closures stay in
   a healing refusal still answers forbidden and a safety snapshot still
   reports success, and both answers name the missing entry. Reverted to the
   discarded writes, the refusal lacks the warning and the test fails.
+
+### Closed in the two hundred and forty-fifth round
+
+* **Node control actions on the web swallowed a failed journal write.** The
+  single and batch smoke sweeps, the restart hold toggle, runtime rebind,
+  per-node runtime preparation, grouping label saves and network updates
+  recorded their audit event with `let _ =`, so a refused insert still showed
+  a plain success flash with nothing in the journal. Each now logs the error
+  and appends the missing entry to its flash while keeping the completed
+  action.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  label saving, the restart hold, a network update and a smoke sweep all
+  complete and name the missing entry in their flashes. Replaced by a helper
+  that returns nothing, the label flash assertion fails.
+
+### Closed in the two hundred and forty-sixth round
+
+* **Access key, settings and operations actions swallowed a failed journal
+  write.** Creating and deleting an API token, saving the watchdog, RPC health
+  monitor and federation monitor policies and operations actions routed
+  through the shared journal helper recorded their audit event with
+  `let _ =`, so a refused insert still produced an ordinary answer. Each now
+  logs the failure and names the missing entry in the page, flash or error
+  banner while keeping the completed action.
+* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
+  access key creation still shows the secret, deletion completes, the watchdog
+  policy saves and the integrity check runs, and each answer names the missing
+  entry. Reverted to dropping the policy note, the watchdog flash fails.

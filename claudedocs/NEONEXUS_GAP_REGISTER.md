@@ -155,6 +155,23 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and sixth round
+
+* **An agent could not read the workspace backup archives.** Safety
+  snapshots written to the workspace export directory were not visible to
+  Hermes, so a copilot could not say whether a backup archive already existed
+  or how large it was. `get_workspace_backups` now reports whether the export
+  directory exists and lists completed archives newest first with size and
+  modification time, skipping temp files, unrelated files and directories,
+  while a non-directory or unreadable path is an error; no host path is
+  returned and a confined credential is neither offered nor allowed to call
+  it.
+* **One web test pins it**: a missing directory reports no archives, three
+  written archives of different sizes and sequence suffix come back newest
+  first while a temp, unrelated and directory-named entry are skipped, host
+  paths are absent, extra arguments are refused with -32602, and a confined
+  credential sees neither the tool nor a permitted call. Dropping the filter,
+  ordering or confinement guard fails the assertions.
 ### Closed in the three hundred and fifth round
 
 * **An agent could not read the fast-sync snapshot inventory.** Registered
@@ -971,29 +988,3 @@ Nothing in them is open work.
   both bindings clear, the healing grant flips, token provisioning still shows
   its page and the console still answers, and each response names the missing
   entry. Reverted to dropping the signer note, the signer flash fails.
-### Closed in the two hundred and forty-sixth round
-
-* **Access key, settings and operations actions swallowed a failed journal
-  write.** Creating and deleting an API token, saving the watchdog, RPC health
-  monitor and federation monitor policies and operations actions routed
-  through the shared journal helper recorded their audit event with
-  `let _ =`, so a refused insert still produced an ordinary answer. Each now
-  logs the failure and names the missing entry in the page, flash or error
-  banner while keeping the completed action.
-* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
-  access key creation still shows the secret, deletion completes, the watchdog
-  policy saves and the integrity check runs, and each answer names the missing
-  entry. Reverted to dropping the policy note, the watchdog flash fails.
-### Closed in the two hundred and forty-fifth round
-
-* **Node control actions on the web swallowed a failed journal write.** The
-  single and batch smoke sweeps, the restart hold toggle, runtime rebind,
-  per-node runtime preparation, grouping label saves and network updates
-  recorded their audit event with `let _ =`, so a refused insert still showed
-  a plain success flash with nothing in the journal. Each now logs the error
-  and appends the missing entry to its flash while keeping the completed
-  action.
-* **One web test pins it**: with a trigger refusing `runtime_events` inserts,
-  label saving, the restart hold, a network update and a smoke sweep all
-  complete and name the missing entry in their flashes. Replaced by a helper
-  that returns nothing, the label flash assertion fails.

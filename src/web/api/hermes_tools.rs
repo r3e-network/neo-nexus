@@ -365,6 +365,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_workspace_backups",
+            "description": "Read the workspace backup export directory state (directory or missing) and list completed backup archives written there with file name, byte size and modification time, newest first. Temporary files, unrelated files and directories are not listed. A missing export directory is reported as missing, while a path that is not a directory or cannot be read is an error, not an empty list. No host path is returned. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -3335,6 +3340,97 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_workspace_backups" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_workspace_backups").unwrap_or(
+                                    "lists workspace backup archives written on this host"
+                                )
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let state_for_task = state.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let dir = state_for_task.workspace_child_dir("export").join("backup");
+                let directory_state = match std::fs::metadata(&dir) {
+                    Ok(metadata) if metadata.is_dir() => "directory",
+                    Ok(_) => anyhow::bail!("the workspace backup export path is not a directory"),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing",
+                    Err(error) => {
+                        anyhow::bail!(
+                            "the workspace backup export path could not be inspected ({error})"
+                        );
+                    }
+                };
+                let archives = if directory_state == "directory" {
+                    crate::backup::list_backup_archives(&dir)?
+                } else {
+                    Vec::new()
+                };
+                let rows = archives
+                    .iter()
+                    .map(|archive| {
+                        json!({
+                            "file_name": archive.file_name,
+                            "bytes": archive.bytes,
+                            "modified_at_unix": archive.modified_at_unix,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                Ok(json!({
+                    "directory_state": directory_state,
+                    "archive_count": rows.len(),
+                    "archives": rows,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text = serde_json::to_string_pretty(&payload)
+                        .unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the workspace backup archives", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "workspace backup archive task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -3535,6 +3631,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_workspace_snapshots" => {
             "lists every fast-sync snapshot and cached file state in the workspace"
         }
+        "get_workspace_backups" => "lists workspace backup archives written on this host",
         _ => return None,
     })
 }

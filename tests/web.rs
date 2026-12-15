@@ -20911,3 +20911,109 @@ fn an_agent_can_read_the_workspace_snapshot_inventory() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_workspace_backup_archives() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let node_id = create_node(&server.db_path, "Backup Node", 20332);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-backup-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-backup-reader",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_workspace_backups","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_workspace_backups"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let missing = &envelope["result"]["structuredContent"];
+    assert_eq!(missing["directory_state"], "missing", "{missing}");
+    assert_eq!(missing["archive_count"], 0, "{missing}");
+    assert_eq!(missing["archives"], serde_json::json!([]), "{missing}");
+    let backup_dir = server._home.path().join("export").join("backup");
+    std::fs::create_dir_all(&backup_dir).expect("backup dir");
+    std::fs::write(backup_dir.join("neonexus-backup-100.json"), b"{\"a\":1}").expect("old backup");
+    std::fs::write(backup_dir.join("neonexus-backup-200.json"), b"{}").expect("new backup");
+    std::fs::write(backup_dir.join("neonexus-backup-200-1.json"), b"x").expect("sequence backup");
+    std::fs::write(backup_dir.join("neonexus-backup-300.json.tmp"), b"tmp").expect("temp file");
+    std::fs::write(backup_dir.join("notes.txt"), b"notes").expect("notes");
+    std::fs::create_dir_all(backup_dir.join("neonexus-backup-400.json"))
+        .expect("directory with backup name");
+    let (status, body) = call(&wide_secret, 3, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["directory_state"], "directory", "{answer}");
+    assert_eq!(answer["archive_count"], 3, "{answer}");
+    let archives = answer["archives"].as_array().expect("archives");
+    assert_eq!(
+        archives[0]["file_name"], "neonexus-backup-200-1.json",
+        "{answer}"
+    );
+    assert_eq!(archives[0]["bytes"], 1, "{answer}");
+    assert!(archives[0]["modified_at_unix"].is_number(), "{answer}");
+    assert_eq!(
+        archives[1]["file_name"], "neonexus-backup-200.json",
+        "{answer}"
+    );
+    assert_eq!(archives[1]["bytes"], 2, "{answer}");
+    assert_eq!(
+        archives[2]["file_name"], "neonexus-backup-100.json",
+        "{answer}"
+    );
+    assert_eq!(archives[2]["bytes"], 7, "{answer}");
+    assert!(!body.contains("notes.txt"), "{body}");
+    assert!(!body.contains(".tmp"), "{body}");
+    assert!(!body.contains("neonexus-backup-400.json"), "{body}");
+    assert!(
+        !body.contains(&server._home.path().display().to_string()),
+        "{body}"
+    );
+    let (status, refused_arguments) = call(&wide_secret, 4, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_workspace_backups"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 6, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("lists workspace backup archives written on this host"),
+        "{confined_call}"
+    );
+}
