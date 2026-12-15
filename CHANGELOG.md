@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A backup import target that is not a regular file says so before opening.**
+  `--import-backup` decided whether it was creating a database with
+  `!db_path.is_file()`, so a directory or an uninspectable path was treated as a
+  new database and failed later inside SQLite with a generic open error. The
+  target is now classified first: a directory is named as not a regular file,
+  an inspection failure carries its OS error, and only a missing path is
+  reported as creating a new database.
 - **Two replica path checks no longer fold a failed metadata read into a wrong
   answer.** The offline replay destination check and the verified replica
   publication check asked `Path::is_symlink()` / `is_dir()` / `try_exists()`, so a
@@ -953,16 +960,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so a busy journal cannot push the exports out of the window, and the
   export takes the workspace lock rather than one node, so two instances
   cannot each read a count under the limit and both act.
-- **An agent lifecycle action no longer costs it two of its five.** The
-  breaker counts lifecycle transitions in the journal, and `restart_node`,
-  `start_node` and `stop_node` each wrote a second entry of the counted
-  kind beside the one the supervision layer had already written. An agent
-  could therefore bounce a node three times rather than five, and the
-  refusal it then read named a count twice the actions it had taken — a
-  number the node page repeated. The entry the agent writes now records
-  who asked and why under `agent-action-executed`, which the breaker does
-  not count, so one action is one unit and the journal still says which
-  credential did it.
 
 ### Removed
 

@@ -10,6 +10,16 @@ These entries were written for the unreleased line and moved here verbatim
 so [CHANGELOG.md](../CHANGELOG.md) stays within the maintenance-file size
 limit; the newest unreleased entries stay in that file.
 
+- **An agent lifecycle action no longer costs it two of its five.** The
+  breaker counts lifecycle transitions in the journal, and `restart_node`,
+  `start_node` and `stop_node` each wrote a second entry of the counted
+  kind beside the one the supervision layer had already written. An agent
+  could therefore bounce a node three times rather than five, and the
+  refusal it then read named a count twice the actions it had taken — a
+  number the node page repeated. The entry the agent writes now records
+  who asked and why under `agent-action-executed`, which the breaker does
+  not count, so one action is one unit and the journal still says which
+  credential did it.
 - **A console that cannot read an instance agent association no longer
   reports a state it never saw.** Five paths folded a failed read of
   `node_hermes_agents` into a definite answer. The MCP surface refused with

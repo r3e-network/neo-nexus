@@ -64,7 +64,18 @@ fn import_backup(args: &[String], option: &str) -> Result<(PathBuf, WorkspaceBac
     // Rebuilding a workspace elsewhere is a legitimate use of that — the CI
     // acceptance job does exactly this — so it is not refused. Both outputs now
     // say that it happened, which is the part an operator cannot infer.
-    let created_database = !db_path.is_file();
+    let created_database = match std::fs::metadata(&db_path) {
+        Ok(metadata) if metadata.is_file() => false,
+        Ok(_) => anyhow::bail!(
+            "workspace database {} is not a regular file; pass a file path",
+            db_path.display()
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => anyhow::bail!(
+            "workspace database {} could not be inspected ({error})",
+            db_path.display()
+        ),
+    };
     let repository = Repository::open(&db_path)
         .with_context(|| format!("failed to open workspace database {}", db_path.display()))?;
     WorkspaceBackupImporter::ensure_no_active_nodes(&repository, &db_path.display().to_string())?;

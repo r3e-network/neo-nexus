@@ -663,6 +663,16 @@ Nothing in them is open work.
   managed config and requires `ApplicationConfiguration.Consensus.Enabled`
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
+### Closed in the hundred and seventy-fifth round
+
+* **A backup import target was called a new database without inspecting it.**
+  `--import-backup` used `!db_path.is_file()`, folding a directory or metadata
+  error into "created a new database" before SQLite failed generically. The
+  target is now classified first: a directory is rejected as not a regular file
+  and an inspection failure carries its OS error, while only a missing path
+  keeps the new-database note.
+* **One CLI unit test pins it**: a directory target and an invalid path each
+  report their own error. Reverted to `is_file()`, the test fails.
 ### Closed in the hundred and seventy-fourth round
 
 * **Two replica path checks reported a failed inspection as a wrong path.**
@@ -977,17 +987,3 @@ Nothing in them is open work.
   Settings page form saving, keeping blanks, and refusing a non-numeric batch
   size in its own panel. Reverted, both fail to compile without the new model
   and repository methods.
-
-### Closed in the hundred and thirteenth round
-
-* **A plugin install whose rollback failed hid where the old package went.**
-  `replace_plugin_directory` moved the existing package aside and published
-  the new one, and restored the old one with `let _ = fs::rename(..)`: when
-  the publish failed and the restore failed too, the error named only the
-  publish, leaving the target directory gone with nothing saying the previous
-  package was still on disk under the backup name. The failure now carries
-  whether the restore succeeded, or that it failed and the backup path where
-  the previous package still sits.
-* **One test pins it**: a publish failure handed a restore error, a restore
-  that succeeded, and no previous package. Reverted, the test no longer
-  compiles because the helper is gone.

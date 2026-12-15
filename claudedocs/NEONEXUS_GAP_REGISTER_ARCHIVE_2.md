@@ -1,14 +1,28 @@
 # NeoNexus Gap Register — archive, second volume
 
 The round-by-round closure entries from the seventy-seventh through one
-hundred and twelfth rounds, moved here verbatim from
+hundred and thirteenth rounds, moved here verbatim from
 [`NEONEXUS_GAP_REGISTER.md`](NEONEXUS_GAP_REGISTER.md) so that file stays inside
 the maintenance-file line limit the source-quality gate enforces. Nothing in
 this archive is open work: the live register keeps the status table, the
-entries that are still open, and the closures from the hundred and thirteenth
+entries that are still open, and the closures from the hundred and fourteenth
 round onwards. The earlier closures from the thirty-second through seventy-sixth
 rounds are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md).
+
+### Closed in the hundred and thirteenth round
+
+* **A plugin install whose rollback failed hid where the old package went.**
+  `replace_plugin_directory` moved the existing package aside and published
+  the new one, and restored the old one with `let _ = fs::rename(..)`: when
+  the publish failed and the restore failed too, the error named only the
+  publish, leaving the target directory gone with nothing saying the previous
+  package was still on disk under the backup name. The failure now carries
+  whether the restore succeeded, or that it failed and the backup path where
+  the previous package still sits.
+* **One test pins it**: a publish failure handed a restore error, a restore
+  that succeeded, and no previous package. Reverted, the test no longer
+  compiles because the helper is gone.
 
 ### Closed in the hundred and twelfth round
 

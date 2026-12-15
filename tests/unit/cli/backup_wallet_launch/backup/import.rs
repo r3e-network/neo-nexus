@@ -193,6 +193,40 @@ fn backup_import_into_an_existing_workspace_does_not_claim_to_have_created_it() 
     Ok(())
 }
 
+#[test]
+fn backup_import_target_that_cannot_be_inspected_or_is_not_a_file_is_named() -> Result<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let source = Repository::open(temp_dir.path().join("source.db"))?;
+    source.create_node(neo_rs_backup_node(
+        "target path source",
+        10332,
+        10333,
+        10334,
+    ))?;
+    let export = WorkspaceBackupExporter::write(&source, temp_dir.path().join("backups"), "test")?;
+    drop(source);
+    let backup_arg = export.path.display().to_string();
+    let directory_target = temp_dir.path().join("not-a-database");
+    std::fs::create_dir(&directory_target)?;
+    let directory_arg = directory_target.display().to_string();
+    let error = action_from_args(["neo-nexus", "--import-backup", &directory_arg, &backup_arg])
+        .err()
+        .map(|error| format!("{error:#}"))
+        .unwrap_or_default();
+    assert!(error.contains("not a regular file"), "{error}");
+    let error = action_from_args([
+        "neo-nexus",
+        "--import-backup",
+        "bad\0target.db",
+        &backup_arg,
+    ])
+    .err()
+    .map(|error| format!("{error:#}"))
+    .unwrap_or_default();
+    assert!(error.contains("could not be inspected"), "{error}");
+    Ok(())
+}
+
 /// `--import-backup` mutated a workspace with no audit entry at all, while the
 /// console has recorded `BackupImported` since the import was first wired
 /// there. The one operation most worth recording was invisible from the CLI:
