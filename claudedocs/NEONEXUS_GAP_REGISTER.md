@@ -671,6 +671,16 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and sixteenth round
+
+* **The CLI log command silently clamped its line count.** `--node-logs`
+  turned a request for 99999 lines or 0 lines into 2000 or 1 without saying
+  so, so a script read the result as the window it asked for. Out-of-range
+  values are now refused with the accepted 1 to 2000 range, matching the agent
+  and console surfaces.
+* **One CLI unit test pins it**: zero, 2001 and 99999 lines are refused with
+  the range in the message, while 10 still returns the redacted tail.
+
 ### Closed in the two hundred and fifteenth round
 
 * **Node detail panels hid why a check could not be read.** The health tab

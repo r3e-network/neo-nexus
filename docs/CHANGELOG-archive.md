@@ -251,6 +251,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   older watch or alert kind disappeared from the list and looked as though it
   had never happened. The list now asks SQLite for every distinct stored kind
   and still fails the page rather than dropping one it cannot decode.
+- **Node panels said unavailable without the reason.** The health tab identity
+  and consensus witness checks and the runtime switch panel fleet schedule
+  note dropped the read error, so a failed database read looked like a missing
+  feature. They now include the cause, and the identity and witness notes say
+  that a failed read does not mean no record exists.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

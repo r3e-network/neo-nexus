@@ -18,10 +18,15 @@ pub(in crate::cli::actions) fn node_logs_action(args: &[String]) -> Result<CliAc
         anyhow::bail!("usage: neo-nexus --node-logs <neonexus.db> <node> [lines]");
     }
     let lines_requested = if let Some(raw) = args.get(4) {
-        raw.trim()
+        let parsed = raw
+            .trim()
             .parse::<usize>()
-            .with_context(|| format!("invalid line count: {raw}"))?
-            .clamp(1, MAX_CLI_LOG_LINES)
+            .with_context(|| format!("invalid line count: {raw}"))?;
+        anyhow::ensure!(
+            (1..=MAX_CLI_LOG_LINES).contains(&parsed),
+            "--node-logs lines must be between 1 and {MAX_CLI_LOG_LINES}, got {raw}"
+        );
+        parsed
     } else {
         DEFAULT_CLI_LOG_LINES
     };

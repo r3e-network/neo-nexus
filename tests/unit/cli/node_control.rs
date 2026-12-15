@@ -310,6 +310,14 @@ fn node_logs_hold_restarts_and_plan_ports_cli_work() -> Result<()> {
         CliAction::PrintWithExitCode { exit_code: 0, ref text }
             if text.contains("socket timeout") && !text.contains("super-secret-pass")
     ));
+    for lines in ["0", "2001", "99999"] {
+        let error = action_from_args(["neo-nexus", "--node-logs", &db_arg, "ops-node", lines])
+            .expect_err("an out-of-range line count must be refused");
+        assert!(
+            error.to_string().contains("between 1 and 2000"),
+            "lines={lines} was not refused with the bound: {error}"
+        );
+    }
 
     let hold = action_from_args([
         "neo-nexus",

@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Node panels said unavailable without the reason.** The health tab identity
-  and consensus witness checks and the runtime switch panel fleet schedule
-  note dropped the read error, so a failed database read looked like a missing
-  feature. They now include the cause, and the identity and witness notes say
-  that a failed read does not mean no record exists.
+- **The CLI log command silently clamped its line count.** `--node-logs` turned
+  a request for 99999 lines or 0 lines into 2000 or 1 without saying so, so a
+  script read the result as the window it asked for. Out-of-range values are
+  now refused with the accepted 1 to 2000 range, matching the agent and
+  console surfaces.
 
 ### Removed
 
