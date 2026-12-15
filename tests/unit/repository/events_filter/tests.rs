@@ -243,3 +243,60 @@ fn kind_counts_since_respect_kind_node_and_cutoff() {
         1
     );
 }
+
+/// The monitor tile used to read the newest two hundred exhausted entries, so
+/// a busy journal could push an older node out, and a later start or stop
+/// never cleared the old marker.
+#[test]
+fn watchdog_exhaustion_is_cleared_by_later_lifecycle_events_and_idle_nodes_drop_out() {
+    let (_dir, repository) = workspace();
+    let (id, name) = node(&repository, "crash-loop", 30332);
+    let queries = crate::core::workspace_queries::WorkspaceQueries::new(repository.clone());
+    repository
+        .update_node_status(&id, crate::types::NodeStatus::Error, None)
+        .unwrap();
+    record(
+        &repository,
+        Some((&id, &name)),
+        EventKind::WatchdogExhausted,
+        "exhausted",
+    );
+    assert_eq!(queries.nodes_the_watchdog_gave_up_on().unwrap().len(), 1);
+
+    record(
+        &repository,
+        Some((&id, &name)),
+        EventKind::NodeStarted,
+        "operator started it",
+    );
+    assert!(
+        queries.nodes_the_watchdog_gave_up_on().unwrap().is_empty(),
+        "an old exhaustion marker survived the start that settled it"
+    );
+
+    record(
+        &repository,
+        Some((&id, &name)),
+        EventKind::WatchdogExhausted,
+        "exhausted again",
+    );
+    assert_eq!(queries.nodes_the_watchdog_gave_up_on().unwrap().len(), 1);
+    repository
+        .update_node_status(&id, crate::types::NodeStatus::Stopped, None)
+        .unwrap();
+    assert!(
+        queries.nodes_the_watchdog_gave_up_on().unwrap().is_empty(),
+        "a manually stopped node is not waiting for retries"
+    );
+    repository
+        .update_node_status(&id, crate::types::NodeStatus::Error, None)
+        .unwrap();
+    assert_eq!(queries.nodes_the_watchdog_gave_up_on().unwrap().len(), 1);
+    record(
+        &repository,
+        Some((&id, &name)),
+        EventKind::NodeStopped,
+        "stopped",
+    );
+    assert!(queries.nodes_the_watchdog_gave_up_on().unwrap().is_empty());
+}

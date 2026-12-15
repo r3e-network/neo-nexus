@@ -86,20 +86,23 @@ impl WorkspaceQueries {
     /// otherwise. A node that has since been started by hand is `Running` and
     /// drops out, which is the question an operator is actually asking.
     pub fn nodes_the_watchdog_gave_up_on(&self) -> Result<Vec<NodeConfig>> {
-        let exhausted: std::collections::BTreeSet<String> = self
-            .repository
-            .list_events(RuntimeEventFilter::of_kind(
-                crate::events::EventKind::WatchdogExhausted,
-                200,
-            ))?
-            .into_iter()
-            .filter_map(|event| event.node_id)
-            .collect();
+        use crate::events::EventKind;
+        let exhausted = self.repository.unresolved_event_node_ids(
+            EventKind::WatchdogExhausted,
+            &[
+                EventKind::NodeStarted,
+                EventKind::NodeRestarted,
+                EventKind::WatchdogRestarted,
+                EventKind::NodeStopped,
+            ],
+        )?;
         Ok(self
             .repository
             .list_nodes()?
             .into_iter()
-            .filter(|node| exhausted.contains(&node.id) && !node.status.is_active())
+            .filter(|node| {
+                exhausted.contains(&node.id) && node.status == crate::types::NodeStatus::Error
+            })
             .collect())
     }
 

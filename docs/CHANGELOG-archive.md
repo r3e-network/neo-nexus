@@ -236,6 +236,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   64-session table or a failed store told the operator to refresh and retry
   a request that could not succeed. Only a busy conversation is now a 409;
   other failures keep their own status and sentence.
+- **Agent action budgets counted by reading thousands of rows.** The breaker
+  and skill counters pulled up to 2,000 full event rows per kind and filtered
+  them in memory, and a busier journal could cap the count. A SQLite count
+  over the kind and node indexes now returns the exact hourly total in one
+  query for every lifecycle action and workspace export budget.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

@@ -9,6 +9,24 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and eighty-ninth round
+
+* **Workspace backups dropped every node's grouping labels.** Labels live in the
+  separate `node_labels` table, so `NodeBackup` carried none and an archive
+  restored a fleet with every environment, owner and tag gone while the report
+  read the nodes as fully restored. `NodeBackup` now carries a defaulted
+  `labels` block (legacy archives still read), export reads the stored labels,
+  restore validates them through `NodeLabels::from_parts` and writes them in
+  the same transaction (an archive with no labels clears the overwritten node's
+  labels), and export, validation, import and the console confirmation count
+  the labelled nodes.
+* **Four domain tests pin it**: labels survive a snapshot and import round trip
+  and are counted in validation and import summary; an archive without the
+  field validates and restores unlabelled; an invalid tag is refused with the
+  node and reason; and re-importing without labels clears an overwritten node's
+  labels. Reverted to an export that writes no labels, the round-trip test
+  fails.
+
 ### Closed in the hundred and eighty-eighth round
 
 * **An unreadable token store was reported as an invalid credential.** Bearer

@@ -671,6 +671,17 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and thirteenth round
+
+* **The watchdog tile reported old retries as still exhausted.** The lookup
+  read the newest 200 `watchdog-exhausted` events, so a busier journal could
+  push a node out, and a marker never cleared after the node was started or
+  stopped. A SQL query now returns node ids whose exhaustion has no later
+  start, restart or stop event, and only nodes still in Error are reported.
+* **One repository test pins it**: a later start clears the marker, a new
+  exhaustion reports it again, a manual stop drops it, and a later stop event
+  clears it; breaking the clearing clause makes the test fail.
+
 ### Closed in the two hundred and twelfth round
 
 * **Agent action budgets counted by reading thousands of rows.** The lifecycle
@@ -979,21 +990,3 @@ Nothing in them is open work.
   trip with its timestamp and reason and is counted; an archive without the
   field validates and clears the overwritten node's hold; and labels and holds
   round-trip together. Reverted to skipping the restore write, all three fail.
-
-### Closed in the hundred and eighty-ninth round
-
-* **Workspace backups dropped every node's grouping labels.** Labels live in the
-  separate `node_labels` table, so `NodeBackup` carried none and an archive
-  restored a fleet with every environment, owner and tag gone while the report
-  read the nodes as fully restored. `NodeBackup` now carries a defaulted
-  `labels` block (legacy archives still read), export reads the stored labels,
-  restore validates them through `NodeLabels::from_parts` and writes them in
-  the same transaction (an archive with no labels clears the overwritten node's
-  labels), and export, validation, import and the console confirmation count
-  the labelled nodes.
-* **Four domain tests pin it**: labels survive a snapshot and import round trip
-  and are counted in validation and import summary; an archive without the
-  field validates and restores unlabelled; an invalid tag is refused with the
-  node and reason; and re-importing without labels clears an overwritten node's
-  labels. Reverted to an export that writes no labels, the round-trip test
-  fails.

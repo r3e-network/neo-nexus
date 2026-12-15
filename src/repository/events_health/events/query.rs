@@ -106,6 +106,54 @@ impl Repository {
         };
         Ok(count)
     }
+
+    /// Node ids that have an event of `kind` with no later event in
+    /// `clearing_kinds`, across the whole journal.
+    ///
+    /// The watchdog tile used to read the newest two hundred exhausted
+    /// entries and drop any node whose marker had been pushed out, and an old
+    /// exhausted marker outlived the start or stop that settled it. Asking
+    /// whether a later clearing event exists is exact and does not depend on
+    /// how many entries other nodes wrote.
+    pub fn unresolved_event_node_ids(
+        &self,
+        kind: crate::events::EventKind,
+        clearing_kinds: &[crate::events::EventKind],
+    ) -> Result<std::collections::BTreeSet<String>> {
+        let connection = self.connection()?;
+        let mut values: Vec<String> = vec![kind.label().to_string()];
+        let sql = if clearing_kinds.is_empty() {
+            "SELECT DISTINCT node_id FROM runtime_events
+              WHERE kind = ?1 AND node_id IS NOT NULL"
+                .to_string()
+        } else {
+            values.extend(clearing_kinds.iter().map(|kind| kind.label().to_string()));
+            let placeholders = (2..=values.len())
+                .map(|index| format!("?{index}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(
+                "SELECT DISTINCT e.node_id FROM runtime_events e
+                  WHERE e.kind = ?1 AND e.node_id IS NOT NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM runtime_events c
+                         WHERE c.node_id = e.node_id
+                           AND c.kind IN ({placeholders})
+                           AND (c.occurred_at_unix > e.occurred_at_unix
+                                OR (c.occurred_at_unix = e.occurred_at_unix AND c.id > e.id))
+                    )"
+            )
+        };
+        let mut statement = connection.prepare(&sql)?;
+        let rows = statement.query_map(rusqlite::params_from_iter(values), |row| {
+            row.get::<_, String>(0)
+        })?;
+        let mut ids = std::collections::BTreeSet::new();
+        for row in rows {
+            ids.insert(row?);
+        }
+        Ok(ids)
+    }
 }
 
 #[cfg(test)]
