@@ -693,6 +693,14 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   checks of each node) from stored state without changing anything; extra
   arguments are refused and a confined credential is neither offered nor
   allowed to call it.
+- **An agent could not read plugin state or installed packages across the
+  workspace.** Plugin toggles were readable only for the selected node and
+  installed package records not at all, so a copilot could not tell which
+  nodes run Oracle or whether a recorded package was still on disk. The new
+  `get_plugin_inventory` tool lists plugins and package records for every
+  node with digest, sizes, file count, install time and files state, with no
+  host path; extra arguments are refused and a confined credential is neither
+  offered nor allowed to call it.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

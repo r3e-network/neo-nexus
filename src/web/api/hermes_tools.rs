@@ -345,6 +345,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_workspace_alert_status",
+            "description": "Read workspace-level alert delivery scope, minimum severity, key event kind coverage, queued, in-flight and retrying counts, next retry and cooldown times, recent delivery outcomes and a summary. Destinations, response bodies and raw messages are never returned. This differs from get_alert_status, which reports only the selected node delivery scope. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -2915,6 +2920,71 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_workspace_alert_status" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_workspace_alert_status").unwrap_or(
+                                    "reads alert delivery evidence across the workspace"
+                                )
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let repository = state.engine_state().repository;
+            let outcome = tokio::task::spawn_blocking(move || {
+                crate::web::alert_status::report(&repository, None)
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text = serde_json::to_string_pretty(&payload)
+                        .unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(
+                    req.id.as_ref(),
+                    "the workspace alert delivery status",
+                    &err,
+                ),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "workspace alert status task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -3107,6 +3177,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_plugin_inventory" => {
             "lists every node plugin state and installed package in the workspace"
         }
+        "get_workspace_alert_status" => "reads alert delivery evidence across the workspace",
         _ => return None,
     })
 }

@@ -155,6 +155,23 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and first round
+
+* **An agent could not read workspace-level alert delivery.** Alert scope
+  and retry evidence were available only for the selected node, so a copilot
+  could not say whether workspace alert delivery was enabled, which key
+  event kinds it covered or whether anything was queued, cooling down or
+  failing. `get_workspace_alert_status` now returns the workspace alert
+  report (scope, minimum severity, kind coverage, queue and retry counts,
+  cooldown, recent outcomes and summary), still without destinations,
+  response bodies or raw messages; a confined credential is neither offered
+  nor allowed to call it.
+* **One web test pins it**: a wide agent reads the report for a fresh
+  workspace and checks the disabled scope, kind coverage and empty queue and
+  outcomes, has extra arguments refused with -32602, and a confined
+  credential sees neither the tool nor a permitted call. Dropping the
+  report fields, the argument check or the confinement guard, the
+  assertions fail.
 ### Closed in the three hundredth round
 
 * **An agent could not read plugin state or installed packages across the
@@ -979,17 +996,3 @@ Nothing in them is open work.
   the import, delete and config export flashes all name the missing entry and
   the profile is still imported then deleted. Reverted to the discarded write,
   the delete flash assertion fails.
-### Closed in the two hundred and thirty-ninth round
-
-* **CLI node actions swallowed a failed journal write.** Starting, restarting
-  and stopping a node, holding and releasing watchdog restarts, and the local
-  `--node-rpc-json` query wrote their audit entry with `let _ =`, so a refused
-  insert still produced a plain success answer with nothing in the journal to
-  show the action happened. Each now logs the error and appends the missing
-  entry to its text answer (a warning line on stderr for the JSON query) while
-  keeping the action outcome and exit code.
-* **Two unit tests pin it**: with a trigger refusing inserts into
-  `runtime_events`, hold and release report the warning and still change the
-  hold state, and a stub node starts and stops with the warning beside its
-  outcome. Reverted to the discarded write, the hold test fails on the missing
-  warning.

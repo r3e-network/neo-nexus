@@ -573,3 +573,18 @@ Nothing in this archive is open work; earlier closures stay in
   path is a directory fails naming the manifest and the restore, keeps the
   first binary with its own bytes and leaves no staging files behind. Reverted
   to the direct write, the check on the binary bytes fails.
+
+### Closed in the two hundred and thirty-ninth round
+
+* **CLI node actions swallowed a failed journal write.** Starting, restarting
+  and stopping a node, holding and releasing watchdog restarts, and the local
+  `--node-rpc-json` query wrote their audit entry with `let _ =`, so a refused
+  insert still produced a plain success answer with nothing in the journal to
+  show the action happened. Each now logs the error and appends the missing
+  entry to its text answer (a warning line on stderr for the JSON query) while
+  keeping the action outcome and exit code.
+* **Two unit tests pin it**: with a trigger refusing inserts into
+  `runtime_events`, hold and release report the warning and still change the
+  hold state, and a stub node starts and stops with the warning beside its
+  outcome. Reverted to the discarded write, the hold test fails on the missing
+  warning.
