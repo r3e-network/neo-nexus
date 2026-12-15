@@ -55,6 +55,46 @@ fn runtime_package_manager_installs_verified_local_binary_for_current_platform()
     }
 }
 
+/// Two version strings that normalise to the same directory fragment must not
+/// overwrite each other's installed binary.
+#[test]
+fn versions_that_normalise_to_the_same_fragment_install_side_by_side() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let root = temp_dir.path().join("runtimes");
+    let first_source = temp_dir.path().join("first-runtime");
+    let second_source = temp_dir.path().join("second-runtime");
+    std::fs::write(&first_source, "first runtime bytes").unwrap();
+    std::fs::write(&second_source, "second runtime bytes").unwrap();
+    let manifest = |source: &std::path::Path, version: &str| {
+        let (sha256, _) = sha256_file(source).unwrap();
+        RuntimePackageManifest {
+            id: "neo-rs-shared".to_string(),
+            label: "neo-rs".to_string(),
+            node_type: NodeType::NeoRs,
+            version: version.to_string(),
+            platform: RuntimePlatform::current(),
+            source_path: source.to_path_buf(),
+            executable_name: "neo-node".to_string(),
+            expected_sha256: sha256,
+            signature_path: None,
+            ed25519_public_key: None,
+        }
+    };
+    let first =
+        RuntimePackageManager::install(&manifest(&first_source, "1.0.0-RC1"), &root).unwrap();
+    let second =
+        RuntimePackageManager::install(&manifest(&second_source, "1.0.0-rc1"), &root).unwrap();
+    assert_ne!(first.binary_path, second.binary_path);
+    assert_eq!(
+        std::fs::read_to_string(&first.binary_path).unwrap(),
+        "first runtime bytes"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&second.binary_path).unwrap(),
+        "second runtime bytes"
+    );
+}
+
 #[test]
 fn runtime_package_manager_rejects_checksum_mismatch_before_install() {
     let temp_dir = tempfile::tempdir().unwrap();

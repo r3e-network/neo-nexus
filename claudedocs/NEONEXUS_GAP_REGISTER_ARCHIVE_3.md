@@ -9,6 +9,19 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and fifty-seventh round
+
+* **The log collector silently treated an uninspectable log as missing.**
+  `collect_single_node_logs` read `fs::metadata(log_path).ok()`, so a
+  permission refusal or I/O error became `None` alongside a log that does not
+  exist yet, and that node's observations stalled with no warning. A helper now
+  returns `None` only for NotFound and propagates any other metadata failure
+  with the log path, where the collector's existing per-node warning reports it.
+* **One test pins it**: a unit test passes NotFound, a real log and a
+  PermissionDenied metadata to the helper and requires `None`, its byte size
+  and an error naming the path and reason. Reverted, the permission failure
+  returns `None`.
+
 ### Closed in the hundred and fifty-eighth round
 
 * **The log collector silently treated a read failure as an empty round.** The

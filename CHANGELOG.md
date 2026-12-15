@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Plugin and runtime actions now report an audit entry they could not write.**
-  Plugin toggle, package removal and install, runtime catalogue save/delete and
-  installation removal wrote their journal event with the result discarded,
-  and runtime installation noted but did not surface a failed load record.
-  Each now logs the failure and names the missing entry in its flash/answer.
+- **Runtime installations no longer overwrite each other on normalised
+  versions.** Install directories used `safe_fragment(version)`, which lower-
+  cases and drops punctuation, so `1.0.0-RC1` and `1.0.0-rc1` shared one path
+  and the second install replaced the first binary. The directory now carries a
+  short digest of the exact package id and version.
 
 ### Removed
 

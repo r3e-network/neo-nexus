@@ -42,10 +42,22 @@ impl RuntimePackageManager {
         }
 
         let source = verified_source_path(&manifest.source_path)?;
+        // `safe_fragment` lowercases and drops punctuation, so distinct version
+        // strings (1.0.0-RC1 vs 1.0.0-rc1) or package ids could share one
+        // directory and overwrite each other's binary. A short digest of the
+        // exact package identity keeps them apart while remaining stable for a
+        // reinstall of the same release.
+        let identity = format!("{}\0{}", manifest.id.trim(), manifest.version.trim());
+        let identity_digest = crate::snapshots::sha256_bytes(identity.as_bytes());
+        let version_fragment = format!(
+            "{}-{}",
+            safe_fragment(&manifest.version),
+            &identity_digest[..12.min(identity_digest.len())]
+        );
         let install_dir = install_root
             .as_ref()
             .join(safe_fragment(&manifest.node_type.to_string()))
-            .join(safe_fragment(&manifest.version))
+            .join(version_fragment)
             .join(manifest.platform.id());
         fs::create_dir_all(&install_dir).with_context(|| {
             format!(

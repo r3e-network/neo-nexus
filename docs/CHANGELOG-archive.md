@@ -356,6 +356,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   back to the transaction's own `vmstate` without the log consistency checks,
   or answered with a generic missing-result line. The failure is now named and
   no result is inferred from unverified data.
+- **Plugin and runtime actions now report an audit entry they could not write.**
+  Plugin toggle, package removal and install, runtime catalogue save/delete and
+  installation removal wrote their journal event with the result discarded,
+  and runtime installation noted but did not surface a failed load record.
+  Each now logs the failure and names the missing entry in its flash/answer.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

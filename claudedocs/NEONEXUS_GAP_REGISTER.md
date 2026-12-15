@@ -561,18 +561,18 @@ Nothing in them is open work.
 * **One test pins it**: a unit test plants a dangling link at a staged temporary
   name, calls `discard` and requires the link to be gone. Reverted to the exists
   check, it stays.
-### Closed in the hundred and fifty-seventh round
+### Closed in the two hundred and thirty-seventh round
 
-* **The log collector silently treated an uninspectable log as missing.**
-  `collect_single_node_logs` read `fs::metadata(log_path).ok()`, so a
-  permission refusal or I/O error became `None` alongside a log that does not
-  exist yet, and that node's observations stalled with no warning. A helper now
-  returns `None` only for NotFound and propagates any other metadata failure
-  with the log path, where the collector's existing per-node warning reports it.
-* **One test pins it**: a unit test passes NotFound, a real log and a
-  PermissionDenied metadata to the helper and requires `None`, its byte size
-  and an error naming the path and reason. Reverted, the permission failure
-  returns `None`.
+* **Distinct runtime versions could overwrite each other on disk.** The install
+  directory used `safe_fragment(version)`, which lowercases and drops
+  punctuation, so `1.0.0-RC1` and `1.0.0-rc1` (or differently punctuated
+  package ids) resolved to one path; the second install silently replaced the
+  first binary while both records stayed registered. The version directory now
+  appends a 12-hex digest of the exact package id and version, keeping distinct
+  releases side by side while a reinstall of the same release stays stable.
+* **One domain test pins it**: installing the two case-different versions from
+  different sources keeps both binaries with their own bytes; the old path
+  collides and overwrites the first.
 ### Closed in the two hundred and thirty-sixth round
 
 * **Plugin and runtime actions swallowed a failed journal write.** Plugin
