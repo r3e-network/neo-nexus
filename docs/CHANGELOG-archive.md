@@ -16,6 +16,16 @@ limit; the newest unreleased entries stay in that file.
   way to read it. The answer is the catalogue for the node's runtime, each entry
   saying whether this node's launch configuration decides it or the runtime
   does, and it reads the workspace record rather than the running process.
+- **The MCP endpoint completes the handshake a compliant client sends.** It
+  answered `tools/list` and `tools/call` only, so a client that sends
+  `initialize`, then `notifications/initialized`, then `ping` could not connect.
+  It now speaks revision `2025-06-18`: `initialize` returns the protocol version,
+  the `tools` capability and the server name and version, `ping` answers an
+  empty result, and a notification is acknowledged with `202` and no body. A
+  body that is not JSON is `-32700` and one that is not a request object is
+  `-32600`, where the extractor answered an HTTP 422 no JSON-RPC client can
+  read. An absent `jsonrpc` is still read as 2.0; another declared revision is
+  refused rather than answered in another dialect.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

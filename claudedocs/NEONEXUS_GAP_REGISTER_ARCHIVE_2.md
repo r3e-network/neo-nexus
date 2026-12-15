@@ -1,14 +1,30 @@
 # NeoNexus Gap Register — archive, second volume
 
 The round-by-round closure entries from the seventy-seventh through one
-hundred and sixteenth rounds, moved here verbatim from
+hundred and seventeenth rounds, moved here verbatim from
 [`NEONEXUS_GAP_REGISTER.md`](NEONEXUS_GAP_REGISTER.md) so that file stays inside
 the maintenance-file line limit the source-quality gate enforces. Nothing in
 this archive is open work: the live register keeps the status table, the
-entries that are still open, and the closures from the hundred and seventeenth
+entries that are still open, and the closures from the hundred and eighteenth
 round onwards. The earlier closures from the thirty-second through seventy-sixth
 rounds are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md).
+
+### Closed in the hundred and seventeenth round
+
+* **A cached snapshot path that was not a regular file read as a missing
+  file.** The inventory row, the apply confirmation and the unapplicable
+  reason all asked `Path::is_file()`, so a cached path holding a directory —
+  or one whose metadata could not be read — produced "The cached file is no
+  longer on disk". The row also told the operator to cache the snapshot again
+  while offering no Cache control once a cache path was recorded. The path is
+  now classified as missing, not a regular file or unreadable; the row and
+  the confirmation say which one was found, and a missing cached file gets
+  its Download and Cache controls back.
+* **One test pins it**: a cached archive replaced by a directory at the same
+  path, on both the inventory and the apply confirmation page, plus unit tests
+  for an unreadable stat and a directory. Reverted, the page says "no longer
+  on disk", offers no Cache control, and the test fails.
 
 ### Closed in the hundred and sixteenth round
 

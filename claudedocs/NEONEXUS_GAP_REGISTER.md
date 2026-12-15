@@ -78,9 +78,9 @@ is the fourth: *core capability ⇒ declared surfaces*.
 * **G39** — closed in the hundred and seventy-ninth round: each node now stores
   optional environment, owner and tags in a new `node_labels` table (schema
   version 24, migrated on open), edited on the Tags tab through
-  `POST /nodes/{id}/labels` and shown and filterable on the instance list by
-  environment, owner and tag. The Tags tab no longer claims a production
-  environment or a cloud control plane for every node.
+  `POST /nodes/{id}/labels`, shown and filterable on the instance list and
+  exposed in `/api/fleet` and `get_node_config`. The Tags tab no longer claims
+  a production environment or a cloud control plane for every node.
 * **G34, G40** — a node cannot express where it runs or where its data lives.
   These are schema changes with a form and a migration each.
 
@@ -669,6 +669,21 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and eightieth round
+
+* **Grouping labels did not reach the fleet API or the agent config.** The
+  `/api/fleet` node object and `get_node_config` both omitted the environment,
+  owner and tags added in the previous round, so monitors and copilots could
+  not see how an instance is grouped. `/api/fleet` now returns a `labels`
+  object per node (unset values null) and answers 500 when the label read
+  fails instead of reporting every node unlabelled; `get_node_config` returns
+  the same object, reports a failed read as an error, and its description and
+  the OpenAPI schema name the field.
+* **Two tests pin it**: the fleet API test checks labelled and unlabelled nodes
+  and requires a dropped label table to fail with 500; the confined agent test
+  checks that both the confined and operator answers carry the stored labels.
+  Reverted to default labels, both fail.
+
 ### Closed in the hundred and seventy-ninth round
 
 * **A node could not express how it is grouped.** The Tags tab showed
@@ -980,19 +995,3 @@ Nothing in them is open work.
 * **One test pins it**: five restarts followed by 520 unrelated console
   command entries, then a restart tool call must still answer with the
   tripped breaker. Reverted, the restart is allowed and the test fails.
-
-### Closed in the hundred and seventeenth round
-
-* **A cached snapshot path that was not a regular file read as a missing
-  file.** The inventory row, the apply confirmation and the unapplicable
-  reason all asked `Path::is_file()`, so a cached path holding a directory —
-  or one whose metadata could not be read — produced "The cached file is no
-  longer on disk". The row also told the operator to cache the snapshot again
-  while offering no Cache control once a cache path was recorded. The path is
-  now classified as missing, not a regular file or unreadable; the row and
-  the confirmation say which one was found, and a missing cached file gets
-  its Download and Cache controls back.
-* **One test pins it**: a cached archive replaced by a directory at the same
-  path, on both the inventory and the apply confirmation page, plus unit tests
-  for an unreadable stat and a directory. Reverted, the page says "no longer
-  on disk", offers no Cache control, and the test fails.

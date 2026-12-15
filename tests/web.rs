@@ -11860,6 +11860,13 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
             &node.id,
         ))
         .expect("enrol the agent");
+    repository
+        .save_node_labels(
+            &node.id,
+            &neo_nexus::types::NodeLabels::parse("Production", "alice", "validator, eu-west")
+                .expect("labels"),
+        )
+        .expect("save labels");
     let secret = repository
         .create_api_token(
             "agent-path-probe",
@@ -11900,6 +11907,16 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
         serde_json::Value::Bool(true),
         "a confined credential must learn the data directory is known: {body}"
     );
+    assert_eq!(
+        confined_config["labels"]["environment"], "Production",
+        "a confined credential must see the node grouping labels: {body}"
+    );
+    assert_eq!(confined_config["labels"]["owner"], "alice");
+    assert_eq!(
+        confined_config["labels"]["tags"],
+        serde_json::json!(["validator", "eu-west"]),
+        "the grouping tags must reach the agent: {body}"
+    );
     assert!(
         !body.contains("Data_LevelDB_"),
         "a confined credential was told the host data directory: {body}"
@@ -11933,6 +11950,11 @@ fn a_confined_agent_token_is_not_told_the_host_path_of_the_binary() {
             .as_str()
             .is_some_and(|path| path.contains("Data_LevelDB_")),
         "an operator must see the resolved chain data directory: {operator_body}"
+    );
+    assert_eq!(operator_config["labels"]["environment"], "Production");
+    assert_eq!(
+        operator_config["labels"]["tags"],
+        serde_json::json!(["validator", "eu-west"])
     );
 }
 
@@ -16322,5 +16344,67 @@ fn grouping_labels_are_edited_on_the_tags_tab_and_filter_the_instance_list() {
             .expect("cleared")
             .is_empty(),
         "submitting empty fields must clear the labels"
+    );
+}
+
+/// The fleet JSON is the scripting surface; grouping labels stored for a node
+/// are part of that inventory and an unreadable label table is an error rather
+/// than a fleet where every node has no labels.
+#[test]
+fn fleet_api_reports_grouping_labels_and_refuses_unreadable_labels() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let labelled = create_node(&server.db_path, "fleet-labels-a", 32932);
+    let unlabelled = create_node(&server.db_path, "fleet-labels-b", 32942);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    repository
+        .save_node_labels(
+            &labelled,
+            &neo_nexus::types::NodeLabels::parse("Production", "alice", "validator, eu-west")
+                .expect("labels"),
+        )
+        .expect("save labels");
+
+    let fleet = into_response(
+        http.get(&format!("{base}/api/fleet"))
+            .set("cookie", &session)
+            .call(),
+    );
+    assert_eq!(fleet.status(), 200);
+    let body = json_body(fleet);
+    let rows = body["nodes"].as_array().expect("nodes array");
+    let row = rows
+        .iter()
+        .find(|node| node["id"] == labelled)
+        .expect("labelled node");
+    assert_eq!(row["labels"]["environment"], "Production");
+    assert_eq!(row["labels"]["owner"], "alice");
+    assert_eq!(
+        row["labels"]["tags"],
+        serde_json::json!(["validator", "eu-west"])
+    );
+    let plain = rows
+        .iter()
+        .find(|node| node["id"] == unlabelled)
+        .expect("unlabelled node");
+    assert!(plain["labels"]["environment"].is_null());
+    assert!(plain["labels"]["owner"].is_null());
+    assert_eq!(plain["labels"]["tags"], serde_json::json!([]));
+
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute_batch("DROP TABLE node_labels;")
+        .expect("drop labels");
+    let failed = into_response(
+        http.get(&format!("{base}/api/fleet"))
+            .set("cookie", &session)
+            .call(),
+    );
+    assert_eq!(
+        failed.status(),
+        500,
+        "an unreadable labels table must fail the fleet answer instead of reporting no labels"
     );
 }

@@ -88,6 +88,24 @@ pub fn chain_metric_rows(
         .collect())
 }
 
+/// Grouping labels stored for one node, with absent values left null.
+#[derive(Serialize)]
+pub struct FleetLabels {
+    pub environment: Option<String>,
+    pub owner: Option<String>,
+    pub tags: Vec<String>,
+}
+
+impl From<crate::types::NodeLabels> for FleetLabels {
+    fn from(labels: crate::types::NodeLabels) -> Self {
+        Self {
+            environment: (!labels.environment.is_empty()).then_some(labels.environment),
+            owner: (!labels.owner.is_empty()).then_some(labels.owner),
+            tags: labels.tags,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct FleetNode {
     pub id: String,
@@ -102,6 +120,7 @@ pub struct FleetNode {
     pub rpc_health: String,
     pub signer_binding: Option<String>,
     pub hermes_connected: bool,
+    pub labels: FleetLabels,
 }
 
 #[derive(Serialize)]
@@ -125,6 +144,10 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
     };
     let all_roles = match state.workspace.list_node_roles() {
         Ok(roles) => roles,
+        Err(error) => return error_response(&error),
+    };
+    let all_labels = match state.workspace.list_node_labels() {
+        Ok(labels) => labels,
         Err(error) => return error_response(&error),
     };
     let now = std::time::SystemTime::now()
@@ -164,6 +187,7 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                         .iter()
                         .find(|h| h.node_id == row.node.id)
                         .is_some_and(|h| h.is_alive(now));
+                    let labels = all_labels.get(&row.node.id).cloned().unwrap_or_default();
                     FleetNode {
                         id: row.node.id.clone(),
                         name: row.node.name.clone(),
@@ -177,6 +201,7 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                         rpc_health: row.rpc_health.clone(),
                         signer_binding: signer,
                         hermes_connected,
+                        labels: FleetLabels::from(labels),
                     }
                 })
                 .collect(),

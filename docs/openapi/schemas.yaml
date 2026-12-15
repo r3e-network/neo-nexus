@@ -111,6 +111,30 @@ FleetNode:
       description: Whether a guest Hermes agent heartbeat is active
       example: false
 
+    labels:
+      type: object
+      description: Operator-assigned grouping labels stored for this node; unset values are null
+      required:
+        - environment
+        - owner
+        - tags
+      properties:
+        environment:
+          type: string
+          nullable: true
+          example: production
+        owner:
+          type: string
+          nullable: true
+          example: platform-team
+        tags:
+          type: array
+          items:
+            type: string
+          example:
+            - validator
+            - eu-west
+
 FleetPayload:
   type: object
   description: Fleet-wide node inventory
@@ -136,6 +160,12 @@ FleetPayload:
           rpc_health: healthy
           signer_binding: local-wallet/wallet-N123
           hermes_connected: false
+          labels:
+            environment: production
+            owner: platform-team
+            tags:
+              - validator
+              - eu-west
 
 PublicStatusEnvelope:
   type: object

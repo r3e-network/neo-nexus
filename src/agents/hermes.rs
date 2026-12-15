@@ -120,7 +120,7 @@ mcp_servers:
 # - get_node_status (process, chain-health verdict, restart hold, ports, signer
 #   lease, RPC health and the block height the probe returned; peer count and
 #   sync progress are not measured here — use get_peer_health and diagnose_node)
-# - get_node_config (declarative specification, role, ports, storage engine, chain data directory)
+# - get_node_config (declarative specification, role, ports, storage engine, chain data directory, grouping labels)
 # - get_node_logs (this instance's observation tail)
 # - get_runtime_events (this instance's journal, including this agent's actions)
 # - diagnose_node (correlated evidence and next actions; changes nothing)

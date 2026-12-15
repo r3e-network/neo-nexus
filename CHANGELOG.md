@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Grouping labels reach the fleet API and every agent.** The instance list
+  showed grouping labels but `/api/fleet`, which scripts and monitors poll, and
+  the instance `get_node_config` tool did not, so a monitor or copilot could
+  not see how an instance is grouped. Each fleet node now carries a `labels`
+  object with environment, owner and tags (unset values null) and the endpoint
+  answers 500 when labels cannot be read instead of reporting none;
+  `get_node_config` returns the same object, reports a failed labels read as
+  an error, and the OpenAPI schema names the field.
 - **A node can be grouped by environment, owner and tags.** The Tags tab said
   "Environment: Production" for every node, testnet included, and named a cloud
   control plane that does not exist; nobody could set either value and the
@@ -156,17 +164,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   confirmation names the scope, the peers it releases and whether this node is
   pinned. A closed review is no longer summarised as `验收通过` unless it
   verified. The exit is operator-only: no agent tool releases a network-wide hold.
-- **The MCP endpoint completes the handshake a compliant client sends.** It
-  answered `tools/list` and `tools/call` only, so a client that sends
-  `initialize`, then `notifications/initialized`, then `ping` could not connect.
-  It now speaks revision `2025-06-18`: `initialize` returns the protocol version,
-  the `tools` capability and the server name and version, `ping` answers an
-  empty result, and a notification is acknowledged with `202` and no body. A
-  body that is not JSON is `-32700` and one that is not a request object is
-  `-32600`, where the extractor answered an HTTP 422 no JSON-RPC client can
-  read. An absent `jsonrpc` is still read as 2.0; another declared revision is
-  refused rather than answered in another dialect.
-
 ### Changed
 
 - **The maintenance documents were split instead of being left at the gate.**
