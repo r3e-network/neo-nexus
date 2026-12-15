@@ -982,10 +982,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **An unknown node filter on alerts dropped the page header.** The alerts page
-  answered an unregistered node with only a warning, losing its breadcrumb,
-  title and Event journal link. It now keeps the page frame around the same
-  warning, matching logs and configuration.
+- **Hermes could not read host health.** A wide agent could inspect node
+  status and monitoring reads but not this host's CPU, memory, supervised
+  processes or watchdog budget. The new workspace-only tool `get_host_health`
+  returns the current metrics snapshot with supervised and missing processes,
+  plus watchdog policy and exhausted nodes; confined credentials are refused.
 
 ## Released versions
 

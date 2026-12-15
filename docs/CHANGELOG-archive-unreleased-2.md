@@ -933,3 +933,8 @@ source-quality gate enforces. Newer unreleased fixes stay in
   each node's plugin state in its own connection. All three now read every
   node's plugin state in one query and look each node up from that map.
 
+- **An unknown node filter on alerts dropped the page header.** The alerts page
+  answered an unregistered node with only a warning, losing its breadcrumb,
+  title and Event journal link. It now keeps the page frame around the same
+  warning, matching logs and configuration.
+

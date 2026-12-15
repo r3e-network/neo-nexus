@@ -298,6 +298,13 @@ pub async fn rotate_form(State(state): State<WebState>, Path(token_id): Path<Str
         let flash = html::Flash::danger(format!("no access key with id {token_id}"));
         return Redirect::to(&flash.redirect("/settings/api-tokens")).into_response();
     };
+    if token.is_expired() {
+        let flash = html::Flash::danger(format!(
+            "API token '{}' has expired; create a new access key instead of rotating it.",
+            token.name
+        ));
+        return Redirect::to(&flash.redirect("/settings/api-tokens")).into_response();
+    }
     let created = time::time_cell(u64::try_from(token.created_at_unix).ok());
     let expires = token.expires_at_unix.map_or_else(
         || "Never".to_string(),
@@ -703,6 +710,18 @@ fn render_token_table(tokens: &[crate::wallet::ApiToken]) -> String {
                 r#"<span class="badge running">Active</span>"#
             };
 
+            let encoded = html::urlencoding_lite(&token.id.to_string());
+            // An expired key cannot be rotated back to life, so the action is
+            // not offered and the archive stays available through Revoke.
+            let actions = if token.is_expired() {
+                format!(
+                    r#"<a class="btn small danger" href="/settings/api-tokens/{encoded}/delete">Revoke</a>"#
+                )
+            } else {
+                format!(
+                    r#"<a class="btn small" href="/settings/api-tokens/{encoded}/rotate">Rotate</a> <a class="btn small danger" href="/settings/api-tokens/{encoded}/delete">Revoke</a>"#
+                )
+            };
             html::row(&[
                 // The name is operator-supplied, so it is escaped here; the
                 // surrounding markup is the page's own.
@@ -715,14 +734,11 @@ fn render_token_table(tokens: &[crate::wallet::ApiToken]) -> String {
                 html::raw_cell(&expires),
                 html::raw_cell(&perms),
                 html::raw_cell(status_badge),
-                // The destructive step has a page of its own. A prompt drawn by
-                // the bundled script is not a guard: with scripting disabled
-                // there is nothing between the click and the revocation.
-                html::raw_cell(&format!(
-                    r#"<a class="btn small" href="/settings/api-tokens/{}/rotate">Rotate</a> <a class="btn small danger" href="/settings/api-tokens/{}/delete">Revoke</a>"#,
-                    html::urlencoding_lite(&token.id.to_string()),
-                    html::urlencoding_lite(&token.id.to_string())
-                )),
+                // The irreversible step has a page of its own. A prompt drawn
+                // by the bundled script is not a guard: with scripting
+                // disabled there is nothing between the click and the
+                // revocation.
+                html::raw_cell(&actions),
             ])
         })
         .collect();

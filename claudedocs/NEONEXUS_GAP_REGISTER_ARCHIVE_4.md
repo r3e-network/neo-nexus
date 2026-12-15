@@ -669,3 +669,16 @@ Nothing in this archive is open work; earlier closures stay in
 * **One unit test pins it**: after inserting a row with an unreadable status,
   recording a healthy sample writes the new row but journals no automatic RPC
   health entry. Folding the read error to no baseline, the assertion fails.
+### Closed in the two hundred and ninety-second round
+
+* **An agent could not see the workspace wallet profiles.** `get_node_config`
+  exposed only the wallet profile id a node referenced, so a copilot could not
+  tell whether the profile existed, how many accounts were encrypted or which
+  node held the lease. `get_wallet_profiles` now returns every registered
+  profile with id, label, address, version, digest, account counts, validation
+  and last-use times and its bound node id/name, with no source path or secret;
+  a confined credential is neither offered nor allowed to call it.
+* **One web test pins it**: a wide agent lists two profiles, reads the bound
+  node on one and null on the other, leaks no source path, has extra arguments
+  refused with -32602, and a confined credential sees neither the tool nor a
+  permitted call. Hiding the tool or leaking the path, the assertions fail.

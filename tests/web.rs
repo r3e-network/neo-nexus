@@ -23207,6 +23207,48 @@ fn an_agent_can_read_the_host_health_snapshot() {
         "{confined_call}"
     );
 }
+#[test]
+fn an_expired_api_token_is_not_offered_rotation() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let (expired, _) = repo
+        .create_api_token("expired-key", vec![TokenPermission::ReadFleet], Some(1))
+        .expect("expired key");
+    let session = signed_in(&http, base);
+    let page = get_page(&http, &session, &format!("{base}/settings/api-tokens"))
+        .into_string()
+        .expect("tokens page");
+    assert!(
+        !page.contains(&format!(
+            r#"href="/settings/api-tokens/{}/rotate""#,
+            expired.id
+        )),
+        "an expired key must not be offered rotation: {page}"
+    );
+    assert!(
+        page.contains(&format!(
+            r#"href="/settings/api-tokens/{}/delete""#,
+            expired.id
+        )),
+        "an expired key can still be revoked: {page}"
+    );
+    let refused = into_response(
+        http.get(&format!("{base}/settings/api-tokens/{}/rotate", expired.id))
+            .set("cookie", &session)
+            .call(),
+    );
+    assert_eq!(refused.status(), 303);
+    let location = refused.header("location").unwrap_or_default().to_string();
+    let flash = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("flash page");
+    assert!(
+        flash.contains("has expired; create a new access key instead of rotating it"),
+        "{flash}"
+    );
+}
 
 #[test]
 fn a_plugin_package_removal_reports_an_upload_archive_it_cannot_clean() {

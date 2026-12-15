@@ -957,11 +957,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Hermes could not read host health.** A wide agent could inspect node
-  status and monitoring reads but not this host's CPU, memory, supervised
-  processes or watchdog budget. The new workspace-only tool `get_host_health`
-  returns the current metrics snapshot with supervised and missing processes,
-  plus watchdog policy and exhausted nodes; confined credentials are refused.
+- **An expired API token still offered a Rotate button.** The rotate action was
+  refused by the repository, but the inventory led operators to a confirmation
+  page that could only fail. Expired keys now hide the Rotate action, and
+  opening the old rotate URL redirects with a message to create a new key.
 
 ### Removed
 
