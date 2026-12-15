@@ -137,12 +137,13 @@ pub fn render_tab_details(state: &WebState, node: &NodeConfig, role: Option<Node
     } else {
         node.rpc_port.to_string()
     };
-    let ws_value = if node.rpc_port == 0 {
-        "Disabled".to_string()
-    } else {
-        node.ws_port
-            .map_or_else(|| "Not configured".to_string(), |p| p.to_string())
-    };
+    // WebSocket does not depend on the HTTP RPC port: Neo X clients open a
+    // configured WS listener even when HTTP RPC is disabled. Reporting the
+    // configured WS port as Disabled whenever the RPC port is zero hid a real
+    // listener from the details tab.
+    let ws_value = node
+        .ws_port
+        .map_or_else(|| "Not configured".to_string(), |port| port.to_string());
     // The same redaction the launch log and the support bundle apply to this
     // exact expression. Node arguments are operator-supplied, so a `--password`
     // or `--wif` lands here, and this page is served to any session.

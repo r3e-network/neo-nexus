@@ -1,15 +1,30 @@
 # NeoNexus Gap Register — archive, second volume
 
 The round-by-round closure entries from the seventy-seventh through one
-hundred and twenty-second rounds, moved here verbatim from
+hundred and twenty-third rounds, moved here verbatim from
 [`NEONEXUS_GAP_REGISTER.md`](NEONEXUS_GAP_REGISTER.md) so that file stays inside
 the maintenance-file line limit the source-quality gate enforces. Nothing in
 this archive is open work: the live register keeps the status table, the
-entries that are still open, and the closures from the hundred and twenty-first
+entries that are still open, and the closures from the hundred and twenty-fourth
 round onwards. The earlier closures from the thirty-second through seventy-sixth
 rounds are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md).
 
+### Closed in the hundred and twenty-third round
+
+* **A restore could give one port to two nodes.** `restore_workspace_backup`
+  upserted archive nodes without comparing their ports against the nodes the
+  archive does not name, although the node editor and `update_node_network`
+  both require ports to be unique across the workspace and the confirmation
+  page promises an unnamed node keeps its own configuration. The restore
+  transaction now claims the non-zero ports of untouched nodes, then the ports
+  of restored nodes, and refuses with both node names and the port on a
+  collision. Ports of nodes the archive replaces are excluded so a restore may
+  swap ports between two of its own nodes; zero RPC ports are skipped.
+* **One test pins it**: import an archive whose node uses RPC port 20332 into a
+  workspace whose existing node still holds 20332, and require the refusal to
+  name both nodes and the port while leaving the target with only its original
+  node. Reverted, the import succeeds and leaves two nodes on that port.
 ### Closed in the hundred and twenty-second round
 
 * **An archive of nodes with RPC disabled failed its own validator.**

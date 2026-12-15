@@ -947,13 +947,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a quiet node. Both now record the refused tool and the reason under the kind
   the breaker already uses, with the hold reason redacted exactly as the
   answer redacts it.
-- **The ports tab advertised RPC and WebSocket listeners a disabled neo-cli
-  RpcServer plugin never opens.** NeoNexus emits the RPC and WebSocket
-  sidecar only for an enabled `RpcServer`; with the plugin off the table still
-  said loopback reachable and the endpoint card offered the URL, though no
-  listener is written. The detail page now passes the plugin state into the
-  networking facts, and a disabled plugin shows the RPC port as reserved-not-
-  listening and the endpoints card as reserved only.
+- **The details tab hid a configured WebSocket port whenever HTTP RPC was
+  disabled.** The summary read `Disabled` for the WebSocket row whenever
+  `rpc_port` was zero, although Neo X clients open their WebSocket listener
+  from `ws_port` independently of HTTP RPC. The row now reports the configured
+  port (or `Not configured` when none), so an operator can see the listener a
+  node will open.
 
 ### Removed
 

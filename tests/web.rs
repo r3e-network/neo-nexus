@@ -16619,3 +16619,43 @@ fn the_ports_tab_follows_the_neo_cli_rpc_server_plugin_state() {
         "enabling the plugin must clear the disabled placeholder: {enabled}"
     );
 }
+
+/// The details tab reports the configured WebSocket port even when HTTP RPC
+/// is disabled; Neo X clients still open that WS listener.
+#[test]
+fn details_tab_reports_websocket_port_when_http_rpc_is_disabled() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "ws-only-node".to_string(),
+            node_type: NodeType::NeoXGeth,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./geth"),
+            args: Vec::new(),
+            runtime_version: "1.0.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 0,
+            p2p_port: 34533,
+            ws_port: Some(34534),
+        })
+        .expect("node");
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}?tab=tab-details", node.id),
+    )
+    .into_string()
+    .expect("details page");
+    assert!(
+        page.contains("<tr><td>WebSocket Port</td><td>34534</td></tr>"),
+        "the configured WebSocket port must not be shown as disabled: {page}"
+    );
+    assert!(
+        !page.contains("<tr><td>WebSocket Port</td><td>Disabled</td></tr>"),
+        "a configured WebSocket port was hidden by the disabled RPC port: {page}"
+    );
+}

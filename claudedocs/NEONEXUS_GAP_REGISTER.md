@@ -669,6 +669,17 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and eighty-sixth round
+
+* **The details tab hid a configured WebSocket port whenever HTTP RPC was
+  disabled.** The WebSocket row derived from `rpc_port` and printed `Disabled`
+  for any node with RPC turned off, although Neo X clients open their
+  WebSocket listener from `ws_port` independently. The row now reports the
+  configured port or `Not configured`.
+* **One web test pins it**: a Neo X Geth node with RPC disabled and a
+  WebSocket port set renders that port in the details table. Reverted to the
+  RPC-derived branch, the row reads Disabled and the test fails.
+
 ### Closed in the hundred and eighty-fifth round
 
 * **The ports tab claimed RPC and WebSocket listeners a disabled neo-cli
@@ -973,19 +984,3 @@ Nothing in them is open work.
   record whose package path is a plain file and then whose manifest path is a
   directory and requires the page to name each kind and never say files
   missing. Reverted, the page says files missing and the test fails.
-
-### Closed in the hundred and twenty-third round
-
-* **A restore could give one port to two nodes.** `restore_workspace_backup`
-  upserted archive nodes without comparing their ports against the nodes the
-  archive does not name, although the node editor and `update_node_network`
-  both require ports to be unique across the workspace and the confirmation
-  page promises an unnamed node keeps its own configuration. The restore
-  transaction now claims the non-zero ports of untouched nodes, then the ports
-  of restored nodes, and refuses with both node names and the port on a
-  collision. Ports of nodes the archive replaces are excluded so a restore may
-  swap ports between two of its own nodes; zero RPC ports are skipped.
-* **One test pins it**: import an archive whose node uses RPC port 20332 into a
-  workspace whose existing node still holds 20332, and require the refusal to
-  name both nodes and the port while leaving the target with only its original
-  node. Reverted, the import succeeds and leaves two nodes on that port.

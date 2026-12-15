@@ -72,6 +72,13 @@ limit; the newest unreleased entries stay in that file.
   had just confirmed. The detail page now passes the loaded hold and quarantine
   spec into `HealthTabFacts`; the panels render from that one read, saving two
   connections per page render.
+- **The ports tab advertised RPC and WebSocket listeners a disabled neo-cli
+  RpcServer plugin never opens.** NeoNexus emits the RPC and WebSocket
+  sidecar only for an enabled `RpcServer`; with the plugin off the table still
+  said loopback reachable and the endpoint card offered the URL, though no
+  listener is written. The detail page now passes the plugin state into the
+  networking facts, and a disabled plugin shows the RPC port as reserved-not-
+  listening and the endpoints card as reserved only.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure
