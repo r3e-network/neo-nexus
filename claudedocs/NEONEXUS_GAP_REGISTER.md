@@ -155,6 +155,16 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and twenty-sixth round
+
+* **The generated Hermes profile snippet omitted four tools.** The confined
+  credential offered get_workspace_events, get_monitoring_health,
+  get_role_capabilities and query_node_rpc, but the config snippet an operator
+  pastes into the agent profile named none of them. The snippet now names
+  every confined tool, and a unit test walks the live confined catalogue so a
+  later tool cannot be added without the snippet following.
+* **One unit test pins it**: every tool name in the confined catalogue appears
+  in the generated snippet; before the fix the missing list held those four.
 ### Closed in the three hundred and twenty-fifth round
 
 * **The fleet API omitted the WebSocket port, lab and stored health.** A script

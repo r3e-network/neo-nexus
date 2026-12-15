@@ -147,13 +147,19 @@ mcp_servers:
 # - get_node_config (declarative specification, role, ports, storage engine, chain data directory, grouping labels)
 # - get_node_logs (this instance's observation tail)
 # - get_runtime_events (this instance's journal, including this agent's actions)
+# - get_workspace_events, get_monitoring_health (workspace journal entries that
+#   belong to no node, and which monitoring reads work right now; redacted)
 # - diagnose_node (correlated evidence and next actions; changes nothing)
-# - get_peer_health, get_mempool_status (live local JSON-RPC probes)
+# - get_peer_health, get_mempool_status, query_node_rpc (live local JSON-RPC
+#   probes and one curated read-only console method, journalled as an agent
+#   console command)
 # - get_alert_status, get_consensus_monitor, inspect_node_identity,
 #   inspect_consensus_witnesses (alerting and chain-identity evidence)
 # - check_config_drift, get_node_iac (managed config and launch manifests)
 # - get_plugin_state (the plugin switches this workspace records for the node;
 #   read from the workspace, so it does not prove a running instance loaded them)
+# - get_role_capabilities (this node's recorded duty and every role's
+#   availability for this client, read only)
 # - get_upgrade_review, get_runtime_history, plan_runtime_change (this node's
 #   version state; read only, nothing is executed)
 # Acting on this node (all need the autonomous-healing grant):

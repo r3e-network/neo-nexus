@@ -957,12 +957,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The fleet API omitted the WebSocket port, lab and stored health.** A
-  script polling `/api/fleet` could not see the WebSocket listener, whether
-  a node belonged to a managed private lab, or the stored observation health
-  label that the node page and copilot tool already showed. Each node now
-  carries `ws_port`, `lab_magic` and `health` (null when absent), taken from
-  the same inventory snapshot, and the OpenAPI schema documents them.
+- **The generated Hermes profile snippet omitted four tools.** The scoped
+  credential offered `get_workspace_events`, `get_monitoring_health`,
+  `get_role_capabilities` and `query_node_rpc`, but the config snippet an
+  operator pastes into the agent profile named none of them. The snippet now
+  lists every tool the confined credential is offered, and a unit test walks
+  the live confined catalogue so a later tool cannot be added without the
+  snippet following.
 
 ### Removed
 

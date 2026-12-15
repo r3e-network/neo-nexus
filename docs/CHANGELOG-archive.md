@@ -865,6 +865,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   snapshot as the fleet API and copilot node tool, with each table read
   carrying its own name in the error so a corrupt lease still says which
   read failed.
+- **The fleet API omitted the WebSocket port, lab and stored health.** A
+  script polling `/api/fleet` could not see the WebSocket listener, whether
+  a node belonged to a managed private lab, or the stored observation health
+  label that the node page and copilot tool already showed. Each node now
+  carries `ws_port`, `lab_magic` and `health` (null when absent), taken from
+  the same inventory snapshot, and the OpenAPI schema documents them.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

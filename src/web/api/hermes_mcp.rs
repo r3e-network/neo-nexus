@@ -477,4 +477,29 @@ mod tests {
             "the unconditional claim must be gone: {snippet}"
         );
     }
+
+    /// The generated snippet is what an operator pastes into the agent
+    /// profile, so a tool the confined credential can call must be named
+    /// there. Four tools had been added without updating it.
+    #[test]
+    fn the_snippet_names_every_tool_the_confined_credential_offers() {
+        let snippet = crate::agents::generate_hermes_config_snippet(
+            "node-abc-123",
+            "alpha",
+            "http://127.0.0.1:8080/api/nodes/node-abc-123/mcp",
+        );
+        let missing = crate::web::api::hermes_tools::catalogue(true)
+            .into_iter()
+            .filter_map(|tool| {
+                tool.get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            })
+            .filter(|name| !snippet.contains(name.as_str()))
+            .collect::<Vec<_>>();
+        assert!(
+            missing.is_empty(),
+            "the snippet omits confined tools: {missing:?}"
+        );
+    }
 }
