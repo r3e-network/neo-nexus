@@ -16555,3 +16555,67 @@ fn health_tab_renders_restart_hold_and_restored_quarantine_from_loaded_facts() {
         "releasing the hold must show the hold control again: {page}"
     );
 }
+
+/// A neo-cli node with the RpcServer plugin disabled emits no RPC/WebSocket
+/// sidecar, so the ports tab and endpoint card must not claim them reachable.
+#[test]
+fn the_ports_tab_follows_the_neo_cli_rpc_server_plugin_state() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let node = repository
+        .create_node(NewNode {
+            name: "neo-cli-rpc-plugin".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("neo-cli.dll"),
+            args: Vec::new(),
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 33532,
+            p2p_port: 33533,
+            ws_port: Some(33534),
+        })
+        .expect("neo-cli node");
+
+    let disabled = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}?tab=tab-networking", node.id),
+    )
+    .into_string()
+    .expect("networking tab");
+    assert!(
+        disabled.contains("the RpcServer plugin is disabled in the launch configuration")
+            && disabled.contains("Port 33532 reserved only (RpcServer plugin disabled)")
+            && disabled.contains("reserved for this node, but its RpcServer plugin is disabled"),
+        "a disabled RpcServer plugin must not be advertised as a listener: {disabled}"
+    );
+    assert!(
+        disabled.contains("Port 33534 reserved only"),
+        "the WebSocket endpoint card must say reserved only: {disabled}"
+    );
+
+    repository
+        .set_plugin_enabled(&node.id, neo_nexus::catalog::PluginId::RpcServer, true)
+        .expect("enable RpcServer plugin");
+    let enabled = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{}?tab=tab-networking", node.id),
+    )
+    .into_string()
+    .expect("networking tab after enable");
+    assert!(
+        enabled.contains("loopback only; reachable from this host")
+            && enabled.contains("http://127.0.0.1:33532")
+            && enabled.contains("ws://127.0.0.1:33534"),
+        "an enabled RpcServer plugin must show the requested listeners: {enabled}"
+    );
+    assert!(
+        !enabled.contains("Port 33532 reserved only"),
+        "enabling the plugin must clear the disabled placeholder: {enabled}"
+    );
+}

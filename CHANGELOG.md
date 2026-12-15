@@ -947,13 +947,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a quiet node. Both now record the refused tool and the reason under the kind
   the breaker already uses, with the hold reason redacted exactly as the
   answer redacts it.
-- **The health tab re-read the restart hold and restored quarantine after the
-  page had already loaded them.** Both panels opened their own SQLite
-  connection and folded a failed read into no panel, so a transient failure on
-  the second read hid a held watchdog or a restored launch command the page
-  had just confirmed. The detail page now passes the loaded hold and quarantine
-  spec into `HealthTabFacts`; the panels render from that one read, saving two
-  connections per page render.
+- **The ports tab advertised RPC and WebSocket listeners a disabled neo-cli
+  RpcServer plugin never opens.** NeoNexus emits the RPC and WebSocket
+  sidecar only for an enabled `RpcServer`; with the plugin off the table still
+  said loopback reachable and the endpoint card offered the URL, though no
+  listener is written. The detail page now passes the plugin state into the
+  networking facts, and a disabled plugin shows the RPC port as reserved-not-
+  listening and the endpoints card as reserved only.
 
 ### Removed
 

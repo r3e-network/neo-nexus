@@ -666,6 +666,12 @@ fn render_detail(
         .load_hermes_agent(&node.id)?
         .unwrap_or_else(|| crate::agents::HermesAgentAssociation::unenrolled(&node.id));
     let role = state.workspace.load_node_role(&node.id)?;
+    let plugins = state.workspace.list_plugin_states(&node.id)?;
+    let rpc_plugin_enabled = (node.node_type == crate::types::NodeType::NeoCli).then(|| {
+        plugins
+            .iter()
+            .any(|state| state.plugin_id == crate::catalog::PluginId::RpcServer && state.enabled)
+    });
     let restart_hold = state.workspace.node_restart_hold(&node.id)?;
     let quarantine = state.workspace.quarantined_runtime_spec(&node.id)?;
     let restart_held = restart_hold.is_some();
@@ -731,6 +737,7 @@ fn render_detail(
         &super::detail_tabs::NetworkingFacts {
             lab_magic,
             p2p_bind,
+            rpc_plugin_enabled,
         },
         &configured_peers,
     );
@@ -738,8 +745,7 @@ fn render_detail(
         super::detail_tabs::render_tab_security(state, node, signer.as_ref(), new_token, origin);
     // The config tab renders these as the plugin state — generated config,
     // drift and the toggle panel all read them — so an empty fallback would
-    // describe a node whose plugins are all off. Fail like the reads above.
-    let plugins = state.workspace.list_plugin_states(&node.id)?;
+    // describe a node whose plugins are all off. It shares the read above.
     let tab6 = super::detail_tabs::render_tab_config(state, node, &plugins);
     let labels = state.workspace.load_node_labels(&node.id)?;
     let tab7 = super::detail_tabs::render_tab_tags(node, role, &labels);
@@ -1105,13 +1111,19 @@ pub(crate) fn endpoints_card(
     node: &NodeConfig,
     origin: Option<&str>,
     configured_peers: &[&NodeConfig],
+    rpc_requested: bool,
     ws_requested: bool,
     p2p_bind: Option<crate::config::P2pBind>,
 ) -> String {
     let rpc_text = if node.rpc_port == 0 {
         "Disabled (no managed RPC listener)".to_string()
-    } else {
+    } else if rpc_requested {
         format!("http://127.0.0.1:{}", node.rpc_port)
+    } else {
+        format!(
+            "Port {} reserved only (RpcServer plugin disabled)",
+            node.rpc_port
+        )
     };
     let ws_text = node.ws_port.map_or_else(
         || "Not configured".to_string(),

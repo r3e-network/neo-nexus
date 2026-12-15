@@ -65,6 +65,13 @@ limit; the newest unreleased entries stay in that file.
   now lives on `RuntimeSmokeStatus::journal_severity` and is called by the
   node page, the batch bar and the agent tool; a test pins the agent answer at
   Critical.
+- **The health tab re-read the restart hold and restored quarantine after the
+  page had already loaded them.** Both panels opened their own SQLite
+  connection and folded a failed read into no panel, so a transient failure on
+  the second read hid a held watchdog or a restored launch command the page
+  had just confirmed. The detail page now passes the loaded hold and quarantine
+  spec into `HealthTabFacts`; the panels render from that one read, saving two
+  connections per page render.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

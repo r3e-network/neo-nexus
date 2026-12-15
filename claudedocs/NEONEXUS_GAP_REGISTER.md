@@ -669,6 +669,19 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the hundred and eighty-fifth round
+
+* **The ports tab claimed RPC and WebSocket listeners a disabled neo-cli
+  RpcServer plugin never opens.** With RpcServer turned off in the plugin
+  state, no sidecar is written, yet the networking table said loopback
+  reachable and the endpoint card offered the URLs. The detail page passes the
+  RpcServer plugin state into `NetworkingFacts`; the table and card now mark
+  the ports reserved-only and say the plugin is disabled, and show the
+  requested listeners again once enabled.
+* **One web test pins it**: a neo-cli node with RpcServer disabled, then
+  enabled, is checked for both messages and endpoint text. Reverted to
+  ignoring the plugin state, the disabled assertions fail.
+
 ### Closed in the hundred and eighty-fourth round
 
 * **The health tab re-read restart hold and restored quarantine state.** Both
@@ -976,18 +989,3 @@ Nothing in them is open work.
   workspace whose existing node still holds 20332, and require the refusal to
   name both nodes and the port while leaving the target with only its original
   node. Reverted, the import succeeds and leaves two nodes on that port.
-
-### Closed in the hundred and twenty-second round
-
-* **An archive of nodes with RPC disabled failed its own validator.**
-  Port `0` is the sentinel a node stores when RPC is disabled, and the node
-  editor and `update_node_network` already skip it when checking collisions.
-  `backup_node_ports` put every RPC port into the archive uniqueness map, so
-  two RPC-disabled nodes in one export collided on `duplicate backup node port
-  0` and the workspace could not validate or restore its own archive.
-  `backup_node_ports` now drops zero ports; zero P2P or WebSocket ports are
-  still refused earlier by `validate_node_config`.
-* **One test pins it**: export a workspace holding two nodes with RPC disabled
-  and distinct P2P ports, validate the snapshot (expecting two nodes counted)
-  and import it into a fresh repository (expecting both restored). Reverted,
-  validation fails with `duplicate backup node port 0`.

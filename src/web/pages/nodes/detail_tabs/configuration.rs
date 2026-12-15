@@ -294,6 +294,9 @@ pub struct NetworkingFacts {
     /// What the managed config asks the client to bind for P2P. `None` when the
     /// stored lab profile could not be read, so the bind is unknown.
     pub p2p_bind: Option<crate::config::P2pBind>,
+    /// For neo-cli, whether the RpcServer plugin is enabled in this node's
+    /// launch configuration. Other clients decide RPC from the port alone.
+    pub rpc_plugin_enabled: Option<bool>,
 }
 pub fn render_tab_networking(
     state: &WebState,
@@ -319,6 +322,9 @@ pub fn render_tab_networking(
         ])
     };
 
+    let neo_cli_rpc_disabled =
+        node.node_type == crate::types::NodeType::NeoCli && facts.rpc_plugin_enabled == Some(false);
+    let rpc_requested = node.rpc_port > 0 && !neo_cli_rpc_disabled;
     let rpc_row = if node.rpc_port == 0 {
         requested(
             "JSON-RPC",
@@ -326,6 +332,13 @@ pub fn render_tab_networking(
             "not requested",
             "this node exposes no RPC, so nothing in this workspace can ask it anything"
                 .to_string(),
+        )
+    } else if neo_cli_rpc_disabled {
+        requested(
+            "JSON-RPC",
+            Some(node.rpc_port),
+            "not requested",
+            "the RpcServer plugin is disabled in the launch configuration, so NeoNexus writes no RPC listener; the port is reserved but not listening".to_string(),
         )
     } else {
         requested(
@@ -368,11 +381,13 @@ pub fn render_tab_networking(
             "the stored lab profile could not be read, so the bind this node asks for could not be determined".to_string(),
         ),
     };
+    let ws_requested = ws_is_requested(node, facts.rpc_plugin_enabled);
     let ws_row = match node.ws_port {
         // Honest about G23: a WS port is validated, reserved against other
         // nodes and rendered as an endpoint — and for every client except
-        // neox-geth and the neo-cli sidecar, nothing ever opens it.
-        Some(ws) if ws_is_requested(node) => requested(
+        // neox-geth and an enabled neo-cli RpcServer sidecar, nothing ever
+        // opens it.
+        Some(ws) if ws_requested => requested(
             "WebSocket",
             Some(ws),
             "127.0.0.1",
@@ -382,12 +397,21 @@ pub fn render_tab_networking(
             "WebSocket",
             Some(ws),
             "not requested",
-            format!(
-                "reserved for this node, but NeoNexus emits no WebSocket setting for {}, so the port will not be listening",
-                node.node_type
-            ),
+            if neo_cli_rpc_disabled {
+                "reserved for this node, but its RpcServer plugin is disabled, so NeoNexus writes no WebSocket listener and the port will not be listening".to_string()
+            } else {
+                format!(
+                    "reserved for this node, but NeoNexus emits no WebSocket setting for {}, so the port will not be listening",
+                    node.node_type
+                )
+            },
         ),
-        None => requested("WebSocket", None, "not requested", "not configured".to_string()),
+        None => requested(
+            "WebSocket",
+            None,
+            "not requested",
+            "not configured".to_string(),
+        ),
     };
 
     let table = html::table(
@@ -419,7 +443,8 @@ pub fn render_tab_networking(
         node,
         origin,
         configured_peers,
-        ws_is_requested(node),
+        rpc_requested,
+        ws_requested,
         facts.p2p_bind,
     );
     let network_control = render_network_control_panel(node, facts.lab_magic.is_some());
@@ -964,11 +989,10 @@ fn render_cli_commands_card(
 /// `--ws --ws.addr --ws.port --ws.api` from `launch::neox::reth_args`, and the
 /// neo-cli sidecar derives one. Nothing else does, so for the remaining
 /// clients a configured WebSocket port is a reservation, not a listener.
-fn ws_is_requested(node: &NodeConfig) -> bool {
-    matches!(
-        node.node_type,
-        crate::types::NodeType::NeoXGeth
-            | crate::types::NodeType::NeoXReth
-            | crate::types::NodeType::NeoCli
-    )
+fn ws_is_requested(node: &NodeConfig, rpc_plugin_enabled: Option<bool>) -> bool {
+    match node.node_type {
+        crate::types::NodeType::NeoXGeth | crate::types::NodeType::NeoXReth => true,
+        crate::types::NodeType::NeoCli => rpc_plugin_enabled.unwrap_or(true),
+        crate::types::NodeType::NeoGo | crate::types::NodeType::NeoRs => false,
+    }
 }

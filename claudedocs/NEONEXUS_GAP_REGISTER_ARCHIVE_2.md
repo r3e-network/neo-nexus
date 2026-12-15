@@ -1,7 +1,7 @@
 # NeoNexus Gap Register — archive, second volume
 
 The round-by-round closure entries from the seventy-seventh through one
-hundred and twenty-first rounds, moved here verbatim from
+hundred and twenty-second rounds, moved here verbatim from
 [`NEONEXUS_GAP_REGISTER.md`](NEONEXUS_GAP_REGISTER.md) so that file stays inside
 the maintenance-file line limit the source-quality gate enforces. Nothing in
 this archive is open work: the live register keeps the status table, the
@@ -9,6 +9,21 @@ entries that are still open, and the closures from the hundred and twenty-first
 round onwards. The earlier closures from the thirty-second through seventy-sixth
 rounds are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md).
+
+### Closed in the hundred and twenty-second round
+
+* **An archive of nodes with RPC disabled failed its own validator.**
+  Port `0` is the sentinel a node stores when RPC is disabled, and the node
+  editor and `update_node_network` already skip it when checking collisions.
+  `backup_node_ports` put every RPC port into the archive uniqueness map, so
+  two RPC-disabled nodes in one export collided on `duplicate backup node port
+  0` and the workspace could not validate or restore its own archive.
+  `backup_node_ports` now drops zero ports; zero P2P or WebSocket ports are
+  still refused earlier by `validate_node_config`.
+* **One test pins it**: export a workspace holding two nodes with RPC disabled
+  and distinct P2P ports, validate the snapshot (expecting two nodes counted)
+  and import it into a fresh repository (expecting both restored). Reverted,
+  validation fails with `duplicate backup node port 0`.
 
 ### Closed in the hundred and twenty-first round
 
