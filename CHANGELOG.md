@@ -957,11 +957,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Cloning from a missing instance silently gave a blank form.** Opening
-  `/nodes/new?from=` with an instance that no longer exists rendered the
-  ordinary empty editor without saying the copy had not happened. The form now
-  warns naming the missing instance and saying it starts blank, while a known
-  source still clones as before.
+- **The assistant page silently ignored an unknown target node.** Opening
+  `/assistant?node=` with an instance that no longer exists selected nothing and
+  said nothing, so the next question ran against the workspace. The page now
+  warns naming the missing instance and saying no target node was selected.
 
 ### Removed
 

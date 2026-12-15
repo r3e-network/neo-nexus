@@ -157,6 +157,13 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fiftieth round
+
+* **The assistant ignored an unknown target node.** An unknown node parameter
+  selected nothing without saying so, so a stale link looked like a deliberate
+  workspace question. The page now warns naming the missing instance and saying
+  no target node is selected.
+* **One web test pins it**: assistant?node=ghost-target reports the warning.
 ### Closed in the three hundred and forty-ninth round
 
 * **Cloning a missing instance silently produced a blank editor.** An unknown
@@ -978,17 +985,3 @@ Nothing in them is open work.
   not ready in status, config, diagnosis and signer profiles while a local
   signer stays ready, and the chat signer answer names role and not-ready;
   dropping the readiness field or its check fails the assertions.
-### Closed in the two hundred and eighty-third round
-
-* **A mistyped preview field discarded the assistant transaction form.** The
-  preview handler removed the pending blank flow before validating the amount,
-  recipient, candidate or delivery choice, so one invalid field returned only a
-  failure note and the operator had to issue the transaction command again and
-  retype every field. A failed preview now keeps the same form and nonce while
-  the request is still valid, states that the form was kept, and accepts the
-  corrected submission; a plan that changed or expired is still dropped.
-* **One web test pins it**: a transfer preview with a non-numeric amount keeps
-  the same nonce, shows the failure beside the blank form, and accepts a
-  corrected preview with that nonce; a successful preview still refuses a
-  repeated old body while a failed one fails again. Dropping the restored flow,
-  the assertion fails.

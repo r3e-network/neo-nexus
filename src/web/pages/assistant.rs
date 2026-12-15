@@ -152,6 +152,17 @@ fn render(state: &WebState, headers: &HeaderMap, selected: &str) -> Result<Strin
     );
     body.push_str(&html::notice("info", &mode));
     let nodes = state.workspace.list_nodes()?;
+    // A target node that is gone used to leave the selector silently on
+    // "workspace" with nothing saying the link had named an instance.
+    let missing = selected.trim();
+    if !missing.is_empty() && !nodes.iter().any(|node| node.id == missing) {
+        body.push_str(&html::notice(
+            "warn",
+            &format!(
+                "No instance named {missing} is registered in this workspace. It may have been deleted, or the link may be out of date, so no target node is selected."
+            ),
+        ));
+    }
     let options = nodes
         .iter()
         .map(|n| {

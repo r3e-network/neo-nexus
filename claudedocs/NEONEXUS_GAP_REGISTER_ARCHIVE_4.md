@@ -553,3 +553,17 @@ Nothing in this archive is open work; earlier closures stay in
   completes the download; the Neo X test checks a wrong signing digest keeps
   the reviewed plan the same way. Validating after taking the flow, the
   assertions fail.
+### Closed in the two hundred and eighty-third round
+
+* **A mistyped preview field discarded the assistant transaction form.** The
+  preview handler removed the pending blank flow before validating the amount,
+  recipient, candidate or delivery choice, so one invalid field returned only a
+  failure note and the operator had to issue the transaction command again and
+  retype every field. A failed preview now keeps the same form and nonce while
+  the request is still valid, states that the form was kept, and accepts the
+  corrected submission; a plan that changed or expired is still dropped.
+* **One web test pins it**: a transfer preview with a non-numeric amount keeps
+  the same nonce, shows the failure beside the blank form, and accepts a
+  corrected preview with that nonce; a successful preview still refuses a
+  repeated old body while a failed one fails again. Dropping the restored flow,
+  the assertion fails.

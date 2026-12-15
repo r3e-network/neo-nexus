@@ -22792,3 +22792,25 @@ fn cloning_an_unknown_node_reports_it_and_starts_blank() {
         "a known clone source copies the name: {valid}"
     );
 }
+#[test]
+fn the_assistant_reports_an_unknown_target_node() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/assistant?node=ghost-target"),
+    )
+    .into_string()
+    .expect("assistant page");
+    assert!(
+        page.contains("No instance named ghost-target is registered in this workspace"),
+        "an unknown assistant target must be reported: {page}"
+    );
+    assert!(
+        page.contains("so no target node is selected"),
+        "the warning says no node was selected: {page}"
+    );
+}

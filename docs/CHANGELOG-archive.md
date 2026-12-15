@@ -982,11 +982,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **The log page silently replaced an unusable line limit.** A `lines` value
-  that was not a whole number fell back to the default 200 and an out-of-range
-  value was clamped, with nothing saying the URL had asked for something else.
-  The page now warns naming the value and what is shown instead, and a download
-  request with such a value is refused with 400.
+- **Cloning from a missing instance silently gave a blank form.** Opening
+  `/nodes/new?from=` with an instance that no longer exists rendered the
+  ordinary empty editor without saying the copy had not happened. The form now
+  warns naming the missing instance and saying it starts blank, while a known
+  source still clones as before.
 
 ## Released versions
 

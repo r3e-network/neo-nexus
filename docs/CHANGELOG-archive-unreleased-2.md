@@ -857,3 +857,9 @@ source-quality gate enforces. Newer unreleased fixes stay in
   missing instance and list no row, matching the configuration and snapshot
   pages.
 
+- **The log page silently replaced an unusable line limit.** A `lines` value
+  that was not a whole number fell back to the default 200 and an out-of-range
+  value was clamped, with nothing saying the URL had asked for something else.
+  The page now warns naming the value and what is shown instead, and a download
+  request with such a value is refused with 400.
+
