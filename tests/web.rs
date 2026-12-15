@@ -20083,3 +20083,201 @@ fn an_agent_can_read_the_workspace_readiness_verdict() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_workspace_plugin_inventory() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let neo_cli = repo
+        .create_node(NewNode {
+            name: "Plugin Node".to_string(),
+            node_type: NodeType::NeoCli,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-cli"),
+            args: Vec::new(),
+            runtime_version: "3.8.0".to_string(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port: 20332,
+            p2p_port: 20333,
+            ws_port: None,
+        })
+        .expect("neo-cli node");
+    let plain = repo
+        .create_node(NewNode {
+            name: "Plain Node".to_string(),
+            node_type: NodeType::NeoRs,
+            network: Network::Testnet,
+            binary_path: PathBuf::from("./neo-node"),
+            args: Vec::new(),
+            runtime_version: "v0.8.0".to_string(),
+            storage_engine: StorageEngine::RocksDb,
+            rpc_port: 20334,
+            p2p_port: 20335,
+            ws_port: None,
+        })
+        .expect("plain node");
+    server
+        .state
+        .commands
+        .set_plugin_enabled(
+            &neo_cli.id,
+            neo_nexus::catalog::PluginId::OracleService,
+            true,
+        )
+        .expect("enable oracle");
+    let work_dir =
+        neo_nexus::types::node_workspace_path(server._home.path().join("nodes"), &neo_cli.id)
+            .expect("work dir");
+    let oracle_dir = work_dir.join("Plugins").join("OracleService");
+    let oracle_manifest = oracle_dir.join(".neonexus").join("manifest.json");
+    std::fs::create_dir_all(oracle_manifest.parent().expect("manifest parent"))
+        .expect("mkdir manifest");
+    std::fs::write(&oracle_manifest, b"{}").expect("manifest file");
+    repo.upsert_plugin_installation(&neo_nexus::plugins::PluginInstallation {
+        node_id: neo_cli.id.clone(),
+        plugin_id: neo_nexus::catalog::PluginId::OracleService,
+        installed_path: oracle_dir.clone(),
+        manifest_path: oracle_manifest,
+        source_path: PathBuf::from("oracle.zip"),
+        sha256: "ab".repeat(32),
+        package_bytes: 12,
+        installed_files: 2,
+        expanded_bytes: 24,
+        installed_at_unix: 1_770_000_000,
+    })
+    .expect("oracle record");
+    let rpc_dir = work_dir.join("Plugins").join("RpcServer");
+    repo.upsert_plugin_installation(&neo_nexus::plugins::PluginInstallation {
+        node_id: neo_cli.id.clone(),
+        plugin_id: neo_nexus::catalog::PluginId::RpcServer,
+        installed_path: rpc_dir.clone(),
+        manifest_path: rpc_dir.join(".neonexus").join("manifest.json"),
+        source_path: PathBuf::from("rpc.zip"),
+        sha256: "cd".repeat(32),
+        package_bytes: 8,
+        installed_files: 1,
+        expanded_bytes: 8,
+        installed_at_unix: 1_770_000_100,
+    })
+    .expect("rpc record");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &neo_cli.id,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-plugin-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-plugin-inventory",
+            vec![TokenPermission::HermesAgent(neo_cli.id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_plugin_inventory","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &neo_cli.id, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &neo_cli.id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_plugin_inventory"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["node_count"], 2, "{answer}");
+    let nodes = answer["nodes"].as_array().expect("node list");
+    let plugin_node = nodes
+        .iter()
+        .find(|node| node["id"] == neo_cli.id.as_str())
+        .expect("plugin node missing");
+    assert_eq!(plugin_node["name"], "Plugin Node", "{plugin_node}");
+    assert_eq!(plugin_node["client"], "neo-cli", "{plugin_node}");
+    let plugins = plugin_node["plugins"].as_array().expect("plugins");
+    let oracle_plugin = plugins
+        .iter()
+        .find(|plugin| plugin["id"] == "OracleService")
+        .expect("oracle plugin missing");
+    assert_eq!(oracle_plugin["name"], "Oracle Service", "{oracle_plugin}");
+    assert_eq!(oracle_plugin["enabled"], true, "{oracle_plugin}");
+    assert_eq!(
+        oracle_plugin["decided_by"], "this node's launch configuration",
+        "{oracle_plugin}"
+    );
+    assert_eq!(oracle_plugin["requires_restart"], true, "{oracle_plugin}");
+    let installations = plugin_node["installations"]
+        .as_array()
+        .expect("installations");
+    let oracle_package = installations
+        .iter()
+        .find(|package| package["plugin_id"] == "OracleService")
+        .expect("oracle package missing");
+    assert_eq!(
+        oracle_package["sha256"],
+        "ab".repeat(32),
+        "{oracle_package}"
+    );
+    assert_eq!(oracle_package["package_bytes"], 12, "{oracle_package}");
+    assert_eq!(oracle_package["installed_files"], 2, "{oracle_package}");
+    assert_eq!(oracle_package["expanded_bytes"], 24, "{oracle_package}");
+    assert_eq!(oracle_package["files_present"], true, "{oracle_package}");
+    assert_eq!(
+        oracle_package["files_state"], "installed",
+        "{oracle_package}"
+    );
+    let rpc_package = installations
+        .iter()
+        .find(|package| package["plugin_id"] == "RpcServer")
+        .expect("rpc package missing");
+    assert_eq!(rpc_package["files_present"], false, "{rpc_package}");
+    assert_eq!(rpc_package["files_state"], "files missing", "{rpc_package}");
+    let plain_node = nodes
+        .iter()
+        .find(|node| node["id"] == plain.id.as_str())
+        .expect("plain node missing");
+    assert_eq!(plain_node["plugins"], serde_json::json!([]), "{plain_node}");
+    assert_eq!(
+        plain_node["installations"],
+        serde_json::json!([]),
+        "{plain_node}"
+    );
+    assert!(!body.contains("installed_path"), "{body}");
+    assert!(!body.contains("oracle.zip"), "{body}");
+    assert!(
+        !body.contains(&server._home.path().display().to_string()),
+        "{body}"
+    );
+    let (status, refused_arguments) = call(&wide_secret, 3, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &neo_cli.id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_plugin_inventory"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 5, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call
+            .contains("lists every node plugin state and installed package in the workspace"),
+        "{confined_call}"
+    );
+}

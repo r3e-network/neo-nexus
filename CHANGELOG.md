@@ -957,14 +957,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An agent could not read the workspace readiness verdict.** Readiness
-  findings and resolution hints were available to scripts through
-  `GET /api/readiness` but not to Hermes, so a copilot could not say whether
-  the fleet was ready or which check blocked it. The new `get_fleet_readiness`
-  tool returns the same payload (status, score, counts, findings and the
-  checks of each node) from stored state without changing anything; extra
-  arguments are refused and a confined credential is neither offered nor
-  allowed to call it.
+- **An agent could not read plugin state or installed packages across the
+  workspace.** Plugin toggles were readable only for the selected node and
+  installed package records not at all, so a copilot could not tell which
+  nodes run Oracle or whether a recorded package was still on disk. The new
+  `get_plugin_inventory` tool lists plugins and package records for every
+  node with digest, sizes, file count, install time and files state, with no
+  host path; extra arguments are refused and a confined credential is neither
+  offered nor allowed to call it.
 
 ### Removed
 

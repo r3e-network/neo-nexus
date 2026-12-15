@@ -531,3 +531,43 @@ source-quality gate enforces. Newer unreleased fixes stay in
   comes from the generator's own rule, a loopback multiaddress is offered only
   for a loopback bind, and a newer package reads as installed rather than as an
   available upgrade while it is pinned, held or unscheduled.
+- **A snapshot whose archive is already published is no longer reported as a
+  failed apply.** The manifest is written after the archive is moved into place,
+  so a failure there was raised as an error and the retry it invited was refused
+  because the first attempt had already published its entries. The apply now
+  says the archive is in place and only NeoNexus's record is missing.
+- **A snapshot's import mode is decided by the file, not by a name NeoNexus
+  wrote.** Whether an archive could be applied was read off the first of three
+  names, so the page's "a single file, not an archive" asserted a fact about
+  content nothing had read. The leading bytes of the cached file now decide, a
+  name is consulted only for an absent or unrecognised file, and the page says which.
+- **Verifying a snapshot hashes the file an apply would read.** `verify` hashed
+  `source_path`, which for a downloaded snapshot is not a file on this host, and
+  it was unreachable because caching records the digest it computed on the way
+  in. It now hashes the cached file, names it in both messages, and stays
+  available as **Re-verify**.
+- **Two overlapping snapshot operations can no longer share a path.** A staging
+  directory was named after the snapshot alone and a download's temporary file
+  after its target, so two operators reset each other's staging tree and
+  truncated each other's temporary file mid-digest. Applies are serialised in
+  the process and a download's temporary name is unique to the operation.
+- **A cached snapshot file that has been deleted is reported, not offered.** The
+  inventory still showed it verified, offered **Apply**, and then failed with a
+  message about the *source*. The row now says the cached file is gone and offers
+  nothing, and the apply names the cached file.
+- **The guest agent's status tool no longer promises numbers it does not
+  return.** Its description advertised peer count and sync status, and an agent
+  that infers them restarts a validator that is only catching up. The answer now
+  carries its own block height and names peers and sync as not measured.
+- **The JSON API no longer answers "this node has no duty, signer or agent"
+  when the database could not be read.** `/api/nodes/{id}/iac`, `/api/fleet/iac`
+  and `/api/fleet` swallowed those read failures and returned `200` with a
+  manifest a validator could be deployed from; the MCP tools turned the same
+  failures into "unbound", "not judged" and `404`. All of them now answer an
+  error, and an MCP answer carries no detail to a third-party caller.
+- **A credential confined to one instance is no longer told the host path of
+  the binary.** `get_node_config` redacted the command line for exactly that
+  reason and returned the absolute path of the binary beside it, naming the
+  console's user and install layout to the one credential designed to be handed
+  to a third-party model. A confined credential now receives the file name; a
+  session or `admin_all` token still sees where the file lives.

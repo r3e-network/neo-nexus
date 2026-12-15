@@ -340,6 +340,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_plugin_inventory",
+            "description": "Read every node registered in this workspace with its applicable plugins (id, name, category, description, whether enabled, what decides it and whether a restart is required) and recorded plugin installation packages (plugin id, SHA-256 digest, package and expanded sizes, file count, install time, whether the files are present now and a state label). No host path is returned. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -2788,6 +2793,128 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_plugin_inventory" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_plugin_inventory").unwrap_or(
+                                    "lists every node plugin state and installed package in the workspace"
+                                )
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let mut rows = Vec::new();
+                for node in workspace.list_nodes()? {
+                    let states = workspace.list_plugin_states(&node.id)?;
+                    let plugins = crate::catalog::PluginCatalog
+                        .for_node_type(node.node_type)
+                        .into_iter()
+                        .map(|definition| {
+                            let decided_by_runtime = !crate::plugins::plugin_toggle_changes_launch(
+                                node.node_type,
+                                definition.id,
+                            );
+                            let enabled = if decided_by_runtime {
+                                node.rpc_port > 0
+                            } else {
+                                states
+                                    .iter()
+                                    .any(|state| state.plugin_id == definition.id && state.enabled)
+                            };
+                            json!({
+                                "id": definition.id.to_string(),
+                                "name": definition.name,
+                                "category": definition.category.to_string(),
+                                "description": definition.description,
+                                "enabled": enabled,
+                                "decided_by": if decided_by_runtime {
+                                    "the runtime, from this node's RPC port"
+                                } else {
+                                    "this node's launch configuration"
+                                },
+                                "requires_restart": definition.requires_restart,
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    let packages = workspace
+                        .list_plugin_installations(&node.id)?
+                        .iter()
+                        .map(|installation| {
+                            let files = installation.files_state();
+                            json!({
+                                "plugin_id": installation.plugin_id.to_string(),
+                                "sha256": installation.sha256.clone(),
+                                "package_bytes": installation.package_bytes,
+                                "installed_files": installation.installed_files,
+                                "expanded_bytes": installation.expanded_bytes,
+                                "installed_at_unix": installation.installed_at_unix,
+                                "files_present": files.is_installed(),
+                                "files_state": files.label(),
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    rows.push(json!({
+                        "id": node.id,
+                        "name": node.name,
+                        "client": node.node_type.to_string(),
+                        "plugins": plugins,
+                        "installations": packages,
+                    }));
+                }
+                Ok(json!({
+                    "node_count": rows.len(),
+                    "nodes": rows,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text = serde_json::to_string_pretty(&payload)
+                        .unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the workspace plugin inventory", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "workspace plugin inventory task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -2977,6 +3104,9 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_workspace_nodes" => "lists every node in the workspace",
         "get_read_routes" => "lists every read route in the workspace",
         "get_fleet_readiness" => "reads the readiness verdict of every node in the workspace",
+        "get_plugin_inventory" => {
+            "lists every node plugin state and installed package in the workspace"
+        }
         _ => return None,
     })
 }

@@ -155,6 +155,23 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundredth round
+
+* **An agent could not read plugin state or installed packages across the
+  workspace.** Plugin toggles were readable only for the selected node and
+  package install records not at all, so a copilot could not tell which nodes
+  enable Oracle or whether a recorded package was still on disk.
+  `get_plugin_inventory` now returns each node with its applicable plugins
+  (enabled state and what decides it) and package records (digest, sizes, file
+  count, install time and live files state), with no host path; a confined
+  credential is neither offered nor allowed to call it.
+* **One web test pins it**: a neo-cli node with Oracle enabled and two
+  installed records (one present, one missing) and a plain neo-rs node are
+  listed with the expected enabled flag, deciding source, package fields and
+  files states, host paths and source names are absent, extra arguments are
+  refused with -32602, and a confined credential sees neither the tool nor a
+  permitted call. Dropping the fields, the confinement guard or the argument
+  check, the assertions fail.
 ### Closed in the two hundred and ninety-ninth round
 
 * **An agent could not read the workspace readiness verdict.** Readiness
@@ -976,18 +993,3 @@ Nothing in them is open work.
   hold state, and a stub node starts and stops with the warning beside its
   outcome. Reverted to the discarded write, the hold test fails on the missing
   warning.
-### Closed in the two hundred and thirty-eighth round
-
-* **A failed manifest write left the new runtime binary in place.** `install`
-  moved the verified binary over the previous one and then wrote
-  `runtime-install.json`; when that write failed it reported a failed install
-  while the new binary had already replaced the old one under a manifest naming
-  the old hash or none at all. The manifest is now written to a staging file
-  and moved into place, the previous binary is set aside until the manifest
-  succeeds, and a failure removes the new binary, restores the old one and
-  names whether the restore worked (or where the backup still is); the backup
-  is discarded once the install succeeds.
-* **One domain test pins it**: an install over an existing binary whose manifest
-  path is a directory fails naming the manifest and the restore, keeps the
-  first binary with its own bytes and leaves no staging files behind. Reverted
-  to the direct write, the check on the binary bytes fails.

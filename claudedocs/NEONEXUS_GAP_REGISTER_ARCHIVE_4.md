@@ -557,3 +557,19 @@ Nothing in this archive is open work; earlier closures stay in
 * **One domain test pins it**: installing the two case-different versions from
   different sources keeps both binaries with their own bytes; the old path
   collides and overwrites the first.
+
+### Closed in the two hundred and thirty-eighth round
+
+* **A failed manifest write left the new runtime binary in place.** `install`
+  moved the verified binary over the previous one and then wrote
+  `runtime-install.json`; when that write failed it reported a failed install
+  while the new binary had already replaced the old one under a manifest naming
+  the old hash or none at all. The manifest is now written to a staging file
+  and moved into place, the previous binary is set aside until the manifest
+  succeeds, and a failure removes the new binary, restores the old one and
+  names whether the restore worked (or where the backup still is); the backup
+  is discarded once the install succeeds.
+* **One domain test pins it**: an install over an existing binary whose manifest
+  path is a directory fails naming the manifest and the restore, keeps the
+  first binary with its own bytes and leaves no staging files behind. Reverted
+  to the direct write, the check on the binary bytes fails.
