@@ -155,23 +155,18 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
-### Closed in the hundred and twenty-sixth round
+### Closed in the two hundred and sixty-seventh round
 
-* **A node started while a plugin package unpacked still received it.** The
-  browser upload job re-read the node before hashing and unpacking the archive,
-  and nothing checked it again until the staged tree replaced `Plugins/<id>`,
-  so a node started in that window was written to. `PluginPackageManager`
-  now exposes `install_guarded`, which runs a caller-supplied check once the
-  package is staged and before the publish replaces anything, removes the
-  staging tree and leaves the installed directory untouched when the check
-  fails; the upload job re-reads the node there and refuses when it is no
-  longer stopped and settled. `install` delegates with an always-ok guard.
-* **Two tests pin it**: a domain test drives `install_guarded` over an existing
-  package and requires a refused publish to keep version one, remove staging
-  and allow a later guarded publish; a web test uploads an 801-file package,
-  marks the node running once staging appears and requires the job to fail with
-  `nothing was published`, no installation row and no `Plugins/RpcServer`.
-  Reverted to the old implementation, the web test fails.
+* **A hosted NeoFS shutdown whose event could not be written was silent.**
+  `shutdown_owned` stopped the service, removed its slot and then dropped the
+  failed `neofs-health-changed` insert with `let _`, so the shutdown could
+  report success while the journal held no entry saying the service stopped.
+  The refusal is now collected into the shutdown failure list, naming the
+  service id and the write error while the process stays stopped.
+* **One web test pins it**: a hosted NeoFS service is started, a trigger
+  refuses `runtime_events` inserts, and `shutdown_owned` returns an error
+  naming the service, the unrecorded event and the trigger while the service
+  is no longer managed. Dropping the failure, the error assertion fails.
 ### Closed in the two hundred and sixty-sixth round
 
 * **Agent status and diagnosis did not say a bound signer backend was missing.**

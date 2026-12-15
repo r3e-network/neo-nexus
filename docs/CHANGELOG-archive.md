@@ -496,6 +496,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   summary as the engine started, the entry was dropped and the recovery went
   unrecorded. The summary is now kept and written on a later supervision tick
   until the journal accepts it, with no duplicate.
+- **Agent status and diagnosis name a bound signer backend that is not loaded.**
+  The status line showed only backend and key ids, and diagnosis carried only
+  whether a signer was bound. The status line now says whether the backend is
+  loaded, diagnosis reports `signer_backend_loaded` and adds a next check when
+  it is missing, and both follow a live registry reload.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

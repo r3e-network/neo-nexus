@@ -957,11 +957,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **Agent status and diagnosis name a bound signer backend that is not loaded.**
-  The status line showed only backend and key ids, and diagnosis carried only
-  whether a signer was bound. The status line now says whether the backend is
-  loaded, diagnosis reports `signer_backend_loaded` and adds a next check when
-  it is missing, and both follow a live registry reload.
+- **A NeoFS shutdown whose event could not be written is reported.** Stopping a
+  hosted NeoFS service during shutdown dropped the failed ledger write, so the
+  shutdown could answer success with no entry saying the service had stopped.
+  The refusal is now part of the error shutdown returns, naming the service
+  and the write error while the process is still stopped.
 
 ### Removed
 

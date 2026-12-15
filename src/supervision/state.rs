@@ -55,7 +55,7 @@ impl EngineState {
             let severity = stop.event_severity();
             if let Some(name) = id.strip_prefix("neofs:") {
                 supervisor.neofs.remove(&id);
-                let _ = self.repository.record_event(NewRuntimeEvent {
+                if let Err(error) = self.repository.record_event(NewRuntimeEvent {
                     node_id: None,
                     node_name: None,
                     kind: EventKind::NeoFsHealthChanged,
@@ -64,7 +64,11 @@ impl EngineState {
                         "NeoFS {name} · workbench shutdown · {}",
                         stop.operator_summary()
                     ),
-                });
+                }) {
+                    failures.push(format!(
+                        "{id} · could not record the shutdown event ({error})"
+                    ));
+                }
             } else {
                 match self.repository.node_by_name_or_id(&id) {
                     Ok(node) => {

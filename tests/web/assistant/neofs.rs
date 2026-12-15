@@ -575,3 +575,31 @@ storage:
     }
     assert!(!server.state.supervisor().is_managing("neofs:local"));
 }
+
+#[test]
+fn neofs_shutdown_names_an_unrecorded_shutdown_event() {
+    let server = spawn_server();
+    let chat = Chat::patient(&server, "");
+    let binary = stub_runtime::neofs_binary();
+    register(&server, &chat, &binary, "store", false);
+    assert!(act(&chat, "启动 NeoFS store").contains("已启动 NeoFS store"));
+    rusqlite::Connection::open(&server.db_path)
+        .expect("sqlite")
+        .execute_batch(
+            "CREATE TRIGGER refuse_journal BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'journal unavailable test'); END",
+        )
+        .expect("trigger");
+    let error = server
+        .state
+        .engine_state()
+        .shutdown_owned()
+        .expect_err("a refused shutdown event is reported");
+    let text = error.to_string();
+    assert!(text.contains("neofs:store"), "{text}");
+    assert!(
+        text.contains("could not record the shutdown event"),
+        "{text}"
+    );
+    assert!(text.contains("journal unavailable test"), "{text}");
+    assert!(!server.state.supervisor().is_managing("neofs:store"));
+}
