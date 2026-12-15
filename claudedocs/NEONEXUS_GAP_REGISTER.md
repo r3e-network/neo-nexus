@@ -157,6 +157,14 @@ closures moved out once the fourth volume reached it, so this file stays inside
 the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and forty-ninth round
+
+* **Cloning a missing instance silently produced a blank editor.** An unknown
+  from parameter rendered the ordinary new-node form with nothing saying the
+  copy had not happened. The form now warns naming the missing instance and
+  saying it starts blank, while a known source still clones.
+* **One web test pins it**: from=ghost-source warns and shows the form, and a
+  known source copies the name without a warning.
 ### Closed in the three hundred and forty-eighth round
 
 * **An unusable log line limit was silently replaced.** A non-numeric lines

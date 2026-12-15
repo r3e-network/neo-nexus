@@ -22750,3 +22750,45 @@ fn an_invalid_log_lines_filter_is_reported_and_refused_on_download() {
         );
     }
 }
+#[test]
+fn cloning_an_unknown_node_reports_it_and_starts_blank() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let known_id = create_node(&server.db_path, "Clone Source Node", 33733);
+    let session = signed_in(&http, base);
+    let page = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/new?from=ghost-source"),
+    )
+    .into_string()
+    .expect("new node page");
+    assert!(
+        page.contains("No instance named ghost-source is registered in this workspace"),
+        "an unknown clone source must be reported: {page}"
+    );
+    assert!(
+        page.contains("starts blank instead of copying its settings"),
+        "the warning says nothing was copied: {page}"
+    );
+    assert!(
+        page.contains("name=\"rpc_port\""),
+        "a blank form is still rendered: {page}"
+    );
+    let valid = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/new?from={known_id}"),
+    )
+    .into_string()
+    .expect("new node page");
+    assert!(
+        !valid.contains("starts blank instead of copying its settings"),
+        "a known clone source must not warn: {valid}"
+    );
+    assert!(
+        valid.contains("Clone Source Node-copy"),
+        "a known clone source copies the name: {valid}"
+    );
+}

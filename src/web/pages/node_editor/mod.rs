@@ -174,6 +174,7 @@ pub async fn new_form(
         Err(error) => return context_unreadable(&error),
     };
     let source_id = query.from.trim();
+    let mut source_notice = String::new();
     let draft = if !source_id.is_empty() {
         if let Some(source) = context.fleet.iter().find(|node| node.id == source_id) {
             match clone_draft(&state, source, &context.fleet) {
@@ -181,12 +182,26 @@ pub async fn new_form(
                 Err(error) => return unreadable_form("The source node settings", &error),
             }
         } else {
+            // A clone source that is gone used to fall through to a blank form
+            // with nothing saying the copy had not happened.
+            source_notice = html::notice(
+                "warn",
+                &format!(
+                    "No instance named {source_id} is registered in this workspace. It may have been deleted, or the link may be out of date, so this form starts blank instead of copying its settings."
+                ),
+            );
             NodeDraft::blank_with_installations_and_fleet(&context.installations, &context.fleet)
         }
     } else {
         NodeDraft::blank_with_installations_and_fleet(&context.installations, &context.fleet)
     };
-    render(&draft, &EditorMode::Create, &FieldErrors::new(), &context)
+    render_with_notice(
+        &draft,
+        &EditorMode::Create,
+        &FieldErrors::new(),
+        &context,
+        &source_notice,
+    )
 }
 
 fn clone_draft(
@@ -560,6 +575,16 @@ fn render(
     errors: &FieldErrors,
     context: &EditorContext,
 ) -> Response {
+    render_with_notice(draft, mode, errors, context, "")
+}
+
+fn render_with_notice(
+    draft: &NodeDraft,
+    mode: &EditorMode,
+    errors: &FieldErrors,
+    context: &EditorContext,
+    source_notice: &str,
+) -> Response {
     let running_notice = mode
         .current_id()
         .and_then(|id| context.fleet.iter().find(|node| node.id == id))
@@ -574,6 +599,7 @@ fn render(
         r#"{breadcrumb}
 {head}
 {running_notice}
+{source_notice}
 {summary}
 <form method="post" action="{target}">
 <div class="aws-wizard-container" style="display: flex; flex-direction: column; gap: 16px;">
