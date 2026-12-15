@@ -169,6 +169,12 @@ define_event_kinds! {
     // distinguishes "nothing was judged" from "nothing needed judging",
     // and every surface keeps reading the last verdicts back as current.
     NodeHealthUnreadable => "node-health-unreadable",
+    // The fleet verdict or its timeline entry could not be stored, so every
+    // surface keeps reading the previous verdict back as current. A kind of
+    // its own for the reason the unreadable policies have one: nothing else
+    // in the journal distinguishes a verdict that held from one that could
+    // not be written down.
+    NodeHealthUnrecorded => "node-health-unrecorded",
     AlertRoutingPolicyUpdated => "alert-routing-policy-updated",
     RemoteServerCreated => "remote-server-created",
     RemoteServerUpdated => "remote-server-updated",

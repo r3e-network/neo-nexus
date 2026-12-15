@@ -9,6 +9,21 @@ entries that are still open, and newer closures. Earlier closures are in
 [`NEONEXUS_GAP_REGISTER_ARCHIVE.md`](NEONEXUS_GAP_REGISTER_ARCHIVE.md) and
 [`NEONEXUS_GAP_REGISTER_ARCHIVE_2.md`](NEONEXUS_GAP_REGISTER_ARCHIVE_2.md).
 
+### Closed in the hundred and eighty-first round
+
+* **A corrupt signer binding was listed as no binding.**
+  `list_all_signer_bindings` dropped any stored row whose `SignerKeyRef` could
+  not be constructed, so the instance list and `/api/fleet` reported the node
+  as unbound while the lease row still held a key. Listing now returns the
+  invalid binding error with the node id; the list page names the unreadable
+  leases, `/api/fleet` fails with 500, and the editor notice includes the cause
+  chain instead of only the outer read context.
+* **Two tests pin it**: a repository test corrupts a bound row and requires the
+  listing error to name the node and invalid binding; a web test corrupts a
+  binding and requires `/api/fleet` 500 and the nodes page to name the
+  unreadable leases until the row is removed. Reverted to skipping invalid
+  rows, both fail.
+
 ### Closed in the hundred and eightieth round
 
 * **Grouping labels did not reach the fleet API or the agent config.** The

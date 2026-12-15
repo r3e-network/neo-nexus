@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **The node monitoring panel reported an unreadable sample history as not
-  enough history.** Its sample query used `unwrap_or_default()`, so a failed
-  read rendered the "not enough sampled history yet" message as though no
-  rounds existed. The panel now shows a warning naming the read failure and
-  stating that it does not mean no samples were recorded.
+- **A fleet verdict that could not be stored was lost without a word.** The
+  observation loop discarded failed writes of a health verdict and its
+  timeline entry, so pages kept showing the previous verdict as current. A
+  write failure is now journalled once per node as `node-health-unrecorded`
+  with its cause; a refused timeline entry is named on the change itself.
 
 ### Removed
 

@@ -196,6 +196,11 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   profile id was invisible, so a copilot or script could not tell which wallet
   a node would load. `get_node_config` and `/api/fleet` nodes now carry
   `wallet_binding` (null when unbound), failed reads are errors or 500, and the docs describe it.
+- **The node monitoring panel reported an unreadable sample history as not
+  enough history.** Its sample query used `unwrap_or_default()`, so a failed
+  read rendered the "not enough sampled history yet" message as though no
+  rounds existed. The panel now shows a warning naming the read failure and
+  stating that it does not mean no samples were recorded.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

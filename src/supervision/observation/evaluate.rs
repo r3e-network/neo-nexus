@@ -10,12 +10,12 @@
 //! keep whatever verdict it held when it died — or, on a fresh workspace, never
 //! get one at all.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Context;
 
 use crate::{
-    events::EventKind,
+    events::{EventKind, EventSeverity},
     observe::{
         classify, derive, reference_heads, stale_sample_seconds, HealthInputs, HealthPolicy,
         HealthState, HealthTransition, NodeHealth, NodeSample, ReferenceHead, Scheduler, Verdict,
@@ -51,6 +51,9 @@ const DERIVE_WINDOW: usize = 64;
 pub(super) struct HealthTracker {
     /// A state seen but not yet held long enough to replace the stored one.
     pending: BTreeMap<String, (HealthState, u32)>,
+    /// Nodes whose last verdict write failed. One failure is reported once,
+    /// not on every monitoring interval, until the storage answers again.
+    unrecorded: BTreeSet<String>,
 }
 
 impl HealthTracker {
@@ -58,6 +61,35 @@ impl HealthTracker {
     pub(super) fn retain(&mut self, nodes: &[NodeConfig]) {
         self.pending
             .retain(|id, _| nodes.iter().any(|node| &node.id == id));
+        self.unrecorded
+            .retain(|id| nodes.iter().any(|node| &node.id == id));
+    }
+
+    /// Say once, in the log and the journal, that a verdict could not be
+    /// written down. Every surface reads the stored verdict back as current,
+    /// so an unwritten one is a stale answer, not a quiet success.
+    fn note_unrecorded(&mut self, state: &EngineState, node: &NodeConfig, message: String) {
+        if !self.unrecorded.insert(node.id.clone()) {
+            return;
+        }
+        let message = crate::redaction::redact_multiline(&message);
+        log::warn!("neo-nexus: {message}");
+        state.journal_checked(
+            node,
+            EventKind::NodeHealthUnrecorded,
+            EventSeverity::Warning,
+            message,
+        );
+    }
+
+    /// The storage answered again; the next failure is news again.
+    fn note_recorded(&mut self, node: &NodeConfig) {
+        if self.unrecorded.remove(&node.id) {
+            log::info!(
+                "neo-nexus: the fleet verdict for {} can be stored again",
+                node.id
+            );
+        }
     }
 }
 
@@ -166,9 +198,12 @@ pub(super) fn evaluate_fleet(
     }
 
     if changed {
-        let _ = state
+        if let Err(error) = state
             .repository
-            .prune_health_transitions_keep_recent_per_node(TRANSITIONS_KEPT_PER_NODE);
+            .prune_health_transitions_keep_recent_per_node(TRANSITIONS_KEPT_PER_NODE)
+        {
+            log::warn!("neo-nexus: could not prune the recorded health transitions: {error}");
+        }
     }
     Ok(histories)
 }
@@ -191,9 +226,20 @@ fn commit(
         // an operator reads as "stalled for twelve minutes". Only the reason
         // and the freshness are refreshed.
         let since = stored.map_or(now_unix, |stored| stored.since_unix);
-        let _ = state.repository.save_node_health(&NodeHealth::from_verdict(
-            &node.id, verdict, since, now_unix,
-        ));
+        let health = NodeHealth::from_verdict(&node.id, verdict, since, now_unix);
+        if let Err(error) = state.repository.save_node_health(&health) {
+            tracker.note_unrecorded(
+                state,
+                node,
+                format!(
+                    "{} is {}, but the workspace could not refresh its stored verdict ({error:#}); every surface keeps showing the previous saved verdict and its older judgement time",
+                    node.name,
+                    verdict.state()
+                ),
+            );
+            return false;
+        }
+        tracker.note_recorded(node);
         return false;
     }
 
@@ -212,9 +258,19 @@ fn commit(
     tracker.pending.remove(&node.id);
 
     let health = NodeHealth::from_verdict(&node.id, verdict, now_unix, now_unix);
-    if state.repository.save_node_health(&health).is_err() {
+    if let Err(error) = state.repository.save_node_health(&health) {
+        tracker.note_unrecorded(
+            state,
+            node,
+            format!(
+                "{} is now {}, but the workspace could not store that verdict ({error:#}); every surface keeps showing the previous verdict until a later round can write it",
+                node.name,
+                verdict.state()
+            ),
+        );
         return false;
     }
+    tracker.note_recorded(node);
     let transition = HealthTransition {
         node_id: node.id.clone(),
         at_unix: now_unix,
@@ -222,12 +278,24 @@ fn commit(
         to: verdict.state(),
         reason: verdict.reason().to_string(),
     };
-    let _ = state.repository.record_health_transition(&transition);
-    state.journal(
+    let message = match state.repository.record_health_transition(&transition) {
+        Ok(()) => transition.summary(),
+        Err(error) => {
+            log::warn!(
+                "neo-nexus: could not record the health transition of {}: {error}",
+                node.id
+            );
+            format!(
+                "{}; the verdict was stored, but this change could not be added to the node timeline ({error:#}), so the recorded history is missing it",
+                transition.summary()
+            )
+        }
+    };
+    state.journal_checked(
         node,
         EventKind::NodeHealthChanged,
         severity_for(verdict.state()),
-        transition.summary(),
+        crate::redaction::redact_multiline(&message),
     );
     true
 }

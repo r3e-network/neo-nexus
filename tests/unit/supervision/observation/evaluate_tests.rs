@@ -489,3 +489,241 @@ fn a_deleted_node_is_dropped_from_the_debounce() {
     tracker.retain(&[]);
     assert!(tracker.pending.is_empty());
 }
+
+/// A round that judged a node and could not store the verdict leaves every
+/// surface reading the previous one. The failure has to be named in the
+/// journal instead of vanishing, and once per outage rather than every
+/// monitoring interval.
+#[test]
+fn a_verdict_that_cannot_be_stored_is_named_once_in_the_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let node = node(&state, "rpc-1", 30332, NodeStatus::Running);
+    let nodes = vec![node.clone()];
+    let mut tracker = HealthTracker::default();
+
+    state
+        .repository
+        .record_node_sample(&answered(&node, 8_421, NOW, 1_230_000))
+        .unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_health_insert BEFORE INSERT ON node_health_state \
+         BEGIN SELECT RAISE(ABORT, 'health storage blocked'); END;",
+    )
+    .unwrap();
+
+    settle(&state, &nodes, &mut tracker, NOW);
+    settle(&state, &nodes, &mut tracker, NOW + 30);
+
+    assert!(
+        state
+            .repository
+            .load_node_health(&node.id)
+            .unwrap()
+            .is_none(),
+        "a verdict that could not be stored must not read as stored"
+    );
+    let unrecorded = state
+        .repository
+        .list_events(RuntimeEventFilter::default())
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::NodeHealthUnrecorded)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        unrecorded.len(),
+        1,
+        "one outage is reported once, not on every round"
+    );
+    assert!(
+        unrecorded[0].message.contains("health storage blocked"),
+        "the entry names the write failure: {}",
+        unrecorded[0].message
+    );
+    assert!(
+        unrecorded[0]
+            .message
+            .contains("could not store that verdict"),
+        "the entry says what the workspace failed to keep: {}",
+        unrecorded[0].message
+    );
+
+    db.execute_batch("DROP TRIGGER refuse_health_insert;")
+        .unwrap();
+    settle(&state, &nodes, &mut tracker, NOW + 60);
+    let health = state
+        .repository
+        .load_node_health(&node.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(health.state, HealthState::Healthy);
+    assert_eq!(
+        state
+            .repository
+            .list_events(RuntimeEventFilter::default())
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::NodeHealthUnrecorded)
+            .count(),
+        1,
+        "recovery does not add another failure entry"
+    );
+}
+
+/// The state held and only its freshness could not be written. The page still
+/// reads the older judgement time, so the round has to say the refresh failed
+/// instead of leaving an operator with a timestamp nobody could update.
+#[test]
+fn a_verdict_that_cannot_be_refreshed_says_the_console_is_showing_older_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let node = node(&state, "rpc-1", 30332, NodeStatus::Running);
+    let nodes = vec![node.clone()];
+    let mut tracker = HealthTracker::default();
+    let scheduler = Scheduler::default();
+
+    state
+        .repository
+        .record_node_sample(&answered(&node, 8_421, NOW, 1_230_000))
+        .unwrap();
+    settle(&state, &nodes, &mut tracker, NOW);
+
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+    let refuse_refresh = "CREATE TRIGGER refuse_health_refresh BEFORE INSERT ON node_health_state \
+         WHEN (SELECT COUNT(*) FROM node_health_state WHERE node_id = NEW.node_id) > 0 \
+         BEGIN SELECT RAISE(ABORT, 'refresh storage blocked'); END;";
+    db.execute_batch(refuse_refresh).unwrap();
+
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 30);
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 45);
+
+    let health = state
+        .repository
+        .load_node_health(&node.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(health.state, HealthState::Healthy);
+    assert_eq!(
+        health.evaluated_at_unix, NOW,
+        "the stored judgement time could not move"
+    );
+    let unrecorded = state
+        .repository
+        .list_events(RuntimeEventFilter::default())
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::NodeHealthUnrecorded)
+        .collect::<Vec<_>>();
+    assert_eq!(unrecorded.len(), 1, "reported once for one outage");
+    assert!(
+        unrecorded[0]
+            .message
+            .contains("could not refresh its stored verdict"),
+        "the entry says the stored verdict was not refreshed: {}",
+        unrecorded[0].message
+    );
+    assert!(
+        unrecorded[0].message.contains("refresh storage blocked"),
+        "and names the write failure: {}",
+        unrecorded[0].message
+    );
+
+    db.execute_batch("DROP TRIGGER refuse_health_refresh;")
+        .unwrap();
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 60);
+    assert_eq!(
+        state
+            .repository
+            .load_node_health(&node.id)
+            .unwrap()
+            .unwrap()
+            .evaluated_at_unix,
+        NOW + 60,
+        "the next successful round makes the judgement current"
+    );
+
+    db.execute_batch(refuse_refresh).unwrap();
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 75);
+    assert_eq!(
+        state
+            .repository
+            .list_events(RuntimeEventFilter::default())
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == EventKind::NodeHealthUnrecorded)
+            .count(),
+        2,
+        "a failure after the storage recovered is news again"
+    );
+}
+
+/// The new verdict reached the stored row but its timeline entry was refused.
+/// The change event is the only place an operator can learn the history is
+/// missing the change, so it has to carry the failure.
+#[test]
+fn a_transition_that_cannot_be_timelined_is_named_on_the_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let node = node(&state, "rpc-1", 30332, NodeStatus::Running);
+    let nodes = vec![node.clone()];
+    let mut tracker = HealthTracker::default();
+
+    state
+        .repository
+        .record_node_sample(&answered(&node, 8_421, NOW, 1_230_000))
+        .unwrap();
+    settle(&state, &nodes, &mut tracker, NOW);
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_transition_insert BEFORE INSERT ON node_health_transitions \
+         BEGIN SELECT RAISE(ABORT, 'timeline storage blocked'); END;",
+    )
+    .unwrap();
+
+    state
+        .repository
+        .record_node_sample(&answered(&node, 8_421, NOW + 600, 1_230_000))
+        .unwrap();
+    settle(&state, &nodes, &mut tracker, NOW + 600);
+
+    let health = state
+        .repository
+        .load_node_health(&node.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(health.state, HealthState::Stalled);
+    assert_eq!(
+        state
+            .repository
+            .recent_health_transitions(&node.id, 10)
+            .unwrap()
+            .len(),
+        1,
+        "the refused timeline insertion left only the first verdict"
+    );
+    let changes = state
+        .repository
+        .list_events(RuntimeEventFilter::default())
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::NodeHealthChanged)
+        .collect::<Vec<_>>();
+    assert_eq!(changes.len(), 2);
+    let stalled = changes
+        .iter()
+        .find(|event| event.message.contains("Stalled"))
+        .expect("the stalled change was journalled");
+    assert!(
+        stalled.message.contains("timeline storage blocked"),
+        "the change names the timeline failure: {}",
+        stalled.message
+    );
+    assert!(
+        stalled
+            .message
+            .contains("could not be added to the node timeline"),
+        "and says what is missing from the history: {}",
+        stalled.message
+    );
+}

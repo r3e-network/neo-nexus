@@ -671,6 +671,21 @@ Nothing in them is open work.
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
 
+### Closed in the two hundred and fifth round
+
+* **A fleet health verdict that could not be stored vanished silently.** The
+  observation loop discarded failed writes of a node's health verdict and of
+  its timeline entry, so every page kept showing the previous verdict and
+  judgement time as current. A write failure is now journalled once per node as
+  `node-health-unrecorded` with the cause and what the console is still
+  showing; a change whose timeline entry was refused says so on its change
+  entry; the next successful write clears the flag. A failed transition prune
+  is logged rather than dropped.
+* **Three unit tests pin it**: a blocked verdict insert and a blocked refresh
+  each journal one entry naming the cause (not once per round, and again after
+  recovery), and a blocked timeline insert is named on the state change.
+  Reverted to the swallowed writes, all three fail.
+
 ### Closed in the two hundred and fourth round
 
 * **The node monitoring panel reported an unreadable sample history as not
@@ -981,18 +996,3 @@ Nothing in them is open work.
 * **One repository test pins it**: a token whose stored permissions gain an
   unknown grant is retained and still verifies after rotation. Reverted to the
   parsed comparison, rotation reports one revoked token and the test fails.
-
-### Closed in the hundred and eighty-first round
-
-* **A corrupt signer binding was listed as no binding.**
-  `list_all_signer_bindings` dropped any stored row whose `SignerKeyRef` could
-  not be constructed, so the instance list and `/api/fleet` reported the node
-  as unbound while the lease row still held a key. Listing now returns the
-  invalid binding error with the node id; the list page names the unreadable
-  leases, `/api/fleet` fails with 500, and the editor notice includes the cause
-  chain instead of only the outer read context.
-* **Two tests pin it**: a repository test corrupts a bound row and requires the
-  listing error to name the node and invalid binding; a web test corrupts a
-  binding and requires `/api/fleet` 500 and the nodes page to name the
-  unreadable leases until the row is removed. Reverted to skipping invalid
-  rows, both fail.
