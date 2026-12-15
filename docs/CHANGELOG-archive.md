@@ -717,6 +717,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   from stored state, failing rather than substituting defaults; extra
   arguments are refused and a confined credential is neither offered nor
   allowed to call it.
+- **A workspace alert report called a node-scoped policy enabled.** When the
+  alert route named specific nodes, the workspace-level report still read
+  `enabled: true`, marked every key event kind covered and said all were
+  included, though workspace events are not routed by such a policy. It now
+  treats a workspace event as outside a node-scoped route, names why and
+  leaves coverage false while the listed node keeps its enabled view.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

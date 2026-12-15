@@ -172,18 +172,7 @@ fn read_probe(
         };
     };
     // Three intervals: one missed probe is jitter, three is nobody polling.
-    let stale_after = policy.interval_seconds.saturating_mul(3);
-    let not_current = if !profile.enabled {
-        Some("Disabled")
-    } else if !policy.enabled {
-        Some("Monitor off")
-    } else if record.base_url != profile.base_url {
-        Some("Old URL")
-    } else if now_unix.saturating_sub(record.checked_at_unix) > stale_after {
-        Some("Stale")
-    } else {
-        None
-    };
+    let not_current = policy.probe_freshness_reason(profile, &record, now_unix);
     ProbeReading {
         record: Some(record),
         not_current,

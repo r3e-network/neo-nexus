@@ -626,3 +626,16 @@ Nothing in this archive is open work; earlier closures stay in
 * **One unit test pins it**: a collector reading counter shows the first store
   snapshot took two host readings rather than one. Reverted to a single
   refresh, the counter reads one and the test fails.
+
+### Closed in the two hundred and forty-third round
+
+* **A transaction submission outcome that could not be journaled vanished.**
+  `submit_verified` required the pre-submit approval entry but discarded the
+  result of the outcome entry written after the node answered, so a refused
+  insert left the accepted, refused or unknown result unrecorded behind a
+  plain answer. The reply now logs the failure and appends the missing entry
+  while keeping the node outcome and the guidance to check the receipt.
+* **One unit test pins it**: with a trigger that refuses every insert except
+  the approval, the refusal reply names the missing entry and the journal
+  holds only the approval. Reverted to the discarded write, the reply lacks
+  the warning and the test fails.

@@ -355,6 +355,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_federation_status",
+            "description": "Read the federation monitor policy (enabled, interval seconds) and every configured remote server with id, name, base URL, description, enabled flag, whether its latest stored probe still describes the peer now, the not-current reason when it does not (Disabled, Monitor off, Old URL or Stale) and the latest probe status, counts and message when one exists, plus summary counts. A stored probe is historical evidence, not a live check. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -3084,6 +3089,143 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_federation_status" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_federation_status").unwrap_or(
+                                    "reads the federation monitor policy and server probes in the workspace"
+                                )
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let policy = workspace
+                    .load_remote_federation_monitor_policy()?
+                    .normalized();
+                let now = crate::web::time::now_unix();
+                let profiles = workspace.list_remote_servers()?;
+                let mut enabled_count = 0usize;
+                let mut healthy = 0usize;
+                let mut unreachable = 0usize;
+                let mut not_current = 0usize;
+                let mut never_probed = 0usize;
+                let mut rows = Vec::new();
+                for profile in &profiles {
+                    if profile.enabled {
+                        enabled_count += 1;
+                    }
+                    let record = workspace.latest_remote_server_probe(&profile.id)?;
+                    let reason = record
+                        .as_ref()
+                        .and_then(|record| policy.probe_freshness_reason(profile, record, now));
+                    let current = record.is_some() && reason.is_none();
+                    if record.is_none() {
+                        never_probed += 1;
+                    }
+                    if reason.is_some() {
+                        not_current += 1;
+                    }
+                    if current {
+                        if let Some(record) = &record {
+                            match record.status {
+                                crate::federation::RemoteProbeStatus::Healthy => healthy += 1,
+                                crate::federation::RemoteProbeStatus::Unreachable => {
+                                    unreachable += 1
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    let probe = record.map(|record| {
+                        json!({
+                            "status": record.status.label(),
+                            "checked_at_unix": record.checked_at_unix,
+                            "total_nodes": record.total_nodes,
+                            "running_nodes": record.running_nodes,
+                            "syncing_nodes": record.syncing_nodes,
+                            "error_nodes": record.error_nodes,
+                            "total_blocks": record.total_blocks,
+                            "total_peers": record.total_peers,
+                            "public_node_count": record.public_node_count,
+                            "message": record.message,
+                        })
+                    });
+                    rows.push(json!({
+                        "id": profile.id.clone(),
+                        "name": profile.name.clone(),
+                        "base_url": profile.base_url.clone(),
+                        "description": profile.description.clone(),
+                        "enabled": profile.enabled,
+                        "current": current,
+                        "not_current_reason": reason,
+                        "probe": probe,
+                    }));
+                }
+                Ok(json!({
+                    "monitor": {
+                        "enabled": policy.enabled,
+                        "interval_seconds": policy.interval_seconds,
+                    },
+                    "server_count": rows.len(),
+                    "summary": {
+                        "enabled": enabled_count,
+                        "healthy": healthy,
+                        "unreachable": unreachable,
+                        "not_current": not_current,
+                        "never_probed": never_probed,
+                    },
+                    "servers": rows,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the federated server status", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "federation status task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -3278,6 +3420,9 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         }
         "get_workspace_alert_status" => "reads alert delivery evidence across the workspace",
         "get_workspace_policies" => "reads the workspace operational policies",
+        "get_federation_status" => {
+            "reads the federation monitor policy and server probes in the workspace"
+        }
         _ => return None,
     })
 }

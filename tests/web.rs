@@ -20529,3 +20529,190 @@ fn an_agent_can_read_the_workspace_policies() {
         "{confined_call}"
     );
 }
+
+#[test]
+fn an_agent_can_read_the_workspace_federation_status() {
+    use neo_nexus::federation::{
+        NewRemoteServerProfile, RemoteFederationMonitorPolicy, RemoteProbeStatus,
+        RemoteServerProbeReport, RemoteServerProfile,
+    };
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let node_id = create_node(&server.db_path, "Federation Node", 20332);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    server
+        .state
+        .commands
+        .save_remote_federation_monitor_policy(RemoteFederationMonitorPolicy {
+            enabled: true,
+            interval_seconds: 60,
+        })
+        .expect("federation policy");
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let create = |name: &str, port: u16| {
+        repo.create_remote_server(NewRemoteServerProfile {
+            name: name.to_string(),
+            base_url: format!("http://127.0.0.1:{port}"),
+            ..Default::default()
+        })
+        .expect("remote profile")
+    };
+    let healthy = create("Healthy Peer", 10101);
+    let disabled = create("Disabled Peer", 10102);
+    let stale = create("Stale Peer", 10103);
+    let never = create("Never Peer", 10104);
+    let report = |profile: &RemoteServerProfile,
+                  status: RemoteProbeStatus,
+                  checked_at_unix: u64| RemoteServerProbeReport {
+        profile_id: profile.id.clone(),
+        profile_name: profile.name.clone(),
+        base_url: profile.base_url.clone(),
+        checked_at_unix,
+        status,
+        total_nodes: Some(7),
+        running_nodes: Some(3),
+        syncing_nodes: Some(1),
+        error_nodes: Some(2),
+        total_blocks: Some(1000),
+        total_peers: Some(20),
+        public_node_count: Some(4),
+        message: "probe details".to_string(),
+    };
+    repo.record_remote_server_probe(&report(&healthy, RemoteProbeStatus::Healthy, now))
+        .expect("healthy probe");
+    repo.record_remote_server_probe(&report(&disabled, RemoteProbeStatus::Healthy, now))
+        .expect("disabled probe");
+    repo.record_remote_server_probe(&report(
+        &stale,
+        RemoteProbeStatus::Unreachable,
+        now.saturating_sub(1000),
+    ))
+    .expect("stale probe");
+    server
+        .state
+        .commands
+        .set_remote_server_enabled(&disabled.id, false)
+        .expect("disable peer");
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let (_wide, wide_secret) = repo
+        .create_api_token(
+            "wide-federation-agent",
+            vec![TokenPermission::AdminAll],
+            None,
+        )
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-federation-reader",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_federation_status","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_federation_status"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(
+        answer["monitor"],
+        serde_json::json!({"enabled": true, "interval_seconds": 60}),
+        "{answer}"
+    );
+    assert_eq!(answer["server_count"], 4, "{answer}");
+    assert_eq!(
+        answer["summary"],
+        serde_json::json!({
+            "enabled": 3,
+            "healthy": 1,
+            "unreachable": 0,
+            "not_current": 2,
+            "never_probed": 1,
+        }),
+        "{answer}"
+    );
+    let servers = answer["servers"].as_array().expect("servers");
+    let find = |id: &str| {
+        servers
+            .iter()
+            .find(|server| server["id"] == id)
+            .expect("server missing")
+    };
+    let healthy_row = find(&healthy.id);
+    assert_eq!(healthy_row["name"], "Healthy Peer", "{healthy_row}");
+    assert_eq!(healthy_row["enabled"], true, "{healthy_row}");
+    assert_eq!(healthy_row["current"], true, "{healthy_row}");
+    assert!(healthy_row["not_current_reason"].is_null(), "{healthy_row}");
+    assert_eq!(healthy_row["probe"]["status"], "healthy", "{healthy_row}");
+    assert_eq!(
+        healthy_row["probe"]["checked_at_unix"], now,
+        "{healthy_row}"
+    );
+    assert_eq!(healthy_row["probe"]["total_nodes"], 7, "{healthy_row}");
+    assert_eq!(healthy_row["probe"]["running_nodes"], 3, "{healthy_row}");
+    assert_eq!(healthy_row["probe"]["total_blocks"], 1000, "{healthy_row}");
+    assert_eq!(
+        healthy_row["probe"]["message"], "probe details",
+        "{healthy_row}"
+    );
+    let disabled_row = find(&disabled.id);
+    assert_eq!(disabled_row["enabled"], false, "{disabled_row}");
+    assert_eq!(disabled_row["current"], false, "{disabled_row}");
+    assert_eq!(
+        disabled_row["not_current_reason"], "Disabled",
+        "{disabled_row}"
+    );
+    assert_eq!(disabled_row["probe"]["status"], "healthy", "{disabled_row}");
+    let stale_row = find(&stale.id);
+    assert_eq!(stale_row["current"], false, "{stale_row}");
+    assert_eq!(stale_row["not_current_reason"], "Stale", "{stale_row}");
+    assert_eq!(stale_row["probe"]["status"], "unreachable", "{stale_row}");
+    let never_row = find(&never.id);
+    assert_eq!(never_row["enabled"], true, "{never_row}");
+    assert_eq!(never_row["current"], false, "{never_row}");
+    assert!(never_row["not_current_reason"].is_null(), "{never_row}");
+    assert!(never_row["probe"].is_null(), "{never_row}");
+    let (status, refused_arguments) = call(&wide_secret, 3, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_federation_status"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 5, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call
+            .contains("reads the federation monitor policy and server probes in the workspace"),
+        "{confined_call}"
+    );
+}

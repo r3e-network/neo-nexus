@@ -155,6 +155,22 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the three hundred and fourth round
+
+* **An agent could not read the federation monitor or peer probes.** Remote
+  NeoNexus servers and their latest probe records were visible only on the
+  Federation page, so a copilot could not say which peers were healthy,
+  stale or no longer polled, nor whether a stored reading still described a
+  configured peer. `get_federation_status` now returns the monitor policy
+  and every server with its probe reading, current flag, not-current reason
+  and summary counts, sharing the page freshness rule in
+  `RemoteFederationMonitorPolicy::probe_freshness_reason`; a confined
+  credential is neither offered nor allowed to call it.
+* **One web test pins it**: healthy, disabled, stale and never-probed peers
+  are reported with the expected current flags, reasons, probe fields and
+  summary counts, extra arguments are refused with -32602, and a confined
+  credential sees neither the tool nor a permitted call. Dropping the
+  freshness rule, fields or confinement guard fails the assertions.
 ### Closed in the three hundred and third round
 
 * **A workspace alert report called a node-scoped policy enabled.** With the
@@ -978,15 +994,3 @@ Nothing in them is open work.
   a healing refusal still answers forbidden and a safety snapshot still
   reports success, and both answers name the missing entry. Reverted to the
   discarded writes, the refusal lacks the warning and the test fails.
-### Closed in the two hundred and forty-third round
-
-* **A transaction submission outcome that could not be journaled vanished.**
-  `submit_verified` required the pre-submit approval entry but discarded the
-  result of the outcome entry written after the node answered, so a refused
-  insert left the accepted, refused or unknown result unrecorded behind a
-  plain answer. The reply now logs the failure and appends the missing entry
-  while keeping the node outcome and the guidance to check the receipt.
-* **One unit test pins it**: with a trigger that refuses every insert except
-  the approval, the refusal reply names the missing entry and the journal
-  holds only the approval. Reverted to the discarded write, the reply lacks
-  the warning and the test fails.

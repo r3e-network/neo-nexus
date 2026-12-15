@@ -957,12 +957,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **A workspace alert report called a node-scoped policy enabled.** When the
-  alert route named specific nodes, the workspace-level report still read
-  `enabled: true`, marked every key event kind covered and said all were
-  included, though workspace events are not routed by such a policy. It now
-  treats a workspace event as outside a node-scoped route, names why and
-  leaves coverage false while the listed node keeps its enabled view.
+- **An agent could not read the federation monitor or peer probes.** Remote
+  NeoNexus servers and their latest probe records were visible only on the
+  Federation page, so a copilot could not say which peers were healthy, stale
+  or no longer polled. The new `get_federation_status` tool returns the
+  monitor policy and every server with its probe reading, whether it still
+  describes the peer now and the reason when it does not, with no host path;
+  extra arguments are refused and a confined credential is neither offered
+  nor allowed to call it.
 
 ### Removed
 
