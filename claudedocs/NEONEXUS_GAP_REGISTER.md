@@ -155,6 +155,19 @@ closures moved out once the third volume reached that limit, so this file stays
 inside the maintenance-file line limit the source-quality gate enforces.
 Nothing in them is open work.
 
+### Closed in the two hundred and ninety-second round
+
+* **An agent could not see the workspace wallet profiles.** `get_node_config`
+  exposed only the wallet profile id a node referenced, so a copilot could not
+  tell whether the profile existed, how many accounts were encrypted or which
+  node held the lease. `get_wallet_profiles` now returns every registered
+  profile with id, label, address, version, digest, account counts, validation
+  and last-use times and its bound node id/name, with no source path or secret;
+  a confined credential is neither offered nor allowed to call it.
+* **One web test pins it**: a wide agent lists two profiles, reads the bound
+  node on one and null on the other, leaks no source path, has extra arguments
+  refused with -32602, and a confined credential sees neither the tool nor a
+  permitted call. Hiding the tool or leaking the path, the assertions fail.
 ### Closed in the two hundred and ninety-first round
 
 * **An unreadable RPC health history announced a false status change.** The
@@ -974,15 +987,3 @@ Nothing in them is open work.
 * **One repository test pins it**: restoring two identical events inserts both
   and a second restore of the same pair adds nothing; checking existence per
   insert restores only one.
-### Closed in the two hundred and twenty-eighth round
-
-* **Backup, snapshot and log actions swallowed a failed journal write.** The
-  backup export, import and validation handlers, the snapshot save, cache,
-  verify and removal handlers, and both log-clearing handlers wrote their
-  audit event with the result discarded, so a failed insert still answered
-  with plain success. Each now logs the error and appends the missing entry
-  to its web flash; `--import-backup` reports it in its text warning and the
-  JSON report carries an optional `journal_warning`.
-* **Two tests pin it**: with a trigger refusing journal writes, a web test
-  covers backup export, snapshot save and removal and log clearing, and a CLI
-  test covers both text and JSON import output.

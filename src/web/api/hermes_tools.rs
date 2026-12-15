@@ -305,6 +305,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_wallet_profiles",
+            "description": "Read the NEP-6 wallet profiles registered in this workspace with id, label, primary address, wallet version, digest, account counts (total, encrypted, default, watch-only), validation time, last use and the node leasing each profile. No file path or secret is returned. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -2118,6 +2123,101 @@ pub(super) async fn call(
             }))
             .into_response()
         }
+        "get_wallet_profiles" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_wallet_profiles")
+                                    .unwrap_or("lists every wallet profile in the workspace")
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let workspace = state.workspace.clone();
+            let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+                let profiles = workspace.list_neo_wallet_profiles()?;
+                let leases = workspace.list_all_node_wallets()?;
+                let nodes = workspace.list_nodes()?;
+                let rows = profiles
+                    .into_iter()
+                    .map(|profile| {
+                        let bound_node = leases
+                            .iter()
+                            .find(|(_, wallet)| wallet == &profile.id)
+                            .map(|(node_id, _)| {
+                                let name = nodes
+                                    .iter()
+                                    .find(|node| &node.id == node_id)
+                                    .map(|node| node.name.clone());
+                                json!({"id": node_id, "name": name})
+                            });
+                        json!({
+                            "id": profile.id,
+                            "label": profile.label,
+                            "primary_address": profile.primary_address,
+                            "wallet_version": profile.wallet_version,
+                            "wallet_sha256": profile.wallet_sha256,
+                            "account_count": profile.account_count,
+                            "encrypted_account_count": profile.encrypted_account_count,
+                            "default_account_count": profile.default_account_count,
+                            "watch_only_account_count": profile.watch_only_account_count,
+                            "validated_at_unix": profile.validated_at_unix,
+                            "last_used_at_unix": profile.last_used_at_unix,
+                            "bound_node": bound_node,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                Ok(json!({
+                    "profile_count": rows.len(),
+                    "profiles": rows,
+                }))
+            })
+            .await;
+            match outcome {
+                Ok(Ok(payload)) => {
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the wallet profile catalogue", &err),
+                Err(_) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32000, "message": "wallet profile read task unavailable" }
+                }))
+                .into_response(),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -2300,6 +2400,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "plan_route_handoff" => "previews switching a workspace route to another node",
         "get_route_incidents" => "reads response differences recorded for a workspace route",
         "get_signer_profiles" => "lists every signer backend in the workspace",
+        "get_wallet_profiles" => "lists every wallet profile in the workspace",
         _ => return None,
     })
 }

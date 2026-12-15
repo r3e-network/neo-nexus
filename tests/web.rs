@@ -19456,3 +19456,112 @@ fn agent_status_and_diagnosis_name_a_loaded_signer_backend_without_a_signing_ide
         .expect("new node page");
     assert!(new_page.contains("signing identity missing"), "{new_page}");
 }
+
+#[test]
+fn an_agent_can_read_the_wallet_profile_catalogue() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node_id = create_node(&server.db_path, "wallet-agent-node", 31933);
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let profile = |id: &str, label: &str, digest: char| neo_nexus::wallet::NeoWalletProfile {
+        id: id.to_string(),
+        label: label.to_string(),
+        source_path: format!("/secure/wallets/{id}.wallet.json"),
+        wallet_version: Some("3.0".to_string()),
+        primary_address: "Nemocn5HwBYXiDarSFQ2nJnUC8gHTR2vC3".to_string(),
+        contract_public_keys: vec![
+            "036dc4bf8f0405dcf5d12a38487b359cb4bd693357a387d74fc438ffc7757948b0".to_string(),
+        ],
+        wallet_sha256: std::iter::repeat_n(digest, 64).collect(),
+        account_count: 2,
+        encrypted_account_count: 1,
+        default_account_count: 1,
+        watch_only_account_count: 1,
+        validated_at_unix: 1_800_000_000,
+        last_used_at_unix: None,
+    };
+    repo.upsert_neo_wallet_profile(&profile("ops-wallet", "Ops wallet", 'b'))
+        .expect("ops wallet");
+    repo.upsert_neo_wallet_profile(&profile("spare-wallet", "Spare wallet", 'c'))
+        .expect("spare wallet");
+    repo.set_node_wallet(&node_id, Some("ops-wallet"))
+        .expect("lease ops wallet");
+    let (_wide, wide_secret) = repo
+        .create_api_token("wide-wallet-agent", vec![TokenPermission::AdminAll], None)
+        .expect("wide token");
+    let secret = repo
+        .create_api_token(
+            "agent-wallet-catalogue",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("agent token")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_wallet_profiles","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, listed) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("get_wallet_profiles"), "{listed}");
+    let (status, body) = call(&wide_secret, 2, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json-rpc envelope");
+    let answer = &envelope["result"]["structuredContent"];
+    assert_eq!(answer["profile_count"], 2, "{answer}");
+    let profiles = answer["profiles"].as_array().expect("profiles");
+    let ops = profiles
+        .iter()
+        .find(|profile| profile["id"] == "ops-wallet")
+        .expect("ops profile");
+    assert_eq!(ops["label"], "Ops wallet", "{ops}");
+    assert_eq!(
+        ops["primary_address"], "Nemocn5HwBYXiDarSFQ2nJnUC8gHTR2vC3",
+        "{ops}"
+    );
+    assert_eq!(ops["account_count"], 2, "{ops}");
+    assert_eq!(ops["encrypted_account_count"], 1, "{ops}");
+    assert_eq!(ops["watch_only_account_count"], 1, "{ops}");
+    assert_eq!(ops["bound_node"]["id"], node_id, "{ops}");
+    assert_eq!(ops["bound_node"]["name"], "wallet-agent-node", "{ops}");
+    let spare = profiles
+        .iter()
+        .find(|profile| profile["id"] == "spare-wallet")
+        .expect("spare profile");
+    assert_eq!(spare["bound_node"], serde_json::Value::Null, "{spare}");
+    assert!(!body.contains("/secure/wallets"), "{body}");
+    let (status, refused_arguments) = call(&wide_secret, 3, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &secret,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_wallet_profiles"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&secret, 5, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains("lists every wallet profile in the workspace"),
+        "{confined_call}"
+    );
+}

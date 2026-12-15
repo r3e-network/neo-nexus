@@ -629,6 +629,12 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   success flash, so a skill could be written or enabled with no entry saying
   who did it. The flash now appends the missing-entry note while the skill
   state change still stands, and the error is still logged.
+- **An unreadable RPC health history no longer announces a false change.** The
+  observation pass folded a failed read of the previous RPC health row into
+  no previous row, so a corrupt or unreadable history made the next healthy
+  sample look like a transition and write an automatic RPC health entry. The
+  read error now logs, the new sample is still recorded, and the transition
+  check is skipped for that round.
 - **A stored procedure is judged runnable by one catalogue, whichever
   credential asks.** `list_skills` validated against the caller own
   catalogue while the instance panel, the review that switches a procedure

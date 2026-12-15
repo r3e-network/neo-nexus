@@ -435,3 +435,16 @@ Nothing in this archive is open work; earlier closures stay in
 * **Four tests pin it**: filtered-empty table states for both pages, the
   polling description with the monitor off, and a web test refusing 5 and 99999
   seconds without changing the stored 120.
+
+### Closed in the two hundred and twenty-eighth round
+
+* **Backup, snapshot and log actions swallowed a failed journal write.** The
+  backup export, import and validation handlers, the snapshot save, cache,
+  verify and removal handlers, and both log-clearing handlers wrote their
+  audit event with the result discarded, so a failed insert still answered
+  with plain success. Each now logs the error and appends the missing entry
+  to its web flash; `--import-backup` reports it in its text warning and the
+  JSON report carries an optional `journal_warning`.
+* **Two tests pin it**: with a trigger refusing journal writes, a web test
+  covers backup export, snapshot save and removal and log clearing, and a CLI
+  test covers both text and JSON import output.
