@@ -8,14 +8,14 @@ The entries below are kept as written, as the record of what was found. **Status
 
 ## Status
 
-**Closed — 40 of 47.** The seven still open are listed below with what
+**Closed — 41 of 47.** The six still open are listed below with what
 remains; most of them are partly closed, and the register used to describe them
 as if nothing had moved.
 
 | Theme | Closed | Open |
 |---|---|---|
 | 1 — Fabricated state | G1–G10 | — |
-| 2 — No chain observation | G11, G12, G13, G14, G15, G17 | G16 |
+| 2 — No chain observation | G11, G12, G13, G14, G15, G16, G17 | — |
 | 3 — Unusable configs | G18, G19, G21, G22, G24 | G20, G23 (each partly) |
 | 4 — Unreachable capability | G25, G26, G27, G29, G30, G31, G32, G33 | G28 (partly) |
 | 5 — Data model | G35, G36, G37, G38, G41 | G34, G39, G40 |
@@ -45,9 +45,10 @@ is the fourth: *core capability ⇒ declared surfaces*.
 
 ### What is still open, and why
 
-* **G16** — the unwired metrics adapters. Largely superseded: the chain
-  metrics they were meant to supply now come from the observation layer
-  directly.
+* **G16** — closed in the hundred and sixty-seventh round: the five unwired
+  adapter files under `src/metrics/prometheus/` and their re-exports were
+  removed; the observation layer supplies chain metrics and a guard test keeps
+  node adapter implementations out of the exposition module.
 * **G19** — closed in the hundred and sixty-third round: the private lab page
   exports a launch pack using the persisted lab template and network magic,
   and lab creation/export journal the materialized and launch-pack events.
@@ -120,7 +121,9 @@ while an install job for that node is in flight.
   `extract_sync_progress` invents a mainnet target height for neo-cli and a
   zero peer count for four of the five. Nothing reaches an operator today
   because nothing constructs them; wiring them, which G16 proposes, would put
-  those numbers on a page.
+  those numbers on a page.  Closed in the hundred and sixty-seventh round: the five adapter files and their
+  re-exports were removed, and a guard test rejects adapter implementations in
+  the metrics exposition module.
 
 Closed in the same round, for the record: the node page's P2P bind now comes
 from `config::requested_p2p_bind`, which mirrors each generator (only neo-go
@@ -658,6 +661,18 @@ Nothing in them is open work.
   managed config and requires `ApplicationConfiguration.Consensus.Enabled`
   true and the `UnlockWallet.Path` pointing at `lab-wallet.json`. Reverted, the
   exported config has no enabled duty.
+### Closed in the hundred and sixty-seventh round
+
+* **The unwired metrics adapters are gone.** `src/metrics/prometheus/*_adapter.rs`
+  carried a second set of five node metrics and log-parser adapters that nothing
+  constructed: hardcoded endpoints and sync-progress parsers that invented a
+  mainnet target height and peer counts, while the live registry uses
+  `src/supervisor/model/log_parsers.rs` and chain metrics come from the
+  observation layer. The five files and their re-exports were removed, and the
+  unused supervisor re-exports they had kept alive were dropped.
+* **A guard test pins it**: it scans `src/metrics` and fails if any file defines
+  a `LogParserAdapter` or `MetricsExporterAdapter` implementation. Restoring one
+  old adapter file makes it fail.
 ### Closed in the hundred and sixty-sixth round
 
 * **A standalone private Neo X Geth node's chain id disagreed with its own

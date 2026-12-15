@@ -234,6 +234,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The second, unwired set of node metrics adapters is gone.**
+  `src/metrics/prometheus/*_adapter.rs` carried five types implementing the
+  supervisor traits, with hardcoded metrics URLs and sync-progress parsers that
+  invented a mainnet target height and peer counts. Nothing constructed them —
+  the live registry uses `src/supervisor/model/log_parsers.rs` and the
+  observation layer supplies chain metrics — so they were only a second,
+  fabricated answer waiting to be wired. The five files and their re-exports
+  were removed, and a guard test keeps adapter implementations out of the
+  exposition module.
 - **A standalone private Neo X Geth node's chain id now comes from its own
   `--networkid` argument everywhere.** The readiness gate already required that
   flag on a private node, but the config generator and validator both still used
@@ -953,15 +962,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   panel names the step that cannot run, so neither an agent nor an operator
   reads "enabled" as "the agent can follow this". A read changes nothing:
   the stored state stays what the operator decided.
-- **A restored procedure this build cannot run is no longer switched on.**
-  Every path that writes a procedure checks it against the tool catalogue —
-  the agent's own proposal, the form an operator writes with, and the review
-  that switches one on — and a restore checked none of them, so an archive
-  written by another build could hand this workspace a procedure that was
-  switched on and named a tool that no longer exists. It lands `proposed`
-  instead, which is where a procedure this build cannot run belongs, and the
-  validation summary, the import summary, the CLI text and the restore
-  confirmation page all report how many were restored that way.
 
 ### Removed
 

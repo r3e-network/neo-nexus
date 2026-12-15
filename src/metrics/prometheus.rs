@@ -2,18 +2,6 @@ mod families;
 mod labels;
 mod text;
 
-pub mod neo_cli_adapter;
-pub mod neo_go_adapter;
-pub mod neo_rs_adapter;
-pub mod neox_geth_adapter;
-pub mod neox_reth_adapter;
-
-pub use neo_cli_adapter::NeoCliMetricsExporter;
-pub use neo_go_adapter::NeoGoMetricsAdapter;
-pub use neo_rs_adapter::NeoRsMetricsAdapter;
-pub use neox_geth_adapter::NeoXGethMetricsAdapter;
-pub use neox_reth_adapter::NeoXRethMetricsAdapter;
-
 use super::types::MetricsSnapshot;
 
 pub use families::ChainMetricRow;
@@ -41,3 +29,7 @@ pub fn exposition(snapshot: &MetricsSnapshot, chain: &[ChainMetricRow]) -> Strin
 #[cfg(test)]
 #[path = "../../tests/unit/metrics/documented/tests.rs"]
 mod documented_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/metrics/prometheus/tests.rs"]
+mod surface_tests;

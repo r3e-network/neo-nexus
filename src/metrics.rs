@@ -8,10 +8,7 @@ mod types;
 pub use collector::MetricsCollector;
 pub use filter::{filter_process_rows, ProcessFilter, ProcessRow, ProcessStateFilter};
 pub use formatter::format_bytes;
-pub use prometheus::{
-    exposition, ChainMetricRow, NeoCliMetricsExporter, NeoGoMetricsAdapter, NeoRsMetricsAdapter,
-    NeoXGethMetricsAdapter, NeoXRethMetricsAdapter,
-};
+pub use prometheus::{exposition, ChainMetricRow};
 pub use store::{HostSample, MetricsStore, HISTORY_SAMPLES, SAMPLE_INTERVAL};
 pub use types::{
     MetricsSnapshot, MissingProcessMetric, NodeProcessMetrics, ResourcePressure, SystemMetrics,

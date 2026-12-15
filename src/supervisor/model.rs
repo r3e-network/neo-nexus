@@ -12,8 +12,7 @@ pub(crate) mod metrics;
 pub(crate) mod process;
 
 pub use adapters::NodeAdapters;
-pub use log_parsers::{FatalError, LogEntry, LogParserAdapter, SyncProgress};
-pub use metrics::MetricsExporterAdapter;
+pub use log_parsers::{LogParserAdapter, SyncProgress};
 pub use process::{
     unix_timestamp, LaunchConfirmation, ManagedProcessKind, ManagedProcessSpec, ProcessExit,
     ProcessStart, ProcessStop,
