@@ -982,10 +982,9 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
   listed nothing. The page now warns naming each unrecognised value and lists
   no entry, and export refuses the filter with 400 instead of 500.
 
-- **An expired API token still offered a Rotate button.** The rotate action was
-  refused by the repository, but the inventory led operators to a confirmation
-  page that could only fail. Expired keys now hide the Rotate action, and
-  opening the old rotate URL redirects with a message to create a new key.
+- **An unknown tab on the node page silently showed Details.** Opening
+  `/nodes/{id}?tab=` with a value this build does not know now warns naming the
+  requested tab and the accepted labels while still showing Details.
 
 ## Released versions
 

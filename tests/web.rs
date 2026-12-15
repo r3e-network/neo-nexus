@@ -23284,6 +23284,31 @@ fn an_unknown_node_detail_tab_is_reported() {
         "a known tab must not warn: {known}"
     );
 }
+#[test]
+fn an_unknown_signer_tab_is_reported() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let page = get_page(&http, &session, &format!("{base}/signer?tab=private-keys"))
+        .into_string()
+        .expect("signer page");
+    assert!(
+        page.contains("tab &#39;private-keys&#39; is not one this build knows (overview, keys, callers, audit)"),
+        "an unknown signer tab must be reported: {page}"
+    );
+    assert!(
+        page.contains("so the Overview tab is shown"),
+        "the warning names the fallback tab: {page}"
+    );
+    let known = get_page(&http, &session, &format!("{base}/signer?tab=callers"))
+        .into_string()
+        .expect("signer page");
+    assert!(
+        !known.contains("is not one this build knows"),
+        "a known signer tab must not warn: {known}"
+    );
+}
 
 #[test]
 fn a_plugin_package_removal_reports_an_upload_archive_it_cannot_clean() {

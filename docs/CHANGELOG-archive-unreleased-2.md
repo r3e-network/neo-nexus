@@ -944,3 +944,8 @@ source-quality gate enforces. Newer unreleased fixes stay in
   returns the current metrics snapshot with supervised and missing processes,
   plus watchdog policy and exhausted nodes; confined credentials are refused.
 
+- **An expired API token still offered a Rotate button.** The rotate action was
+  refused by the repository, but the inventory led operators to a confirmation
+  page that could only fail. Expired keys now hide the Rotate action, and
+  opening the old rotate URL redirects with a message to create a new key.
+

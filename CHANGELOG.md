@@ -957,9 +957,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liveness, with the other instance's id and name hidden from a confined
   credential, and identity watches list duty and fingerprint; a failed read is
   an error and the tool description names the fields.
-- **An unknown tab on the node page silently showed Details.** Opening
-  `/nodes/{id}?tab=` with a value this build does not know now warns naming the
-  requested tab and the accepted labels while still showing Details.
+- **An unknown tab on the signing keys page silently showed Overview.** Opening
+  `/signer?tab=` with a value this build does not know now warns naming the
+  requested tab and the four accepted labels while still showing Overview.
 
 ### Removed
 

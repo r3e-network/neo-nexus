@@ -55,14 +55,22 @@ impl SignerTab {
 pub async fn signer(State(state): State<WebState>, RawQuery(query): RawQuery) -> Response {
     let flash = html::flash(query.as_deref());
     let audit_filter = overview::AuditFilter::from_query(query.as_deref());
-    render_tab(
-        &state,
-        &flash,
-        None,
-        SignerTab::from_query(query.as_deref()),
-        &audit_filter,
+    let tab = SignerTab::from_query(query.as_deref());
+    let notice = tab_notice(query.as_deref(), tab);
+    render_tab(&state, &flash, None, tab, &audit_filter, &notice).await
+}
+
+/// Why an unknown tab query was replaced by the Overview tab, if it was.
+fn tab_notice(query: Option<&str>, tab: SignerTab) -> String {
+    let requested = html::query_value(query, "tab").unwrap_or_default();
+    let trimmed = requested.trim();
+    if trimmed.is_empty() || trimmed == tab.slug() {
+        return String::new();
+    }
+    format!(
+        "The tab '{trimmed}' is not one this build knows (overview, keys, callers, audit), so the {} tab is shown.",
+        tab.label()
     )
-    .await
 }
 
 /// The signer profiles page: loaded backends, their document, and the forms
@@ -117,6 +125,7 @@ pub(crate) async fn render(
         secret,
         SignerTab::Callers,
         &overview::AuditFilter::default(),
+        "",
     )
     .await
 }
@@ -143,6 +152,7 @@ async fn render_tab(
     secret: Option<&str>,
     tab: SignerTab,
     audit_filter: &overview::AuditFilter,
+    tab_notice: &str,
 ) -> Response {
     let banner = overview::custody_notice(state.custody());
     let local_wallet = state
@@ -154,6 +164,11 @@ async fn render_tab(
             Ok(inventory) => overview::render_body(&banner, &inventory, secret, tab, audit_filter),
             Err(error) => overview::closed_page(&banner, &error, secret, tab),
         },
+    };
+    let body = if tab_notice.is_empty() {
+        body
+    } else {
+        format!("{}{body}", html::notice("warn", tab_notice))
     };
     let mut response = Html(html::layout("Signing keys", "signer", flash, &body)).into_response();
     if secret.is_some() {

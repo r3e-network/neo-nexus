@@ -682,3 +682,17 @@ Nothing in this archive is open work; earlier closures stay in
   node on one and null on the other, leaks no source path, has extra arguments
   refused with -32602, and a confined credential sees neither the tool nor a
   permitted call. Hiding the tool or leaking the path, the assertions fail.
+### Closed in the two hundred and ninety-third round
+
+* **An agent could not sample the workspace NeoFS monitors.** NeoFS services
+  were visible on the console and to chat, but Hermes had no tool for them, so
+  a copilot could not tell a ready storage node from one whose metrics failed.
+  `get_neofs_status` now samples each registered endpoint and returns name,
+  kind, port, lifecycle state, reachability, health, epoch and placement flags,
+  with a failed sample reported unreachable plus its error; a confined
+  credential is neither offered nor allowed to call it.
+* **One web test pins it**: a wide agent lists and calls the tool against a
+  fixture metrics endpoint, reads ready health, epoch and placement flags,
+  rejects extra arguments with -32602, and a confined credential sees neither
+  the tool nor a permitted call. Hiding the tool or dropping the sample fields,
+  the assertions fail.
