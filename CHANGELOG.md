@@ -964,6 +964,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The API token page called its tokens access keys.** Navigation, CLI output
   and API tool descriptions say API token; the page's headings, form, table,
   empty state and confirmation messages now say API token too.
+- **RPC health interval and observation budget values are refused, not clamped.**
+  Out-of-range saves keep the stored policy and show the reason under the field.
 
 ### Removed
 

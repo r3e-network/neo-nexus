@@ -245,8 +245,15 @@ pub async fn save_rpc_health_monitor(
         let policy = RpcHealthMonitorPolicy {
             enabled: settings::choice_is_enabled(&input.enabled),
             interval_seconds: interval,
+        };
+        if let Some(problem) = policy.validation_message() {
+            anyhow::bail!("{problem}");
         }
-        .normalized();
+        if let Some(problem) = budget.validation_message() {
+            anyhow::bail!("{problem}");
+        }
+        let policy = policy.normalized();
+        let budget = budget.normalized();
         let mut message = format!(
             "RPC health monitor saved — {}, observation {}",
             policy.describe(),
@@ -421,7 +428,7 @@ fn watchdog_field_for(error: &anyhow::Error) -> &'static str {
 /// that can fail, so the interval is the only field a refusal can belong to.
 fn monitor_field_for(error: &anyhow::Error) -> &'static str {
     let message = error.to_string();
-    if message.contains("max nodes") {
+    if message.contains("max nodes") || message.contains("batch size") {
         "max_nodes_per_tick"
     } else if message.contains("probe timeout") {
         "probe_timeout_seconds"
@@ -456,8 +463,7 @@ fn observation_budget_from_form(
     Ok(ObservationBudget {
         max_nodes_per_tick: max_nodes,
         probe_timeout_seconds: probe_timeout,
-    }
-    .normalized())
+    })
 }
 
 /// Which field of the upgrade form a domain message is about.

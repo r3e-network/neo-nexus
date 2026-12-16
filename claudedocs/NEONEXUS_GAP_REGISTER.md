@@ -211,6 +211,16 @@ Nothing in them is open work.
 * **One web test pins it**: the API token page test rejects access-key wording
   and asserts the renamed headings, empty state and creation controls.
 
+### Closed in the three hundred and seventy-seventh round
+
+* **RPC health interval and observation budget values were silently clamped.**
+  A too-small or too-large interval, batch size or probe timeout was rewritten
+  to the nearest bound and saved as success though the form states the accepted
+  ranges. Saves now refuse out-of-range values, keep the stored policy and
+  budget, and put the reason under the owning field.
+* **One web test pins it**: five out-of-range forms are refused with their field
+  error and leave the stored policy and budget unchanged.
+
 ### Closed in the three hundred and seventy-first round
 
 * **The CLI could not create an API token with an expiry.** --create-api-token
@@ -976,20 +986,3 @@ Nothing in them is open work.
   credential sees neither the tool nor a permitted call. Dropping the
   report fields, the argument check or the confinement guard, the
   assertions fail.
-### Closed in the three hundredth round
-
-* **An agent could not read plugin state or installed packages across the
-  workspace.** Plugin toggles were readable only for the selected node and
-  package install records not at all, so a copilot could not tell which nodes
-  enable Oracle or whether a recorded package was still on disk.
-  `get_plugin_inventory` now returns each node with its applicable plugins
-  (enabled state and what decides it) and package records (digest, sizes, file
-  count, install time and live files state), with no host path; a confined
-  credential is neither offered nor allowed to call it.
-* **One web test pins it**: a neo-cli node with Oracle enabled and two
-  installed records (one present, one missing) and a plain neo-rs node are
-  listed with the expected enabled flag, deciding source, package fields and
-  files states, host paths and source names are absent, extra arguments are
-  refused with -32602, and a confined credential sees neither the tool nor a
-  permitted call. Dropping the fields, the confinement guard or the argument
-  check, the assertions fail.

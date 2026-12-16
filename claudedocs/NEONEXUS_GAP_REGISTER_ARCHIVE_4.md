@@ -786,3 +786,20 @@ Nothing in this archive is open work; earlier closures stay in
   are refused with -32602, and a confined credential sees neither the tool nor
   a permitted call. Dropping the payload parity, the argument check or the
   confinement guard, the assertions fail.
+### Closed in the three hundredth round
+
+* **An agent could not read plugin state or installed packages across the
+  workspace.** Plugin toggles were readable only for the selected node and
+  package install records not at all, so a copilot could not tell which nodes
+  enable Oracle or whether a recorded package was still on disk.
+  `get_plugin_inventory` now returns each node with its applicable plugins
+  (enabled state and what decides it) and package records (digest, sizes, file
+  count, install time and live files state), with no host path; a confined
+  credential is neither offered nor allowed to call it.
+* **One web test pins it**: a neo-cli node with Oracle enabled and two
+  installed records (one present, one missing) and a plain neo-rs node are
+  listed with the expected enabled flag, deciding source, package fields and
+  files states, host paths and source names are absent, extra arguments are
+  refused with -32602, and a confined credential sees neither the tool nor a
+  permitted call. Dropping the fields, the confinement guard or the argument
+  check, the assertions fail.
