@@ -6525,7 +6525,8 @@ fn a_node_started_while_a_plugin_package_unpacks_gets_no_published_package() {
         .join(&node_id)
         .join("Plugins");
     let staging_root = plugins_root.join(".neonexus").join("staging");
-    let staged_deadline = Instant::now() + Duration::from_secs(10);
+    // Windows CI syncs every unpacked file, so allow for a slow, loaded runner.
+    let staged_deadline = Instant::now() + Duration::from_secs(60);
     let mut staged = false;
     while Instant::now() < staged_deadline {
         let has_staging = std::fs::read_dir(&staging_root)
@@ -6549,7 +6550,7 @@ fn a_node_started_while_a_plugin_package_unpacks_gets_no_published_package() {
 
     let mut detail = String::new();
     let mut settled = false;
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline {
         let response = into_response(
             http.get(&format!("{base}/api/jobs"))
