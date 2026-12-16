@@ -11790,7 +11790,7 @@ fn api_token_settings_and_operations_audit_failures_are_named() {
     );
     assert_eq!(created.status(), 200);
     let page = created.into_string().expect("html");
-    assert!(page.contains("Access Key Created Successfully"), "{page}");
+    assert!(page.contains("API Token Created Successfully"), "{page}");
     assert!(
         page.contains("journal entry could not be recorded"),
         "{page}"
@@ -22952,7 +22952,7 @@ fn an_api_token_can_be_created_with_an_expiry() {
     .into_string()
     .expect("created page");
     assert!(
-        created.contains("Access Key Created Successfully"),
+        created.contains("API Token Created Successfully"),
         "{created}"
     );
     let repo = Repository::open(&server.db_path).expect("workspace");
@@ -22972,7 +22972,7 @@ fn an_api_token_can_be_created_with_an_expiry() {
     let never = post_form_as(&http, &session, &url, "name=permanent-key&read_fleet=true")
         .into_string()
         .expect("created page");
-    assert!(never.contains("Access Key Created Successfully"), "{never}");
+    assert!(never.contains("API Token Created Successfully"), "{never}");
     let repo = Repository::open(&server.db_path).expect("workspace");
     let permanent = repo
         .list_api_tokens()
@@ -23012,7 +23012,7 @@ fn an_api_token_can_be_rotated_from_the_console() {
         .into_string()
         .expect("rotated page");
     assert!(
-        rotated.contains("Access Key Rotated Successfully"),
+        rotated.contains("API Token Rotated Successfully"),
         "{rotated}"
     );
     assert!(
@@ -23122,7 +23122,7 @@ fn an_agent_can_read_workspace_access_key_metadata() {
     let (status, confined_call) = call(&confined_secret, 4, "{}");
     assert_eq!(status, 403, "{confined_call}");
     assert!(
-        confined_call.contains("lists every API access key in the workspace"),
+        confined_call.contains("lists every API token in the workspace"),
         "{confined_call}"
     );
 }
@@ -23245,7 +23245,7 @@ fn an_expired_api_token_is_not_offered_rotation() {
         .into_string()
         .expect("flash page");
     assert!(
-        flash.contains("has expired; create a new access key instead of rotating it"),
+        flash.contains("has expired; create a new API token instead of rotating it"),
         "{flash}"
     );
 }
@@ -23508,25 +23508,34 @@ fn the_configuration_page_checks_a_signer_role_with_the_stored_duty() {
 }
 
 #[test]
-fn the_access_key_page_names_only_workspace_capabilities() {
+fn the_api_token_page_names_only_workspace_capabilities() {
     let server = spawn_server();
     let http = agent();
     let base = &server.base_url;
     let session = signed_in(&http, base);
     let page = get_page(&http, &session, &format!("{base}/settings/api-tokens"))
         .into_string()
-        .expect("access key page");
-    for absent in ["CloudTrail", "IAM", "Signed Bearer", "RPC endpoints"] {
+        .expect("API token page");
+    for absent in [
+        "CloudTrail",
+        "IAM",
+        "Signed Bearer",
+        "RPC endpoints",
+        "Access Key",
+        "access key",
+    ] {
         assert!(
             !page.contains(absent),
-            "the page must not claim a capability or integration it does not have ({absent}): {page}"
+            "the page must not claim a capability or use a retired term ({absent}): {page}"
         );
     }
     assert!(
         page.contains("Scoped Permissions")
             && page.contains("stored SHA-256 hash")
             && page.contains("protected workspace API endpoints")
-            && page.contains("No access keys have been generated yet."),
+            && page.contains("API Tokens Inventory")
+            && page.contains("Create API token")
+            && page.contains("No API tokens have been generated yet."),
         "the page should describe grants, hashing and endpoint scope accurately: {page}"
     );
 }

@@ -991,3 +991,8 @@ Entries moved to the second volume: [docs/CHANGELOG-archive-unreleased-2.md](CHA
 The 4.4.0 and earlier release entries moved verbatim to
 [docs/CHANGELOG-archive-2.md](CHANGELOG-archive-2.md), whose 4.0.0 and earlier
 entries are in [docs/CHANGELOG-archive-legacy.md](CHANGELOG-archive-legacy.md).
+
+- **The agent is no longer told that a recovered read failed.**
+  `get_monitoring_health` took the newest entry of a kind, and the same kind now
+  carries both ends of an outage, so a recovery would have been reported as the
+  last failure. It reads the newest warning of that kind instead.

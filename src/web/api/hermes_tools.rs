@@ -411,7 +411,7 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         }));
         tools.push(json!({
             "name": "get_workspace_access_keys",
-            "description": "Read every API access key registered in this workspace with id, display id, name, permission grants, creation and expiry times and whether the key has expired. Secret hashes and plaintext secrets are never returned. Reading changes nothing. A confined credential is not offered it.",
+            "description": "Read every API token registered in this workspace with id, display id, name, permission grants, creation and expiry times and whether the token has expired. Secret hashes and plaintext secrets are never returned. Reading changes nothing. A confined credential is not offered it.",
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
@@ -4234,7 +4234,7 @@ pub(super) async fn call(
                             "message": format!(
                                 "This tool {}, so a credential confined to one instance cannot call it.",
                                 workspace_only_reason("get_workspace_access_keys").unwrap_or(
-                                    "lists every API access key in the workspace"
+                                    "lists every API token in the workspace"
                                 )
                             )
                         }
@@ -4296,11 +4296,11 @@ pub(super) async fn call(
                     }))
                     .into_response()
                 }
-                Ok(Err(err)) => read_failed(req.id.as_ref(), "the workspace access keys", &err),
+                Ok(Err(err)) => read_failed(req.id.as_ref(), "the workspace API tokens", &err),
                 Err(_) => Json(json!({
                     "jsonrpc": "2.0",
                     "id": req.id,
-                    "error": { "code": -32000, "message": "access key task unavailable" }
+                    "error": { "code": -32000, "message": "API token task unavailable" }
                 }))
                 .into_response(),
             }
@@ -4634,7 +4634,7 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_workspace_jobs" => "reads the workspace background jobs and progress",
         "get_workspace_logs" => "lists every node log file state in the workspace",
         "get_runtime_catalog_profiles" => "lists every runtime catalog profile in the workspace",
-        "get_workspace_access_keys" => "lists every API access key in the workspace",
+        "get_workspace_access_keys" => "lists every API token in the workspace",
         "get_signer_audit" => {
             "reads the signer service's keys, callers and audit record across the workspace"
         }

@@ -44,7 +44,7 @@ pub async fn create_token(
         return render_form(
             &state,
             &form_data,
-            "Give the access key a name, so it can be told apart in the audit trail.",
+            "Give the API token a name, so it can be told apart in the audit trail.",
         );
     }
 
@@ -66,7 +66,7 @@ pub async fn create_token(
         return render_form(
             &state,
             &form_data,
-            "Select at least one permission. A key with no grants can authenticate \
+            "Select at least one permission. A token with no grants can authenticate \
              against nothing.",
         );
     }
@@ -95,7 +95,7 @@ pub async fn create_token(
                 .map(|error| {
                     log::warn!("API token creation was not journalled: {error}");
                     format!(
-                        "the access key was created, but the journal entry could not be recorded: {error}"
+                        "the API token was created, but the journal entry could not be recorded: {error}"
                     )
                 });
             // The secret is shown on a full page, not a bare fragment: the copy
@@ -105,7 +105,7 @@ pub async fn create_token(
                 &state.workspace,
                 &token,
                 &secret,
-                "✓ Access Key Created Successfully",
+                "✓ API Token Created Successfully",
             );
             if let Some(warning) = journal_warning {
                 body = format!("{}\n{body}", html::notice("warn", &warning));
@@ -115,7 +115,7 @@ pub async fn create_token(
         Err(e) => render_form(
             &state,
             &form_data,
-            &format!("The access key could not be created: {e}"),
+            &format!("The API token could not be created: {e}"),
         ),
     }
 }
@@ -130,21 +130,21 @@ fn render_form(state: &WebState, form: &TokenCreateForm, reason: &str) -> Respon
         Err(error) => {
             let body = html::notice(
                 "danger",
-                &format!("failed to load the access key inventory: {error}"),
+                &format!("failed to load the API token inventory: {error}"),
             );
             return Html(html::layout("API Tokens", "api-tokens", "", &body)).into_response();
         }
     };
     let notice = html::notice("danger", reason);
     let body = body.replacen(
-        "<h2 style=\"margin-top: 0; font-size: 16px;\">Create Access Key</h2>",
-        &format!("<h2 style=\"margin-top: 0; font-size: 16px;\">Create Access Key</h2>{notice}"),
+        "<h2 style=\"margin-top: 0; font-size: 16px;\">Create API token</h2>",
+        &format!("<h2 style=\"margin-top: 0; font-size: 16px;\">Create API token</h2>{notice}"),
         1,
     );
     Html(html::layout("API Tokens", "api-tokens", "", &body)).into_response()
 }
 
-/// The confirmation step before an access key is revoked.
+/// The confirmation step before an API token is revoked.
 ///
 /// Revoking takes effect immediately and has no undo: the secret is stored only
 /// as a hash, so this key cannot be reissued — a replacement is a new
@@ -161,7 +161,7 @@ pub async fn delete_form(State(state): State<WebState>, Path(token_id): Path<Str
         Ok(tokens) => tokens,
         Err(error) => {
             let flash = html::Flash::danger(format!(
-                "The access keys could not be read ({error}), so this key was not confirmed to exist and nothing was revoked. Try again."
+                "The API tokens could not be read ({error}), so this token was not confirmed to exist and nothing was revoked. Try again."
             ));
             return Redirect::to(&flash.redirect("/settings/api-tokens")).into_response();
         }
@@ -170,7 +170,7 @@ pub async fn delete_form(State(state): State<WebState>, Path(token_id): Path<Str
         .into_iter()
         .find(|token| token.id.to_string() == token_id)
     else {
-        let flash = html::Flash::danger(format!("no access key with id {token_id}"));
+        let flash = html::Flash::danger(format!("no API token with id {token_id}"));
         return Redirect::to(&flash.redirect("/settings/api-tokens")).into_response();
     };
 
@@ -201,7 +201,7 @@ pub async fn delete_form(State(state): State<WebState>, Path(token_id): Path<Str
 {head}
 {detail}
 <dl class="token-meta" style="display: grid; grid-template-columns: 140px 1fr; gap: 8px; font-size: 13px;">
-    <dt class="muted">Access Key ID</dt>
+    <dt class="muted">Token ID</dt>
     <dd class="mono">{id}</dd>
     <dt class="muted">Created</dt>
     <dd class="mono">{created}</dd>
@@ -234,7 +234,7 @@ pub async fn delete_form(State(state): State<WebState>, Path(token_id): Path<Str
         name = html::escape(&token.name),
     );
     Html(html::layout(
-        "Revoke access key",
+        "Revoke API token",
         "api-tokens",
         html::Flash::default(),
         &body,
@@ -276,7 +276,7 @@ pub async fn delete_token(State(state): State<WebState>, Path(token_id): Path<St
     Redirect::to(&flash.redirect("/settings/api-tokens")).into_response()
 }
 
-/// The confirmation step before an access key's secret is replaced.
+/// The confirmation step before an API token's secret is replaced.
 ///
 /// Rotation keeps the key's name, grants and expiry but issues a new secret:
 /// the old one stops authenticating the moment the replacement is stored, and
@@ -287,7 +287,7 @@ pub async fn rotate_form(State(state): State<WebState>, Path(token_id): Path<Str
         Ok(tokens) => tokens,
         Err(error) => {
             let flash = html::Flash::danger(format!(
-                "The access keys could not be read ({error}), so this key was not confirmed to exist and nothing was rotated. Try again."
+                "The API tokens could not be read ({error}), so this token was not confirmed to exist and nothing was rotated. Try again."
             ));
             return Redirect::to(&flash.redirect("/settings/api-tokens")).into_response();
         }
@@ -296,12 +296,12 @@ pub async fn rotate_form(State(state): State<WebState>, Path(token_id): Path<Str
         .into_iter()
         .find(|token| token.id.to_string() == token_id)
     else {
-        let flash = html::Flash::danger(format!("no access key with id {token_id}"));
+        let flash = html::Flash::danger(format!("no API token with id {token_id}"));
         return Redirect::to(&flash.redirect("/settings/api-tokens")).into_response();
     };
     if token.is_expired() {
         let flash = html::Flash::danger(format!(
-            "API token '{}' has expired; create a new access key instead of rotating it.",
+            "API token '{}' has expired; create a new API token instead of rotating it.",
             token.name
         ));
         return Redirect::to(&flash.redirect("/settings/api-tokens")).into_response();
@@ -331,7 +331,7 @@ pub async fn rotate_form(State(state): State<WebState>, Path(token_id): Path<Str
 {head}
 {detail}
 <dl class="token-meta" style="display: grid; grid-template-columns: 140px 1fr; gap: 8px; font-size: 13px;">
-    <dt class="muted">Access Key ID</dt>
+    <dt class="muted">Token ID</dt>
     <dd class="mono">{id}</dd>
     <dt class="muted">Created</dt>
     <dd class="mono">{created}</dd>
@@ -364,7 +364,7 @@ pub async fn rotate_form(State(state): State<WebState>, Path(token_id): Path<Str
         name = html::escape(&token.name),
     );
     Html(html::layout(
-        "Rotate access key",
+        "Rotate API token",
         "api-tokens",
         html::Flash::default(),
         &body,
@@ -386,7 +386,7 @@ pub async fn rotate_token(State(state): State<WebState>, Path(token_id): Path<St
         }) {
             log::warn!("API token rotation was not journalled: {error}");
             warning = Some(format!(
-                "the access key was rotated, but the journal entry could not be recorded: {error}"
+                "the API token was rotated, but the journal entry could not be recorded: {error}"
             ));
         }
         Ok((token, secret, warning))
@@ -397,7 +397,7 @@ pub async fn rotate_token(State(state): State<WebState>, Path(token_id): Path<St
                 &state.workspace,
                 &token,
                 &secret,
-                "✓ Access Key Rotated Successfully",
+                "✓ API Token Rotated Successfully",
             );
             if let Some(warning) = warning {
                 body = format!("{}\n{body}", html::notice("warn", &warning));
@@ -469,7 +469,7 @@ fn render_body_with_form_values(
     let token_table = render_token_table(&tokens);
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("API tokens", "")]);
     let head = html::page_head(
-        "API Tokens & Security Credentials",
+        "API Tokens",
         "Manage programmatic API tokens and least-privilege bearer permission boundaries.",
         r#"<a class="btn" href="/signer">Signing Keys</a>"#,
     );
@@ -478,19 +478,19 @@ fn render_body_with_form_values(
         r#"{breadcrumb}
 {head}
 <div class="cards" style="margin-bottom: 20px;">
-    <div class="card"><div class="stat-label">Active Access Keys</div><div class="stat-value">{}</div><div class="stat-detail">Programmatic service credentials</div></div>
+    <div class="card"><div class="stat-label">Active API Tokens</div><div class="stat-value">{}</div><div class="stat-detail">Programmatic API tokens</div></div>
     <div class="card"><div class="stat-label">Permission Enforcement</div><div class="stat-value" style="color: var(--jade);">Scoped Grants</div><div class="stat-detail">Bearer tokens checked against a stored SHA-256 hash</div></div>
     <div class="card"><div class="stat-label">Cryptographic Storage</div><div class="stat-value" style="color: var(--cyan);">SHA-256</div><div class="stat-detail">Zero raw secrets in persistent store</div></div>
 </div>
 <div class="grid" style="grid-template-columns: minmax(300px, 1fr) minmax(420px, 2fr); gap: 20px;">
     <section class="panel" style="padding: 18px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;">
-        <h2 style="margin-top: 0; font-size: 16px;">Create Access Key</h2>
-        <div class="muted" style="font-size: 12px; margin-bottom: 14px;">Issue a new API credential with scoped capabilities for automation and CI/CD pipelines.</div>
+        <h2 style="margin-top: 0; font-size: 16px;">Create API token</h2>
+        <div class="muted" style="font-size: 12px; margin-bottom: 14px;">Issue a new API token with scoped capabilities for automation and CI/CD pipelines.</div>
         {creation_form}
     </section>
     <section class="panel" style="padding: 18px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;">
-        <h2 style="margin-top: 0; font-size: 16px;">Access Keys Inventory</h2>
-        <div class="muted" style="font-size: 12px; margin-bottom: 14px;">Existing access credentials authorized for protected workspace API endpoints.</div>
+        <h2 style="margin-top: 0; font-size: 16px;">API Tokens Inventory</h2>
+        <div class="muted" style="font-size: 12px; margin-bottom: 14px;">Existing API tokens authorized for protected workspace API endpoints.</div>
         {token_table}
     </section>
 </div>"#,
@@ -513,13 +513,13 @@ fn render_with_token_secret(
     let token_table = match workspace.list_api_tokens() {
         Ok(tokens) => render_token_table(&tokens),
         Err(error) => format!(
-            r#"<div class="notice warn">The access key inventory could not be read, so the other credentials are not listed here: {}</div>"#,
+            r#"<div class="notice warn">The API token inventory could not be read, so the other tokens are not listed here: {}</div>"#,
             html::escape(&error.to_string())
         ),
     };
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("API tokens", "")]);
     let head = html::page_head(
-        "API Tokens & Security Credentials",
+        "API Tokens",
         "Manage programmatic API tokens and least-privilege bearer permission boundaries.",
         r#"<a class="btn" href="/signer">Signing Keys</a>"#,
     );
@@ -532,20 +532,20 @@ fn render_with_token_secret(
         <span class="badge running" style="font-size: 12px;">{heading}</span>
         <span class="muted mono" style="font-size: 12px;">{id}</span>
     </div>
-    <p style="font-size: 13px; color: #fff; margin: 6px 0 12px 0;">This is the only time your secret access token can be viewed or downloaded. You cannot recover it later.</p>
+    <p style="font-size: 13px; color: #fff; margin: 6px 0 12px 0;">This is the only time your API token secret can be viewed or downloaded. You cannot recover it later.</p>
     <div style="display: flex; align-items: center; gap: 12px; background: rgba(0,0,0,0.4); padding: 12px 16px; border-radius: 6px; border: 1px solid var(--line); flex-wrap: wrap;">
         <code id="new-token-secret" class="mono" style="font-size: 14px; font-weight: 600; color: var(--jade); word-break: break-all;">{secret}</code>
-        <button type="button" class="btn small primary" data-copy-target="new-token-secret">Copy Secret Key</button>
+        <button type="button" class="btn small primary" data-copy-target="new-token-secret">Copy secret</button>
     </div>
     <div class="notice warn" style="margin-top: 12px; font-size: 12px;"><strong>Security Best Practice:</strong> Treat this token like a root password. Never commit secrets to public version control or insecure logs.</div>
 </div>
 <div class="grid" style="grid-template-columns: minmax(300px, 1fr) minmax(420px, 2fr); gap: 20px;">
     <section class="panel" style="padding: 18px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;">
-        <h2 style="margin-top: 0; font-size: 16px;">Access Key Specifications</h2>
+        <h2 style="margin-top: 0; font-size: 16px;">API Token Specifications</h2>
         {details}
     </section>
     <section class="panel" style="padding: 18px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;">
-        <h2 style="margin-top: 0; font-size: 16px;">Access Keys Inventory</h2>
+        <h2 style="margin-top: 0; font-size: 16px;">API Tokens Inventory</h2>
         {token_table}
     </section>
 </div>"#,
@@ -582,7 +582,7 @@ fn render_token_details(token: &crate::wallet::ApiToken) -> String {
 
     format!(
         r#"<dl class="token-meta" style="display: grid; grid-template-columns: 100px 1fr; gap: 8px; font-size: 13px;">
-    <dt class="muted">Access Key ID</dt>
+    <dt class="muted">Token ID</dt>
     <dd><code class="mono" style="color: var(--cyan);">{id_display}</code></dd>
     
     <dt class="muted">Token Name</dt>
@@ -621,9 +621,9 @@ fn create_token_form(values: Option<FormValues>) -> String {
     format!(
         r#"<form method="post" action="/settings/api-tokens/create" class="filters" style="display: flex; flex-direction: column; gap: 14px;">
     <div class="form-group">
-        <label for="token-name" style="font-weight: 600; font-size: 13px; display: block; margin-bottom: 4px;">Access Key Name</label>
+        <label for="token-name" style="font-weight: 600; font-size: 13px; display: block; margin-bottom: 4px;">Token name</label>
         <input type="text" id="token-name" name="name" value="{name}" placeholder="e.g. CI-CD-Deployer or Hermes-Autonomic" required style="width: 100%;">
-        <div class="muted" style="font-size: 11px; margin-top: 4px;">Shown in the access key inventory, confirmation pages and audit journal.</div>
+        <div class="muted" style="font-size: 11px; margin-top: 4px;">Shown in the API token inventory, confirmation pages and audit journal.</div>
     </div>
 
     <div class="form-group">
@@ -650,7 +650,7 @@ fn create_token_form(values: Option<FormValues>) -> String {
         </fieldset>
     </div>
 
-    <button type="submit" class="btn primary" style="align-self: flex-start; margin-top: 4px;">+ Create Access Key</button>
+    <button type="submit" class="btn primary" style="align-self: flex-start; margin-top: 4px;">+ Create API token</button>
 </form>"#,
         name = html::escape(&name),
         expires_days = html::escape(&expires_days),
@@ -663,10 +663,10 @@ fn create_token_form(values: Option<FormValues>) -> String {
 fn render_token_table(tokens: &[crate::wallet::ApiToken]) -> String {
     if tokens.is_empty() {
         return html::empty_state(
-            "No access keys yet",
-            "No access keys have been generated yet. Create one above to let a program \
+            "No API tokens yet",
+            "No API tokens have been generated yet. Create one above to let a program \
              authenticate against this workspace.",
-            r##"<a class="btn primary" href="#token-name">Create an access key</a>"##,
+            r##"<a class="btn primary" href="#token-name">Create an API token</a>"##,
         );
     }
 
@@ -722,8 +722,8 @@ fn render_token_table(tokens: &[crate::wallet::ApiToken]) -> String {
 
     html::table(
         &[
-            "Key Name",
-            "Access Key ID",
+            "Token Name",
+            "Token ID",
             "Created",
             "Expires",
             "Grants",

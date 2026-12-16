@@ -201,6 +201,16 @@ Nothing in them is open work.
 * **One web test pins it**: the tool answers with the scripted inventory and
   audit row, refuses arguments, hides from and refuses a confined credential.
 
+### Closed in the three hundred and seventy-sixth round
+
+* **The API token page still called its credentials access keys.** Navigation,
+  CLI output and API tool descriptions say API token, while the page's
+  headings, form, table, empty state and confirmation messages said access key.
+  They now consistently say API token; the workspace tool description and
+  refusal text match, and the page title drops Security Credentials.
+* **One web test pins it**: the API token page test rejects access-key wording
+  and asserts the renamed headings, empty state and creation controls.
+
 ### Closed in the three hundred and seventy-first round
 
 * **The CLI could not create an API token with an expiry.** --create-api-token
