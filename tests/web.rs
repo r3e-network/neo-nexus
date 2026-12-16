@@ -14155,11 +14155,11 @@ fn a_stored_skill_whose_argument_no_longer_fits_is_refused_at_review() {
     );
 }
 
-/// A rejected proposal keeps its name, and nothing deletes a procedure, so a
-/// name is never free again. The refusal used to tell the agent to ask the
-/// operator to reject the one that exists — advice that cannot be followed
-/// even once, and that would have an agent ask for the same thing on every
-/// retry.
+/// A rejected proposal keeps its name until an operator deletes it, so
+/// rejecting is not a way to free a name. The refusal used to tell the agent
+/// to ask the operator to reject the one that exists — advice that cannot be
+/// followed even once, and that would have an agent ask for the same thing on
+/// every retry.
 #[test]
 fn a_name_a_rejected_procedure_holds_is_not_freed_by_rejecting_it() {
     let (server, node_a, _node_b, secret) = two_instances_and_an_agent_token_for_the_first();

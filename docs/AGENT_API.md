@@ -681,11 +681,13 @@ Nous Hermes AI Copilot Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for au
     operator enables one, so a tool removed in a later build surfaces at
     review rather than at execution
   - Journal kinds: `agent-skill-proposed`, `agent-skill-enabled`,
-    `agent-skill-disabled`, `agent-skill-rejected`, `agent-skill-used`.
-    `use_count` and `helped_count` are what the agent reported, and are only
-    counted while the skill is enabled
+    `agent-skill-disabled`, `agent-skill-rejected`, `agent-skill-deleted`,
+    `agent-skill-used`. `use_count` and `helped_count` are what the agent
+    reported, and are only counted while the skill is enabled
   - An operator can also write one on the instance page, held to the same
-    rules and journalled as `operator-skill-authored`; it lands `proposed`
+    rules and journalled as `operator-skill-authored`; it lands `proposed`.
+    Deleting a stored procedure from the instance or fleet skills page journals
+    `agent-skill-deleted`, discards its use counters and frees its name.
 
 ---
 

@@ -482,8 +482,8 @@ fn propose(state: &WebState, node: &NodeConfig, req: &McpRequest, confined: bool
             )
         }
         // Rejecting the stored one does not free the name: a rejected
-        // procedure stays on record and nothing deletes one, so advising that
-        // sent an agent round a loop it could not finish.
+        // procedure stays on record until an operator deletes it, so advising
+        // rejection sent an agent round a loop it could not finish.
         Ok(HermesSkillSave::NameTaken { existing }) => invalid(
             req.id.as_ref(),
             &format!(

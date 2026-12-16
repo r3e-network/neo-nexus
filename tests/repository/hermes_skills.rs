@@ -139,6 +139,53 @@ fn a_second_skill_cannot_take_the_name_of_the_first() {
 }
 
 #[test]
+fn deleting_a_skill_removes_it_and_frees_its_name() {
+    let (_home, repository) = a_workspace();
+    let node = a_node(&repository, "skills-a", 27_100);
+    let other = a_node(&repository, "skills-b", 27_110);
+    repository
+        .save_hermes_skill(&a_skill(&node, "skill-1", "Read twice"))
+        .expect("save node skill");
+    repository
+        .save_hermes_skill(&a_skill(&other, "skill-other", "Read twice"))
+        .expect("save other node skill");
+
+    assert!(
+        repository
+            .delete_hermes_skill(&node, "skill-1")
+            .expect("delete"),
+        "the stored skill is removed"
+    );
+    assert!(
+        repository
+            .load_hermes_skill(&node, "skill-1")
+            .expect("load")
+            .is_none(),
+        "the deleted skill is gone"
+    );
+    assert!(
+        !repository
+            .delete_hermes_skill(&node, "skill-1")
+            .expect("second delete"),
+        "deleting a missing skill changes nothing"
+    );
+    assert!(
+        repository
+            .load_hermes_skill(&other, "skill-other")
+            .expect("load other")
+            .is_some(),
+        "another node's skill is untouched"
+    );
+    assert_eq!(
+        repository
+            .save_hermes_skill(&a_skill(&node, "skill-2", "Read twice"))
+            .expect("reuse name"),
+        HermesSkillSave::Saved,
+        "deleting the old procedure frees its name"
+    );
+}
+
+#[test]
 fn only_an_enabled_skill_counts_as_used() {
     let (_home, repository) = a_workspace();
     let node = a_node(&repository, "skills-a", 27_100);
