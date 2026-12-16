@@ -231,6 +231,16 @@ Nothing in them is open work.
 * **One web test pins it**: three out-of-range watchdog forms are refused with
   their field errors and leave the stored policy unchanged.
 
+### Closed in the three hundred and seventy-ninth round
+
+* **A wallet validation with warnings wore the clean pass badge.** The dry-run
+  validation panel showed the green Passed badge whenever no check failed, even
+  when warning checks were listed beside it. It now shows Passed with warnings
+  when warning_count is above zero while keeping the warning and failed counts
+  visible.
+* **One web test pins it**: a version-2.0 NEP-6 wallet with a schema warning
+  renders the warning badge instead of a clean pass.
+
 ### Closed in the three hundred and seventy-first round
 
 * **The CLI could not create an API token with an expiry.** --create-api-token
@@ -979,20 +989,3 @@ Nothing in them is open work.
   refused with -32602, and a confined credential sees neither the tool nor a
   permitted call. Dropping the fields, the error propagation or the
   confinement guard, the assertions fail.
-### Closed in the three hundred and first round
-
-* **An agent could not read workspace-level alert delivery.** Alert scope
-  and retry evidence were available only for the selected node, so a copilot
-  could not say whether workspace alert delivery was enabled, which key
-  event kinds it covered or whether anything was queued, cooling down or
-  failing. `get_workspace_alert_status` now returns the workspace alert
-  report (scope, minimum severity, kind coverage, queue and retry counts,
-  cooldown, recent outcomes and summary), still without destinations,
-  response bodies or raw messages; a confined credential is neither offered
-  nor allowed to call it.
-* **One web test pins it**: a wide agent reads the report for a fresh
-  workspace and checks the disabled scope, kind coverage and empty queue and
-  outcomes, has extra arguments refused with -32602, and a confined
-  credential sees neither the tool nor a permitted call. Dropping the
-  report fields, the argument check or the confinement guard, the
-  assertions fail.

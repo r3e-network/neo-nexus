@@ -803,3 +803,20 @@ Nothing in this archive is open work; earlier closures stay in
   refused with -32602, and a confined credential sees neither the tool nor a
   permitted call. Dropping the fields, the confinement guard or the argument
   check, the assertions fail.
+### Closed in the three hundred and first round
+
+* **An agent could not read workspace-level alert delivery.** Alert scope
+  and retry evidence were available only for the selected node, so a copilot
+  could not say whether workspace alert delivery was enabled, which key
+  event kinds it covered or whether anything was queued, cooling down or
+  failing. `get_workspace_alert_status` now returns the workspace alert
+  report (scope, minimum severity, kind coverage, queue and retry counts,
+  cooldown, recent outcomes and summary), still without destinations,
+  response bodies or raw messages; a confined credential is neither offered
+  nor allowed to call it.
+* **One web test pins it**: a wide agent reads the report for a fresh
+  workspace and checks the disabled scope, kind coverage and empty queue and
+  outcomes, has extra arguments refused with -32602, and a confined
+  credential sees neither the tool nor a permitted call. Dropping the
+  report fields, the argument check or the confinement guard, the
+  assertions fail.

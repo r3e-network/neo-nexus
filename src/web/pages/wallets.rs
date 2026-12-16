@@ -307,10 +307,12 @@ fn render_validate_form(value: &str) -> String {
 fn render_validation_panel(preview: &WalletValidationPreview) -> String {
     match &preview.report {
         Ok(report) => {
-            let badge = if report.is_success() {
-                r#"<span class="badge running">Passed</span>"#
-            } else {
+            let badge = if !report.is_success() {
                 r#"<span class="badge error">Failed</span>"#
+            } else if report.warning_count > 0 {
+                r#"<span class="badge stopped">Passed with warnings</span>"#
+            } else {
+                r#"<span class="badge running">Passed</span>"#
             };
             let rows = report
                 .checks

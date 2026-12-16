@@ -23841,3 +23841,58 @@ fn out_of_range_watchdog_settings_are_refused_not_clamped() {
         );
     }
 }
+
+#[test]
+fn a_wallet_validation_with_warnings_is_not_reported_as_a_clean_pass() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let root = server.db_path.parent().expect("data dir");
+    let wallet_path = root.join("warning-wallet.nep6.json");
+    let wallet_json = serde_json::json!({
+        "name": "NeoNexus warning wallet",
+        "version": "2.0",
+        "scrypt": {
+            "n": 16384,
+            "r": 8,
+            "p": 8
+        },
+        "accounts": [
+            {
+                "address": "Nemocn5HwBYXiDarSFQ2nJnUC8gHTR2vC3",
+                "label": "validator-1",
+                "isDefault": true,
+                "lock": false,
+                "key": "6PYWB8m1bCnu5bQkRUKAwbZp2BHNvQ3BQRLbpLdTuizpyLkQPSZbtZfoxx",
+                "contract": {
+                    "script": "0c21036dc4bf8f0405dcf5d12a38487b359cb4bd693357a387d74fc438ffc7757948b04156e7b327",
+                    "parameters": [],
+                    "deployed": false
+                }
+            }
+        ]
+    });
+    std::fs::write(
+        &wallet_path,
+        serde_json::to_string_pretty(&wallet_json).expect("json"),
+    )
+    .expect("write wallet");
+    let encoded_path = html::urlencoding_lite(&wallet_path.to_string_lossy());
+    let response = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/wallets/validate"),
+        &format!("file_path={encoded_path}"),
+    );
+    assert_eq!(response.status(), 200);
+    let body = response.into_string().expect("html");
+    assert!(
+        body.contains(r#"<span class="badge stopped">Passed with warnings</span>"#),
+        "a validation with warnings must not wear the clean pass badge: {body}"
+    );
+    assert!(
+        body.contains("warnings: 1"),
+        "the warning count must stay visible: {body}"
+    );
+}

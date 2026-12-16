@@ -961,11 +961,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and caller inventory with labels and its newest 50 audit entries (action,
   outcome, tx id, origin, reason, detail), refuses arguments, leaks no secret or
   credential, and is hidden from and refused to a confined credential.
-- **The API token page called its tokens access keys.** Navigation, CLI output
-  and API tool descriptions say API token; the page's headings, form, table,
-  empty state and confirmation messages now say API token too.
+- **The API token page called its tokens access keys.** Navigation, CLI and
+  API tool descriptions say API token; the page's copy now says API token too.
 - **RPC health interval and observation budget values are refused, not clamped.** Out-of-range saves keep the stored policy and show the reason under the field.
 - **Watchdog restart bounds are refused, not clamped.** More than 20 attempts, a base delay under 1s or a cap below the base now fail with the reason under the owning field and keep the stored policy; the form states the bounds, and one web test pins three cases.
+- **A wallet validation with warnings wore the clean pass badge.** The dry-run validation badge now says Passed with warnings whenever warning_count is above zero; one web test pins a version-2.0 wallet with a warning.
 
 ### Removed
 
