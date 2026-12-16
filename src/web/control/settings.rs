@@ -187,7 +187,11 @@ pub async fn save_density(
     Form(input): Form<DensityForm>,
 ) -> Response {
     let outcome = (|| -> anyhow::Result<String> {
-        let density = DensityMode::from_str(&input.ui_density);
+        let density = match input.ui_density.trim().to_ascii_lowercase().as_str() {
+            "comfortable" => DensityMode::Comfortable,
+            "compact" => DensityMode::Compact,
+            _ => anyhow::bail!("Choose comfortable or compact UI density."),
+        };
         state.commands.save_app_ui_density(density.as_str())?;
         Ok(format!("UI density saved — {density}"))
     })();

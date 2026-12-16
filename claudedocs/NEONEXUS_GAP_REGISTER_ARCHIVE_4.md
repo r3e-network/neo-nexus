@@ -835,3 +835,17 @@ Nothing in this archive is open work; earlier closures stay in
   refused with -32602, and a confined credential sees neither the tool nor a
   permitted call. Dropping the fields, the error propagation or the
   confinement guard, the assertions fail.
+### Closed in the three hundred and third round
+
+* **A workspace alert report called a node-scoped policy enabled.** With the
+  alert route narrowed to named nodes, `alert_status::report(repo, None)`
+  read `enabled: true`, marked every key event kind covered and said they
+  were all included even though workspace events are not routed by such a
+  policy; only the scope text hinted otherwise. `selected` now treats a
+  workspace event as outside a node-scoped route and the scope text is
+  chosen first, so the workspace report reports disabled and uncovered while
+  listed nodes stay enabled and other nodes stay out of scope.
+* **One unit test pins it**: a policy narrowed to node a reports disabled,
+  uncovered and the named scope message at workspace level, enabled and
+  covered for a, and disabled with the out-of-scope message for b. Reverting
+  the guard or the branch order fails the assertions.

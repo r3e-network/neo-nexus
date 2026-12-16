@@ -24017,3 +24017,49 @@ fn an_operator_can_delete_a_stored_agent_skill() {
         "a second delete must say the skill is gone: {page}"
     );
 }
+
+#[test]
+fn an_unknown_density_choice_is_refused_without_changing_the_preference() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let saved = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/settings/density"),
+        "ui_density=comfortable",
+    );
+    assert_eq!(saved.status(), 303);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    assert_eq!(
+        repository
+            .load_app_ui_density()
+            .expect("density")
+            .as_deref(),
+        Some("comfortable")
+    );
+    let invalid = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/settings/density"),
+        "ui_density=cozy",
+    );
+    assert_eq!(invalid.status(), 303);
+    let location = invalid.header("location").unwrap_or_default().to_string();
+    let page = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("flash page");
+    assert!(
+        page.contains("Choose comfortable or compact UI density."),
+        "an unknown density must be refused: {page}"
+    );
+    assert_eq!(
+        repository
+            .load_app_ui_density()
+            .expect("density")
+            .as_deref(),
+        Some("comfortable"),
+        "a refused density must not replace the stored preference"
+    );
+}

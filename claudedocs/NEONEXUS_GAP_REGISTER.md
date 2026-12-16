@@ -261,6 +261,15 @@ Nothing in them is open work.
 * **Existing web test pins the private-node path**: the guarded route handoff
   still creates and switches a route for a private node with no managed lab.
 
+### Closed in the three hundred and eighty-third round
+
+* **An unknown UI density choice was silently saved as comfortable.** The
+  settings density handler mapped every non-compact value to comfortable; it
+  now accepts only comfortable or compact, refuses anything else with a message
+  and leaves the stored preference unchanged.
+* **One web test pins it**: cozy is refused and the stored comfortable value
+  stays in place.
+
 ### Closed in the three hundred and seventy-first round
 
 * **The CLI could not create an API token with an expiry.** --create-api-token
@@ -980,17 +989,3 @@ Nothing in them is open work.
   summary counts, extra arguments are refused with -32602, and a confined
   credential sees neither the tool nor a permitted call. Dropping the
   freshness rule, fields or confinement guard fails the assertions.
-### Closed in the three hundred and third round
-
-* **A workspace alert report called a node-scoped policy enabled.** With the
-  alert route narrowed to named nodes, `alert_status::report(repo, None)`
-  read `enabled: true`, marked every key event kind covered and said they
-  were all included even though workspace events are not routed by such a
-  policy; only the scope text hinted otherwise. `selected` now treats a
-  workspace event as outside a node-scoped route and the scope text is
-  chosen first, so the workspace report reports disabled and uncovered while
-  listed nodes stay enabled and other nodes stay out of scope.
-* **One unit test pins it**: a policy narrowed to node a reports disabled,
-  uncovered and the named scope message at workspace level, enabled and
-  covered for a, and disabled with the out-of-scope message for b. Reverting
-  the guard or the branch order fails the assertions.
