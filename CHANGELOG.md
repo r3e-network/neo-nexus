@@ -964,8 +964,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The API token page called its tokens access keys.** Navigation, CLI output
   and API tool descriptions say API token; the page's headings, form, table,
   empty state and confirmation messages now say API token too.
-- **RPC health interval and observation budget values are refused, not clamped.**
-  Out-of-range saves keep the stored policy and show the reason under the field.
+- **RPC health interval and observation budget values are refused, not clamped.** Out-of-range saves keep the stored policy and show the reason under the field.
+- **Watchdog restart bounds are refused, not clamped.** More than 20 attempts, a base delay under 1s or a cap below the base now fail with the reason under the owning field and keep the stored policy; the form states the bounds, and one web test pins three cases.
 
 ### Removed
 

@@ -286,6 +286,7 @@ fn watchdog_form(
     format!(
         r#"<h2>Watchdog restarts</h2>
 <p class="muted">{describe}</p>
+<p class="muted">At most {max_attempts} restart attempts; base delay at least {min_base}s and max delay at least the base delay.</p>
 {summary}
 <form class="filters" method="post" action="/settings/watchdog">
 {enabled}
@@ -296,6 +297,8 @@ fn watchdog_form(
 <button type="submit">Save</button>
 </form>"#,
         describe = html::escape(&policy.describe()),
+        max_attempts = RestartPolicy::MAX_RESTART_ATTEMPTS,
+        min_base = RestartPolicy::MIN_BASE_DELAY_SECONDS,
         summary = summary,
         enabled = html::ChoiceField {
             id: Some("watchdog-enabled"),

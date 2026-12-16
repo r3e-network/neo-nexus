@@ -221,6 +221,16 @@ Nothing in them is open work.
 * **One web test pins it**: five out-of-range forms are refused with their field
   error and leave the stored policy and budget unchanged.
 
+### Closed in the three hundred and seventy-eighth round
+
+* **Watchdog restart bounds were silently clamped.** Attempts above 20, a base
+  delay under one second and a cap smaller than the base were rewritten on save
+  without an error, though the form now states the bounds. Out-of-range saves
+  now keep the stored policy and put the domain reason under the owning field;
+  `max delay` is matched before `base delay` so a cap error lands on the cap.
+* **One web test pins it**: three out-of-range watchdog forms are refused with
+  their field errors and leave the stored policy unchanged.
+
 ### Closed in the three hundred and seventy-first round
 
 * **The CLI could not create an API token with an expiry.** --create-api-token

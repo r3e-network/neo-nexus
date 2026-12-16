@@ -23791,3 +23791,53 @@ fn out_of_range_monitor_settings_are_refused_not_clamped() {
         );
     }
 }
+
+#[test]
+fn out_of_range_watchdog_settings_are_refused_not_clamped() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repository = Repository::open(&server.db_path).expect("workspace");
+    let initial_policy = repository.load_watchdog_policy().expect("policy");
+    let page = get_page(&http, &session, &format!("{base}/settings"))
+        .into_string()
+        .expect("settings page");
+    assert!(
+        page.contains("At most 20 restart attempts; base delay at least 1s"),
+        "the watchdog form must state the accepted bounds: {page}"
+    );
+    let cases = [
+        (
+            "enabled=Enabled&max_restart_attempts=21&base_delay_seconds=3&max_delay_seconds=90",
+            "Watchdog max attempts must be at most 20",
+            "f-max_restart_attempts-error",
+        ),
+        (
+            "enabled=Enabled&max_restart_attempts=5&base_delay_seconds=0&max_delay_seconds=90",
+            "Watchdog base delay must be at least 1 second",
+            "f-base_delay_seconds-error",
+        ),
+        (
+            "enabled=Enabled&max_restart_attempts=5&base_delay_seconds=30&max_delay_seconds=10",
+            "Watchdog max delay must be at least the base delay",
+            "f-max_delay_seconds-error",
+        ),
+    ];
+    for (form, expected, field_id) in cases {
+        let response = post_form_as(&http, &session, &format!("{base}/settings/watchdog"), form);
+        assert_eq!(response.status(), 200, "a refused save renders the form");
+        let body = response.into_string().expect("refused settings page");
+        assert!(body.contains(expected), "{form}: {body}");
+        assert_eq!(
+            body.matches(&format!("id=\"{field_id}\"")).count(),
+            1,
+            "{form}: the reason must sit under its own field: {body}"
+        );
+        assert_eq!(
+            repository.load_watchdog_policy().expect("policy"),
+            initial_policy,
+            "{form}: a refused save must not clamp or store the policy"
+        );
+    }
+}

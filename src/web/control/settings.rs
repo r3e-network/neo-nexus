@@ -213,14 +213,18 @@ pub async fn save_watchdog(
             Some(value) if value.eq_ignore_ascii_case("false") => false,
             Some(value) => anyhow::bail!("invalid jitter value: {value}"),
         };
-        let policy = RestartPolicy::with_enabled(
-            settings::choice_is_enabled(&input.enabled),
-            u32::try_from(attempts).map_err(|_| anyhow::anyhow!("max attempts is out of range"))?,
-            Duration::from_secs(base),
-            Duration::from_secs(cap),
-        )
-        .with_jitter(jitter)
-        .normalized();
+        let policy = RestartPolicy {
+            enabled: settings::choice_is_enabled(&input.enabled),
+            max_restart_attempts: u32::try_from(attempts)
+                .map_err(|_| anyhow::anyhow!("max attempts is out of range"))?,
+            base_delay: Duration::from_secs(base),
+            max_delay: Duration::from_secs(cap),
+            jitter_enabled: jitter,
+        };
+        if let Some(problem) = policy.validation_message() {
+            anyhow::bail!("{problem}");
+        }
+        let policy = policy.normalized();
         let mut message = format!("watchdog policy saved — {}", policy.describe());
         state.commands.save_watchdog_policy(policy)?;
         if let Some(note) = journal_policy(&state, EventKind::WatchdogPolicyUpdated, &message) {
@@ -411,10 +415,10 @@ fn watchdog_field_for(error: &anyhow::Error) -> &'static str {
     let message = error.to_string();
     if message.contains("max attempts") {
         "max_restart_attempts"
-    } else if message.contains("base delay") {
-        "base_delay_seconds"
     } else if message.contains("max delay") {
         "max_delay_seconds"
+    } else if message.contains("base delay") {
+        "base_delay_seconds"
     } else if message.contains("jitter") {
         "jitter_enabled"
     } else {

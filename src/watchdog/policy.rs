@@ -39,6 +39,9 @@ pub struct RestartPolicy {
 }
 
 impl RestartPolicy {
+    pub const MAX_RESTART_ATTEMPTS: u32 = 20;
+    pub const MIN_BASE_DELAY_SECONDS: u64 = 1;
+
     pub fn new(max_restart_attempts: u32, base_delay: Duration, max_delay: Duration) -> Self {
         Self::with_enabled(true, max_restart_attempts, base_delay, max_delay)
     }
@@ -67,14 +70,31 @@ impl RestartPolicy {
         .normalized()
     }
 
+    /// Why an operator's values cannot be stored as written, before they are
+    /// clamped to the persisted bounds.
+    pub fn validation_message(&self) -> Option<&'static str> {
+        if self.max_restart_attempts > Self::MAX_RESTART_ATTEMPTS {
+            return Some("Watchdog max attempts must be at most 20");
+        }
+        if self.base_delay < Duration::from_secs(Self::MIN_BASE_DELAY_SECONDS) {
+            return Some("Watchdog base delay must be at least 1 second");
+        }
+        if self.max_delay < self.base_delay {
+            return Some("Watchdog max delay must be at least the base delay");
+        }
+        None
+    }
+
     /// Preserve the persisted policy bounds: at least one second of base delay,
     /// a cap no smaller than the base, and at most twenty restart attempts.
     pub fn normalized(self) -> Self {
-        let base_delay = self.base_delay.max(Duration::from_secs(1));
+        let base_delay = self
+            .base_delay
+            .max(Duration::from_secs(Self::MIN_BASE_DELAY_SECONDS));
         let max_delay = self.max_delay.max(base_delay);
         Self {
             enabled: self.enabled,
-            max_restart_attempts: self.max_restart_attempts.min(20),
+            max_restart_attempts: self.max_restart_attempts.min(Self::MAX_RESTART_ATTEMPTS),
             base_delay,
             max_delay,
             jitter_enabled: self.jitter_enabled,
