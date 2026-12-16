@@ -18,7 +18,7 @@ pub use panels::{key_actions, key_chain_identity};
 use crate::web::html;
 
 use super::{tabs, SignerTab};
-use model::AUDIT_ROWS;
+pub(crate) use model::AUDIT_ROWS;
 use panels::{key_table, new_key_form, overview_panel, page_head};
 
 /// The one-time caller token notice, shared by the ordinary page and the

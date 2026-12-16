@@ -987,3 +987,11 @@ source-quality gate enforces. Newer unreleased fixes stay in
   (omitted stays permanent), sharing the console's expiry parser; an invalid
   value refuses before any token is stored.
 
+
+- **An agent reading a node configuration is told where its chain lives.**
+  `get_node_config` listed ports, storage engine and binary path but not the
+  chain data directory, so a copilot planning a snapshot or backup had no way
+  to know whether a Neo X `--datadir` or an external config file moved the data.
+  The answer now carries `data_directory` and `data_directory_known`; a confined
+  credential learns whether the path is known without receiving any host path.
+

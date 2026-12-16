@@ -232,12 +232,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **An agent reading a node configuration is told where its chain lives.**
-  `get_node_config` listed ports, storage engine and binary path but not the
-  chain data directory, so a copilot planning a snapshot or backup had no way
-  to know whether a Neo X `--datadir` or an external config file moved the data.
-  The answer now carries `data_directory` and `data_directory_known`; a confined
-  credential learns whether the path is known without receiving any host path.
 - **A historical backfill diagnostic now names why its snapshot could not be
   read.** The diagnostic folded `snapshot` into `None`, so a shared cache path
   that was not a regular file, an unreadable cache or a mismatched target all
@@ -965,6 +959,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Unknown monitor checkbox filters were silently ignored.** A `high_cpu` or
   `high_memory` value outside the accepted on/off spellings read as unchecked
   and listed unfiltered processes; both now warn and list no process.
+- **An agent could not read the signer audit trail.** `get_signer_profiles`
+  showed backends, not the keys, callers or recent signing decisions the console
+  shows. Workspace-only `get_signer_audit` now returns the signer service's key
+  and caller inventory with labels and its newest 50 audit entries (action,
+  outcome, tx id, origin, reason, detail), refuses arguments, leaks no secret or
+  credential, and is hidden from and refused to a confined credential.
 
 ### Removed
 

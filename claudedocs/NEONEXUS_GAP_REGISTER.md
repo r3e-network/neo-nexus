@@ -190,6 +190,17 @@ Nothing in them is open work.
 * **One web test pins it**: high_cpu=maybe and high_memory=2 both warn, while
   written on/off values do not.
 
+### Closed in the three hundred and seventy-fifth round
+
+* **An agent could not read the signer audit trail.** get_signer_profiles only
+  listed backend profiles, so a copilot could not see keys, callers or recent
+  signing outcomes. Workspace-only get_signer_audit now returns the service's
+  key and caller inventory with labels plus its newest 50 audit entries with
+  action, outcome, tx id, origin, reason and detail; arguments are refused and
+  no secret, caller token or file path is returned.
+* **One web test pins it**: the tool answers with the scripted inventory and
+  audit row, refuses arguments, hides from and refuses a confined credential.
+
 ### Closed in the three hundred and seventy-first round
 
 * **The CLI could not create an API token with an expiry.** --create-api-token
@@ -972,18 +983,3 @@ Nothing in them is open work.
   refused with -32602, and a confined credential sees neither the tool nor a
   permitted call. Dropping the fields, the confinement guard or the argument
   check, the assertions fail.
-### Closed in the two hundred and ninety-ninth round
-
-* **An agent could not read the workspace readiness verdict.** Readiness
-  findings and resolution hints were exposed to scripts through
-  `GET /api/readiness` but not to Hermes, so a copilot could not say whether
-  the fleet was ready or which check blocked it. `get_fleet_readiness` now
-  returns the same payload (status, score, node counts, findings with
-  resolution hints and the checks of each node) computed from stored state
-  without changing anything; a confined credential is neither offered nor
-  allowed to call it.
-* **One web test pins it**: every field and the complete payload are compared
-  against the readiness endpoint builder for a workspace node, extra arguments
-  are refused with -32602, and a confined credential sees neither the tool nor
-  a permitted call. Dropping the payload parity, the argument check or the
-  confinement guard, the assertions fail.

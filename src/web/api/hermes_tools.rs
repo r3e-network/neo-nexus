@@ -415,6 +415,11 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
         tools.push(json!({
+            "name": "get_signer_audit",
+            "description": "Read the signer service's current key and caller inventory and its newest 50 audit entries with id, time, action, outcome, key and caller ids with labels, transaction id, origin, reason and detail. No private key material, token or file path is returned. Reading changes nothing. A confined credential is not offered it.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        }));
+        tools.push(json!({
             "name": "take_snapshot",
             "description": "Create a point-in-time safety backup of the whole workspace before upgrades or dangerous operations. At most 3 per hour, counted across the whole workspace journal, so an operator's own exports count too.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -4300,6 +4305,126 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
+        "get_signer_audit" => {
+            if confined {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "error": {
+                            "code": -32003,
+                            "message": format!(
+                                "This tool {}, so a credential confined to one instance cannot call it.",
+                                workspace_only_reason("get_signer_audit").unwrap_or(
+                                    "reads the signer service's keys, callers and audit record across the workspace"
+                                )
+                            )
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if !arguments.as_object().is_some_and(|value| value.is_empty()) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "error": { "code": -32602, "message": "This tool accepts no arguments" }
+                }))
+                .into_response();
+            }
+            let outcome = state
+                .custody()
+                .ask(crate::web::pages::signer::signer_inventory)
+                .await;
+            match outcome {
+                Ok(inventory) => {
+                    let keys: Vec<Value> = inventory
+                        .keys
+                        .iter()
+                        .map(|key| {
+                            json!({
+                                "key_id": key.key_id.clone(),
+                                "label": key.label.clone(),
+                                "network": key.network.clone(),
+                                "address": key.address.clone(),
+                                "signing_enabled": key.signing_enabled,
+                            })
+                        })
+                        .collect();
+                    let callers: Vec<Value> = inventory
+                        .callers
+                        .iter()
+                        .map(|caller| {
+                            json!({
+                                "id": caller.id.clone(),
+                                "label": caller.label.clone(),
+                                "auth_mode": caller.auth_mode.clone(),
+                                "disabled": caller.disabled,
+                            })
+                        })
+                        .collect();
+                    let audit: Vec<Value> = inventory
+                        .audit
+                        .iter()
+                        .map(|row| {
+                            let key_label = row
+                                .key_id
+                                .as_deref()
+                                .and_then(|id| inventory.keys.iter().find(|key| key.key_id == id))
+                                .map(|key| key.label.clone());
+                            let caller_label = row
+                                .caller_id
+                                .as_deref()
+                                .and_then(|id| {
+                                    inventory.callers.iter().find(|caller| caller.id == id)
+                                })
+                                .map(|caller| caller.label.clone());
+                            json!({
+                                "id": row.id,
+                                "recorded_at_unix": row.recorded_at_unix,
+                                "action": row.action.clone(),
+                                "outcome": row.outcome.clone(),
+                                "key_id": row.key_id.clone(),
+                                "key_label": key_label,
+                                "caller_id": row.caller_id.clone(),
+                                "caller_label": caller_label,
+                                "tx_id": row.tx_id.clone(),
+                                "origin": row.origin.clone(),
+                                "reason": row.reason.clone(),
+                                "detail": row.detail.clone(),
+                            })
+                        })
+                        .collect();
+                    let payload = json!({
+                        "row_limit": crate::web::pages::signer::SIGNER_AUDIT_ROWS,
+                        "key_count": keys.len(),
+                        "keys": keys,
+                        "caller_count": callers.len(),
+                        "callers": callers,
+                        "audit_count": audit.len(),
+                        "audit": audit,
+                    });
+                    let text =
+                        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req.id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        }
+                    }))
+                    .into_response()
+                }
+                Err(err) => read_failed(req.id.as_ref(), "the signer audit and inventory", &err),
+            }
+        }
         "get_monitoring_health" => {
             let workspace = state.workspace.clone();
             let repository = state.engine_state().repository;
@@ -4510,6 +4635,9 @@ fn workspace_only_reason(tool: &str) -> Option<&'static str> {
         "get_workspace_logs" => "lists every node log file state in the workspace",
         "get_runtime_catalog_profiles" => "lists every runtime catalog profile in the workspace",
         "get_workspace_access_keys" => "lists every API access key in the workspace",
+        "get_signer_audit" => {
+            "reads the signer service's keys, callers and audit record across the workspace"
+        }
         "get_host_health" => "reads this host's CPU, memory, process and watchdog state",
         _ => return None,
     })

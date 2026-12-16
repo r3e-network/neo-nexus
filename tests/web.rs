@@ -23617,3 +23617,104 @@ fn unknown_monitor_checkbox_filters_are_reported() {
         "accepted checkbox values must not warn: {accepted}"
     );
 }
+
+#[test]
+fn an_agent_can_read_signer_audit_and_inventory() {
+    let stub = StubService::start();
+    stub.on(
+        "GET /signer/api/v1/keys",
+        200,
+        &format!(r#"{{"allowed":true,"keys":[{KEY_ROW}]}}"#),
+    )
+    .on(
+        "GET /signer/api/v1/callers",
+        200,
+        &format!(r#"{{"allowed":true,"callers":[{CALLER_ROW}]}}"#),
+    )
+    .on(
+        "GET /signer/api/v1/audit",
+        200,
+        r#"{"allowed":true,"entries":[{"id":7,"recorded_at_unix":1755000010,"action":"sign.transaction","outcome":"allowed","caller_id":"caller-9f31e45fceea167a5a36dedd4bea2543","key_id":"key-8f14e45fceea167a5a36dedd4bea2543","tx_id":"0xabc","reason":null,"detail":"signed transaction","origin":null}]}"#,
+    );
+    let server = spawn_custody_server(&stub);
+    let http = agent();
+    let base = &server.base_url;
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node_id = create_node(&server.db_path, "Signer Audit Node", 33111);
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(
+        &node_id,
+    ))
+    .expect("enrol the agent");
+    let wide_secret = repo
+        .create_api_token("signer-audit-view", vec![TokenPermission::AdminAll], None)
+        .expect("wide key")
+        .1;
+    let confined_secret = repo
+        .create_api_token(
+            "agent-signer-audit-view",
+            vec![TokenPermission::HermesAgent(node_id.clone())],
+            None,
+        )
+        .expect("confined key")
+        .1;
+    let call = |token: &str, id: u32, arguments: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"get_signer_audit","arguments":{arguments}}}}}"#
+        );
+        mcp_call(&http, base, &node_id, token, &body)
+    };
+    let (status, body) = call(&wide_secret, 1, "{}");
+    assert_eq!(status, 200, "{body}");
+    let envelope: serde_json::Value = serde_json::from_str(&body).expect("json envelope");
+    let payload = &envelope["result"]["structuredContent"];
+    assert_eq!(payload["row_limit"], 50, "{payload}");
+    assert_eq!(payload["key_count"], 1, "{payload}");
+    assert_eq!(payload["caller_count"], 1, "{payload}");
+    assert_eq!(payload["audit_count"], 1, "{payload}");
+    assert_eq!(payload["keys"][0]["key_id"], KEY_ID, "{payload}");
+    assert_eq!(payload["keys"][0]["label"], "treasury", "{payload}");
+    assert_eq!(payload["callers"][0]["id"], CALLER_ID, "{payload}");
+    assert_eq!(payload["callers"][0]["label"], "relayer", "{payload}");
+    let entry = &payload["audit"][0];
+    assert_eq!(entry["action"], "sign.transaction", "{entry}");
+    assert_eq!(entry["outcome"], "allowed", "{entry}");
+    assert_eq!(entry["key_label"], "treasury", "{entry}");
+    assert_eq!(entry["caller_label"], "relayer", "{entry}");
+    assert_eq!(entry["detail"], "signed transaction", "{entry}");
+    assert!(
+        !body.contains(ADMIN_CREDENTIAL),
+        "the signer admin credential must not leak: {body}"
+    );
+    let (status, refused_arguments) = call(&wide_secret, 2, r#"{"x":1}"#);
+    assert_eq!(status, 200, "{refused_arguments}");
+    assert!(refused_arguments.contains("-32602"), "{refused_arguments}");
+    let (status, wide_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &wide_secret,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{wide_list}");
+    assert!(wide_list.contains("get_signer_audit"), "{wide_list}");
+    let (status, confined_list) = mcp_call(
+        &http,
+        base,
+        &node_id,
+        &confined_secret,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
+    );
+    assert_eq!(status, 200, "{confined_list}");
+    assert!(
+        !confined_list.contains("get_signer_audit"),
+        "{confined_list}"
+    );
+    let (status, confined_call) = call(&confined_secret, 4, "{}");
+    assert_eq!(status, 403, "{confined_call}");
+    assert!(
+        confined_call.contains(
+            "reads the signer service's keys, callers and audit record across the workspace"
+        ),
+        "{confined_call}"
+    );
+}

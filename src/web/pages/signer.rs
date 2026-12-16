@@ -6,6 +6,7 @@ mod key;
 mod overview;
 
 pub(crate) use backends::removal_blocker;
+pub(crate) use overview::{inventory as signer_inventory, AUDIT_ROWS as SIGNER_AUDIT_ROWS};
 
 use axum::{
     extract::{Path, RawQuery, State},

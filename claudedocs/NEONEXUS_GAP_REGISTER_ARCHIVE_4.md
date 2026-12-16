@@ -771,3 +771,18 @@ Nothing in this archive is open work; earlier closures stay in
   incident count, has extra arguments refused with -32602, and a confined
   credential sees neither the tool nor a permitted call. Dropping the fields,
   the guard or the confinement guard, the assertions fail.
+### Closed in the two hundred and ninety-ninth round
+
+* **An agent could not read the workspace readiness verdict.** Readiness
+  findings and resolution hints were exposed to scripts through
+  `GET /api/readiness` but not to Hermes, so a copilot could not say whether
+  the fleet was ready or which check blocked it. `get_fleet_readiness` now
+  returns the same payload (status, score, node counts, findings with
+  resolution hints and the checks of each node) computed from stored state
+  without changing anything; a confined credential is neither offered nor
+  allowed to call it.
+* **One web test pins it**: every field and the complete payload are compared
+  against the readiness endpoint builder for a workspace node, extra arguments
+  are refused with -32602, and a confined credential sees neither the tool nor
+  a permitted call. Dropping the payload parity, the argument check or the
+  confinement guard, the assertions fail.
