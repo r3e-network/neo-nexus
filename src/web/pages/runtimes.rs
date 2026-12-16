@@ -158,6 +158,75 @@ pub async fn save_catalog(
     }
 }
 
+/// GET /runtimes/catalog/{id}/delete — the confirmation step.
+///
+/// Removing a catalogue forgets the trust anchor this workspace installs
+/// runtimes from; installed files and their records stay on disk. With
+/// scripting disabled a data-confirm prompt is no prompt at all, so removal
+/// gets a page that states what is forgotten and what remains.
+pub async fn delete_catalog_form(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+) -> Response {
+    let profiles = match state.workspace.list_runtime_catalog_profiles() {
+        Ok(profiles) => profiles,
+        Err(error) => {
+            let flash = html::Flash::danger(format!(
+                "The runtime catalogues could not be read ({error}), so {id} was not confirmed to exist and nothing was removed. Try again."
+            ));
+            return Redirect::to(&flash.redirect("/runtimes")).into_response();
+        }
+    };
+    let Some(profile) = profiles.into_iter().find(|profile| profile.id == id) else {
+        let flash = html::Flash::danger(format!("no runtime catalog profile with id {id}"));
+        return Redirect::to(&flash.redirect("/runtimes")).into_response();
+    };
+    let encoded = html::urlencoding_lite(&profile.id);
+    let body = format!(
+        r#"{breadcrumb}
+{head}
+{detail}
+<dl class="token-meta" style="display: grid; grid-template-columns: 110px 1fr; gap: 8px; font-size: 13px;">
+    <dt class="muted">Label</dt>
+    <dd>{label}</dd>
+    <dt class="muted">Id</dt>
+    <dd class="mono">{id}</dd>
+    <dt class="muted">Source</dt>
+    <dd class="mono">{source}</dd>
+    <dt class="muted">Status</dt>
+    <dd>{status}</dd>
+</dl>
+<form method="post" action="/runtimes/catalog/{encoded}/delete">
+<div class="form-actions">
+<button class="danger" type="submit">Remove catalogue</button>
+<a class="btn" href="/runtimes">Cancel</a>
+</div>
+</form>"#,
+        breadcrumb = html::breadcrumb(&[("Runtimes", "/runtimes"), ("Remove catalogue", "")]),
+        head = html::page_head(
+            &format!("Remove runtime catalogue {}?", profile.label),
+            "This forgets the catalogue record. Installed runtime files and installation records stay on disk.",
+            "",
+        ),
+        detail = html::notice(
+            "warn",
+            "After removal this workspace can no longer install runtime packages from this catalogue until it is registered again. Existing installations, upgrade holds and node bindings are not touched.",
+        ),
+        label = html::escape(&profile.label),
+        id = html::escape(&profile.id),
+        source = html::escape(&profile.source),
+        status = if profile.enabled { "enabled" } else { "disabled" },
+        encoded = encoded,
+    );
+    Html(html::layout(
+        "Remove runtime catalogue",
+        "runtimes",
+        html::Flash::default(),
+        &body,
+    ))
+    .into_response()
+}
+
 /// Remove a saved runtime catalogue profile from the workspace.
 pub async fn delete_catalog(State(state): State<WebState>, Path(id): Path<String>) -> Response {
     let flash = match state.commands.delete_runtime_catalog_profile(&id) {
@@ -1022,7 +1091,7 @@ fn profile_table(profiles: &[RuntimeCatalogProfile]) -> String {
         .iter()
         .map(|profile| {
             let remove = format!(
-                r#"<form method="post" action="/runtimes/catalog/{}/delete" data-confirm="Remove runtime catalog '{}'?" style="display:inline;"><button type="submit" class="btn small danger">Remove</button></form>"#,
+                r#"<a class="btn small danger" href="/runtimes/catalog/{}/delete" title="Remove runtime catalog {}">Remove</a>"#,
                 html::urlencoding_lite(&profile.id),
                 html::escape(&profile.label),
             );

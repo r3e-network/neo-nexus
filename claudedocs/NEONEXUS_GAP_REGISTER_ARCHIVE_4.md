@@ -849,3 +849,19 @@ Nothing in this archive is open work; earlier closures stay in
   uncovered and the named scope message at workspace level, enabled and
   covered for a, and disabled with the out-of-scope message for b. Reverting
   the guard or the branch order fails the assertions.
+### Closed in the three hundred and fourth round
+
+* **An agent could not read the federation monitor or peer probes.** Remote
+  NeoNexus servers and their latest probe records were visible only on the
+  Federation page, so a copilot could not say which peers were healthy,
+  stale or no longer polled, nor whether a stored reading still described a
+  configured peer. `get_federation_status` now returns the monitor policy
+  and every server with its probe reading, current flag, not-current reason
+  and summary counts, sharing the page freshness rule in
+  `RemoteFederationMonitorPolicy::probe_freshness_reason`; a confined
+  credential is neither offered nor allowed to call it.
+* **One web test pins it**: healthy, disabled, stale and never-probed peers
+  are reported with the expected current flags, reasons, probe fields and
+  summary counts, extra arguments are refused with -32602, and a confined
+  credential sees neither the tool nor a permitted call. Dropping the
+  freshness rule, fields or confinement guard fails the assertions.

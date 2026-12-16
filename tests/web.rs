@@ -10200,6 +10200,26 @@ fn node_network_update_role_plugin_return_to_and_catalog_delete_work() {
         last_bytes: None,
     })
     .expect("upsert catalog");
+    let confirm = get_page(
+        &http,
+        &session,
+        &format!("{base}/runtimes/catalog/cat-del-test/delete"),
+    )
+    .into_string()
+    .expect("confirmation page");
+    assert!(
+        confirm.contains("Remove runtime catalogue")
+            && confirm.contains("Temp catalog")
+            && confirm.contains(r#"action="/runtimes/catalog/cat-del-test/delete""#),
+        "removal must have a confirmation page naming the catalogue: {confirm}"
+    );
+    assert!(
+        !repo
+            .list_runtime_catalog_profiles()
+            .expect("list")
+            .is_empty(),
+        "the confirmation page must not delete the catalogue"
+    );
     let del_res = post_form_as(
         &http,
         &session,

@@ -953,12 +953,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `registry.example.invalid` placeholder, drops `?format=cli`, and renames the
   JSON `iam_signer_lease` field to `signer_binding`; one web test pins it.
 - **Unknown monitor checkbox filters were silently ignored.** A `high_cpu` or `high_memory` value outside the accepted on/off spellings read as unchecked and listed unfiltered processes; both now warn and list no process.
-- **An agent could not read the signer audit trail.** `get_signer_profiles`
-  showed backends, not the keys, callers or recent signing decisions the console
-  shows. Workspace-only `get_signer_audit` now returns the signer service's key
-  and caller inventory with labels and its newest 50 audit entries (action,
-  outcome, tx id, origin, reason, detail), refuses arguments, leaks no secret or
-  credential, and is hidden from and refused to a confined credential.
+- **An agent could not read the signer audit trail.** Workspace-only
+  `get_signer_audit` returns keys, callers and newest 50 audit entries with
+  labels; arguments are refused and confined credentials cannot call it.
 - **The API token page called its tokens access keys.** Navigation, CLI, API tool descriptions and the page copy now all say API token.
 - **RPC health interval and observation budget values are refused, not clamped.** Out-of-range saves keep the stored policy and show the reason under the field.
 - **Watchdog restart bounds are refused, not clamped.** More than 20 attempts, a base delay under 1s or a cap below the base now fail with the reason under the owning field and keep the stored policy; the form states the bounds, and one web test pins three cases.
@@ -966,6 +963,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A stored agent skill could not be deleted.** The fleet skills page and instance skill card now link to a confirmation page and POST that removes the procedure, journals agent-skill-deleted and returns to the right page; one web test pins the confirmation, deletion and repeated-delete refusal.
 - **A protected-route cache check no longer swallows a network lookup failure.** Validation derives the N3 magic from the lab membership it already read, so the clear-cache guard cannot be skipped by a failed lookup.
 - **An unknown UI density choice was silently saved as comfortable.** The density form now accepts only comfortable or compact, refuses anything else with a message and leaves the stored preference unchanged.
+- **Removing a runtime catalogue had no confirmation page.** The Remove
+  button relied on a script prompt; each catalogue now links to a page naming
+  its label, source and status, and only its POST removes it.
 
 ### Removed
 

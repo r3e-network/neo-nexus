@@ -267,7 +267,7 @@ pub fn build_router(state: WebState) -> Router {
         .route("/runtimes/catalog", post(pages::runtimes::save_catalog))
         .route(
             "/runtimes/catalog/{id}/delete",
-            post(pages::runtimes::delete_catalog),
+            get(pages::runtimes::delete_catalog_form).post(pages::runtimes::delete_catalog),
         )
         // Forgetting an installation record is destructive in the sense that
         // matters here — the workspace stops registering the package — so it is

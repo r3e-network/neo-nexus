@@ -270,6 +270,17 @@ Nothing in them is open work.
 * **One web test pins it**: cozy is refused and the stored comfortable value
   stays in place.
 
+### Closed in the three hundred and eighty-fourth round
+
+* **Removing a runtime catalogue had no confirmation page.** The catalogue row
+  removed the record directly through a data-confirm prompt, which does nothing
+  with scripting disabled. Each row now links to GET /runtimes/catalog/{id}/delete,
+  which names the label, id, source and status and states what stays on disk;
+  only its POST removes the profile, and a missing profile redirects with a
+  message naming the id.
+* **Existing web test pins it**: the catalogue delete test opens the confirmation
+  page, verifies the record still exists and then completes the POST removal.
+
 ### Closed in the three hundred and seventy-first round
 
 * **The CLI could not create an API token with an expiry.** --create-api-token
@@ -973,19 +984,3 @@ Nothing in them is open work.
   arguments are refused with -32602, and a confined credential sees neither
   the tool nor a permitted call. Dropping the fields, the shared
   classification or the confinement guard fails the assertions.
-### Closed in the three hundred and fourth round
-
-* **An agent could not read the federation monitor or peer probes.** Remote
-  NeoNexus servers and their latest probe records were visible only on the
-  Federation page, so a copilot could not say which peers were healthy,
-  stale or no longer polled, nor whether a stored reading still described a
-  configured peer. `get_federation_status` now returns the monitor policy
-  and every server with its probe reading, current flag, not-current reason
-  and summary counts, sharing the page freshness rule in
-  `RemoteFederationMonitorPolicy::probe_freshness_reason`; a confined
-  credential is neither offered nor allowed to call it.
-* **One web test pins it**: healthy, disabled, stale and never-probed peers
-  are reported with the expected current flags, reasons, probe fields and
-  summary counts, extra arguments are refused with -32602, and a confined
-  credential sees neither the tool nor a permitted call. Dropping the
-  freshness rule, fields or confinement guard fails the assertions.
