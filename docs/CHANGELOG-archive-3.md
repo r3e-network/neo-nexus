@@ -966,6 +966,12 @@ enforces.
   its label, source and status, and only its POST removes it.
 - **Removing a read route relied on a script prompt.** The Compare page now links to GET /compare/routes/{name}/delete, which names the target, saved height, witness and standby and only its POST removes the route; a missing route redirects with a message.
 
+- **The CI wallet-profile import smoke ran against a missing workspace database.**
+  `--import-wallet-profile` now refuses a database path that is not an existing
+  regular file, so the workflow step failed on Unix systems instead of importing.
+  The smoke step now initializes the workspace from the empty-workspace fixture
+  before importing and checks that initialization succeeded on Unix and Windows.
+
 ### Removed
 
 - **Code nothing reaches.** The generic form `Draft` and its builder, the NeoGo

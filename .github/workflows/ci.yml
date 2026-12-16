@@ -433,6 +433,8 @@ jobs:
           grep '"contract_public_keys"' "$tmp_dir/wallet-validation.json"
           grep "$wallet_key" "$tmp_dir/wallet-validation.json"
           grep '"account-address-contract"' "$tmp_dir/wallet-validation.json"
+          cargo run -- --import-backup "$tmp_dir/neonexus.db" tests/fixtures/empty-workspace.json > "$tmp_dir/workspace-init.txt"
+          grep 'backup-import: ok' "$tmp_dir/workspace-init.txt"
           cargo run -- --import-wallet-profile "$tmp_dir/neonexus.db" "$wallet" validator-wallet-1 "Validator wallet 1" > "$tmp_dir/wallet-profile-import.txt"
           grep 'wallet-profile-import: ok' "$tmp_dir/wallet-profile-import.txt"
           grep 'profile-id: validator-wallet-1' "$tmp_dir/wallet-profile-import.txt"
@@ -482,6 +484,8 @@ jobs:
           if (-not ($walletReport.report.checks | Where-Object { $_.category -eq "account-address-contract" -and $_.status -eq "pass" })) { throw "wallet JSON report did not include address/script match check" }
           $walletDb = Join-Path $env:RUNNER_TEMP "wallet-profile.db"
           Remove-Item $walletDb -ErrorAction SilentlyContinue
+          cargo run -- --import-backup $walletDb tests/fixtures/empty-workspace.json | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "workspace database initialization failed" }
           $walletProfileImport = cargo run -- --import-wallet-profile $walletDb $wallet validator-wallet-1 "Validator wallet 1" | Out-String
           $walletProfileImport
           if ($walletProfileImport -notmatch "wallet-profile-import: ok") { throw "wallet profile import did not succeed" }
