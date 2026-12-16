@@ -24039,6 +24039,105 @@ fn an_operator_can_delete_a_stored_agent_skill() {
 }
 
 #[test]
+fn removing_a_read_route_uses_a_confirmation_page() {
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let node_id = create_node(&server.db_path, "Route Confirm Node", 33411);
+    let checkpoint = serde_json::json!({
+        "name": "team",
+        "node_id": node_id,
+        "network_id": 860833102u64,
+        "genesis": "0x0145",
+        "height": 42,
+        "block_hash": "0xabc",
+        "state_root": "0xdef"
+    })
+    .to_string();
+    {
+        let connection = rusqlite::Connection::open(&server.db_path).expect("db");
+        connection
+            .execute(
+                "INSERT INTO read_routes(name,node_id,checkpoint) VALUES(?1,?2,?3)",
+                rusqlite::params!["team", &node_id, &checkpoint],
+            )
+            .expect("insert route");
+    }
+    let count = || -> i64 {
+        let connection = rusqlite::Connection::open(&server.db_path).expect("db");
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM read_routes WHERE name = 'team'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count routes")
+    };
+    let compare = get_page(&http, &session, &format!("{base}/compare"))
+        .into_string()
+        .expect("compare page");
+    assert!(
+        compare.contains(r#"href="/compare/routes/team/delete""#),
+        "the route row must link to the confirmation page: {compare}"
+    );
+    assert!(
+        !compare.contains(r#"data-confirm="Remove route team"#),
+        "removal must not depend on a script prompt: {compare}"
+    );
+    let confirm = get_page(
+        &http,
+        &session,
+        &format!("{base}/compare/routes/team/delete"),
+    )
+    .into_string()
+    .expect("confirmation page");
+    assert!(
+        confirm.contains("Remove route team?")
+            && confirm.contains("Route Confirm Node")
+            && confirm.contains(r#"name="action" value="remove""#)
+            && confirm.contains(r#"name="name" value="team""#)
+            && confirm.contains(&format!(r#"name="left" value="{node_id}""#)),
+        "the confirmation must name the route, target and removal form: {confirm}"
+    );
+    assert_eq!(
+        count(),
+        1,
+        "rendering the confirmation must not delete the route"
+    );
+    let removed = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/compare"),
+        &format!("action=remove&name=team&left={node_id}"),
+    );
+    assert_eq!(removed.status(), 303);
+    let location = removed.header("location").unwrap_or_default().to_string();
+    let flash_page = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("flash page");
+    assert!(
+        flash_page.contains("Removed read route team"),
+        "the removal must be confirmed: {flash_page}"
+    );
+    assert_eq!(count(), 0, "the route is removed");
+    let missing = into_response(
+        http.get(&format!("{base}/compare/routes/team/delete"))
+            .set("cookie", &session)
+            .call(),
+    );
+    assert_eq!(missing.status(), 303);
+    let location = missing.header("location").unwrap_or_default().to_string();
+    let missing_page = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("flash page");
+    assert!(
+        missing_page.contains("no read route named team"),
+        "a missing route must name what was not found: {missing_page}"
+    );
+}
+
+#[test]
 fn an_unknown_density_choice_is_refused_without_changing_the_preference() {
     let server = spawn_server();
     let http = agent();

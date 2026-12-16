@@ -281,6 +281,17 @@ Nothing in them is open work.
 * **Existing web test pins it**: the catalogue delete test opens the confirmation
   page, verifies the record still exists and then completes the POST removal.
 
+### Closed in the three hundred and eighty-fifth round
+
+* **Removing a read route relied on a script prompt.** The Compare page row
+  posted directly to /compare with data-confirm; each route now links to
+  GET /compare/routes/{name}/delete, which names the route, read target, saved
+  height, witness and standby and states that checkpoint and incident records
+  are forgotten while nodes stay unchanged. Only its POST removes the route; a
+  missing route redirects with a message naming it.
+* **One web test pins it**: the row link, confirmation page, unchanged record,
+  POST removal, flash message and missing-route refusal.
+
 ### Closed in the three hundred and seventy-first round
 
 * **The CLI could not create an API token with an expiry.** --create-api-token

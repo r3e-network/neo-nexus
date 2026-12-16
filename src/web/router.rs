@@ -148,6 +148,10 @@ pub fn build_router(state: WebState) -> Router {
             "/compare",
             get(pages::compare::page).post(pages::compare::switch),
         )
+        .route(
+            "/compare/routes/{name}/delete",
+            get(pages::compare::remove_route_form),
+        )
         .route("/logs", get(pages::logs::logs).post(control::clear_logs))
         .route("/nodes/{id}/logs/download", get(pages::logs::download_logs))
         // Truncating one node's log is destructive and cannot be undone, so it

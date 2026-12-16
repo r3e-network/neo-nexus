@@ -953,9 +953,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `registry.example.invalid` placeholder, drops `?format=cli`, and renames the
   JSON `iam_signer_lease` field to `signer_binding`; one web test pins it.
 - **Unknown monitor checkbox filters were silently ignored.** A `high_cpu` or `high_memory` value outside the accepted on/off spellings read as unchecked and listed unfiltered processes; both now warn and list no process.
-- **An agent could not read the signer audit trail.** Workspace-only
-  `get_signer_audit` returns keys, callers and newest 50 audit entries with
-  labels; arguments are refused and confined credentials cannot call it.
+- **An agent could not read the signer audit trail.** Workspace-only `get_signer_audit`
+  returns keys, callers and newest 50 audit entries with labels; confined credentials cannot call it.
 - **The API token page called its tokens access keys.** Navigation, CLI, API tool descriptions and the page copy now all say API token.
 - **RPC health interval and observation budget values are refused, not clamped.** Out-of-range saves keep the stored policy and show the reason under the field.
 - **Watchdog restart bounds are refused, not clamped.** More than 20 attempts, a base delay under 1s or a cap below the base now fail with the reason under the owning field and keep the stored policy; the form states the bounds, and one web test pins three cases.
@@ -966,6 +965,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Removing a runtime catalogue had no confirmation page.** The Remove
   button relied on a script prompt; each catalogue now links to a page naming
   its label, source and status, and only its POST removes it.
+- **Removing a read route relied on a script prompt.** The Compare page now links to GET /compare/routes/{name}/delete, which names the target, saved height, witness and standby and only its POST removes the route; a missing route redirects with a message.
 
 ### Removed
 

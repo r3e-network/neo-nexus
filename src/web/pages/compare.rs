@@ -7,8 +7,8 @@ use crate::{
     web::{html, WebState},
 };
 use axum::{
-    extract::{Query, State},
-    response::Html,
+    extract::{Path, Query, State},
+    response::{Html, IntoResponse, Redirect, Response},
 };
 
 #[derive(Default, serde::Deserialize)]
@@ -96,6 +96,106 @@ pub async fn switch(
     .unwrap_or_else(|_| Err(anyhow::anyhow!("Read route operation failed")));
     let flash = result.map_or_else(|e| html::Flash::danger(e.to_string()), html::Flash::ok);
     axum::response::Redirect::to(&flash.redirect("/compare"))
+}
+
+/// GET /compare/routes/{name}/delete — the confirmation step before a route
+/// and its saved checkpoint are forgotten.
+///
+/// The row used a data-confirm prompt, which is behaviour of the bundled
+/// script: with scripting disabled one click removed the route and stopped
+/// routed queries with nothing in between to read.
+pub async fn remove_route_form(
+    State(state): State<WebState>,
+    Path(name): Path<String>,
+) -> Response {
+    let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+        let repo = state.engine_state().repository;
+        let route = match repo.read_route(&name) {
+            Ok(Some(route)) => route,
+            Ok(None) => anyhow::bail!("no read route named {name}"),
+            Err(error) => anyhow::bail!(
+                "The read routes could not be read ({error}), so {name} was not confirmed to exist and nothing was removed. Try again."
+            ),
+        };
+        let nodes = repo.list_nodes()?;
+        let node_name = |id: &str| {
+            nodes
+                .iter()
+                .find(|node| node.id == id)
+                .map_or_else(|| format!("{id} (unavailable)"), |node| node.name.clone())
+        };
+        let witness = route
+            .guard
+            .as_ref()
+            .map_or_else(|| "none".to_string(), |guard| node_name(&guard.witness_id));
+        let standby = route
+            .guard
+            .as_ref()
+            .and_then(|guard| guard.standby_id.as_deref())
+            .map_or_else(|| "none".to_string(), node_name);
+        Ok(format!(
+            r#"{breadcrumb}
+{head}
+{detail}
+<dl class="token-meta" style="display: grid; grid-template-columns: 120px 1fr; gap: 8px; font-size: 13px;">
+    <dt class="muted">Route</dt>
+    <dd class="mono">{route}</dd>
+    <dt class="muted">Read target</dt>
+    <dd>{target}</dd>
+    <dt class="muted">Saved height</dt>
+    <dd class="mono">{height}</dd>
+    <dt class="muted">Witness</dt>
+    <dd>{witness}</dd>
+    <dt class="muted">Standby</dt>
+    <dd>{standby}</dd>
+</dl>
+<form method="post" action="/compare">
+<input type="hidden" name="action" value="remove">
+<input type="hidden" name="name" value="{route_value}">
+<input type="hidden" name="left" value="{node_id}">
+<div class="form-actions">
+<button class="danger" type="submit">Remove route</button>
+<a class="btn" href="/compare">Cancel</a>
+</div>
+</form>"#,
+            breadcrumb = html::breadcrumb(&[("Compare nodes", "/compare"), ("Remove route", "")]),
+            head = html::page_head(
+                &format!("Remove route {}?", route.name),
+                "Routed queries using this name will stop until it is created again.",
+                "",
+            ),
+            detail = html::notice(
+                "warn",
+                "Removing this route forgets its saved checkpoint, guard witnesses and incident records. Nodes, their chain data and signing duties are not changed.",
+            ),
+            route = html::escape(&route.name),
+            route_value = html::escape(&route.name),
+            target = html::escape(&node_name(&route.node_id)),
+            height = route.height,
+            witness = html::escape(&witness),
+            standby = html::escape(&standby),
+            node_id = html::escape(&route.node_id),
+        ))
+    })
+    .await;
+    match result {
+        Ok(Ok(body)) => Html(html::layout(
+            "Compare nodes",
+            "monitor",
+            html::Flash::default(),
+            &body,
+        ))
+        .into_response(),
+        Ok(Err(error)) => {
+            let flash = html::Flash::danger(error.to_string());
+            Redirect::to(&flash.redirect("/compare")).into_response()
+        }
+        Err(_) => {
+            let flash =
+                html::Flash::danger("The route removal confirmation could not be rendered.");
+            Redirect::to(&flash.redirect("/compare")).into_response()
+        }
+    }
 }
 
 pub async fn page(
@@ -512,9 +612,11 @@ fn route_row(
             actions.push_str("<p>Start the original target or two other RPC replicas of this network to recover.</p>");
         }
     }
-    actions.push_str(&format!(r#"<form action="/compare" method="post" data-confirm="Remove route {name} and its saved checkpoint? Routed queries will stop.">
-        <input type="hidden" name="action" value="remove"><input type="hidden" name="name" value="{name}"><input type="hidden" name="left" value="{id}">
-        <button class="btn small danger" type="submit">Remove route</button></form>"#));
+    actions.push_str(&format!(
+        r#"<a class="btn small danger" href="/compare/routes/{encoded}/delete" title="Remove read route {name} and its saved checkpoint">Remove route</a>"#,
+        encoded = html::urlencoding_lite(&r.name),
+        name = name,
+    ));
     html::row(&[
         html::cell(&r.name),
         html::cell(current.map_or("Unavailable", |n| n.name.as_str())),
