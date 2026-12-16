@@ -241,6 +241,16 @@ Nothing in them is open work.
 * **One web test pins it**: a version-2.0 NEP-6 wallet with a schema warning
   renders the warning badge instead of a clean pass.
 
+### Closed in the three hundred and eightieth round
+
+* **A stored agent skill could not be deleted.** Rejected or stale procedures
+  stayed in the workspace forever; only enable, disable and reject existed.
+  The fleet skills page and instance skill card now link to a confirmation page
+  and POST that removes the stored procedure, discards its counters and journals
+  `agent-skill-deleted`, returning to `/skills` or the node page as requested.
+* **One web test pins it**: both entry links, the confirmation page, deletion,
+  the journal entry and a repeated delete that says the skill is gone.
+
 ### Closed in the three hundred and seventy-first round
 
 * **The CLI could not create an API token with an expiry.** --create-api-token
@@ -974,18 +984,3 @@ Nothing in them is open work.
   uncovered and the named scope message at workspace level, enabled and
   covered for a, and disabled with the out-of-scope message for b. Reverting
   the guard or the branch order fails the assertions.
-### Closed in the three hundred and second round
-
-* **An agent could not read the workspace operational policies.** Watchdog
-  restart, RPC health monitor, observation budget and runtime upgrade
-  policies were visible only on Settings, so a copilot could not explain
-  restarts, probe cadence or upgrade windows. `get_workspace_policies` now
-  returns all four from stored state and fails when a policy cannot be read
-  instead of substituting defaults; a confined credential is neither offered
-  nor allowed to call it.
-* **One web test pins it**: custom watchdog, RPC monitor and observation
-  budget policies are saved and echoed exactly, the runtime upgrade section
-  is compared field by field with the stored policy, extra arguments are
-  refused with -32602, and a confined credential sees neither the tool nor a
-  permitted call. Dropping the fields, the error propagation or the
-  confinement guard, the assertions fail.

@@ -170,6 +170,11 @@ fn review_actions(encoded_node: &str, skill: &HermesSkill) -> String {
             "Decline this proposal",
         ));
     }
+    buttons.push(format!(
+        r#"<a class="btn small danger" href="/nodes/{node}/hermes/skills/{skill}/delete?return_to=%2Fskills" title="Remove this stored procedure from this instance">Delete</a>"#,
+        node = encoded_node,
+        skill = html::urlencoding_lite(&skill.id),
+    ));
     buttons.join(" ")
 }
 

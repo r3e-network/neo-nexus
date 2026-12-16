@@ -23896,3 +23896,124 @@ fn a_wallet_validation_with_warnings_is_not_reported_as_a_clean_pass() {
         "the warning count must stay visible: {body}"
     );
 }
+
+#[test]
+fn an_operator_can_delete_a_stored_agent_skill() {
+    use neo_nexus::agents::hermes_skill::{
+        HermesSkill, HermesSkillOrigin, HermesSkillState, HermesSkillStep,
+    };
+    let server = spawn_server();
+    let http = agent();
+    let base = &server.base_url;
+    let session = signed_in(&http, base);
+    let repo = Repository::open(&server.db_path).expect("workspace");
+    let node_id = create_node(&server.db_path, "Skill Delete Node", 33311);
+    let skill = HermesSkill {
+        id: "skill-delete-me".to_string(),
+        node_id: node_id.clone(),
+        name: "Stale restart procedure".to_string(),
+        description: "No longer wanted".to_string(),
+        steps: vec![HermesSkillStep {
+            tool: "get_node_status".to_string(),
+            arguments: serde_json::json!({}),
+            note: String::new(),
+        }],
+        origin: HermesSkillOrigin::Operator,
+        state: HermesSkillState::Proposed,
+        rationale: String::new(),
+        created_at_unix: 1_700_000_000,
+        updated_at_unix: 1_700_000_000,
+        use_count: 0,
+        helped_count: 0,
+        last_used_at_unix: None,
+    };
+    repo.save_hermes_skill(&skill).expect("store the skill");
+    let node_page = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}?tab=tab-security"),
+    )
+    .into_string()
+    .expect("node page");
+    assert!(
+        node_page.contains(&format!(
+            "/nodes/{node_id}/hermes/skills/skill-delete-me/delete"
+        )),
+        "the node skill card must link to the delete confirmation: {node_page}"
+    );
+    let fleet_page = get_page(&http, &session, &format!("{base}/skills"))
+        .into_string()
+        .expect("skills page");
+    assert!(
+        fleet_page.contains(&format!(
+            "/nodes/{node_id}/hermes/skills/skill-delete-me/delete?return_to=%2Fskills"
+        )),
+        "the fleet skills page must keep its return target on the delete link: {fleet_page}"
+    );
+    let confirm = get_page(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/hermes/skills/skill-delete-me/delete?return_to=%2Fskills"),
+    )
+    .into_string()
+    .expect("confirmation page");
+    assert!(
+        confirm.contains("Delete skill")
+            && confirm.contains("Stale restart procedure")
+            && confirm.contains(r#"name="return_to" value="/skills""#),
+        "the confirmation must name the skill and keep the return target: {confirm}"
+    );
+    assert!(
+        repo.load_hermes_skill(&node_id, "skill-delete-me")
+            .expect("load")
+            .is_some(),
+        "rendering the confirmation must not delete anything"
+    );
+    let removed = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/hermes/skills/skill-delete-me/delete"),
+        "return_to=%2Fskills",
+    );
+    assert_eq!(removed.status(), 303);
+    let location = removed.header("location").unwrap_or_default().to_string();
+    assert!(location.starts_with("/skills"), "{location}");
+    let flashed = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("flash page");
+    assert!(
+        flashed.contains("Stale restart procedure") && flashed.contains("deleted"),
+        "{flashed}"
+    );
+    assert!(
+        repo.load_hermes_skill(&node_id, "skill-delete-me")
+            .expect("load")
+            .is_none(),
+        "the stored skill is removed"
+    );
+    let events = repo
+        .list_events(RuntimeEventFilter::new(None, "", 50))
+        .expect("events");
+    assert!(
+        events.iter().any(|event| {
+            event.kind == neo_nexus::core::operations::EventKind::AgentSkillDeleted
+                && event.message.contains("Stale restart procedure")
+        }),
+        "the deletion must be journalled"
+    );
+    let again = post_form_as(
+        &http,
+        &session,
+        &format!("{base}/nodes/{node_id}/hermes/skills/skill-delete-me/delete"),
+        "",
+    );
+    assert_eq!(again.status(), 303);
+    let location = again.header("location").unwrap_or_default().to_string();
+    let page = get_page(&http, &session, &format!("{base}{location}"))
+        .into_string()
+        .expect("flash page");
+    assert!(
+        page.contains("holds no skill by that id"),
+        "a second delete must say the skill is gone: {page}"
+    );
+}

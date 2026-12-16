@@ -155,6 +155,18 @@ impl Repository {
         Ok(skill)
     }
 
+    /// Remove one stored skill from this node. `false` means the node held no
+    /// skill by that id, which is not the same as having deleted nothing.
+    pub fn delete_hermes_skill(&self, node_id: &str, skill_id: &str) -> Result<bool> {
+        crate::types::validate_node_id(node_id)?;
+        let connection = self.connection()?;
+        let deleted = connection.execute(
+            "DELETE FROM hermes_skills WHERE node_id = ?1 AND id = ?2",
+            params![node_id, skill_id],
+        )?;
+        Ok(deleted > 0)
+    }
+
     /// Move a skill to a new review state. `false` means this node holds no
     /// skill by that id, which is not the same as having changed nothing.
     pub fn set_hermes_skill_state(

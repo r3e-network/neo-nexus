@@ -820,3 +820,18 @@ Nothing in this archive is open work; earlier closures stay in
   credential sees neither the tool nor a permitted call. Dropping the
   report fields, the argument check or the confinement guard, the
   assertions fail.
+### Closed in the three hundred and second round
+
+* **An agent could not read the workspace operational policies.** Watchdog
+  restart, RPC health monitor, observation budget and runtime upgrade
+  policies were visible only on Settings, so a copilot could not explain
+  restarts, probe cadence or upgrade windows. `get_workspace_policies` now
+  returns all four from stored state and fails when a policy cannot be read
+  instead of substituting defaults; a confined credential is neither offered
+  nor allowed to call it.
+* **One web test pins it**: custom watchdog, RPC monitor and observation
+  budget policies are saved and echoed exactly, the runtime upgrade section
+  is compared field by field with the stored policy, extra arguments are
+  refused with -32602, and a confined credential sees neither the tool nor a
+  permitted call. Dropping the fields, the error propagation or the
+  confinement guard, the assertions fail.

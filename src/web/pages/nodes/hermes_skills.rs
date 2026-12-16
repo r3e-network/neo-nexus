@@ -7,7 +7,7 @@
 //! is allowed to follow.
 
 use axum::{
-    extract::{Form, Path, RawForm, State},
+    extract::{Form, Path, Query, RawForm, State},
     response::{IntoResponse, Redirect, Response},
 };
 
@@ -34,6 +34,23 @@ pub struct SkillStateForm {
     /// value returns to this node page, so a form cannot redirect elsewhere.
     #[serde(default)]
     return_to: String,
+}
+
+/// What a skill delete confirmation and its post carry.
+#[derive(Default, serde::Deserialize)]
+pub struct SkillDeleteForm {
+    /// `/skills` when deletion started on the fleet-wide page; any other value
+    /// returns to this node page, so a form cannot redirect elsewhere.
+    #[serde(default)]
+    return_to: String,
+}
+
+fn skill_redirect_target(id: &str, return_to: &str) -> String {
+    if return_to.trim() == "/skills" {
+        "/skills".to_string()
+    } else {
+        format!("/nodes/{}", html::urlencoding_lite(id))
+    }
 }
 
 pub async fn set_hermes_skill_state(
@@ -159,6 +176,181 @@ pub async fn set_hermes_skill_state(
         Err(error) => Redirect::to(
             &html::Flash::danger(format!(
                 "The skill state could not be written ({error}), so nothing was changed."
+            ))
+            .redirect(&back),
+        )
+        .into_response(),
+    }
+}
+
+/// The confirmation step before a stored skill is deleted.
+///
+/// A rejected proposal is kept so the agent does not propose it again, but an
+/// operator still needs a way to prune procedures that were mistyped, stale or
+/// no longer wanted. Deleting is a separate page rather than a row button
+/// because the use counters and the agent's visible procedure list change and
+/// cannot be recovered.
+pub async fn delete_hermes_skill_form(
+    State(state): State<WebState>,
+    Path((id, skill_id)): Path<(String, String)>,
+    Query(input): Query<SkillDeleteForm>,
+) -> Response {
+    let back = skill_redirect_target(&id, &input.return_to);
+    let node_name = match state.workspace.list_nodes() {
+        Ok(nodes) => match nodes.into_iter().find(|node| node.id == id) {
+            Some(node) => node.name,
+            None => {
+                return Redirect::to(
+                    &html::Flash::danger(format!("node {id} was not found")).redirect(&back),
+                )
+                .into_response();
+            }
+        },
+        Err(error) => {
+            return Redirect::to(
+                &html::Flash::danger(format!(
+                    "The nodes could not be read ({error}), so nothing was deleted."
+                ))
+                .redirect(&back),
+            )
+            .into_response();
+        }
+    };
+    let skill = match state.workspace.load_hermes_skill(&id, &skill_id) {
+        Ok(Some(skill)) => skill,
+        Ok(None) => {
+            return Redirect::to(
+                &html::Flash::danger(
+                    "This node holds no skill by that id, so nothing was deleted.",
+                )
+                .redirect(&back),
+            )
+            .into_response();
+        }
+        Err(error) => {
+            return Redirect::to(
+                &html::Flash::danger(format!(
+                    "The skill could not be read ({error}), so nothing was deleted."
+                ))
+                .redirect(&back),
+            )
+            .into_response();
+        }
+    };
+    let node_encoded = html::urlencoding_lite(&id);
+    let skill_encoded = html::urlencoding_lite(&skill.id);
+    let node_link = format!("/nodes/{node_encoded}");
+    let return_hidden = if input.return_to.trim() == "/skills" {
+        r#"<input type="hidden" name="return_to" value="/skills">"#.to_string()
+    } else {
+        String::new()
+    };
+    let body = format!(
+        r#"{breadcrumb}
+{head}
+{detail}
+<dl class="token-meta" style="display: grid; grid-template-columns: 110px 1fr; gap: 8px; font-size: 13px;">
+    <dt class="muted">Instance</dt>
+    <dd>{node_name}</dd>
+    <dt class="muted">Skill</dt>
+    <dd>{name}</dd>
+    <dt class="muted">State</dt>
+    <dd>{state}</dd>
+    <dt class="muted">Description</dt>
+    <dd>{description}</dd>
+</dl>
+<form method="post" action="/nodes/{node_encoded}/hermes/skills/{skill_encoded}/delete">
+{return_hidden}
+<div class="form-actions">
+<button class="danger" type="submit">Delete skill</button>
+<a class="btn" href="{back}">Cancel</a>
+</div>
+</form>"#,
+        breadcrumb = html::breadcrumb(&[
+            ("Fleet", "/nodes"),
+            (node_name.as_str(), node_link.as_str()),
+            ("Delete skill", ""),
+        ]),
+        head = html::page_head(
+            &format!("Delete skill \"{}\"?", skill.name),
+            "This removes the stored procedure from this instance. It cannot be recovered.",
+            "",
+        ),
+        detail = html::notice(
+            "danger",
+            "The guest agent will no longer see or follow this procedure. Deleting also discards its use and helped counters and its review history; disable or reject a procedure instead when you want to keep that evidence.",
+        ),
+        node_name = html::escape(&node_name),
+        name = html::escape(&skill.name),
+        state = html::escape(skill.state.as_str()),
+        description = html::escape(&skill.description),
+        node_encoded = node_encoded,
+        skill_encoded = skill_encoded,
+        return_hidden = return_hidden,
+        back = back,
+    );
+    axum::response::Html(html::layout(
+        "Delete agent skill",
+        "skills",
+        html::Flash::default(),
+        &body,
+    ))
+    .into_response()
+}
+
+/// POST /nodes/{id}/hermes/skills/{skill_id}/delete — remove the stored skill.
+pub async fn delete_hermes_skill(
+    State(state): State<WebState>,
+    Path((id, skill_id)): Path<(String, String)>,
+    Form(input): Form<SkillDeleteForm>,
+) -> Response {
+    let back = skill_redirect_target(&id, &input.return_to);
+    let skill = match state.workspace.load_hermes_skill(&id, &skill_id) {
+        Ok(Some(skill)) => skill,
+        Ok(None) => {
+            return Redirect::to(
+                &html::Flash::danger(
+                    "This node holds no skill by that id, so nothing was deleted.",
+                )
+                .redirect(&back),
+            )
+            .into_response();
+        }
+        Err(error) => {
+            return Redirect::to(
+                &html::Flash::danger(format!(
+                    "The skill could not be read ({error}), so nothing was deleted."
+                ))
+                .redirect(&back),
+            )
+            .into_response();
+        }
+    };
+    match state.commands.delete_hermes_skill(&id, &skill_id) {
+        Ok(true) => {
+            let mut message = format!("Skill \"{}\" deleted", skill.name);
+            if let Err(error) = state.commands.record_event(NewRuntimeEvent {
+                node_id: Some(id.clone()),
+                node_name: None,
+                kind: EventKind::AgentSkillDeleted,
+                severity: EventSeverity::Info,
+                message: format!("Skill \"{}\" deleted by an operator", skill.name),
+            }) {
+                log::error!("Skill deletion journal entry could not be written: {error:#}");
+                message.push_str(&format!(
+                    " — the journal entry could not be recorded: {error:#}"
+                ));
+            }
+            Redirect::to(&html::Flash::ok(message).redirect(&back)).into_response()
+        }
+        Ok(false) => Redirect::to(
+            &html::Flash::danger("This node holds no skill by that id, so nothing was deleted.")
+                .redirect(&back),
+        )
+        .into_response(),
+        Err(error) => Redirect::to(
+            &html::Flash::danger(format!(
+                "The skill could not be deleted ({error}), so nothing was changed."
             ))
             .redirect(&back),
         )
@@ -579,6 +771,11 @@ fn review_buttons(encoded_id: &str, skill: &HermesSkill) -> String {
             "Decline this proposal",
         ));
     }
+    buttons.push(format!(
+        r#"<a class="btn small danger" href="/nodes/{node}/hermes/skills/{skill}/delete" title="Remove this stored procedure from this instance">Delete</a>"#,
+        node = encoded_id,
+        skill = html::urlencoding_lite(&skill.id),
+    ));
     buttons.join("\n")
 }
 

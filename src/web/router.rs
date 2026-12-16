@@ -125,6 +125,10 @@ pub fn build_router(state: WebState) -> Router {
             "/nodes/{id}/hermes/skills/{skill_id}/state",
             post(pages::nodes::set_hermes_skill_state),
         )
+        .route(
+            "/nodes/{id}/hermes/skills/{skill_id}/delete",
+            get(pages::nodes::delete_hermes_skill_form).post(pages::nodes::delete_hermes_skill),
+        )
         .route("/monitor", get(pages::monitor::monitor))
         .route(
             "/assistant",

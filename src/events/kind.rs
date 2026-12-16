@@ -147,6 +147,7 @@ define_event_kinds! {
     AgentSkillEnabled => "agent-skill-enabled",
     AgentSkillDisabled => "agent-skill-disabled",
     AgentSkillRejected => "agent-skill-rejected",
+    AgentSkillDeleted => "agent-skill-deleted",
     AgentSkillUsed => "agent-skill-used",
     // A procedure an operator wrote on the instance page. A kind of its own,
     // so the writes of an operator never count against the hourly proposal

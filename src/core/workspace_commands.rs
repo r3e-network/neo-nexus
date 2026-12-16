@@ -425,6 +425,10 @@ impl WorkspaceCommands {
             .set_hermes_skill_state(node_id, skill_id, state, at_unix)
     }
 
+    pub fn delete_hermes_skill(&self, node_id: &str, skill_id: &str) -> Result<bool> {
+        self.repository.delete_hermes_skill(node_id, skill_id)
+    }
+
     pub fn record_hermes_skill_outcome(
         &self,
         node_id: &str,
