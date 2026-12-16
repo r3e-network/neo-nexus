@@ -1,7 +1,7 @@
 # NeoNexus Headless CLI & JSON Automation Reference
 
-**Version**: 4.4.0
-**Last Updated**: December 13, 2026
+**Version**: 4.5.0
+**Last Updated**: December 16, 2026
 
 Companion to [AGENT_API.md](AGENT_API.md), which documents the HTTP REST,
 metrics, MCP and signer relay surfaces. Moved out of that file verbatim, apart

@@ -18,7 +18,7 @@ info:
     For comprehensive documentation including rate limiting, error handling, 
     and complete code examples, see [AGENT_API.md](./AGENT_API.md).
   
-  version: 4.4.0
+  version: 4.5.0
   contact:
     name: NeoNexus Technical Team
     email: ops@neonex.example.com

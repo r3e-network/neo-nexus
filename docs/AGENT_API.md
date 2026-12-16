@@ -1,7 +1,7 @@
 # NeoNexus Agent Protocol & Automation API Reference
 
-**Version**: 4.4.0
-**Last Updated**: December 13, 2026
+**Version**: 4.5.0
+**Last Updated**: December 16, 2026
 **Default Base URL**: `http://127.0.0.1:8080`
 
 ---
@@ -196,7 +196,7 @@ still answers `200` here.
 {
   "status": "ok",
   "application": "NeoNexus",
-  "version": "4.4.0"
+  "version": "4.5.0"
 }
 ```
 

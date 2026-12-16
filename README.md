@@ -2,42 +2,34 @@
 
 NeoNexus manages Neo N3 and Neo X nodes from a browser, a terminal or an operations assistant. One Rust executable serves the workbench and the headless CLI. Node clients and optional signers run separately.
 
-**[Download v4.4.0](https://github.com/r3e-network/neo-nexus/releases/tag/v4.4.0)** · [Start the workbench](#run-the-web-workbench) · [Release notes](CHANGELOG.md#440---2026-12-13) · [Roadmap](#roadmap)
+**[Download v4.5.0](https://github.com/r3e-network/neo-nexus/releases/tag/v4.5.0)** · [Start the workbench](#run-the-web-workbench) · [Release notes](CHANGELOG.md#450---2026-12-16) · [Roadmap](#roadmap)
 
 中文指南 · [节点运维与故障定位](docs/operations.zh-CN.md) · [聊天指令与本机模型](docs/assistant.zh-CN.md) · [NeoFS 服务](docs/neofs.zh-CN.md)
 
-**Before upgrading**, stop the manager and supervised processes and back up the complete workspace, including node directories. Opening a workspace upgrades its SQLite schema to **21**. The portable inventory export alone cannot restore lab wallets, chain data or read routes. Keep the pre-upgrade copy if you need to revert.
+**Before upgrading**, stop the manager and supervised processes and back up the complete workspace, including node directories. Opening a workspace upgrades its SQLite schema to **25**. The portable inventory export alone cannot restore lab wallets, chain data or read routes. Keep the pre-upgrade copy if you need to revert.
 
 ## Feature checklist
 
-Checked boxes describe available operations. **New in 4.4** highlights changes since v4.3.1. [Unchecked items](#roadmap) are future work.
+Checked boxes describe available operations. **New in 4.5** highlights changes since v4.4.0. [Unchecked items](#roadmap) are future work.
 
-### New in 4.4
+### New in 4.5
 
-#### Assistant and incident response
+#### Assistant and agent operations
 
-- [x] [Operate in English or Chinese](docs/assistant.zh-CN.md) with built-in commands. Select a node, inspect logs and health, preview changes and confirm supported actions. An optional local model can interpret requests and explain evidence.
-- [x] Inspect managed nodes through [Hermes and MCP](docs/AGENT_API.md). Workspace tools can compare peers and inspect consensus. Model output cannot approve a change, run arbitrary shell commands or sign a transaction.
-- [x] Detect stalled consensus, missed signatures and conflicting evidence. Inspect validator participation and lab quorum. Verify N3 signatures and supported Neo X seals. Aggregate BLS signatures alone cannot identify individual signers.
-- [x] [Watch committee seats and designated roles](docs/private-labs.md#cross-check-membership-on-two-nodes) with an independent RPC reader and an optional second witness. Keep the last accepted evidence when peers disagree.
-- [x] Persist pending alert deliveries across restarts, review failures and filter notifications by severity, event type or node. Configure bounded restart and protected read failover policies.
-- [x] [Monitor NeoFS Storage and Inner Ring](docs/neofs.zh-CN.md) through local metrics. Register a prepared service directory for supervised start, stop, restart, logs and policy-based recovery.
+- [x] Read the fleet through [Hermes and MCP](docs/AGENT_API.md) with the resources an operator already sees: node inventory and grouping, runtime catalogues and package history, signer profiles and routes, wallets, plugins, fast-sync snapshots, workspace backups, alert delivery status, federation probes, private labs and validator quorum, read routes, readiness verdicts and saved jobs. Credentials confined to one or more instances remain limited to those instances.
+- [x] Write a per-node procedure from the instance page, or let a guest agent propose one and decide on the fleet skills page whether it may be followed. Each step may call only tools the agent already holds and keeps the hourly budget, instance confinement, restart hold and operator approval in force. Stored procedures can be deleted after confirmation.
+- [x] Ask the selected node one read-only JSON-RPC question through the same allowlist the console uses. Agents can also read the workspace journal, their own runtime events, whether the reads a monitor trusts still work, and the signer audit trail. Console RPC calls and agent queries are journalled with bounded, redacted detail.
+- [x] Register or unregister the signing account as a Neo N3 governance candidate with the same simulated, reviewed and explicitly approved transaction flow as transfers and votes. The candidate key must belong to the signing account, and the chain's candidate register price is shown before approval.
 
-#### Private networks and client verification
+#### Console administration and safety
 
-- [x] [Create a local neo-go lab](docs/private-labs.md) from the workbench or chat. Choose one validator, four validators, or seven nodes comprising four validators plus RPC, state and indexing services. Stop, restart and add observers.
-- [x] Run mainnet and testnet nodes side by side. Pin different client versions and compare only peers on the same chain.
-- [x] [Replay a shared N3 block cache](docs/private-labs.md#replay-cached-n3-blocks) into fresh neo-go or neo-rs replicas without downloading those blocks again. Each client builds an independent state database. Verify checkpoints before publishing a replica.
-- [x] Choose **Execution auditor** (`auditor`) to retain full state and application logs on neo-rs without signing or token indexing. New verified Rust replicas use it by default. Allow extra disk space. Earlier logs may require replay into a fresh replica.
-- [x] [Compare up to 64 heights](docs/private-labs.md#check-a-block-range) or trace up to 64 transaction outputs per request. Locate differing execution status, gas, N3 stack or notification fields and Neo X receipt logs. Check up to two additional peers and see their block and transaction results separately.
-- [x] Resume historical checks after restart. Retain confirmed differences until the original outputs are rechecked or both nodes agree on a replacement block and state. Read-only RPC checks back off on throttling and report nodes still limited.
-- [x] [Switch a protected read route](docs/private-labs.md#switch-a-read-route) to a verified replica. Check the witness and prior disagreements before accepting reads or promoting a standby. Switching a route leaves both clients’ data directories intact.
-
-#### Upgrades, wallets and transactions
-
-- [x] Preview a runtime change, pin a version, schedule upgrades from signed catalogs and gate subsequent upgrades on block and state-root agreement. Reverting an executable binding cannot undo a database migration.
-- [x] Configure supported neo-rs 0.24.0 validator and state-validator duties with RocksDB, a dedicated single-account NEP-6 signer and local RPC disabled. Use a separate reader for inspection.
-- [x] [Simulate, review and sign](docs/transactions.md) N3 NEO/GAS transfers, votes and vote withdrawals, or Neo X native GAS transfers. The workbench supports optional submission after operator confirmation. Chat opens a blank transaction form. The N3 CLI returns signed bytes locally.
+- [x] Group nodes by environment, owner and tags. The Tags tab stores them, the instance list shows and filters them, and `/api/fleet` and `get_node_config` expose the same labels; invalid tags are refused without replacing the stored ones.
+- [x] Add local-wallet, local-signer and NeoOS service signer backends from `/signer/backends`, remove one after confirmation, and switch the console or relay route with a live registry reload. `/api/fleet` and node inspector pages report backend readiness for each node.
+- [x] Register a snapshot from a signed published catalogue, apply one through a confirmation page that names what it will write, and forget a snapshot record without touching its archive, cache or node chain data. Browse, check, download and restore workspace backup archives and support bundles from the console.
+- [x] Remove an installed plugin package after a confirmation that names its directory, refusing while the node runs, while the plugin is still in the launch configuration or while an install job is in flight. Copy the per-node neo-cli runtime tree from the Security tab, and export a private lab's launch pack with each validator's duty and wallet context.
+- [x] Verify a downloaded release package in the console. Create API tokens with an expiry, rotate a token secret from the console or CLI, and submit a reviewed headless transaction once with `--node-tx-submit-json`.
+- [x] Tune the observation pass's batch size (1–32) and probe timeout (1–30 seconds) on the Settings page. Out-of-range RPC health interval, observation budget and watchdog restart bounds are refused with the reason under their field instead of being clamped.
+- [x] Confirmations and failed reads report what happened: removing a runtime catalogue or read route has its own confirmation page, a wallet validation with warnings shows a passed-with-warnings badge, unknown monitor, journal and audit filters are refused, and filesystem or metadata read failures no longer appear as missing files, empty collections or clean stops.
 
 ### Core operations
 
@@ -73,6 +65,8 @@ These items are **planned** and have no committed release date.
 - [ ] Localize execution differences to VM instructions and storage writes. Current reports identify differing outputs and fields.
 - [ ] Add managed Neo X validator provisioning and DKG configuration, plus managed neo-rs Oracle startup. Existing consensus and designation checks do not provision those roles.
 - [ ] Add guided NeoFS bootstrap and configuration for new deployments. Current supervision requires prepared native service files.
+- [ ] Let a node record where it runs (a host inventory and per-node host assignment) and where its data lives (an explicit data-directory field honoured by snapshot apply). Managed processes are assumed local and data paths come from runtime arguments today.
+- [ ] Populate peer bootstrap lists in generated node configurations for private Neo X nodes. Listener settings are generated, but peer lists remain empty.
 - [ ] Qualify additional Neo CLI remote-signer plugin ABIs beyond the supported 3.9.2 build.
 - [ ] Expand long-running multi-client tests, real operator-key signing exercises and platform-specific smoke coverage.
 - [ ] Add optional in-process TLS termination. Use a TLS reverse proxy for remote access today.

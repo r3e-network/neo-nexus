@@ -1,6 +1,6 @@
 # Plugin Support Matrix
 
-This document provides a factual overview of plugin and configuration capabilities across all node runtime types managed by NeoNexus v4.4.0. It describes implemented behavior, not planned or aspirational features.
+This document provides a factual overview of plugin and configuration capabilities across all node runtime types managed by NeoNexus v4.5.0. It describes implemented behavior, not planned or aspirational features.
 
 **Verified capability summary:**
 
