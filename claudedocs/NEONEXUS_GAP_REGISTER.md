@@ -251,6 +251,16 @@ Nothing in them is open work.
 * **One web test pins it**: both entry links, the confirmation page, deletion,
   the journal entry and a repeated delete that says the skill is gone.
 
+### Closed in the three hundred and eighty-second round
+
+* **A protected-route validation guard could be skipped by a failed lookup.**
+  The N3 cache check re-read lab membership through block_cache::network and
+  folded any error into None, skipping require_clear_cache. Validation already
+  loaded lab membership, so it now derives the magic from that result and only
+  skips the check for a private node with no managed lab, as before.
+* **Existing web test pins the private-node path**: the guarded route handoff
+  still creates and switches a route for a private node with no managed lab.
+
 ### Closed in the three hundred and seventy-first round
 
 * **The CLI could not create an API token with an expiry.** --create-api-token

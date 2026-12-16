@@ -139,11 +139,16 @@ impl ProtectedPlan {
             }
         }
         if self.target.node_type.family() == ChainFamily::NeoN3 {
-            if let Some(network) = magic
-                .map(u32::try_from)
-                .transpose()?
-                .or_else(|| crate::core::block_cache::network(repo, &self.target).ok())
-            {
+            // A private node with no managed lab has no magic to key the cache
+            // check by. Lab membership was read at the top of validate, so an
+            // absence here is a known absence rather than a failed read; a
+            // failed read already returned above.
+            let network = match magic {
+                Some(magic) => Some(u32::try_from(magic)?),
+                None if self.target.network == crate::types::Network::Private => None,
+                None => Some(crate::config::network_magic(self.target.network)),
+            };
+            if let Some(network) = network {
                 repo.require_clear_cache(network)?;
             }
         }

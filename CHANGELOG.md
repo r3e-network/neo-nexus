@@ -952,9 +952,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   calls the files starter manifests, replaces the image with a
   `registry.example.invalid` placeholder, drops `?format=cli`, and renames the
   JSON `iam_signer_lease` field to `signer_binding`; one web test pins it.
-- **Unknown monitor checkbox filters were silently ignored.** A `high_cpu` or
-  `high_memory` value outside the accepted on/off spellings read as unchecked
-  and listed unfiltered processes; both now warn and list no process.
+- **Unknown monitor checkbox filters were silently ignored.** A `high_cpu` or `high_memory` value outside the accepted on/off spellings read as unchecked and listed unfiltered processes; both now warn and list no process.
 - **An agent could not read the signer audit trail.** `get_signer_profiles`
   showed backends, not the keys, callers or recent signing decisions the console
   shows. Workspace-only `get_signer_audit` now returns the signer service's key
@@ -966,6 +964,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Watchdog restart bounds are refused, not clamped.** More than 20 attempts, a base delay under 1s or a cap below the base now fail with the reason under the owning field and keep the stored policy; the form states the bounds, and one web test pins three cases.
 - **A wallet validation with warnings wore the clean pass badge.** The dry-run validation badge now says Passed with warnings whenever warning_count is above zero; one web test pins a version-2.0 wallet with a warning.
 - **A stored agent skill could not be deleted.** The fleet skills page and instance skill card now link to a confirmation page and POST that removes the procedure, journals agent-skill-deleted and returns to the right page; one web test pins the confirmation, deletion and repeated-delete refusal.
+- **A protected-route cache check no longer swallows a network lookup failure.**
+  Validation derives the N3 magic from the lab membership it already read, so the clear-cache guard cannot be skipped by a failed lookup.
 
 ### Removed
 
