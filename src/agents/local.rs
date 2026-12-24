@@ -55,7 +55,10 @@ impl Local {
             .map_err(|_| {
                 anyhow::anyhow!("本机模型未响应。请检查推理服务，或输入「帮助」使用内置指令。")
             })?;
-        ensure!(response.status() == 200, "本机模型请求未完成。");
+        ensure!(
+            response.status() == 200 && crate::utils::data_headers_allow_parsing(&response),
+            "本机模型请求未完成。"
+        );
         let mut raw = Vec::new();
         response.into_reader().take(65537).read_to_end(&mut raw)?;
         ensure!(raw.len() <= 65536, "模型响应过长。");

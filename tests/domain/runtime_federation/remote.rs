@@ -68,24 +68,41 @@ fn remote_probe_returns_unreachable_for_redirects_malformed_json_and_zero_node_i
         RemoteFederationClient::probe(&profile(empty_json_url), Duration::from_secs(2)).unwrap();
     assert_eq!(report.status, RemoteProbeStatus::Unreachable);
 
+    // A healthy, one-shot loopback target must remain unused until the
+    // direct probe below. Even a redirect regression cannot leave this host.
+    let valid = r#"{"totalNodes":0,"runningNodes":0,"errorNodes":0}"#;
+    let valid_zero_url = serve_once("200 OK", "Content-Type: application/json\r\n", valid);
     let redirect_url = serve_once(
         "302 Found",
-        "Location: http://169.254.169.254/latest\r\n",
+        &format!("Location: {valid_zero_url}/status\r\n"),
         "",
     );
     let report =
         RemoteFederationClient::probe(&profile(redirect_url), Duration::from_secs(2)).unwrap();
     assert_eq!(report.status, RemoteProbeStatus::Unreachable);
 
-    let valid_zero_url = serve_once(
-        "200 OK",
-        "Content-Type: application/json\r\n",
-        r#"{"totalNodes":0,"runningNodes":0,"errorNodes":0}"#,
-    );
     let report =
         RemoteFederationClient::probe(&profile(valid_zero_url), Duration::from_secs(2)).unwrap();
     assert_eq!(report.status, RemoteProbeStatus::Healthy);
     assert_eq!(report.total_nodes, Some(0));
+
+    for (status, headers, body) in [
+        ("200 OK", "", "<html>fixture-private</html>"),
+        (
+            "503 Service Unavailable",
+            "",
+            r#"{"error":"fixture-private network mismatch"}"#,
+        ),
+        ("200 OK", "Content-Range: bytes 0-1/2\r\n", valid),
+        ("201 Created", "", valid),
+        ("206 Partial Content", "", valid),
+        ("200 OK", "Content-Type: text/html\r\n", valid),
+    ] {
+        let url = serve_once(status, headers, body);
+        let report = RemoteFederationClient::probe(&profile(url), Duration::from_secs(2)).unwrap();
+        assert_eq!(report.status, RemoteProbeStatus::Unreachable);
+        assert!(report.total_nodes.is_none() && !report.message.contains("fixture-private"));
+    }
 }
 
 #[test]

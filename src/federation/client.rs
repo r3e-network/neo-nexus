@@ -96,7 +96,7 @@ fn fetch_public_status(url: &str, timeout: Duration) -> Result<ParsedRemoteStatu
         .redirects(0)
         .build();
     let response = match agent.get(url).call() {
-        Ok(response) if (200..300).contains(&response.status()) => response,
+        Ok(response) if response.status() == 200 => response,
         Ok(response) => {
             anyhow::bail!("remote status endpoint returned HTTP {}", response.status())
         }
@@ -106,6 +106,10 @@ fn fetch_public_status(url: &str, timeout: Duration) -> Result<ParsedRemoteStatu
         Err(error) => return Err(error).with_context(|| format!("failed to reach {url}")),
     };
 
+    anyhow::ensure!(
+        crate::utils::data_headers_allow_parsing(&response),
+        "remote status endpoint returned a ranged or HTML response"
+    );
     let mut buffer = Vec::new();
     response
         .into_reader()

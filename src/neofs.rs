@@ -59,12 +59,16 @@ impl Endpoint {
             .set("Accept", "text/plain; version=0.0.4")
             .call()
             .map_err(|_| anyhow::anyhow!("NeoFS metrics unavailable"))?;
-        ensure!(reply.status() == 200, "Unexpected metrics response");
+        ensure!(
+            reply.status() == 200 && crate::utils::data_headers_allow_parsing(&reply),
+            "Unexpected metrics response"
+        );
         let mut text = String::new();
         reply
             .into_reader()
             .take(MAX + 1)
-            .read_to_string(&mut text)?;
+            .read_to_string(&mut text)
+            .context("Unable to read the NeoFS metrics response")?;
         ensure!(text.len() <= MAX as usize, "NeoFS metrics exceed 2 MiB");
         parse(&text, self.service == "ir")
     }
@@ -86,7 +90,11 @@ fn parse(text: &str, ir: bool) -> Result<Sample> {
     };
     let mut fields = BTreeMap::new();
     for line in text.lines() {
-        let Some(field) = line.trim().strip_prefix(prefix) else {
+        let line = line.trim();
+        // The exporter may omit a content type. A proxy error page with
+        // gauges inside <pre> must not imply readiness. # HELP stays valid.
+        ensure!(!line.starts_with('<'), "Unexpected markup in NeoFS metrics");
+        let Some(field) = line.strip_prefix(prefix) else {
             continue;
         };
         let mut tokens = field.split_ascii_whitespace();
@@ -193,8 +201,9 @@ pub(crate) fn report(state: &crate::supervision::EngineState) -> Result<String> 
     for (endpoint, result) in sample_all(endpoints) {
         let info = result.map_or_else(|e| format!("无法确认 · {e}"), |sample| sample.detail());
         rows.push(format!(
-            "{} · {} · {info}",
-            endpoint.label(),
+            "{} · {} · {} · {info}",
+            endpoint.name,
+            endpoint.service,
             lifecycle::status(state, &endpoint)
         ));
     }
@@ -246,8 +255,9 @@ pub(crate) fn status_report(state: &crate::supervision::EngineState) -> Result<s
 pub(crate) fn diagnose(state: &crate::supervision::EngineState, name: &str) -> Result<String> {
     let ep = lifecycle::endpoint(state, name)?;
     let mut rows = vec![format!(
-        "{} · {}",
-        ep.label(),
+        "{} · {} · {}",
+        ep.name,
+        ep.service,
         lifecycle::status(state, &ep)
     )];
     match ep.sample(){
@@ -267,7 +277,9 @@ pub(crate) fn diagnose(state: &crate::supervision::EngineState, name: &str) -> R
                 rows.push("对象放置尚未达到最优或状态未确定。核对存储容量、可用节点和网络映射。".into());
             }
         }
-        Err(_)=>rows.push(format!("无法读取有效指标。检查 prometheus.enabled、服务类型和本机端口 {}。指标缺失不能单独证明进程故障。",ep.port))
+        Err(_) => rows.push(
+            "无法读取有效指标。检查 prometheus.enabled、服务类型和登记的指标端口。指标缺失不能单独证明进程故障。".into()
+        ),
     }
     rows.extend(lifecycle::log_hints(state, &ep));
     Ok(rows.join("\n"))

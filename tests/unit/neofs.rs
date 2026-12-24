@@ -34,6 +34,119 @@ fn upstream_metrics_and_invalid_or_incomplete_samples() -> Result<()> {
     Ok(())
 }
 
+fn metrics_once(
+    listener: &std::net::TcpListener,
+    status: u16,
+    headers: &str,
+    body: &str,
+) -> JoinHandle<()> {
+    use std::io::Write;
+    let listener = listener.try_clone().unwrap();
+    let response = format!(
+        "HTTP/1.1 {status} Fixture\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0; 1024];
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        assert!(stream.read(&mut request).unwrap() > 0);
+        stream.write_all(response.as_bytes()).unwrap();
+    })
+}
+
+#[test]
+fn metrics_require_an_unranged_non_html_response_even_with_complete_gauges() -> Result<()> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let html = format!("<html><pre>fixture-private\n{SAMPLE}</pre></html>");
+    let normal = format!("# HELP other Example <value>\nother_metric 3\n{SAMPLE}");
+    let mut unexpected = Vec::new();
+    for service in ["storage", "ir"] {
+        let ep = Endpoint::new("fixture", service, listener.local_addr()?.port())?;
+        let expected = parse(SAMPLE, service == "ir")?;
+        for (status, headers, body, valid) in [
+            (200, "", SAMPLE, true),
+            (200, "Content-Type: text/html\r\n", SAMPLE, false),
+            (200, "", html.as_str(), false),
+            (201, "", SAMPLE, false),
+            (206, "", SAMPLE, false),
+            (503, "", SAMPLE, false),
+            (200, "Content-Range: items 0-1/2\r\n", SAMPLE, false),
+            (200, "Content-Range: bytes 0-3/4\r\n", SAMPLE, false),
+            (200, "Content-Range:\r\n", SAMPLE, false),
+            (
+                200,
+                "Content-Type: application/xhtml+xml\r\n",
+                SAMPLE,
+                false,
+            ),
+            (
+                200,
+                "Content-Type: text/plain\r\nContent-Type: text/html\r\n",
+                SAMPLE,
+                false,
+            ),
+            (200, "Content-Type: text/plain\r\n", html.as_str(), false),
+            (
+                200,
+                "Content-Type: text/plain; version=0.0.4\r\n",
+                normal.as_str(),
+                true,
+            ),
+        ] {
+            let server = metrics_once(&listener, status, headers, body);
+            let result = ep.sample();
+            server.join().unwrap();
+            if result.is_ok() != valid || result.is_ok_and(|sample| sample != expected) {
+                unexpected.push((service, status, headers));
+            }
+        }
+    }
+    assert!(unexpected.is_empty(), "{unexpected:?}");
+    Ok(())
+}
+
+#[test]
+fn read_only_neofs_chat_omits_the_registered_endpoint_and_retains_mcp_fields() -> Result<()> {
+    use std::sync::{Arc, Mutex};
+    let temp = tempfile::tempdir()?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let ep = Endpoint::new("fixture", "storage", listener.local_addr()?.port())?;
+    let state = crate::supervision::EngineState {
+        repository: Repository::open(temp.path().join("test.db"))?,
+        data_dir: temp.path().to_path_buf(),
+        supervisor: Arc::new(Mutex::new(crate::supervisor::ProcessSupervisor::default())),
+        signer_registry: crate::signing::SignerRegistry::empty(),
+        metrics: Arc::new(crate::metrics::MetricsStore::default()),
+    };
+    state.repository.set_neofs_monitor(&ep, true)?;
+    assert!(ep.label().contains(&ep.port.to_string())); // Explicit configuration review.
+    for (status, valid) in [(200, true), (503, false)] {
+        let next = || metrics_once(&listener, status, "", SAMPLE);
+        let server = next();
+        let overview = report(&state)?;
+        server.join().unwrap();
+        let server = next();
+        let diagnosis = diagnose(&state, &ep.name)?;
+        server.join().unwrap();
+        for answer in [overview, diagnosis] {
+            assert!(answer.contains("fixture · storage"));
+            assert!(!answer.contains("127.0.0.1") && !answer.contains(&ep.port.to_string()));
+            assert_eq!(answer.contains("ready · epoch 1516"), valid);
+        }
+        let server = next();
+        let mcp = status_report(&state)?;
+        server.join().unwrap();
+        let row = &mcp["endpoints"][0];
+        assert_eq!(row["port"], ep.port);
+        assert_eq!(row["reachable"], valid);
+        assert_eq!(row["epoch"].is_null(), !valid);
+    }
+    Ok(())
+}
+
 #[test]
 fn track_neofs_health_transitions_and_epoch_regression_only_once() -> Result<()> {
     let temp = tempfile::tempdir()?;
