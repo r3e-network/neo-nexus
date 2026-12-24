@@ -1,6 +1,14 @@
 use super::*;
 
 pub(in crate::repository::schema) fn apply_migrations(connection: &Connection) -> Result<()> {
+    // Older rows did not distinguish failed fields from classes that were
+    // not due. Keep their original NULL semantics without guessing failures.
+    add_column_if_missing(
+        connection,
+        "node_samples",
+        "sparse_failures",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
     add_column_if_missing(connection, "chain_audits", "coverage", "TEXT")?;
     add_column_if_missing(
         connection,

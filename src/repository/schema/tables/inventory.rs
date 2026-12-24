@@ -124,6 +124,13 @@ pub(super) fn create_inventory_tables(connection: &Connection) -> Result<()> {
             owner TEXT NOT NULL DEFAULT '',
             tags TEXT NOT NULL DEFAULT ''
         );
+        CREATE TABLE IF NOT EXISTS node_peers (
+            node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL CHECK(kind IN ('bootnode','static','trusted','seed','oracle')),
+            address TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (node_id, kind, address)
+        );
         CREATE TABLE IF NOT EXISTS node_roles (
             node_id TEXT PRIMARY KEY,
             role TEXT NOT NULL,

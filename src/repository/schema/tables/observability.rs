@@ -124,6 +124,8 @@ pub(super) fn create_observability_tables(connection: &Connection) -> Result<()>
             mempool_unverified INTEGER,
             validators_count INTEGER,
             client_version TEXT,
+            -- A failed sparse reading interrupts carry-forward. Never store RPC error text.
+            sparse_failures INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
         );
         -- The current verdict on each node, computed in one place.
