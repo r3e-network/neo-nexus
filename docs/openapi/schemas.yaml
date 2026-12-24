@@ -25,7 +25,8 @@ FleetNode:
       type: string
       description: Unique node identifier (URL-safe)
       minLength: 1
-      maxLength: 64
+      maxLength: 128
+      pattern: '^[A-Za-z0-9][A-Za-z0-9_-]*$'
       example: mainnet-validator-01
 
     name:
@@ -73,12 +74,11 @@ FleetNode:
       type: string
       description: Current lifecycle state
       enum:
-        - running
-        - stopped
-        - starting
-        - stopping
-        - error
-      example: running
+        - Running
+        - Starting
+        - Stopped
+        - Error
+      example: Running
 
     network:
       type: string
@@ -113,18 +113,19 @@ FleetNode:
 
     rpc_health:
       type: string
-      description: Health check result from RPC endpoint
-      enum:
-        - healthy
-        - degraded
-        - unreachable
-        - unknown
-      example: healthy
+      description: |
+        Display label from the last stored probe of the configured endpoint.
+        The legacy suffix " · block N" contains a raw block count. Do not
+        parse a block index or infer freshness or network identity from it.
+        A disabled port returns "disabled". A missing, mismatched or
+        future-dated probe returns "no probe yet".
+      pattern: '^(healthy( · block [0-9]+)?|degraded|unreachable|disabled|no probe yet)$'
+      example: healthy · block 121
 
     health:
       type: string
       nullable: true
-      description: Stored observation health label, or null when no observation verdict has been stored
+      description: Last stored chain assessment, which may be historical, or null when none has been stored
       example: Healthy
 
     lab_magic:
@@ -233,6 +234,31 @@ FleetNode:
           example:
             - validator
             - eu-west
+
+    peers:
+      type: array
+      description: Operator-configured peer and oracle RPC endpoints persisted for this node
+      items:
+        type: object
+        required:
+          - kind
+          - address
+          - note
+        properties:
+          kind:
+            type: string
+            enum:
+              - bootnode
+              - static
+              - trusted
+              - seed
+              - oracle
+          address:
+            type: string
+            example: "enode://0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef@192.0.2.10:30303"
+          note:
+            type: string
+            example: private bootnode
 
     restart_hold:
       type: object
@@ -402,18 +428,15 @@ NodeMetricsResponse:
 
     metrics_endpoint:
       type: string
-      nullable: true
       format: uri
-      description: Configured Prometheus metrics URL if this runtime exposes an active HTTP exporter (null otherwise)
-      example: null
+      description: Configured Prometheus metrics URL. Omitted unless this runtime exposes an active HTTP exporter.
 
     sync_progress:
       $ref: "#/SyncProgress"
-      description: Blockchain sync state (if available)
 
 SyncProgress:
   type: object
-  description: Synchronization progress indicators
+  description: Latest log-derived progress for the matching running process. Its age is unknown.
   required:
     - current_height
     - target_height

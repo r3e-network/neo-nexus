@@ -140,6 +140,357 @@ fn guarded_reply_disagreement_does_not_advance_or_leak() {
 }
 
 #[test]
+fn matching_invalid_nep17_replies_cannot_resolve_a_recorded_disagreement() {
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path).unwrap();
+    let (a, left) = replica(&server, &repo, "balance-main", 28413);
+    let (b, right) = replica(&server, &repo, "balance-peer", 28414);
+    cli(
+        &repo,
+        "--create-guarded-route-json",
+        &["pair", &a, &b],
+        true,
+    );
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&a))
+        .unwrap();
+    let db = rusqlite::Connection::open(&server.db_path).unwrap();
+    let incidents = || {
+        db.query_row(
+            "SELECT COUNT(*) FROM route_incidents WHERE route='pair'",
+            [],
+            |row| row.get::<_, usize>(0),
+        )
+        .unwrap()
+    };
+    let http = patient_agent();
+    let request=json!({"id":1,"jsonrpc":"2.0","method":"tools/call","params":{
+        "name":"query_read_route","arguments":{"route":"pair","method":"getnep17balances","params":["NZAvnENCGsGZAN2GssPNftitKaKPfFwd5v"]}
+    }}).to_string();
+    let reads = || left.lock().unwrap().rpc_reads + right.lock().unwrap().rpc_reads;
+    let query = |x: &'static str, y: &'static str| {
+        left.lock().unwrap().nep17_reply = Some(x);
+        right.lock().unwrap().nep17_reply = Some(y);
+        let (status, raw) = mcp_call(&http, &server.base_url, &a, TOKEN, &request);
+        assert_eq!(status, 200);
+        assert!(!raw.contains("hidden-reply"));
+        serde_json::from_str::<Value>(&raw).unwrap()["result"]["structuredContent"].clone()
+    };
+    let empty = r#"{"balance":[]}"#;
+    let valid = r#"{"balance":[{"amount":"12"}]}"#;
+    assert!(query(valid, empty).is_null());
+    assert_eq!(incidents(), 1);
+    for invalid in [
+        "null",
+        "{}",
+        r#"{"balance":[],"address":"synthetic-mismatch"}"#,
+        r#"{"balance":[],"address":null}"#,
+        r#"{"balance":null}"#,
+        r#"{"balance":0}"#,
+        r#"{"balance":[null]}"#,
+        r#"{"balance":[{}]}"#,
+        r#"{"balance":[{"amount":""}]}"#,
+        r#"{"balance":[{"amount":"hidden-reply"}]}"#,
+        r#"{"balance":[{"amount":"-1"}]}"#,
+        r#"{"balance":[{"amount":" 1"}]}"#,
+        r#"{"balance":[{"amount":"1e8"}]}"#,
+        r#"{"balance":[{"amount":true}]}"#,
+        r#"{"balance":[{"amount":0.1}]}"#,
+        r#"{"balance":[{"amount":"1","lastupdatedblock":-1}]}"#,
+        r#"{"balance":[{"amount":"1","lastupdatedblock":11}]}"#,
+        r#"{"balance":[{"amount":"1","lastupdatedblock":"9"}]}"#,
+        r#"{"balance":[{"amount":"1","error":"hidden-reply"}]}"#,
+        r#"{"error":{"code":-1,"message":"hidden-reply"},"balance":[]}"#,
+    ] {
+        let before = reads();
+        assert!(query(invalid, invalid).is_null(), "{invalid}");
+        assert_eq!(incidents(), 1);
+        assert_eq!(reads() - before, 12);
+    }
+    // Differences, including malformed values on only one side, stay visible.
+    assert!(query(valid, r#"{"balance":[{"amount":"hidden-reply"}]}"#).is_null());
+    assert_eq!(incidents(), 1);
+    for good in [
+        empty,
+        valid,
+        r#"{"balance":[],"address":"NZAvnENCGsGZAN2GssPNftitKaKPfFwd5v"}"#,
+        r#"{"balance":[],"address":"0x3385d9a741308f0694913f116a574e7fd4dd6d91"}"#,
+        r#"{"balance":[{"amount":0,"lastupdatedblock":0}]}"#,
+        r#"{"balance":[{"amount":"0","lastupdatedblock":10}],"error":null}"#,
+        r#"{"balance":[{"amount":"18446744073709551616000000000000000000000000000000000000000"}]}"#,
+    ] {
+        let before = reads();
+        let report = query(good, good);
+        assert_eq!(report["assurance"], "paired_stable_tip");
+        assert_eq!(
+            report["result"],
+            serde_json::from_str::<Value>(good).unwrap()
+        );
+        assert_eq!(incidents(), 0);
+        assert_eq!(reads() - before, 22);
+    }
+}
+
+#[test]
+fn invalid_matching_n3_objects_cannot_clear_a_guarded_read_incident() {
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path).unwrap();
+    let (a, left) = replica(&server, &repo, "detail-main", 28417);
+    let (b, right) = replica(&server, &repo, "detail-peer", 28418);
+    cli(
+        &repo,
+        "--create-guarded-route-json",
+        &["pair", &a, &b],
+        true,
+    );
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&a))
+        .unwrap();
+    let db = rusqlite::Connection::open(&server.db_path).unwrap();
+    let incidents = || {
+        db.query_row(
+            "SELECT COUNT(*) FROM route_incidents WHERE route='pair'",
+            [],
+            |row| row.get::<_, usize>(0),
+        )
+        .unwrap()
+    };
+    let http = patient_agent();
+    let reads = || left.lock().unwrap().rpc_reads + right.lock().unwrap().rpc_reads;
+    let query = |method: &str, params: &Value, x: &'static str, y: &'static str| {
+        left.lock().unwrap().n3_object_reply = Some(x);
+        right.lock().unwrap().n3_object_reply = Some(y);
+        let request = json!({"id":1,"jsonrpc":"2.0","method":"tools/call","params":{
+            "name":"query_read_route","arguments":{"route":"pair","method":method,"params":params}
+        }})
+        .to_string();
+        let (status, raw) = mcp_call(&http, &server.base_url, &a, TOKEN, &request);
+        assert_eq!(status, 200);
+        assert!(!raw.contains("hidden-reply"));
+        serde_json::from_str::<Value>(&raw).unwrap()["result"]["structuredContent"].clone()
+    };
+    let good = r#"{"index":10,"hash":"0x000000000000000000000000000000000000000000000000000000000000000a"}"#;
+    let wrong = r#"{"index":9,"hash":"0x0000000000000000000000000000000000000000000000000000000000000009"}"#;
+    let encoded = r#""AAEC""#;
+    for (method, arg, assurance) in [
+        ("getblock", json!(10), "paired_indexed"),
+        ("getblockheader", json!(10), "paired_indexed"),
+        (
+            "getrawtransaction",
+            json!(format!("0x{:064x}", 10)),
+            "paired_stable_tip",
+        ),
+    ] {
+        let detailed = json!([arg, true]);
+        assert!(query(method, &detailed, good, wrong).is_null());
+        assert_eq!(incidents(), 1);
+        for bad in [encoded, "null", wrong, r#""<html>hidden-reply</html>""#] {
+            let before = reads();
+            assert!(
+                query(method, &detailed, bad, bad).is_null(),
+                "{method} {bad}"
+            );
+            assert_eq!(reads() - before, 12);
+            assert_eq!(incidents(), 1);
+        }
+        assert_eq!(query(method, &detailed, good, good)["assurance"], assurance);
+        assert_eq!(incidents(), 0);
+    }
+    let uppercase = format!("0X{:064X}", 10);
+    let tx = "getrawtransaction";
+    for flag in [json!(false), json!(null), json!(0), json!(0.0), json!("")] {
+        assert_eq!(
+            query(tx, &json!([uppercase, flag]), encoded, encoded)["assurance"],
+            "paired_stable_tip"
+        );
+    }
+    for flag in [json!(true), json!(1), json!("false")] {
+        let args = json!([uppercase, flag]);
+        assert!(query(tx, &args, encoded, encoded).is_null());
+        assert_eq!(
+            query(tx, &args, good, good)["assurance"],
+            "paired_stable_tip"
+        );
+    }
+    let check_live = |method: &str,
+                      args: Value,
+                      first: &'static str,
+                      second: &'static str,
+                      invalid: &[&'static str]| {
+        assert!(query(method, &args, first, second).is_null());
+        assert_eq!(incidents(), 1);
+        for &bad in invalid {
+            let before = reads();
+            assert!(query(method, &args, bad, bad).is_null(), "{method} {bad}");
+            assert_eq!(incidents(), 1);
+            assert_eq!(reads() - before, 12);
+        }
+        for valid in [first, second] {
+            assert_eq!(
+                query(method, &args, valid, valid)["assurance"],
+                "paired_stable_tip"
+            );
+            assert_eq!(incidents(), 0);
+        }
+    };
+    check_live(
+        "gettransactionheight",
+        json!([uppercase]),
+        "0",
+        "10",
+        &["-1", "11", "null", r#""10""#],
+    );
+    check_live(
+        "getapplicationlog",
+        json!([uppercase, "Application"]),
+        r#"{"txid":"0x000000000000000000000000000000000000000000000000000000000000000a","executions":[]}"#,
+        r#"{"txid":"0x000000000000000000000000000000000000000000000000000000000000000a","blockhash":"0x000000000000000000000000000000000000000000000000000000000000000b","executions":[{"trigger":"Application","vmstate":"FAULT"}]}"#,
+        &[
+            r#"{"txid":"0x000000000000000000000000000000000000000000000000000000000000000a","executions":null}"#,
+            r#"{"txid":"0x000000000000000000000000000000000000000000000000000000000000000b","executions":[]}"#,
+            r#"{"executions":[]}"#,
+            r#"{"txid":"0x000000000000000000000000000000000000000000000000000000000000000a","txId":"0x000000000000000000000000000000000000000000000000000000000000000b","executions":[]}"#,
+            r#"{"blockhash":"0x000000000000000000000000000000000000000000000000000000000000000a","blockHash":"0x000000000000000000000000000000000000000000000000000000000000000b","executions":[]}"#,
+            r#"{"blockhash":"0x000000000000000000000000000000000000000000000000000000000000000a","txid":"0x000000000000000000000000000000000000000000000000000000000000000b","executions":[]}"#,
+            r#"{"txid":"0x000000000000000000000000000000000000000000000000000000000000000a","blockhash":false,"executions":[]}"#,
+            r#"{"txid":"0x000000000000000000000000000000000000000000000000000000000000000a","executions":[false]}"#,
+        ],
+    );
+    let block_log = r#"{"blockhash":"0x000000000000000000000000000000000000000000000000000000000000000a","executions":[{"trigger":"OnPersist"},{"trigger":"PostPersist"}]}"#;
+    assert_eq!(
+        query(
+            "getapplicationlog",
+            &json!([uppercase]),
+            block_log,
+            block_log
+        )["assurance"],
+        "paired_stable_tip"
+    );
+    for (method, args) in [
+        ("invokefunction", json!(["neo", "test"])),
+        ("invokescript", json!(["AAEC"])),
+    ] {
+        check_live(
+            method,
+            args,
+            r#"{"state":"HALT","stack":[]}"#,
+            r#"{"state":"FAULT","stack":["error: Circular reference.",{}]}"#,
+            &[
+                r#"{"state":"HALT"}"#,
+                r#"{"state":"FAULT","stack":"bad"}"#,
+                r#"{"state":"BREAK","stack":[]}"#,
+                r#"{"state":"HALT","stack":[],"exception":"hidden-reply"}"#,
+                r#"{"state":"HALT","stack":[],"error":{"message":"hidden-reply"}}"#,
+            ],
+        );
+    }
+    for raw in [json!([10]), json!([10, false])] {
+        for bad in [
+            r#""""#,
+            r#""AA A""#,
+            r#""AB==""#,
+            r#""<html>hidden-reply</html>""#,
+        ] {
+            assert!(query("getblock", &raw, bad, bad).is_null(), "{bad}");
+        }
+        for valid in [encoded, r#""AA==""#, r#""AAE=""#] {
+            assert_eq!(
+                query("getblock", &raw, valid, valid)["assurance"],
+                "paired_indexed"
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_guarded_parameters_do_not_probe_either_chain() {
+    for (kind, invalid, method, params) in [
+        (
+            NodeType::NeoRs,
+            vec![
+                ("getblockcount", json!([0])),
+                ("getbestblockhash", json!([true])),
+                ("getblockhash", json!([])),
+                ("getblockhash", json!([-1])),
+                ("getstateroot", json!([1.5])),
+                ("getstateroot", json!([1, true])),
+                ("getblock", json!(["latest"])),
+                ("getblockheader", json!([10, 1])),
+            ],
+            "getblockhash",
+            json!([11]),
+        ),
+        (
+            NodeType::NeoXGeth,
+            vec![
+                ("eth_chainId", json!([true])),
+                ("eth_getBlockByNumber", json!(["latest", 1])),
+                ("eth_getBalance", json!(["fixture", "pending"])),
+                ("eth_getBalance", json!(["fixture", null])),
+                ("eth_getTransactionReceipt", json!(["0x1"])),
+            ],
+            "eth_getBalance",
+            json!(["fixture", "0xb"]),
+        ),
+    ] {
+        let server = spawn_server();
+        let repo = Repository::open(&server.db_path).unwrap();
+        let (a, left) = typed_replica(&server, &repo, "read-a", 28415, kind);
+        let (b, right) = typed_replica(&server, &repo, "read-b", 28416, kind);
+        cli(
+            &repo,
+            "--create-guarded-route-json",
+            &["pair", &a, &b],
+            true,
+        );
+        repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&a))
+            .unwrap();
+        let http = patient_agent();
+        let ask = |method: &str, params: Value| {
+            let request = json!({"id":1,"jsonrpc":"2.0","method":"tools/call","params":{
+                "name":"query_read_route","arguments":{"route":"pair","method":method,"params":params}
+            }});
+            let (status, raw) = mcp_call(&http, &server.base_url, &a, TOKEN, &request.to_string());
+            assert_eq!(status, 200);
+            serde_json::from_str::<Value>(&raw).unwrap()
+        };
+        let reads = || left.lock().unwrap().rpc_reads + right.lock().unwrap().rpc_reads;
+        let before = reads();
+        for (method, args) in invalid {
+            assert!(ask(method, args)["error"].is_object(), "{method}");
+            assert_eq!(reads(), before, "{method}");
+        }
+        if kind == NodeType::NeoRs {
+            for method in [
+                "getrawtransaction",
+                "getapplicationlog",
+                "gettransactionheight",
+            ] {
+                for args in [
+                    json!([]),
+                    json!([null]),
+                    json!([42]),
+                    json!(["0xabc", true]),
+                    json!(["0".repeat(65)]),
+                    json!(["g".repeat(64)]),
+                    json!([format!(" {:064x}", 10)]),
+                ] {
+                    assert!(ask(method, args)["error"].is_object(), "{method}");
+                    assert_eq!(reads(), before, "{method}");
+                }
+            }
+        }
+        // A syntactically valid request beyond the old pin needs fresh tips.
+        assert!(ask(method, params.clone())["error"].is_object());
+        assert!(reads() > before);
+        left.lock().unwrap().tip = 11;
+        right.lock().unwrap().tip = 11;
+        assert_eq!(
+            ask(method, params)["result"]["structuredContent"]["query_height"],
+            11
+        );
+    }
+}
+
+#[test]
 fn guarded_neox_queries_pin_latest_and_reject_different_receipts() {
     let server = spawn_server();
     let repo = Repository::open(&server.db_path).unwrap();

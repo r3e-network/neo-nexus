@@ -63,10 +63,20 @@ paths:
         - Fleet Management
       summary: List all nodes in the workspace
       description: |
-        Returns a snapshot of all configured nodes with their current lifecycle state,
-        network assignments, and RPC health status.
+        Returns each configured node's lifecycle state and network assignment.
+        In the complete inventory, health is the last stored assessment and
+        rpc_health is a display label for the configured endpoint's last probe.
+        Its optional " · block N" suffix gives a raw count. Do not parse a
+        block index from this label or assume a current network identity.
       
       operationId: getFleetStatus
+      parameters:
+        - name: view
+          in: query
+          description: Use process for status polling. Omit for full inventory.
+          schema:
+            type: string
+            enum: [process]
       security:
         - bearerAuth:
             - read_fleet
@@ -77,7 +87,26 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/FleetPayload"
+                anyOf:
+                  - $ref: "#/components/schemas/FleetPayload"
+                  - type: object
+                    required: [nodes]
+                    properties:
+                      nodes:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required: [id, status]
+                          properties:
+                            id:
+                              type: string
+                              minLength: 1
+                              maxLength: 128
+                              pattern: '^[A-Za-z0-9][A-Za-z0-9_-]*$'
+                            status:
+                              type: string
+                              enum: [Running, Starting, Stopped, Error]
               example:
                 nodes:
                   - id: mainnet-validator-01
@@ -85,12 +114,12 @@ paths:
                     role: validator
                     flavor: 4 vCPU · 16 GB RAM · NVMe · Leased Signer
                     client: neo-cli
-                    status: running
+                    status: Running
                     network: mainnet
                     p2p_port: 10333
                     rpc_port: 10332
                     ws_port: 10334
-                    rpc_health: healthy
+                    rpc_health: healthy · block 121
                     health: Healthy
                     lab_magic: null
                     signer_binding: local-wallet/wallet-N123
@@ -105,7 +134,7 @@ paths:
                     role: ""
                     flavor: General Purpose VM
                     client: neo-go
-                    status: stopped
+                    status: Stopped
                     network: testnet
                     p2p_port: 20333
                     rpc_port: 20332
@@ -252,9 +281,11 @@ paths:
         - Node Metrics
       summary: Collect metrics for specific node
       description: |
-        Retrieves detailed operational metrics in JSON format for a single node,
-        including sync progress, peer connections, PID, and metrics endpoint
-        availability. For Prometheus text exposition across the fleet, use
+        Returns the selected node's PID and configured metrics endpoint.
+        Optional sync_progress and its peer count come from the last log record
+        for this running process, client, network and ports. The record has no
+        freshness timestamp. Use the Health page for a timed RPC sample.
+        For Prometheus text exposition across the fleet, use
         `GET /api/metrics-prometheus` or `GET /public-metrics`.
       
       operationId: getNodeMetrics
@@ -285,7 +316,6 @@ paths:
                 node_id: mainnet-validator-01
                 node_name: Validator Alpha
                 pid: 12345
-                metrics_endpoint: http://127.0.0.1:9090/metrics
                 sync_progress:
                   current_height: 18456234
                   target_height: 18456500

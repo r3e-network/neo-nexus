@@ -1,18 +1,33 @@
 use super::*;
 use axum::{routing::post, Json, Router};
 use serde_json::{json, Value};
+#[path = "read_routes/diagnosis.rs"]
+mod diagnosis;
 #[path = "read_routes/handoff.rs"]
 mod handoff;
 #[path = "read_routes/inspection.rs"]
 mod inspection;
 #[path = "read_routes/replies.rs"]
 mod replies;
+#[path = "read_routes/sampling.rs"]
+mod sampling;
 #[path = "read_routes/views.rs"]
 mod views;
+
+type LogTxid = fn(&str) -> Option<Value>;
 
 #[derive(Clone, Copy, Default)]
 struct Chain {
     tip: u64,
+    rpc_reads: usize,
+    public_chain: Option<(u64, &'static str)>,
+    location_fields: bool,
+    nep17_reply: Option<&'static str>,
+    n3_object_reply: Option<&'static str>,
+    pause_at: usize,
+    http_limited: Option<&'static str>,
+    confirmations: Option<u64>,
+    missing_hash_code: Option<i32>,
     bad_root: Option<u64>,
     no_root: bool,
     throttle_roots: bool,
@@ -27,9 +42,13 @@ struct Chain {
     wrong_balance: bool,
     mine_on_read: bool,
     valid_governance: bool,
+    failed_validator_read: bool,
     bad_votes: bool,
     wrong_event: bool,
+    log_txid: Option<LogTxid>,
+    edit_log: Option<fn(&mut Value)>,
     invalid_log: bool,
+    failed_execution: bool,
 }
 
 const MEMBER: &str = "03b209fd4f53a7170ea4444e0cb0a6bb6a53c2bd016926989cf85f9b0fba17a70c";
@@ -43,6 +62,11 @@ fn replica(
     typed_replica(server, repo, name, p2p_port, NodeType::NeoGo)
 }
 
+struct ReadGate {
+    started: std::sync::mpsc::Sender<()>,
+    release: tokio::sync::Notify,
+}
+
 fn typed_replica(
     server: &Server,
     repo: &Repository,
@@ -50,6 +74,18 @@ fn typed_replica(
     p2p_port: u16,
     node_type: NodeType,
 ) -> (String, Arc<Mutex<Chain>>) {
+    controlled_replica(server, repo, name, p2p_port, node_type, None)
+}
+
+fn controlled_replica(
+    server: &Server,
+    repo: &Repository,
+    name: &str,
+    p2p_port: u16,
+    node_type: NodeType,
+    gate: Option<Arc<ReadGate>>,
+) -> (String, Arc<Mutex<Chain>>) {
+    use axum::response::IntoResponse;
     let data = Arc::new(Mutex::new(Chain {
         tip: 10,
         ..Default::default()
@@ -59,26 +95,58 @@ fn typed_replica(
         "/",
         post(move |Json(req): Json<Value>| {
             let mut state=shared.lock().unwrap();
+            state.rpc_reads += 1;
             let chain = *state;
             if chain.mine_on_read && req["method"]=="getnep17balances"{state.tip+=1;}
             if chain.mine_on_read && req["method"]=="invokefunction" && req["params"][1]=="balanceOf"{state.tip+=1;}
             drop(state);
+            let gate = gate.clone();
             async move {
+                if chain.rpc_reads == chain.pause_at {
+                    let gate = gate.unwrap();
+                    gate.started.send(()).unwrap();
+                    gate.release.notified().await;
+                }
+                if chain.http_limited.is_some_and(|method| req["method"] == method) {
+                    return (axum::http::StatusCode::TOO_MANY_REQUESTS, [("Retry-After", "0")], "{}").into_response();
+                }
                 let h = req["params"][0].as_u64().unwrap_or(0);
                 let root = if chain.bad_root == Some(h) { 12345 } else { h };
                 let result = match req["method"].as_str() {
                     Some("getversion") => {
-                        json!({"protocol":{"network": if chain.other_chain {222} else {111}}})
+                        let magic=chain.public_chain.map_or(if chain.other_chain {222}else{111}, |(id,_)| id);
+                        if chain.location_fields {
+                            json!({"protocol":{"network":magic}, "host":"fixture-location-rpc",
+                                "origin":"fixture-location-origin", "version":127})
+                        } else {
+                            json!({"protocol":{"network":magic}})
+                        }
                     }
+                    Some("getpeers") if chain.location_fields => json!({
+                        "connected":[{"address":"fixture-location-first","port":10333},
+                            {"address":"fixture-location-second"}],
+                        "bad":["fixture-location-third"], "count":2
+                    }),
                     Some("getblockcount") => json!(chain.tip + 1),
-                    Some("getnep17balances") => json!({"balance":[{"amount":if chain.wrong_balance{"hidden-reply-777"}else{"12"}}]}),
-                    Some("eth_chainId")=>json!("0x12345"),
+                    Some("getblock"|"getblockheader"|"getrawtransaction"|"gettransactionheight"|
+                         "getapplicationlog"|"invokescript"|"invokefunction") if chain.n3_object_reply.is_some() =>
+                        serde_json::from_str(chain.n3_object_reply.unwrap()).unwrap(),
+                    Some("getnep17balances") => match chain.nep17_reply {
+                        Some(reply) => serde_json::from_str(reply).unwrap(),
+                        None => json!({"balance":[{"amount":if chain.wrong_balance{"hidden-reply-777"}else{"12"}}]}),
+                    },
+                    Some("eth_chainId")=>json!(format!("0x{:x}",chain.public_chain.map_or(0x12345, |(id,_)| id))),
                     Some("eth_blockNumber")=>json!(format!("0x{:x}",chain.tip)),
                     Some("eth_getBlockByNumber")=>{
                         let n=req["params"][0].as_str().unwrap();
                         let n=u64::from_str_radix(n.trim_start_matches("0x"),16).unwrap();
-                        json!({"number":format!("0x{n:x}"),"hash":format!("0x{n:064x}"),"stateRoot":format!("0x{n:064x}"),"transactions":[format!("0x{:064x}",111)]})
+                        let hash=match (n,chain.public_chain) {
+                            (0,Some((_,genesis))) => genesis.to_owned(),
+                            _=>format!("0x{n:064x}"),
+                        };
+                        json!({"number":format!("0x{n:x}"),"hash":hash,"stateRoot":format!("0x{n:064x}"),"transactions":[format!("0x{:064x}",111)]})
                     }
+                    Some("eth_getBalance") if req["params"][1]=="latest"=>json!("0xde0b6b3a7640001"),
                     Some("eth_getBalance")=>req["params"][1].clone(),
                     Some("eth_getTransactionReceipt"|"getrawtransaction") if req["params"][0]==format!("0x{:064x}",0)=>Value::Null,
                     Some("getrawtransaction") if req["params"][0]==format!("0x{:064x}",113)=>json!({"hash":req["params"][0]}),
@@ -89,13 +157,27 @@ fn typed_replica(
                     }),
                     Some("eth_getTransactionReceipt")=>json!({"blockNumber":"0x3","transactionHash":req["params"][0],"transactionIndex":"0x0","blockHash":format!("0x{:064x}",3),"status":if chain.wrong_balance{"0x0"}else{"0x1"},"gasUsed":"0x5208","logs":[]}),
                     Some("gettransactionheight")=>json!(3),
-                    Some("getrawtransaction")=>json!({"hash":req["params"][0],"blockhash":format!("0x{:064x}",3),"confirmations":chain.tip-2,"vmstate":if chain.invalid_log{"FAULT"}else{"HALT"}}),
+                    Some("getrawtransaction")=>json!({"hash":req["params"][0],"blockhash":format!("0x{:064x}",3),"confirmations":chain.confirmations.unwrap_or_else(|| chain.tip.saturating_sub(2)),"vmstate":if chain.invalid_log || chain.failed_execution{"FAULT"}else{"HALT"}}),
                     Some("getblock")=>json!({"index":h,"hash":format!("0x{h:064x}"),"tx":[{"hash":format!("0x{:064x}",111)}]}),
-                    Some("getapplicationlog")=>json!({"txid":req["params"][0],"executions":[{"trigger":"Application","vmstate":"HALT","gasconsumed":"55","stack":[],"notifications":[{"state":if chain.wrong_event{"hidden-event"}else{"hidden-original"}}]}]}),
+                    Some("getapplicationlog")=>{
+                        let id = &req["params"][0];
+                        let mut log = json!({"executions":[{"trigger":"Application","vmstate":if chain.failed_execution{"FAULT"}else{"HALT"},"gasconsumed":"55","stack":[],"notifications":[{"state":if chain.wrong_event{"hidden-event"}else{"hidden-original"}}]}]});
+                        if let Some(override_id) = chain.log_txid {
+                            log["blockhash"] = json!(format!("0x{:064x}",3));
+                            if let Some(value) = id.as_str().and_then(override_id) { log["txid"]=value; }
+                        } else {
+                            log["txid"] = id.clone();
+                        }
+                        if let Some(edit) = chain.edit_log { edit(&mut log); }
+                        log
+                    },
                     Some("invokefunction") if req["params"][1]=="balanceOf"=>{
                         let neo=req["params"][0].as_str().unwrap().starts_with("0xef407");
                         let amount=if neo{"17"}else if chain.wrong_balance{"753100001"}else{"753100000"};
                         json!({"state":"HALT","stack":[{"type":"Integer","value":amount}]})
+                    }
+                    Some("getnextblockvalidators") if chain.failed_validator_read => {
+                        return Json(json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32603,"message":"hidden-origin.internal"}})).into_response();
                     }
                     Some("getnextblockvalidators") if chain.valid_governance=>json!([{"publickey":MEMBER}]),
                     Some("getcandidates") if chain.valid_governance=>json!([{"publickey":MEMBER,"votes":if chain.bad_votes{"30"}else{"29"}}]),
@@ -110,15 +192,23 @@ fn typed_replica(
                     }),
                     Some("getblockhash") if h==0 && chain.other_genesis => json!(format!("{:064x}",999)),
                     Some("getblockhash") if Some(h)==chain.alternate_block => json!(format!("{:064x}",h+99)),
-                    Some("getblockhash") if Some(h)==chain.absent_block => Value::Null,
-                    Some("getblockhash") => json!(format!("{h:064x}")),
-                    Some("getstateroot") if chain.throttle_roots => return Json(json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32001,"message":"Too many requests"}})),
+                    Some("getblockhash") if Some(h)==chain.absent_block => {
+                        if let Some(code) = chain.missing_hash_code {
+                            return Json(json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":code,"message":"Unknown block"}})).into_response();
+                        }
+                        Value::Null
+                    }
+                    Some("getblockhash") => match (h,chain.public_chain) {
+                        (0,Some((_,genesis)))=>json!(genesis),
+                        _=>json!(format!("{h:064x}")),
+                    },
+                    Some("getstateroot") if chain.throttle_roots => return Json(json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32001,"message":"Too many requests"}})).into_response(),
                     Some("getstateroot") if !chain.no_root => {
                         json!({"index":h,"roothash":format!("{root:064x}")})
                     }
                     _ => Value::Null,
                 };
-                Json(json!({"jsonrpc":"2.0","id":req["id"],"result":result}))
+                Json(json!({"jsonrpc":"2.0","id":req["id"],"result":result})).into_response()
             }
         }),
     );

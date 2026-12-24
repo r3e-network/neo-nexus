@@ -267,7 +267,22 @@ not that nobody needs attention.
 
 ### GET /api/fleet
 
-Returns real-time inventory and status of all configured nodes across Neo N3 and Neo X runtimes.
+Returns a snapshot of configured Neo N3 and Neo X nodes. IDs contain 1 to
+128 ASCII characters. They start with a letter or digit and may also include
+hyphens and underscores after the first character.
+
+For process status polling, use `GET /api/fleet?view=process` with the same
+credentials. Each entry in `nodes` contains only `id` and `status`. The status
+labels are `Running`, `Starting`, `Stopped` and `Error`. Omit the query parameter
+to request the complete inventory.
+
+The full inventory uses the same case-sensitive lifecycle labels. `health`
+is the last stored chain assessment and may be historical. `rpc_health` is a
+display label for the most recent probe of the configured endpoint. Its
+values include `healthy`, `degraded`, `unreachable`, `disabled` and `no probe yet`.
+The optional ` · block N` suffix on `healthy` contains a raw block count.
+Do not parse a height from this label or rely on it for freshness or network
+identity. A missing, mismatched or future-dated probe yields `no probe yet`.
 
 - **Auth**: Bearer token with `read_fleet` or active session
 - **Response Code**: `200 OK`
@@ -281,12 +296,12 @@ Returns real-time inventory and status of all configured nodes across Neo N3 and
       "role": "validator",
       "flavor": "4 vCPU · 16 GB RAM · NVMe · Leased Signer",
       "client": "neo-cli",
-      "status": "running",
+      "status": "Running",
       "network": "mainnet",
       "p2p_port": 10333,
       "rpc_port": 10332,
       "ws_port": 10334,
-      "rpc_health": "healthy",
+      "rpc_health": "healthy · block 121",
       "health": "Healthy",
       "lab_magic": null,
       "signer_binding": "local-wallet/wallet-N123",
@@ -303,7 +318,7 @@ Returns real-time inventory and status of all configured nodes across Neo N3 and
       "role": "",
       "flavor": "General Purpose VM",
       "client": "neox-geth",
-      "status": "running",
+      "status": "Running",
       "network": "testnet",
       "p2p_port": 20333,
       "rpc_port": 8545,
@@ -604,10 +619,13 @@ Nous Hermes AI Copilot Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for au
   Autonomous healing is a separate grant made on the instance page; neither the
   node editor nor this control grants it.
 - **Available Autonomous Tools**:
-  - `get_node_status`: Inspect process status, chain health verdict, restart hold, ports, signer lease, whether its backend is loaded and whether its signing identity is ready, the lifecycle action budget the circuit breaker enforces (counted over the last hour, or unknown when the journal cannot be read) and the block height the RPC probe returned. Peer count and sync progress are **not** measured by this tool — an absent reading is named as absent rather than reported as zero. Use `get_peer_health` for live peer connectivity and `diagnose_node` for block progress
+  - `get_node_status`: Inspect process status, chain health verdict, restart hold, ports, signer lease, whether its backend is loaded and whether its signing identity is ready, the lifecycle action budget the circuit breaker enforces (counted over the last hour, or unknown when the journal cannot be read) and the zero-based block index from an explicitly requested probe. Stopped nodes are skipped. On N3 a mismatched magic suppresses the index. A missing magic leaves the network unverified. Use `get_peer_health` for live peer connectivity and `diagnose_node` for block progress.
   - `get_node_config`: Inspect declarative role, network, grouping labels (environment, owner, tags), wallet binding, signer lease, automatic-restart hold, runtime version pin, inspection source, identity witness and identity watches. The signer lease also reports whether the bound backend is loaded and ready to sign (a NeoOS service needs its restricted signing identity), its label and kind, and its Neo N3/Neo X signing capabilities. A confined credential is not told the id or name of another instance serving as an inspection source or identity witness
-  - `get_node_logs`: Stream recent log observation tail. A log file that
-    cannot be read is an error, not output
+  - `get_node_logs` returns a bounded tail. Credentials are masked before
+    selecting lines. Model-facing logs also mask URLs and common private
+    addresses. A 4 KiB lookback covers ordinary multiline credentials near
+    the window boundary. Longer values can exceed this context. Keep secrets
+    out of logs. A read failure returns an error.
   - `get_workspace_events`: The journal entries that belong to no single instance, newest first, `limit` 1–100 and an optional `kind` label. A failed read is a warning entry and the read working again an information entry of the same kind, so both ends of an outage are here; an unknown `kind` is refused rather than answered as no history
   - `get_runtime_events`: This instance's journal, newest first, `limit` 1–100
     (default 50). Messages are redacted, and a confined credential does not see
@@ -626,9 +644,9 @@ Nous Hermes AI Copilot Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for au
   - `check_config_drift`: Compare on-disk managed configuration and neo-cli sidecars against workspace expectations
   - `get_plugin_state`: Which launch-configuration plugins apply to this node, which are enabled for its next launch, and which the runtime decides itself. Reads the workspace record, not the running process, so it does not prove that a running instance loaded what the record says
   - `get_role_capabilities`: This node current duty and every role with its label, description, signer requirement, whether this node client supports it (`supported`, `unsupported` or `unverified`) with the reason when not, and whether this build can launch it for this node with the reason when not. Read only; no duty is changed, and extra arguments are refused with `-32602`
-  - `get_peer_health`: Probe live P2P peer connectivity and sample peer addresses over local RPC
-  - `get_mempool_status`: Probe live mempool depth and congestion classification over local RPC
-  - `query_node_rpc`: Run one curated read-only JSON-RPC method against this node, from the same allowlist the node page console uses. Journalled as an agent console command, clipped to 16 KiB
+  - `get_peer_health`: Read a running node’s live peer counts and connectivity over local RPC. The report omits addresses and the endpoint. A null count is unknown.
+  - `get_mempool_status`: Read a running node’s live pool depth and congestion over local RPC. Verified and unverified counts are null when unavailable. The report omits transaction identifiers and the endpoint. A failed or rate-limited read returns an error when no supported alternative provides a usable reading.
+  - `query_node_rpc` runs one read-only method from the node console allowlist. HTTP 429 ends the query without a retry. MCP may mask or omit internal addresses and sensitive keys or values before rendering. The UTF-8 prefix is limited to 16 KiB. The clipping notice gives the full rendered size after redaction in bytes. Treat clipped output as incomplete JSON. The agent console journal records only a count for string or nested arguments, or a byte length for oversized raw input. Local CLI behavior and permissions are unchanged.
   - `get_monitoring_health`: Which of this workspace's monitoring reads work right now, and the newest journal entry saying each one failed. A later entry saying the read works again is not a failure and is not shown here. An entry records a moment, not a state, and a readable row says the read works rather than that a monitor is switched on
   - `get_signer_profiles`: The signer backends loaded in this workbench, which one serves the console or public relay route, and each backend's id, label, kind, roles, single key id when known, whether its signing identity is ready and its signing capabilities. No file path, endpoint or credential is returned. A confined credential is not offered it and is refused (`403` / `-32003`)
   - `get_signer_audit`: The signer service's current key and caller inventory (key id, label, network, address and signing enabled; caller id, label, auth mode and disabled) plus its newest 50 audit entries with id, time, action, outcome, key and caller ids with labels, transaction id, origin, reason and detail. No private key material, caller token or file path is returned. Reading changes nothing. A confined credential is not offered it and is refused (`403` / `-32003`)
@@ -804,6 +822,17 @@ In `get_block_cache_review`, a `conflicting_records` issue indicates two
 different retained state roots for the same block. Compare `expected_root`
 (original), `rechecked_root` (supplement) and `actual_root` (live, if known).
 Live agreement alone cannot resolve this discrepancy.
+
+In `diagnose_node.progress`, heights are zero-based indexes. The configured
+network comes from the selected node. On public N3, `network_identity` is
+`matched` for this observation or `prior_match` for a continuous earlier
+check with `prior_identity_age_seconds`. A local reading with no verified
+network is `unverified`. A rejected or missing observation is `unavailable`.
+`sample_age_seconds` measures the RPC sample separately from
+`health.age_seconds`, which measures the saved verdict. When
+`health.current` is false the verdict's state and advice are withheld.
+The separate operator preview `node.diagnose` only renders the local
+read-only plan. It performs no probe, model call or operation.
 
 For N3, `diagnose_node.identity_monitor` summarizes the last accepted sample
 and any unresolved failure without watch IDs or peer identifiers. Treat

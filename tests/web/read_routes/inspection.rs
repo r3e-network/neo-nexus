@@ -1,6 +1,296 @@
 use super::*;
 
 #[test]
+fn known_n3_readers_never_guess_a_saturated_index_during_a_reread() {
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path).unwrap();
+    for (node_type, name, port) in [
+        (NodeType::NeoGo, "count-go", 22975),
+        (NodeType::NeoRs, "count-rs", 22976),
+    ] {
+        let (started, wait) = std::sync::mpsc::channel();
+        let gate = Arc::new(ReadGate {
+            started,
+            release: tokio::sync::Notify::new(),
+        });
+        let (id, chain) =
+            controlled_replica(&server, &repo, name, port, node_type, Some(gate.clone()));
+        repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&id))
+            .unwrap();
+        let exact = node_type == NodeType::NeoGo;
+        for governance in [true, false] {
+            *chain.lock().unwrap() = Chain {
+                tip: u64::from(u32::MAX) - 2,
+                pause_at: 3,
+                valid_governance: true,
+                ..Default::default()
+            };
+            let chat = super::super::assistant::Chat::patient(&server, &id);
+            let (base, target) = (server.base_url.clone(), id.clone());
+            let read = std::thread::spawn(move || {
+                if governance {
+                    chat.ask("治理概览").contains("高度 4294967294")
+                } else {
+                    let request = json!({"id":1,"method":"tools/call","params":{"name":"inspect_node_identity"}});
+                    mcp_call(
+                        &patient_agent(),
+                        &base,
+                        &target,
+                        TOKEN,
+                        &request.to_string(),
+                    )
+                    .1
+                    .contains("structuredContent")
+                }
+            });
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            chain.lock().unwrap().tip += 1;
+            gate.release.notify_one();
+            assert_eq!(
+                read.join().unwrap(),
+                exact,
+                "{name} governance={governance}"
+            );
+            if !exact {
+                assert_eq!(
+                    chain.lock().unwrap().rpc_reads,
+                    if governance { 4 } else { 14 }
+                );
+            }
+        }
+        // The fixture is synthetic and already marked running for RPC reads.
+        rusqlite::Connection::open(&server.db_path)
+            .unwrap()
+            .execute(
+                "INSERT INTO node_roles(node_id,role) VALUES(?1,'oracle')",
+                [&id],
+            )
+            .unwrap();
+        let http = patient_agent();
+        let session = signed_in(&http, &server.base_url);
+        let page = get_page(
+            &http,
+            &session,
+            &format!(
+                "{}/nodes/{id}?tab=tab-networking&probe=chain",
+                server.base_url
+            ),
+        )
+        .into_string()
+        .unwrap();
+        assert_eq!(page.contains("Governance Standing (Neo N3)"), exact);
+        assert_eq!(page.contains("On-Chain Role Designation"), exact);
+    }
+}
+
+#[test]
+fn assistant_rpc_discards_the_last_reply_after_a_same_pid_restart() {
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path).unwrap();
+    let db = rusqlite::Connection::open(&server.db_path).unwrap();
+    let (started, wait) = std::sync::mpsc::channel();
+    let gate = Arc::new(ReadGate {
+        started,
+        release: tokio::sync::Notify::new(),
+    });
+    let (id, chain) = controlled_replica(
+        &server,
+        &repo,
+        "rpc-epoch",
+        22152,
+        NodeType::NeoRs,
+        Some(gate.clone()),
+    );
+    for (question, marker) in [
+        ("区块高度", "最新区块高度 10"),
+        ("rpc getstateroot [10]", "roothash"),
+        ("委员会", MEMBER),
+    ] {
+        assert!(
+            super::super::assistant::Chat::patient(&server, &id)
+                .ask(question)
+                .contains(marker),
+            "{question}"
+        );
+        *chain.lock().unwrap() = Chain {
+            tip: 10,
+            pause_at: 1,
+            ..Default::default()
+        };
+        let chat = super::super::assistant::Chat::patient(&server, &id);
+        let pending = std::thread::spawn(move || chat.ask(question));
+        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+        db.execute(
+            "INSERT INTO runtime_events (occurred_at_unix,node_id,kind,severity,message)
+               VALUES (0,?1,'node-restarted','info','fixture')",
+            [&id],
+        )
+        .unwrap();
+        gate.release.notify_one();
+        let reply = pending.join().unwrap();
+        assert_eq!(chain.lock().unwrap().rpc_reads, 1);
+        assert!(!reply.contains(marker), "{question}");
+        assert!(reply.contains("已变化"));
+        chain.lock().unwrap().pause_at = 0;
+    }
+}
+
+#[test]
+fn interactive_identity_checks_keep_the_subject_reader_and_witness_bound() {
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path).unwrap();
+    let db = rusqlite::Connection::open(&server.db_path).unwrap();
+    let (started, wait) = std::sync::mpsc::channel();
+    let gate = Arc::new(ReadGate {
+        started,
+        release: tokio::sync::Notify::new(),
+    });
+    let source = |name, port| {
+        controlled_replica(
+            &server,
+            &repo,
+            name,
+            port,
+            NodeType::NeoRs,
+            Some(gate.clone()),
+        )
+    };
+    let (id, subject) = source("subject", 22145);
+    let (r, reader) = source("reader", 22146);
+    let (w, witness) = source("witness", 22147);
+    let other = create_node(&server.db_path, "unrelated", 22148);
+    let calls = || [&subject, &reader, &witness].map(|n| n.lock().unwrap().rpc_reads);
+    let mcp = |tool: &str| {
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool}}).to_string()
+    };
+    repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&id))
+        .unwrap();
+    let plain = mcp_call(
+        &patient_agent(),
+        &server.base_url,
+        &id,
+        TOKEN,
+        &mcp("diagnose_node"),
+    );
+    assert!(plain.1.contains("structuredContent"));
+    assert_eq!(calls(), [0; 3]);
+    db.execute("INSERT INTO node_roles VALUES (?1,'validator')", [&id])
+        .unwrap();
+    let genesis = format!("0x{:064x}", 0);
+    for (tool, change, pause) in [
+        ("inspect_node_identity", "restart", [1, 0, 0]),
+        ("inspect_node_identity", "lab", [5, 0, 0]),
+        ("链上身份", "restart", [5, 0, 0]),
+        ("diagnose_node", "restart", [5, 0, 0]),
+        ("diagnose_node", "disabled", [5, 0, 0]),
+        ("inspect_node_identity", "reader", [0, 5, 0]),
+        ("inspect_node_identity", "detach", [0, 5, 0]),
+        ("链上身份", "witness", [0, 0, 11]),
+        ("inspect_node_identity", "rebind", [0, 0, 11]),
+        ("inspect_node_identity", "source_lab", [0, 5, 0]),
+        ("inspect_node_identity", "witness_lab", [0, 0, 11]),
+        ("inspect_node_identity", "unrelated", [0, 0, 11]),
+        ("链上身份", "unrelated", [0, 0, 15]),
+    ] {
+        repo.save_hermes_agent(&neo_nexus::agents::HermesAgentAssociation::enrolled(&id))
+            .unwrap();
+        db.execute("DELETE FROM lab_members", []).unwrap();
+        if change.ends_with("lab") {
+            let member = match change {
+                "source_lab" => &r,
+                "witness_lab" => &w,
+                _ => &id,
+            };
+            db.execute(
+                "INSERT INTO lab_members(node_id,magic,position,profile) VALUES (?1,111,0,'{}')",
+                [member],
+            )
+            .unwrap();
+        }
+        if pause[0] == 0 {
+            db.execute(
+                "INSERT OR REPLACE INTO inspection_sources VALUES (?1,?2,111,?3,'source')",
+                [&id, &r, &genesis],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT OR REPLACE INTO identity_witnesses VALUES (?1,?2,111,?3,'witness')",
+                [&id, &w, &genesis],
+            )
+            .unwrap();
+        }
+        for (node, pause_at) in [&subject, &reader, &witness].into_iter().zip(pause) {
+            *node.lock().unwrap() = Chain {
+                tip: 10,
+                pause_at,
+                valid_governance: true,
+                ..Default::default()
+            };
+        }
+        let chat =
+            (tool == "链上身份").then(|| super::super::assistant::Chat::patient(&server, &id));
+        let (base, target, request) = (server.base_url.clone(), id.clone(), mcp(tool));
+        let response = std::thread::spawn(move || match chat {
+            Some(chat) => chat.ask(tool),
+            None => mcp_call(&patient_agent(), &base, &target, TOKEN, &request).1,
+        });
+        wait.recv_timeout(Duration::from_secs(8)).unwrap();
+        let before = calls();
+        match change {
+            "lab" | "source_lab" | "witness_lab" => {
+                db.execute("UPDATE lab_members SET magic=112", []).unwrap();
+            }
+            "disabled" => {
+                let mut guest = repo.load_hermes_agent(&id).unwrap().unwrap();
+                guest.enabled = false;
+                repo.save_hermes_agent(&guest).unwrap();
+            }
+            "detach" => {
+                db.execute("DELETE FROM inspection_sources WHERE node_id=?1", [&id])
+                    .unwrap();
+            }
+            "rebind" => {
+                db.execute(
+                    "UPDATE identity_witnesses SET generation='replacement' WHERE node_id=?1",
+                    [&id],
+                )
+                .unwrap();
+            }
+            _ => {
+                let changed = match change {
+                    "reader" => &r,
+                    "witness" => &w,
+                    "unrelated" => &other,
+                    _ => &id,
+                };
+                db.execute(
+                    "INSERT INTO runtime_events (occurred_at_unix,node_id,kind,severity,message)
+                  VALUES (0,?1,'node-restarted','info','same PID')",
+                    [changed],
+                )
+                .unwrap();
+            }
+        }
+        gate.release.notify_one();
+        let reply = response.join().unwrap();
+        if change == "unrelated" {
+            assert_eq!(calls(), [0, 15, 15]);
+            assert!(reply.contains(if tool == "链上身份" {
+                "双节点核验通过"
+            } else {
+                r#""state_root_verified":true"#
+            }));
+        } else {
+            assert_eq!(calls(), before, "{tool} {change}");
+            assert!(
+                !reply.contains("structuredContent") && !reply.contains("N3 链上身份 · 高度"),
+                "{tool} {change}"
+            );
+        }
+    }
+}
+
+#[test]
 fn dual_identity_checks_full_membership_and_retains_disputes_until_reverified() {
     let server = spawn_server();
     let repo = Repository::open(&server.db_path).unwrap();
