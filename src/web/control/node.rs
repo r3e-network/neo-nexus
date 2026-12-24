@@ -763,6 +763,123 @@ pub async fn update_node_labels(
     .await
 }
 
+/// What the configured peers form on the node Networking tab posts.
+#[derive(Default, serde::Deserialize)]
+pub struct NodePeersForm {
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// Add or remove one configured peer / oracle endpoint on the Networking tab.
+pub async fn update_node_peers(
+    State(state): State<WebState>,
+    Path(node_id): Path<String>,
+    axum::extract::Form(input): axum::extract::Form<NodePeersForm>,
+) -> Response {
+    blocking(move || {
+        let outcome = (|| -> anyhow::Result<String> {
+            let node = load_node(&state.workspace, &node_id)?;
+            let kind: crate::types::NodePeerKind = input.kind.parse()?;
+            let address = input.address.trim().to_string();
+            let action = input.action.trim().to_ascii_lowercase();
+            let mut peers = state.workspace.load_node_peers(&node.id)?;
+
+            let mut message = match action.as_str() {
+                "add" => {
+                    let peer = crate::types::NodePeer {
+                        kind,
+                        address: address.clone(),
+                        note: input.note.trim().to_string(),
+                    };
+                    peer.validate_for(Some(node.node_type))?;
+                    anyhow::ensure!(
+                        !peers.iter().any(|existing| {
+                            existing.kind == peer.kind
+                                && existing.address.eq_ignore_ascii_case(&peer.address)
+                        }),
+                        "{} peer {} is already configured for {}.",
+                        kind.label(),
+                        peer.address,
+                        node.name
+                    );
+                    peers.push(peer);
+                    state.commands.save_node_peers(&node.id, &peers)?;
+                    let restart_note = if node.status.is_active() || node.pid.is_some() {
+                        " Restart or reconcile configuration for the running process to pick it up."
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "Added {} peer {} to {}.{}",
+                        kind.label(),
+                        address,
+                        node.name,
+                        restart_note
+                    )
+                }
+                "remove" => {
+                    let before = peers.len();
+                    peers.retain(|existing| {
+                        !(existing.kind == kind && existing.address.eq_ignore_ascii_case(&address))
+                    });
+                    anyhow::ensure!(
+                        peers.len() < before,
+                        "{} peer {} was not found on {}.",
+                        kind.label(),
+                        address,
+                        node.name
+                    );
+                    state.commands.save_node_peers(&node.id, &peers)?;
+                    let restart_note = if node.status.is_active() || node.pid.is_some() {
+                        " Restart or reconcile configuration for the running process to drop it."
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "Removed {} peer {} from {}.{}",
+                        kind.label(),
+                        address,
+                        node.name,
+                        restart_note
+                    )
+                }
+                other => {
+                    anyhow::bail!("unsupported peer action {other:?}; expected 'add' or 'remove'")
+                }
+            };
+            if let Some(note) = journal_note(
+                &state,
+                crate::events::NewRuntimeEvent {
+                    node_id: Some(node.id.clone()),
+                    node_name: Some(node.name.clone()),
+                    kind: crate::events::EventKind::NodeUpdated,
+                    severity: crate::events::EventSeverity::Info,
+                    message: message.clone(),
+                },
+            ) {
+                message.push_str(&note);
+            }
+            Ok(message)
+        })();
+        let target = format!(
+            "/nodes/{}?tab=tab-networking",
+            html::urlencoding_lite(&node_id)
+        );
+        let flash = match outcome {
+            Ok(message) => html::Flash::ok(message),
+            Err(error) => html::Flash::danger(format!("node peers not updated: {error:#}")),
+        };
+        axum::response::Redirect::to(&flash.redirect(&target)).into_response()
+    })
+    .await
+}
+
 #[derive(Default, serde::Deserialize)]
 pub struct NodeNetworkForm {
     #[serde(default)]

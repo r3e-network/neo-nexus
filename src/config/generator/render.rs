@@ -105,12 +105,11 @@ impl ConfigGenerator {
                 format: ConfigFormat::Toml,
                 text: Self::neo_rs_toml_with_context(node, profile, context)?,
             }),
-            // Neo X has no duty-driven service sections: consensus membership
-            // is decided on-chain by the governance contract, not by a config
-            // key, so the generation context has nothing to switch on.
+            // Neo X has no duty-driven service sections, but its generated
+            // TOML carries operator-configured peers from the context.
             NodeType::NeoXGeth | NodeType::NeoXReth => Ok(RenderedConfig {
                 format: ConfigFormat::Toml,
-                text: Self::neox_toml(node, profile)?,
+                text: Self::neox_toml_with_context(node, profile, context)?,
             }),
         }
     }

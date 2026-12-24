@@ -69,6 +69,8 @@ pub struct RestoredNodeBundle {
     /// Grouping labels the archive recorded for this node; an empty set clears
     /// any labels the overwritten node carried.
     pub labels: crate::types::NodeLabels,
+    /// Configured peer and oracle endpoints the archive recorded for this node.
+    pub peers: Vec<crate::types::NodePeer>,
     /// The restart hold the archive recorded, as `(held_at_unix, reason)`; a
     /// missing hold releases the one the overwritten node carried.
     pub restart_hold: Option<(u64, String)>,
@@ -246,6 +248,12 @@ impl Repository {
             if !bundle.labels.is_empty() {
                 label_count += 1;
             }
+            Self::replace_node_peers_tx(
+                &transaction,
+                &bundle.node.id,
+                bundle.node.node_type,
+                &bundle.peers,
+            )?;
             Self::replace_node_restart_hold_tx(
                 &transaction,
                 &bundle.node.id,

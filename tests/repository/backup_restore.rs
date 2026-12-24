@@ -136,6 +136,7 @@ fn a_restore_applies_a_wallet_identity_when_the_archive_replaces_the_node_holdin
                 skills: Vec::new(),
                 demoted_skill_count: 0,
                 labels: Default::default(),
+                peers: Vec::new(),
                 restart_hold: None,
                 runtime_pin: None,
                 inspection_source: None,

@@ -10,8 +10,8 @@ use crate::{
 
 use super::super::schema::{
     HermesAgentBackup, HermesSkillBackup, NodeBackup, NodeIdentitySourceBackup,
-    NodeIdentityWatchBackup, NodeLabelsBackup, NodeRestartHoldBackup, NodeRuntimePinBackup,
-    NodeSignerKeyBackup, PluginBackup, PluginInstallationBackup,
+    NodeIdentityWatchBackup, NodeLabelsBackup, NodePeerBackup, NodeRestartHoldBackup,
+    NodeRuntimePinBackup, NodeSignerKeyBackup, PluginBackup, PluginInstallationBackup,
 };
 
 pub(in crate::backup) fn node_backup(
@@ -61,6 +61,15 @@ pub(in crate::backup) fn node_backup(
         .collect::<Result<Vec<_>>>()?;
 
     let labels = repository.load_node_labels(&node.id)?;
+    let peers = repository
+        .load_node_peers(&node.id)?
+        .into_iter()
+        .map(|peer| NodePeerBackup {
+            kind: peer.kind.as_str().to_string(),
+            address: peer.address,
+            note: peer.note,
+        })
+        .collect();
     let restart_hold = repository
         .node_restart_hold(&node.id)?
         .map(|(held_at_unix, reason)| NodeRestartHoldBackup {
@@ -118,6 +127,7 @@ pub(in crate::backup) fn node_backup(
             owner: labels.owner,
             tags: labels.tags,
         },
+        peers,
         restart_hold,
         runtime_pin,
         inspection_source,

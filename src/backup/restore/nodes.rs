@@ -12,7 +12,8 @@ use crate::{
     roles::NodeRole,
     signing::SignerKeyRef,
     types::{
-        validate_node_id, Network, NodeConfig, NodeLabels, NodeStatus, NodeType, StorageEngine,
+        validate_node_id, validate_node_peers, Network, NodeConfig, NodeLabels, NodePeer,
+        NodePeerKind, NodeStatus, NodeType, StorageEngine,
     },
 };
 
@@ -56,6 +57,7 @@ pub(in crate::backup) struct RestoredNode {
     pub(in crate::backup) bindings: RestoredNodeBindings,
     pub(in crate::backup) hermes: RestoredNodeHermes,
     pub(in crate::backup) labels: NodeLabels,
+    pub(in crate::backup) peers: Vec<NodePeer>,
     /// The per-node restart hold, as `(held_at_unix, reason)`.
     pub(in crate::backup) restart_hold: Option<(u64, String)>,
     /// The operator's runtime pin, as `(reason, at_unix)`.
@@ -136,6 +138,25 @@ pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNo
         &backup.labels.tags,
     )
     .with_context(|| format!("backup node {} has invalid grouping labels", backup.id))?;
+    let raw_peers = backup
+        .peers
+        .iter()
+        .map(|peer| {
+            let kind = NodePeerKind::from_str(&peer.kind).with_context(|| {
+                format!(
+                    "backup node {} has an unsupported peer kind {:?}",
+                    backup.id, peer.kind
+                )
+            })?;
+            Ok(NodePeer {
+                kind,
+                address: peer.address.clone(),
+                note: peer.note.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let peers = validate_node_peers(&raw_peers, Some(node.node_type))
+        .with_context(|| format!("backup node {} has invalid configured peers", backup.id))?;
     let restart_hold = backup
         .restart_hold
         .as_ref()
@@ -152,6 +173,7 @@ pub(in crate::backup) fn restored_node(backup: &NodeBackup) -> Result<RestoredNo
         bindings,
         hermes,
         labels,
+        peers,
         restart_hold,
         runtime_pin,
     })

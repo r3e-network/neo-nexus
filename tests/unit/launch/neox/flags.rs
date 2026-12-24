@@ -17,6 +17,7 @@ fn the_recorded_ports_reach_the_neox_rs_command_line() {
         &mut args,
         &work_dir(),
         PathBuf::from("/cfg/neox.toml"),
+        &[],
     );
     assert!(args.iter().any(|arg| arg == "--http"));
     assert_eq!(value_of(&args, "--http.addr"), Some("127.0.0.1"));
@@ -38,6 +39,7 @@ fn operator_supplied_flags_are_never_overridden() {
         &mut args,
         &work_dir(),
         PathBuf::from("/cfg/neox.toml"),
+        &[],
     );
     assert_eq!(value_of(&args, "--http.port"), Some("9999"));
     assert_eq!(
@@ -64,6 +66,7 @@ fn an_existing_config_flag_suppresses_the_managed_one() {
                 &mut args,
                 &work_dir(),
                 PathBuf::from("/cfg/neox.toml"),
+                &[],
             ),
         };
         assert!(managed.is_none(), "{node_type}");
@@ -96,6 +99,7 @@ fn a_short_c_flag_is_not_mistaken_for_a_neox_config_flag() {
                 &mut args,
                 &work_dir(),
                 PathBuf::from("/cfg/neox.toml"),
+                &[],
             ),
         };
         assert!(
@@ -132,6 +136,7 @@ fn neox_rs_passes_http_api_and_ws_flags_when_ports_are_configured() {
         &mut args,
         &work_dir(),
         PathBuf::from("/cfg/neox.toml"),
+        &[],
     );
     assert_eq!(value_of(&args, "--http.api"), Some("eth,net,web3,txpool"));
     assert!(args.iter().any(|arg| arg == "--ws"));
@@ -147,8 +152,31 @@ fn neox_rs_passes_http_api_and_ws_flags_when_ports_are_configured() {
         &mut disabled_args,
         &work_dir(),
         PathBuf::from("/cfg/neox.toml"),
+        &[],
     );
     assert!(!disabled_args.iter().any(|arg| arg == "--http"));
     assert!(!disabled_args.iter().any(|arg| arg == "--http.port"));
     assert!(!disabled_args.iter().any(|arg| arg == "--ws"));
+}
+
+#[test]
+fn neox_rs_passes_configured_bootnodes_and_trusted_peers_and_enables_private_discovery() {
+    let bootnode = "enode://0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef@192.0.2.10:30303";
+    let trusted = "enode://fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210@192.0.2.11:30303";
+    let peers = vec![
+        NodePeer::new(NodePeerKind::Bootnode, bootnode, "private boot").unwrap(),
+        NodePeer::new(NodePeerKind::Trusted, trusted, "validator").unwrap(),
+    ];
+    let mut args = Vec::new();
+    reth_args(
+        &node(NodeType::NeoXReth, Network::Private),
+        &mut args,
+        &work_dir(),
+        PathBuf::from("/cfg/neox.toml"),
+        &peers,
+    );
+    assert_eq!(value_of(&args, "--bootnodes"), Some(bootnode));
+    assert_eq!(value_of(&args, "--trusted-peers"), Some(trusted));
+    assert!(!args.iter().any(|arg| arg == "--disable-discovery"));
+    assert_eq!(value_of(&args, "--discovery.port"), Some("18333"));
 }

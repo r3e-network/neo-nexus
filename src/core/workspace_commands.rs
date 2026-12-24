@@ -189,6 +189,10 @@ impl WorkspaceCommands {
         self.repository.save_node_labels(node_id, labels)
     }
 
+    pub fn save_node_peers(&self, node_id: &str, peers: &[crate::types::NodePeer]) -> Result<()> {
+        self.repository.save_node_peers(node_id, peers)
+    }
+
     pub fn rebind_node_runtime(
         &self,
         id: &str,

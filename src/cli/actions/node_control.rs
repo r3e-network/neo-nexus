@@ -682,7 +682,8 @@ fn launch_node(
         });
     }
 
-    let plan = LaunchPlanner::plan(node, &managed_config_path, &work_dir);
+    let peers = repository.load_node_peers(&node.id)?;
+    let plan = LaunchPlanner::plan_with_peers(node, &managed_config_path, &work_dir, &peers);
     let mut supervisor = ProcessSupervisor::default();
     let outcome = execute_node_launch(
         repository,

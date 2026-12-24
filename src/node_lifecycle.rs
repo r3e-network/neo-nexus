@@ -204,11 +204,23 @@ pub fn execute_node_launch(
     }
 
     if let Some(config) = managed_config {
-        // Rendered for the duty the workspace records, not as a bare relay. A
-        // context-free render here silently overwrote the section an operator
-        // had just applied, so the node started as a relay while the workbench
-        // still showed its duty.
-        let generation = signer_launch.generation_context();
+        // Rendered for the duty and peers the workspace records, not as a bare
+        // relay. A context-free render here silently overwrote the section an
+        // operator had just applied, so the node started as a relay while the
+        // workbench still showed its duty.
+        let peers = match repository.load_node_peers(&node.id) {
+            Ok(peers) => peers,
+            Err(error) => {
+                let restore = restore_launch_claim(repository, node, claim_pid);
+                return NodeLaunchOutcome::Failed {
+                    message: format!(
+                        "failed to read {} configured peers: {error}{restore}",
+                        node.name
+                    ),
+                };
+            }
+        };
+        let generation = signer_launch.generation_context().with_peers(peers);
         if let Err(error) = ConfigExporter::write_node_config_to_path_with_context(
             config.path,
             node,

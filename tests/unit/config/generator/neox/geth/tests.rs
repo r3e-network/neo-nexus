@@ -22,7 +22,8 @@ fn node(network: Network) -> NodeConfig {
 }
 
 fn rendered(network: Network) -> toml::Value {
-    let text = geth_toml(&node(network), None).expect("geth config renders");
+    let text = geth_toml(&node(network), None, &GenerationContext::default())
+        .expect("geth config renders");
     toml::from_str(&text).expect("geth config is valid TOML")
 }
 
@@ -85,7 +86,7 @@ fn the_rpc_surface_is_loopback_and_carries_no_privileged_namespace() {
 fn no_websocket_listener_is_opened_for_a_node_without_a_websocket_port() {
     let mut without = node(Network::Mainnet);
     without.ws_port = None;
-    let text = geth_toml(&without, None).expect("renders");
+    let text = geth_toml(&without, None, &GenerationContext::default()).expect("renders");
     let config: toml::Value = toml::from_str(&text).unwrap();
 
     assert!(config["Node"].get("WSHost").is_none());
@@ -122,7 +123,7 @@ fn the_public_bootnodes_are_written_and_a_private_network_gets_none() {
 #[test]
 fn no_neo_n3_setting_leaks_into_the_geth_config() {
     for network in [Network::Mainnet, Network::Testnet, Network::Private] {
-        let text = geth_toml(&node(network), None).expect("renders");
+        let text = geth_toml(&node(network), None, &GenerationContext::default()).expect("renders");
         for n3 in [
             "ProtocolConfiguration",
             "StandbyCommittee",
@@ -140,11 +141,13 @@ fn no_neo_n3_setting_leaks_into_the_geth_config() {
 /// genesis allocation — so the file has to say so where they will read it.
 #[test]
 fn the_header_names_the_genesis_step() {
-    let mainnet = geth_toml(&node(Network::Mainnet), None).expect("renders");
+    let mainnet =
+        geth_toml(&node(Network::Mainnet), None, &GenerationContext::default()).expect("renders");
     assert!(mainnet.contains("geth init"));
     assert!(mainnet.contains("genesis_mainnet.json"));
 
-    let private = geth_toml(&node(Network::Private), None).expect("renders");
+    let private =
+        geth_toml(&node(Network::Private), None, &GenerationContext::default()).expect("renders");
     assert!(private.contains("private network"));
     assert!(!private.contains("genesis_mainnet.json"));
 }
@@ -181,7 +184,37 @@ fn neox_geth_omits_http_fields_when_rpc_port_is_zero() -> Result<(), Box<dyn std
 fn a_private_geth_node_writes_the_operator_network_id_into_its_config() {
     let mut private = node(Network::Private);
     private.args = vec!["--networkid".to_string(), "99999".to_string()];
-    let text = geth_toml(&private, None).expect("geth config renders");
+    let text =
+        geth_toml(&private, None, &GenerationContext::default()).expect("geth config renders");
     let value: toml::Value = toml::from_str(&text).expect("geth config is valid TOML");
     assert_eq!(value["Eth"]["NetworkId"].as_integer(), Some(99_999));
+}
+
+#[test]
+fn configured_neox_geth_peers_populate_p2p_lists_and_enable_private_discovery() {
+    use crate::types::{NodePeer, NodePeerKind};
+
+    let bootnode = "enode://0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef@192.0.2.10:30303";
+    let static_peer = "enode://fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210@192.0.2.11:30303";
+    let trusted_peer = "enode://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@192.0.2.12:30303";
+    let context = GenerationContext::default().with_peers(vec![
+        NodePeer::new(NodePeerKind::Bootnode, bootnode, "private boot").unwrap(),
+        NodePeer::new(NodePeerKind::Static, static_peer, "validator").unwrap(),
+        NodePeer::new(NodePeerKind::Trusted, trusted_peer, "observer").unwrap(),
+    ]);
+    let text = geth_toml(&node(Network::Private), None, &context).expect("renders");
+    let config: toml::Value = toml::from_str(&text).expect("valid TOML");
+    assert_eq!(config["Node"]["P2P"]["NoDiscovery"].as_bool(), Some(false));
+    assert_eq!(
+        config["Node"]["P2P"]["BootstrapNodes"][0].as_str(),
+        Some(bootnode)
+    );
+    assert_eq!(
+        config["Node"]["P2P"]["StaticNodes"][0].as_str(),
+        Some(static_peer)
+    );
+    assert_eq!(
+        config["Node"]["P2P"]["TrustedNodes"][0].as_str(),
+        Some(trusted_peer)
+    );
 }

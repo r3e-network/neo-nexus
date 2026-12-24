@@ -94,6 +94,7 @@ fn validate_backup_node(
         bindings,
         hermes,
         labels,
+        peers: _,
         restart_hold,
         runtime_pin,
     } = restored_node(node_backup)?;

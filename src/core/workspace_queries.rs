@@ -63,6 +63,16 @@ impl WorkspaceQueries {
         self.repository.list_node_labels()
     }
 
+    pub fn load_node_peers(&self, node_id: &str) -> Result<Vec<crate::types::NodePeer>> {
+        self.repository.load_node_peers(node_id)
+    }
+
+    pub fn list_node_peers(
+        &self,
+    ) -> Result<std::collections::HashMap<String, Vec<crate::types::NodePeer>>> {
+        self.repository.list_node_peers()
+    }
+
     /// Every recorded duty in one read, for callers that need one per row.
     pub fn list_node_roles(
         &self,

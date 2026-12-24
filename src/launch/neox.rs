@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     config::neox_reth_chain,
-    types::{Network, NodeConfig},
+    types::{Network, NodeConfig, NodePeer, NodePeerKind},
 };
 
 use super::config_args::has_neox_config_arg;
@@ -60,6 +60,7 @@ pub(super) fn reth_args(
     args: &mut Vec<String>,
     working_dir: &Path,
     managed_config_path: PathBuf,
+    peers: &[NodePeer],
 ) -> Option<PathBuf> {
     if args.first().is_none_or(|arg| arg != "node") {
         args.insert(0, "node".to_string());
@@ -93,13 +94,39 @@ pub(super) fn reth_args(
     }
     push_missing(args, "--port", &node.p2p_port.to_string());
 
+    let bootnodes: Vec<&str> = peers
+        .iter()
+        .filter(|peer| peer.kind == NodePeerKind::Bootnode)
+        .map(|peer| peer.address.as_str())
+        .collect();
+    let mut trusted: Vec<&str> = Vec::new();
+    for peer in peers
+        .iter()
+        .filter(|peer| matches!(peer.kind, NodePeerKind::Trusted | NodePeerKind::Static))
+    {
+        if !trusted
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&peer.address))
+        {
+            trusted.push(peer.address.as_str());
+        }
+    }
+    if !bootnodes.is_empty() {
+        push_missing(args, "--bootnodes", &bootnodes.join(","));
+    }
+    if !trusted.is_empty() {
+        push_missing(args, "--trusted-peers", &trusted.join(","));
+    }
+
+    let disable_private_discovery = node.network == Network::Private && bootnodes.is_empty();
+
     // Reth's HTTP and TCP ports do not relocate its other listeners. Keep
     // discovery on the node's UDP port, allow an ephemeral Engine port and
     // avoid a process-global IPC endpoint unless the operator supplied one.
     if !has_flag(args, "--instance") {
         if !has_flag(args, "--disable-discovery")
             && !has_flag(args, "-d")
-            && node.network != Network::Private
+            && !disable_private_discovery
         {
             push_missing(args, "--discovery.port", &node.p2p_port.to_string());
         }
@@ -111,11 +138,9 @@ pub(super) fn reth_args(
         }
     }
 
-    // A private network has no bootnodes to find, so discovery would only
-    // spray UDP at hosts the operator does not own.
-    if node.network == Network::Private
-        && !has_flag(args, "--disable-discovery")
-        && !has_flag(args, "-d")
+    // A private network with no configured bootnodes has no peers to discover,
+    // so discovery would only spray UDP at hosts the operator does not own.
+    if disable_private_discovery && !has_flag(args, "--disable-discovery") && !has_flag(args, "-d")
     {
         args.push("--disable-discovery".to_string());
     }

@@ -61,6 +61,7 @@ fn bind(
             skills: Vec::new(),
             demoted_skill_count: 0,
             labels: Default::default(),
+            peers: Vec::new(),
             restart_hold: None,
             runtime_pin: None,
             inspection_source,

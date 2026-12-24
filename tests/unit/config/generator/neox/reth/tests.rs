@@ -22,7 +22,8 @@ fn node(network: Network) -> NodeConfig {
 }
 
 fn body(network: Network) -> toml::Value {
-    let text = reth_toml(&node(network), None).expect("neox-rs config renders");
+    let text = reth_toml(&node(network), None, &GenerationContext::default())
+        .expect("neox-rs config renders");
     toml::from_str(&text).expect("neox-rs config is valid TOML")
 }
 
@@ -58,7 +59,8 @@ fn no_runtime_flag_is_ever_written_as_a_config_key() {
 /// can see which ones the node will actually listen on.
 #[test]
 fn the_header_records_the_flags_the_file_cannot_hold() {
-    let text = reth_toml(&node(Network::Mainnet), None).expect("renders");
+    let text =
+        reth_toml(&node(Network::Mainnet), None, &GenerationContext::default()).expect("renders");
     assert!(text.contains("--chain neox-mainnet"));
     assert!(text.contains("--http.port 18332"));
     assert!(text.contains("--port 18333"));
@@ -71,14 +73,15 @@ fn the_header_records_the_flags_the_file_cannot_hold() {
 fn the_header_records_the_websocket_and_api_flags_when_configured() {
     let mut n = node(Network::Mainnet);
     n.ws_port = Some(18334);
-    let text = reth_toml(&n, None).expect("renders");
+    let text = reth_toml(&n, None, &GenerationContext::default()).expect("renders");
     assert!(text.contains("--http.api eth,net,web3,txpool"), "{text}");
     assert!(
         text.contains("--ws --ws.addr 127.0.0.1 --ws.port 18334"),
         "{text}"
     );
     assert!(text.contains("--ws.api eth,net,web3,txpool"), "{text}");
-    let without = reth_toml(&node(Network::Mainnet), None).expect("renders");
+    let without =
+        reth_toml(&node(Network::Mainnet), None, &GenerationContext::default()).expect("renders");
     assert!(!without.contains("--ws"), "{without}");
 }
 
@@ -86,14 +89,15 @@ fn the_header_records_the_websocket_and_api_flags_when_configured() {
 fn disabled_rpc_does_not_suggest_an_ephemeral_listener() {
     let mut n = node(Network::Testnet);
     n.rpc_port = 0;
-    let text = reth_toml(&n, None).unwrap();
+    let text = reth_toml(&n, None, &GenerationContext::default()).unwrap();
     assert!(text.contains("HTTP RPC disabled"));
     assert!(!text.contains("--http"));
 }
 
 #[test]
 fn a_private_network_is_told_it_needs_its_own_chain_spec() {
-    let text = reth_toml(&node(Network::Private), None).expect("renders");
+    let text =
+        reth_toml(&node(Network::Private), None, &GenerationContext::default()).expect("renders");
     assert!(text.contains("chainspec"), "{text}");
     assert!(text.contains("--disable-discovery"));
     assert!(
@@ -104,7 +108,8 @@ fn a_private_network_is_told_it_needs_its_own_chain_spec() {
 
 #[test]
 fn the_testnet_header_names_the_testnet_chain() {
-    let text = reth_toml(&node(Network::Testnet), None).expect("renders");
+    let text =
+        reth_toml(&node(Network::Testnet), None, &GenerationContext::default()).expect("renders");
     assert!(text.contains("--chain neox-testnet"));
     assert!(!text.contains("neox-mainnet"));
 }
@@ -112,7 +117,7 @@ fn the_testnet_header_names_the_testnet_chain() {
 #[test]
 fn no_neo_n3_setting_leaks_into_the_neox_rs_config() {
     for network in [Network::Mainnet, Network::Testnet, Network::Private] {
-        let text = reth_toml(&node(network), None).expect("renders");
+        let text = reth_toml(&node(network), None, &GenerationContext::default()).expect("renders");
         for n3 in [
             "ProtocolConfiguration",
             "StandbyCommittee",
@@ -124,4 +129,22 @@ fn no_neo_n3_setting_leaks_into_the_neox_rs_config() {
             assert!(!text.contains(n3), "{n3} reached a {network} Neo X config");
         }
     }
+}
+
+#[test]
+fn configured_neox_rs_peers_populate_trusted_nodes_and_preamble_flags() {
+    use crate::types::{NodePeer, NodePeerKind};
+
+    let bootnode = "enode://0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef@192.0.2.10:30303";
+    let trusted = "enode://fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210@192.0.2.11:30303";
+    let context = GenerationContext::default().with_peers(vec![
+        NodePeer::new(NodePeerKind::Bootnode, bootnode, "").unwrap(),
+        NodePeer::new(NodePeerKind::Trusted, trusted, "").unwrap(),
+    ]);
+    let text = reth_toml(&node(Network::Private), None, &context).expect("renders");
+    assert!(text.contains(&format!("--bootnodes {bootnode}")));
+    assert!(text.contains(&format!("--trusted-peers {trusted}")));
+    assert!(!text.contains("--disable-discovery"));
+    let parsed: toml::Value = toml::from_str(&text).expect("valid TOML");
+    assert_eq!(parsed["peers"]["trusted_nodes"][0].as_str(), Some(trusted));
 }

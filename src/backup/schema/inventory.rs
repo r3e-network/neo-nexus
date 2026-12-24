@@ -49,6 +49,9 @@ pub struct NodeBackup {
     /// labels and restores none, exactly as it has no duty.
     #[serde(default)]
     pub labels: NodeLabelsBackup,
+    /// Operator-configured peers and oracle RPC endpoints for this node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peers: Vec<NodePeerBackup>,
     /// The operator's per-node exemption from automatic restart, if it was
     /// held when the archive was taken.
     ///
@@ -118,6 +121,14 @@ pub struct NodeLabelsBackup {
     pub owner: String,
     #[serde(default)]
     pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodePeerBackup {
+    pub kind: String,
+    pub address: String,
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

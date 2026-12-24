@@ -77,7 +77,8 @@ pub fn launch_node(
         anyhow::bail!("readiness blocked — {blocker}");
     }
 
-    let plan = LaunchPlanner::plan(node, &managed_config_path, &work_dir);
+    let peers = state.repository.load_node_peers(&node.id)?;
+    let plan = LaunchPlanner::plan_with_peers(node, &managed_config_path, &work_dir, &peers);
     let mut supervisor = state.supervisor();
     let outcome = execute_node_launch(
         &state.repository,

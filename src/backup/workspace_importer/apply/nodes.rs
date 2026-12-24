@@ -20,6 +20,7 @@ pub(super) fn prepare_nodes(backup: &WorkspaceBackup) -> Result<Vec<RestoredNode
                 bindings,
                 hermes,
                 labels,
+                peers,
                 restart_hold,
                 runtime_pin,
             } = restored_node(node_backup)?;
@@ -37,6 +38,7 @@ pub(super) fn prepare_nodes(backup: &WorkspaceBackup) -> Result<Vec<RestoredNode
                 skills: hermes.skills,
                 demoted_skill_count: hermes.demoted_skill_count,
                 labels,
+                peers,
                 restart_hold,
                 runtime_pin,
             })

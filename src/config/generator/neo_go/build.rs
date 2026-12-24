@@ -37,7 +37,7 @@ pub(super) fn neo_go_config(
     }
 
     let mut config = NeoGoConfig {
-        protocol_configuration: protocol_configuration(node, profile),
+        protocol_configuration: protocol_configuration(node, profile, context),
         application_configuration: application_configuration(node, context),
     };
     if super::p2p_loopback(node, profile) {
@@ -57,12 +57,16 @@ pub(super) fn neo_go_config(
 fn protocol_configuration(
     node: &NodeConfig,
     profile: Option<&RuntimeConfigProfile>,
+    context: &GenerationContext,
 ) -> NeoGoProtocolConfiguration {
     NeoGoProtocolConfiguration {
         magic: effective_network_magic(node.network, profile),
         hardforks: public_hardforks(node.network, ""),
         max_block_size: (node.network == crate::types::Network::Testnet).then_some(2_097_152),
-        seed_list: effective_seed_nodes(node.network, profile),
+        seed_list: GenerationContext::merge_unique(
+            effective_seed_nodes(node.network, profile),
+            context.seed_nodes(),
+        ),
         standby_committee: effective_committee_public_keys(node.network, profile),
         time_per_block: GoDuration::seconds(15),
         max_transactions_per_block: max_transactions_per_block(node.network),

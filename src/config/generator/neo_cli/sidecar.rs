@@ -190,7 +190,7 @@ fn oracle_service(context: &GenerationContext) -> Value {
     let auto_start = context.role == Some(NodeRole::Oracle) && has_active_signing_material(context);
     json!({
         "PluginConfiguration": {
-            "Nodes": [],
+            "Nodes": context.oracle_nodes(),
             "MaxTaskTimeout": 432_000_000u64,
             "MaxOracleTimeout": 10_000,
             "AllowPrivateHost": false,

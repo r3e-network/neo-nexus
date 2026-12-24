@@ -58,6 +58,7 @@ fn both_clients_are_pinned_to_the_workspace_data_directory() {
         &mut reth,
         &work_dir(),
         PathBuf::from("/cfg/neox.toml"),
+        &[],
     );
     assert_eq!(
         pinned_datadir(&reth).as_deref(),
@@ -69,7 +70,7 @@ fn both_clients_are_pinned_to_the_workspace_data_directory() {
 fn reth_secondary_listeners_are_isolated_unless_overridden() {
     let node = node(NodeType::NeoXReth, Network::Testnet);
     let launch = |args: &mut Vec<String>| {
-        reth_args(&node, args, &work_dir(), PathBuf::from("config.toml"));
+        reth_args(&node, args, &work_dir(), PathBuf::from("config.toml"), &[]);
     };
     let mut defaults = Vec::new();
     launch(&mut defaults);
@@ -102,6 +103,7 @@ fn neox_rs_is_put_on_the_neo_x_chain_by_flag() {
             &mut args,
             &work_dir(),
             PathBuf::from("/cfg/neox.toml"),
+            &[],
         );
         assert_eq!(args.first().map(String::as_str), Some("node"));
         assert_eq!(value_of(&args, "--chain"), Some(expected));
@@ -118,6 +120,7 @@ fn a_private_network_gets_no_invented_chain_and_no_discovery() {
         &mut args,
         &work_dir(),
         PathBuf::from("/cfg/neox.toml"),
+        &[],
     );
     assert!(!args.iter().any(|arg| arg == "--chain"));
     assert!(args.iter().any(|arg| arg == "--disable-discovery"));
@@ -132,6 +135,7 @@ fn the_public_networks_keep_discovery_on() {
             &mut args,
             &work_dir(),
             PathBuf::from("/cfg/neox.toml"),
+            &[],
         );
         assert!(!args.iter().any(|arg| arg == "--disable-discovery"));
     }

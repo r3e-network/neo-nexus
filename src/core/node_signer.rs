@@ -417,6 +417,8 @@ pub fn expected_config_context_with_parts(
     if let Some(parent) = config_path.parent() {
         context = context.with_node_dir(parent);
     }
+    let peers = repository.load_node_peers(&node.id)?;
+    context = context.with_peers(peers);
     if in_lab {
         return repository.lab_context(node, context, config_path);
     }
@@ -455,10 +457,12 @@ fn base_config_context(
     config_path: &Path,
 ) -> Result<(GenerationContext, Option<NodeRole>)> {
     let role = repository.load_node_role(&node.id)?;
+    let peers = repository.load_node_peers(&node.id)?;
     let mut context = role.map_or_else(GenerationContext::default, GenerationContext::for_role);
     if let Some(parent) = config_path.parent() {
         context = context.with_node_dir(parent);
     }
+    context = context.with_peers(peers);
     Ok((context, role))
 }
 

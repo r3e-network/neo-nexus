@@ -276,7 +276,12 @@ fn sidecar_activation_flags_and_profile_network_magic_follow_context_and_profile
     );
 
     let oracle_ctx = GenerationContext::for_role(NodeRole::Oracle)
-        .with_wallet(ServiceWallet::at("wallet.json").unlocked_with("pw"));
+        .with_wallet(ServiceWallet::at("wallet.json").unlocked_with("pw"))
+        .with_peers(vec![crate::types::NodePeer::new(
+            crate::types::NodePeerKind::Oracle,
+            "http://127.0.0.1:20332",
+            "local rpc",
+        )?]);
     let oracle_sidecars = ConfigGenerator::sidecars_for_node_with_profile_and_context(
         &base_node,
         &plugins,
@@ -291,6 +296,10 @@ fn sidecar_activation_flags_and_profile_network_magic_follow_context_and_profile
             .text,
     )?;
     assert_eq!(oracle_json["PluginConfiguration"]["AutoStart"], true);
+    assert_eq!(
+        oracle_json["PluginConfiguration"]["Nodes"],
+        serde_json::json!(["http://127.0.0.1:20332"])
+    );
 
     let dbft_json: serde_json::Value = serde_json::from_str(
         &oracle_sidecars

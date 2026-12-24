@@ -9,7 +9,10 @@
 
 use std::path::PathBuf;
 
-use crate::roles::NodeRole;
+use crate::{
+    roles::NodeRole,
+    types::{NodePeer, NodePeerKind},
+};
 
 /// How a neo-cli consensus process obtains signatures. This is runtime
 /// configuration, not a fallback chain: exactly one variant is selected for a
@@ -95,6 +98,8 @@ pub struct GenerationContext {
     /// deliberately carries no path of its own: the workspace root is chosen by
     /// whoever opened it. A caller that only renders text can leave this unset.
     pub node_dir: Option<PathBuf>,
+    /// Operator-configured peers and oracle endpoints stored for this node.
+    pub peers: Vec<NodePeer>,
 }
 
 impl GenerationContext {
@@ -106,6 +111,7 @@ impl GenerationContext {
             consensus_signer: None,
             neo_rs_identity: None,
             node_dir: None,
+            peers: Vec::new(),
         }
     }
 
@@ -113,6 +119,47 @@ impl GenerationContext {
     pub fn with_node_dir(mut self, node_dir: impl Into<PathBuf>) -> Self {
         self.node_dir = Some(node_dir.into());
         self
+    }
+
+    /// Attach operator-configured peers and oracle endpoints for this node.
+    pub fn with_peers(mut self, peers: Vec<NodePeer>) -> Self {
+        self.peers = peers;
+        self
+    }
+
+    /// Addresses of configured peers matching one kind, in stored order.
+    pub fn peers_of(&self, kind: NodePeerKind) -> Vec<String> {
+        self.peers
+            .iter()
+            .filter(|peer| peer.kind == kind)
+            .map(|peer| peer.address.clone())
+            .collect()
+    }
+
+    /// Neo CLI OracleService RPC endpoints configured for this node.
+    pub fn oracle_nodes(&self) -> Vec<String> {
+        self.peers_of(NodePeerKind::Oracle)
+    }
+
+    /// Neo N3 seed peers configured for this node.
+    pub fn seed_nodes(&self) -> Vec<String> {
+        self.peers_of(NodePeerKind::Seed)
+    }
+
+    /// Merge base peers with extra operator-configured peers without duplicates.
+    pub(in crate::config) fn merge_unique(
+        mut base: Vec<String>,
+        extra: Vec<String>,
+    ) -> Vec<String> {
+        for peer in extra {
+            if !base
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&peer))
+            {
+                base.push(peer);
+            }
+        }
+        base
     }
 
     pub fn with_wallet(mut self, wallet: ServiceWallet) -> Self {

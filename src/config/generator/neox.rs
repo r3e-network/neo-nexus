@@ -13,15 +13,24 @@ use anyhow::Result;
 
 use crate::types::{NodeConfig, NodeType};
 
-use super::super::format::RuntimeConfigProfile;
+use super::super::format::{GenerationContext, RuntimeConfigProfile};
 use super::ConfigGenerator;
 
 impl ConfigGenerator {
     /// The config file for a Neo X node, in the schema its own client reads.
     pub fn neox_toml(node: &NodeConfig, profile: Option<&RuntimeConfigProfile>) -> Result<String> {
+        Self::neox_toml_with_context(node, profile, &GenerationContext::default())
+    }
+
+    /// The config file for a Neo X node with workspace context (such as peers).
+    pub fn neox_toml_with_context(
+        node: &NodeConfig,
+        profile: Option<&RuntimeConfigProfile>,
+        context: &GenerationContext,
+    ) -> Result<String> {
         match node.node_type {
-            NodeType::NeoXGeth => geth::geth_toml(node, profile),
-            NodeType::NeoXReth => reth::reth_toml(node, profile),
+            NodeType::NeoXGeth => geth::geth_toml(node, profile, context),
+            NodeType::NeoXReth => reth::reth_toml(node, profile, context),
             other => anyhow::bail!("{other} is not a Neo X client"),
         }
     }

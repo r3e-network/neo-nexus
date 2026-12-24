@@ -3,7 +3,7 @@ use std::path::Path;
 use crate::{
     argv::format_command,
     redaction::redact_sensitive_args,
-    types::{NodeConfig, NodeType},
+    types::{NodeConfig, NodePeer, NodeType},
 };
 
 use super::{
@@ -18,6 +18,15 @@ impl LaunchPlanner {
         node: &NodeConfig,
         managed_config_path: impl AsRef<Path>,
         working_dir: impl AsRef<Path>,
+    ) -> LaunchPlan {
+        Self::plan_with_peers(node, managed_config_path, working_dir, &[])
+    }
+
+    pub fn plan_with_peers(
+        node: &NodeConfig,
+        managed_config_path: impl AsRef<Path>,
+        working_dir: impl AsRef<Path>,
+        peers: &[NodePeer],
     ) -> LaunchPlan {
         let managed_config_path = managed_config_path.as_ref().to_path_buf();
         let working_dir = working_dir.as_ref().to_path_buf();
@@ -42,7 +51,7 @@ impl LaunchPlanner {
             // line, and what it silently defaults to without these flags.
             NodeType::NeoXGeth => neox::geth_args(&mut args, &working_dir, managed_config_path),
             NodeType::NeoXReth => {
-                neox::reth_args(node, &mut args, &working_dir, managed_config_path)
+                neox::reth_args(node, &mut args, &working_dir, managed_config_path, peers)
             }
         };
         let display_command = format_command(&node.binary_path, &redact_sensitive_args(&args));

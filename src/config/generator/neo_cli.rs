@@ -77,9 +77,13 @@ impl ConfigGenerator {
         // explicitly means an empty private network produces a node that fails
         // to sync, which is visible and recoverable, rather than one that
         // quietly joins the wrong chain.
+        let seed_list = GenerationContext::merge_unique(
+            effective_seed_nodes(node.network, profile),
+            context.seed_nodes(),
+        );
         let mut protocol = json!({
             "Network": effective_network_magic(node.network, profile),
-            "SeedList": effective_seed_nodes(node.network, profile),
+            "SeedList": seed_list,
             "ValidatorsCount": effective_validators_count(node.network, profile),
             "StandbyCommittee": effective_committee_public_keys(node.network, profile),
             "MillisecondsPerBlock": 15_000,

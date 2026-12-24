@@ -47,7 +47,10 @@ impl ConfigGenerator {
                 min_desired_connections: 10,
                 max_connections_per_address: 3,
                 max_known_hashes: 1000,
-                seed_nodes: effective_seed_nodes(node.network, profile),
+                seed_nodes: GenerationContext::merge_unique(
+                    effective_seed_nodes(node.network, profile),
+                    context.seed_nodes(),
+                ),
                 enable_compression: true,
                 broadcast_history_limit: broadcast_history_limit(node.network),
             },

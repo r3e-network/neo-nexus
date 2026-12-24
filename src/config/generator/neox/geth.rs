@@ -2,9 +2,11 @@ mod model;
 
 use anyhow::{Context, Result};
 
-use crate::types::{Network, NodeConfig};
+use crate::types::{Network, NodeConfig, NodePeerKind};
 
-use super::super::super::format::{neox_bootnodes, neox_node_chain_id, RuntimeConfigProfile};
+use super::super::super::format::{
+    neox_bootnodes, neox_node_chain_id, GenerationContext, RuntimeConfigProfile,
+};
 use super::header;
 
 use self::model::{GethConfig, GethEth, GethNode, GethP2p};
@@ -19,11 +21,18 @@ const HTTP_MODULES: [&str; 4] = ["eth", "net", "web3", "txpool"];
 pub(super) fn geth_toml(
     node: &NodeConfig,
     profile: Option<&RuntimeConfigProfile>,
+    context: &GenerationContext,
 ) -> Result<String> {
-    let bootstrap_nodes = neox_bootnodes(node.network);
-    // A private network has no published peers to discover, so discovery would
-    // only spray UDP at nothing. Its peers are whatever the operator wires up.
-    let private = node.network == Network::Private;
+    let bootstrap_nodes = GenerationContext::merge_unique(
+        neox_bootnodes(node.network),
+        context.peers_of(NodePeerKind::Bootnode),
+    );
+    let static_nodes = context.peers_of(NodePeerKind::Static);
+    let trusted_nodes = context.peers_of(NodePeerKind::Trusted);
+    // A private network with no bootnodes has no published peers to discover,
+    // so discovery would only spray UDP at nothing. Once an operator configures
+    // private bootnodes, discovery stays on so the node can find them.
+    let no_discovery = node.network == Network::Private && bootstrap_nodes.is_empty();
 
     let config = GethConfig {
         eth: GethEth {
@@ -54,10 +63,10 @@ pub(super) fn geth_toml(
             p2p: GethP2p {
                 listen_addr: format!(":{}", node.p2p_port),
                 max_peers: 50,
-                no_discovery: private,
+                no_discovery,
                 bootstrap_nodes,
-                static_nodes: Vec::new(),
-                trusted_nodes: Vec::new(),
+                static_nodes,
+                trusted_nodes,
             },
         },
     };

@@ -47,6 +47,7 @@ fn pin(repo: &Repository, node: &NodeConfig, reason: &str, at_unix: u64) {
             skills: Vec::new(),
             demoted_skill_count: 0,
             labels: Default::default(),
+            peers: Vec::new(),
             restart_hold: None,
             runtime_pin: Some((reason.to_string(), at_unix)),
             inspection_source: None,
