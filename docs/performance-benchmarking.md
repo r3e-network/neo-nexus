@@ -37,9 +37,6 @@ cargo bench startup
 # Run memory allocation benchmarks
 cargo bench memory_allocation
 
-# Run connection pooling benchmarks
-cargo bench connection_pooling
-
 # Run log parsing benchmarks
 cargo bench log_parsing
 
@@ -144,27 +141,33 @@ cargo bench --bench node_manager_bench --baseline main
 
 ### 3. Connection Pooling Efficiency
 
-**Purpose**: Optimize HTTP client connection reuse and TLS handshake costs.
+The observation pass shares one `ureq::Agent` across the nodes due in that pass.
+The read-only RPC client also reuses an agent within a comparison or simulation.
+The current `node_manager_bench` target has no connection pooling benchmark.
+The following figures are proposed measurement targets.
 
 **Baseline Targets**:
 - New TLS connection: `<50ms`
 - Pooled connection reuse: `<5ms`
 - Max concurrent connections: `>=100 idle limit maintained`
 
-**Tested Scenarios**:
+**Scenarios to measure**
+
 - Fresh TLS handshake time
 - Connection pool reuse efficiency
 - Concurrent request handling (50 simultaneous connections)
 - Connection exhaustion stress testing
 
-**Metrics Collected**:
+**Metrics to collect**
+
 - Time to first byte (TTFB)
 - Connection establishment vs reuse differential
 - Pool utilization rate
 - Error rates under load
 
-**Best Practices Validated**:
-- Reusing `reqwest::Client` instances
+**Settings to verify**
+
+- Reuse of the same `ureq::Agent` within one sampling pass
 - Proper timeout configuration
 - Keep-alive header settings
 - Max idle connections limits

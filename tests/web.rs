@@ -230,6 +230,24 @@ fn post_form(agent: &ureq::Agent, url: &str, body: &str) -> ureq::Response {
     )
 }
 
+#[test]
+fn workbench_accepts_http2_prior_knowledge_on_loopback() {
+    let server = spawn_server();
+    let address = server.base_url.strip_prefix("http://").unwrap();
+    let mut connection = std::net::TcpStream::connect(address).unwrap();
+    connection
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    // HTTP/2 connection preface and the client's empty SETTINGS frame.
+    connection
+        .write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00")
+        .unwrap();
+    let mut header = [0; 9];
+    connection.read_exact(&mut header).unwrap();
+    // The server must open with SETTINGS, flags zero, on stream zero.
+    assert_eq!(&header[3..], &[4, 0, 0, 0, 0, 0]);
+}
+
 /// The same post, signed in. `send_string` already resolves to a response, so
 /// there is no `.call()` step to chain.
 fn get_page(agent: &ureq::Agent, session: &str, url: &str) -> ureq::Response {

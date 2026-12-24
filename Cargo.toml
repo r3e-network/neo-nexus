@@ -34,7 +34,8 @@ opt-level = 3
 [dependencies]
 aes = { version = "0.8", features = ["zeroize"] }
 anyhow = "1"
-axum = { version = "0.8", features = ["multipart"] }
+# Keep server-side HTTP/2 support independent of outbound HTTP clients.
+axum = { version = "0.8", features = ["multipart", "http2"] }
 base64 = "0.22"
 bls12_381 = { version = "0.8", default-features = false, features = ["pairings", "experimental"] }
 crc32fast = "1.4"
@@ -69,7 +70,6 @@ zeroize = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 log = "0.4"
 time = { version = "0.3.55", features = ["parsing"] }
-reqwest = { version = "0.12", features = ["blocking"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -91,7 +91,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 hyper = { version = "1.0", features = ["server"] }
 hyper-util = { version = "0.1", features = ["server", "tokio"] }
 axum = { version = "0.8", features = ["http1"] }
-reqwest = { version = "0.12", features = ["blocking", "json"] }
 syn = { version = "2", features = ["full", "visit"] }
 # `span-locations` lets the CI contract rules point at the exact line and
 # column of an offence instead of only at the file.
