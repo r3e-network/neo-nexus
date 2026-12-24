@@ -46,8 +46,8 @@ pub(crate) fn stop_first(node: &NodeConfig, reason: &str) -> String {
     format!(
         r#"<div class="notice">
             <div>{reason}</div>
-            <form method="post" action="/nodes/{id}/stop" style="margin-top: 8px;">
-                <button type="submit">Stop {name}</button>
+            <form method="post" action="/nodes/{id}/stop">
+                <button class="btn" type="submit">Stop {name}</button>
             </form>
         </div>"#,
         reason = crate::web::html::escape(reason),

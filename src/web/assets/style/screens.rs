@@ -276,6 +276,7 @@ details.panel summary { cursor: pointer; font-weight: 650; }
 .assistant-compose { border: 1px solid var(--line-strong); border-radius: 14px; background: var(--panel); padding: 16px; }
 .assistant-compose .field, .assistant-compose .field :is(select,input) { width: 100%; min-width: 0; }
 .assistant-compose .muted { margin: 0; }
+.assistant-compose [hidden], .assistant-thread[hidden] { display: none; }
 .hermes-agent-card { border-left: 3px solid #6366f1; background: rgba(99, 102, 241, 0.03); }
 .endpoints-card { border-left: 3px solid #0ea5e9; background: rgba(14, 165, 233, 0.03); }
 .hermes-provision-box { background: rgba(99, 102, 241, 0.04); border: 1px solid rgba(99, 102, 241, 0.2); border-radius: var(--r1); padding: 14px; }

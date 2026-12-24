@@ -1,7 +1,7 @@
 use crate::{
     core::chain_comparison::{
-        audit, compare, Audit, Comparison, ExecutionCheck, ProtectedPlan, ReadRoute, Verdict,
-        Window,
+        Audit, Comparison, ExecutionCheck, InteractivePair, ProtectedPlan, ReadRoute, RouteRequest,
+        Verdict, Window,
     },
     types::NodeConfig,
     web::{html, WebState},
@@ -202,11 +202,19 @@ pub async fn page(
     State(state): State<WebState>,
     axum::extract::RawQuery(raw): axum::extract::RawQuery,
     Query(query): Query<Selection>,
+    headers: axum::http::HeaderMap,
 ) -> Html<String> {
-    let body = tokio::task::spawn_blocking(move || render(&state, &query))
-        .await
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("comparison task failed")))
-        .unwrap_or_else(|err| html::notice("danger", &err.to_string()));
+    let session = crate::web::router::session_from_cookie(headers.get(axum::http::header::COOKIE))
+        .map(str::to_owned);
+    let (request, _lifetime) = tokio::sync::oneshot::channel::<()>();
+    let body = tokio::task::spawn_blocking(move || {
+        let active = || !request.is_closed() && state.auth.session_is_current(session.as_deref());
+        anyhow::ensure!(active(), "Comparison cancelled.");
+        render(&state, &query, &active)
+    })
+    .await
+    .unwrap_or_else(|_| Err(anyhow::anyhow!("comparison task failed")))
+    .unwrap_or_else(|err| html::notice("danger", &err.to_string()));
     Html(html::layout(
         "Compare nodes",
         "monitor",
@@ -215,9 +223,10 @@ pub async fn page(
     ))
 }
 
-fn render(state: &WebState, q: &Selection) -> anyhow::Result<String> {
+fn render(state: &WebState, q: &Selection, active: &dyn Fn() -> bool) -> anyhow::Result<String> {
+    let repo = state.engine_state().repository;
     let nodes = state.workspace.list_nodes()?;
-    let labs = state.engine_state().repository.lab_groups()?;
+    let labs = repo.lab_groups()?;
     let options = |selected: &str| {
         nodes
             .iter()
@@ -256,7 +265,6 @@ fn render(state: &WebState, q: &Selection) -> anyhow::Result<String> {
     <label class="field"><span>Transaction offset</span><input type="number" min="0" max="9999" name="tx_offset" placeholder="Starts at 0" value="{}"></label>
     <label class="field"><span>Extended check</span><span><input type="checkbox" name="trace" value="true" {}> Compare up to 64 transactions at this height</span></label>
     </div></details></form>"#,options(&q.left),options(&q.right),html::escape(&q.height),if !q.trace&&q.from_height.is_empty()&&q.tx_offset.is_empty(){""}else{"open"},html::escape(&q.from_height),html::escape(&q.tx_offset),if q.trace{"checked"}else{""}));
-    let repo = state.engine_state().repository;
     let progress = repo.chain_progress(None)?;
     if !progress.is_empty() {
         let monitor = repo.load_rpc_health_monitor_policy()?;
@@ -440,6 +448,14 @@ fn render(state: &WebState, q: &Selection) -> anyhow::Result<String> {
             return Ok(body);
         }
     };
+    let pair = InteractivePair {
+        repo: &repo,
+        labs: &labs,
+        nodes: &nodes,
+        left,
+        right,
+        request: RouteRequest::session(active),
+    };
     let number = |text: &str| {
         if text.trim().is_empty() {
             Ok(None)
@@ -467,16 +483,7 @@ fn render(state: &WebState, q: &Selection) -> anyhow::Result<String> {
             let offset = number(&q.tx_offset)?.map(usize::try_from).transpose()?;
             Window::selection(from, through, offset, q.trace)
         })();
-        match selection.and_then(|window| {
-            audit(
-                &labs,
-                &nodes,
-                left,
-                right,
-                window,
-                std::time::Duration::from_secs(12),
-            )
-        }) {
+        match selection.and_then(|window| pair.audit(window)) {
             Ok(range) => body.push_str(&range_result(&range, left, right)),
             Err(err) => body.push_str(&html::notice(
                 "warn",
@@ -485,13 +492,7 @@ fn render(state: &WebState, q: &Selection) -> anyhow::Result<String> {
         }
         return Ok(body);
     }
-    match compare(
-        &labs,
-        left,
-        right,
-        height,
-        std::time::Duration::from_secs(12),
-    ) {
+    match pair.compare(height) {
         Ok(report) => body.push_str(&result(&report, left, right, true)),
         Err(err) => body.push_str(&html::notice(
             "warn",

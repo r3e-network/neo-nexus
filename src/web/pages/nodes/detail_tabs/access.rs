@@ -13,35 +13,31 @@ use crate::{
     web::{html, WebState},
 };
 
+pub struct SecurityFacts<'a> {
+    pub fleet: &'a [NodeConfig],
+    pub role: Option<NodeRole>,
+    pub signer: Option<&'a SignerKeyRef>,
+    pub lab_profile: anyhow::Result<Option<crate::config::RuntimeConfigProfile>>,
+    pub lab_key: anyhow::Result<Option<String>>,
+}
+
 /// Tab 5: Security & Signer Posture View
 pub fn render_tab_security(
     state: &WebState,
     node: &NodeConfig,
-    signer: Option<&SignerKeyRef>,
-    new_token: Option<&str>,
-    origin: Option<&str>,
+    facts: SecurityFacts<'_>,
+    hermes_html: &str,
 ) -> String {
-    let repository = state.engine_state().repository;
     // A lab profile that could not be read is not a node outside the lab: the
     // fall-through below renders the ordinary posture — no duty, no bound
     // wallet — while a lab member disables external wallets and signer
     // bindings. The read failure is shown instead.
-    let lab_profile = match repository.lab_profile(&node.id) {
+    let lab_profile = match facts.lab_profile {
         Ok(profile) => profile,
-        Err(error) => {
-            return unreadable(
-                state,
-                node,
-                "the private lab profile",
-                &error,
-                new_token,
-                origin,
-            )
-        }
+        Err(error) => return unreadable("the private lab profile", &error, hermes_html),
     };
     if let Some(profile) = lab_profile {
-        let key = repository.lab_validator_key(&node.id);
-        let identity = match key {
+        let identity = match facts.lab_key {
             Ok(Some(key)) => format!("Validator public key <code>{}</code>. The encrypted test wallet and its unlock password are local to this node. Keep them off public networks.", html::escape(&key)),
             Ok(None) => "This lab member does not sign blocks.".to_owned(),
             // A stored profile that no longer parses, or a position outside
@@ -55,45 +51,28 @@ pub fn render_tab_security(
         };
         return format!(
             r#"<h3>Private lab · {}</h3><p>{identity}</p><p>External wallets and signer bindings are disabled for this lab. <a href="/private-network">Manage the lab</a></p>{}"#,
-            profile.network_magic,
-            crate::web::pages::nodes::detail::hermes_agent_card(state, node, new_token, origin)
+            profile.network_magic, hermes_html
         );
     }
-    // Both are rendered as absence — "no duty assigned", "no NEP-6 wallet
-    // profile bound" — so a failed read would state the opposite of the fact
-    // this tab exists to show.
-    let role = match state.workspace.load_node_role(&node.id) {
-        Ok(role) => role,
-        Err(error) => return unreadable(state, node, "the node duty", &error, new_token, origin),
-    };
+    // The parent already required successful role and agent reads. Do not
+    // turn a failed wallet read into a claim that no profile is bound.
     let bound_wallet = match state.workspace.load_node_wallet(&node.id) {
         Ok(wallet) => wallet,
-        Err(error) => {
-            return unreadable(
-                state,
-                node,
-                "the bound wallet profile",
-                &error,
-                new_token,
-                origin,
-            )
-        }
+        Err(error) => return unreadable("the bound wallet profile", &error, hermes_html),
     };
-    let posture_html = render_key_protection_posture(state, node, role, signer);
-    let signer_html = signer_binding(state, node, signer);
-    let wallet_html = wallet_binding(state, node, bound_wallet.as_deref());
-    let hermes_html =
-        crate::web::pages::nodes::detail::hermes_agent_card(state, node, new_token, origin);
+    let posture_html = render_key_protection_posture(state, node, facts.role, facts.signer);
+    let signer_html = signer_binding(state, node, facts.signer, facts.fleet);
+    let wallet_html = wallet_binding(state, node, bound_wallet.as_deref(), facts.fleet);
 
     format!(
-        r#"<div style="margin-top: 12px;">
-            <div style="margin-bottom: 16px;">
+        r#"<div>
+            <div>
                 {posture_html}
             </div>
-            <div style="margin-bottom: 16px;">
+            <div>
                 {signer_html}
             </div>
-            <div style="margin-bottom: 16px;">
+            <div>
                 {wallet_html}
             </div>
             <div>
@@ -143,18 +122,18 @@ fn render_key_protection_posture(
                 Some(warning) => {
                     let remedy = if crate::core::node_signer::supports_per_node_runtime(role) {
                         format!(
-                            r#"<div style="margin-top:8px;"><a class="btn small" href="/nodes/{}/runtime-root">Prepare per-node runtime</a></div>"#,
+                            r#"<div><a class="btn small" href="/nodes/{}/runtime-root">Prepare per-node runtime</a></div>"#,
                             html::urlencoding_lite(&node.id)
                         )
                     } else {
                         String::new()
                     };
                     format!(
-                        r#"<div style="margin-top:8px;">{}{remedy}</div>"#,
+                        r#"<div>{}{remedy}</div>"#,
                         html::notice("warn", &warning)
                     )
                 }
-                None => r#"<div class="muted" style="font-size:12px; margin-top:6px;">Neo-CLI signing runtime root: matches isolated node working directory.</div>"#.to_string(),
+                None => r#"<div class="muted">Neo-CLI signing runtime root: matches isolated node working directory.</div>"#.to_string(),
             },
             None => String::new(),
         }
@@ -192,9 +171,9 @@ fn render_key_protection_posture(
     ];
 
     format!(
-        r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 8px;">
-                <strong style="font-size: 14px;">Private Key Protection Posture</strong>
+        r#"<div class="panel">
+            <div class="section-head">
+                <strong>Private Key Protection Posture</strong>
                 <a class="btn small" href="/signer?tab=audit">Custody Audit</a>
             </div>
             {table}
@@ -209,19 +188,12 @@ fn render_key_protection_posture(
 /// The tab's whole job is to say what is bound to this node, and it renders
 /// absence as a fact. A read that failed is therefore not an absence, and the
 /// tab says so instead of rendering a posture nobody observed.
-fn unreadable(
-    state: &WebState,
-    node: &NodeConfig,
-    subject: &str,
-    error: &anyhow::Error,
-    new_token: Option<&str>,
-    origin: Option<&str>,
-) -> String {
+fn unreadable(subject: &str, error: &anyhow::Error, hermes_html: &str) -> String {
     format!(
         r#"<div class="panel"><h3>Security &amp; Signer Posture</h3><p>{} could not be read: {}. This tab reports absence as a fact, so it is not rendered from a read that failed. Reload once the workspace can be read.</p>{}</div>"#,
         html::escape(subject),
         html::escape(&error.to_string()),
-        crate::web::pages::nodes::detail::hermes_agent_card(state, node, new_token, origin)
+        hermes_html
     )
 }
 
@@ -247,12 +219,7 @@ pub fn render_tab_tags(node: &NodeConfig, role: Option<NodeRole>, labels: &NodeL
         labels
             .tags
             .iter()
-            .map(|tag| {
-                format!(
-                    r#"<span class="badge" style="background: rgba(255,255,255,0.06);">#{}</span>"#,
-                    html::escape(tag)
-                )
-            })
+            .map(|tag| format!(r#"<span class="badge">#{}</span>"#, html::escape(tag)))
             .collect::<Vec<_>>()
             .join(" ")
     };
@@ -282,22 +249,22 @@ pub fn render_tab_tags(node: &NodeConfig, role: Option<NodeRole>, labels: &NodeL
     let encoded = html::urlencoding_lite(&node.id);
 
     format!(
-        r#"<div style="margin-top: 12px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+        r#"<div>
+            <div class="section-head">
                 <div>
-                    <h3 style="margin: 0 0 2px 0;">Grouping Labels</h3>
-                    <div class="muted" style="font-size: 12px;">Stored in this workspace and shown on the instance list. Labels group and filter instances; they do not change runtime flags, permissions or budgets.</div>
+                    <h3>Grouping Labels</h3>
+                    <div class="muted">Stored in this workspace and shown on the instance list. Labels group and filter instances; they do not change runtime flags, permissions or budgets.</div>
                 </div>
             </div>
-            <form method="post" action="/nodes/{encoded}/labels" style="display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
-                <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px;">Environment
-                    <input name="environment" maxlength="64" value="{environment_value}" placeholder="production" style="min-width: 160px;">
+            <form class="actions" method="post" action="/nodes/{encoded}/labels">
+                <label class="field">Environment
+                    <input name="environment" maxlength="64" value="{environment_value}" placeholder="production">
                 </label>
-                <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px;">Owner
-                    <input name="owner" maxlength="64" value="{owner_value}" placeholder="team-name" style="min-width: 160px;">
+                <label class="field">Owner
+                    <input name="owner" maxlength="64" value="{owner_value}" placeholder="team-name">
                 </label>
-                <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px;">Tags
-                    <input name="tags" maxlength="600" value="{tags_value}" placeholder="validator, eu-west" style="min-width: 220px;">
+                <label class="field">Tags
+                    <input name="tags" maxlength="600" value="{tags_value}" placeholder="validator, eu-west">
                 </label>
                 <button class="btn primary" type="submit">Save labels</button>
             </form>

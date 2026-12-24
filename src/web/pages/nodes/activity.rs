@@ -2,13 +2,15 @@
 
 use crate::{
     core::node::NodeConfig,
-    events::{EventSeverity, RuntimeEventFilter},
-    web::{html, time, WebState},
+    events::{EventSeverity, RuntimeEvent},
+    web::{html, time},
 };
 
-pub fn instance_activity_card(state: &WebState, node: &NodeConfig) -> String {
-    let filter = RuntimeEventFilter::new(None, "", 25).for_node(&node.id);
-    let content = match state.workspace.list_events(filter) {
+pub fn instance_activity_card(
+    node: &NodeConfig,
+    events: anyhow::Result<Vec<RuntimeEvent>>,
+) -> String {
+    let content = match events {
         Ok(events) => {
             let rows = events
                 .iter()
@@ -27,7 +29,7 @@ pub fn instance_activity_card(state: &WebState, node: &NodeConfig) -> String {
                         html::raw_cell(&time::time_cell(Some(event.occurred_at_unix))),
                         html::raw_cell(severity_badge),
                         html::cell(event.kind.label()),
-                        html::cell(&event.message),
+                        html::cell(&crate::web::pages::events::journal_text(&event.message)),
                     ])
                 })
                 .collect::<Vec<_>>();
@@ -62,15 +64,15 @@ pub fn instance_activity_card(state: &WebState, node: &NodeConfig) -> String {
     // node scope now.
     let encoded_id = html::urlencoding_lite(&node.id);
     format!(
-        r#"<div class="panel" style="margin-top: 16px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    <span style="font-size: 18px;">📜</span>
-                    <h3 style="margin: 0;">Recent activity</h3>
+        r#"<div class="panel node-activity">
+            <div class="section-head">
+                <div class="actions">
+                    <span>📜</span>
+                    <h3>Recent activity</h3>
                 </div>
                 <a href="/events?node={encoded_id}" class="btn small">Everything recorded for this node →</a>
             </div>
-            <p class="muted" style="font-size: 13px; margin-bottom: 12px;">
+            <p class="muted">
                 What this workspace recorded itself doing to this node. Nothing here is
                 cryptographically tracked; it is a log this process writes.
             </p>

@@ -1,0 +1,11 @@
+{
+  "schema": "neoos.intent.plan/v1",
+  "plans": [
+    {
+      "intent": "node.diagnose",
+      "networks": ["mainnet", "testnet"],
+      "audience": "operator",
+      "steps": ["node.health", "node.sync", "node.review"]
+    }
+  ]
+}

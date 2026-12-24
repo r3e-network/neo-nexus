@@ -133,7 +133,7 @@ pub fn role_presets_picker(draft: &NodeDraft) -> String {
                     </div>
                     <div class="role-card-title">{title}</div>
                     <div class="role-card-desc">{desc}</div>
-                    <div class="role-card-sizing" style="margin-top: 6px; font-size: 11px; opacity: 0.8; display: flex; align-items: center; gap: 4px;">
+                    <div class="role-card-sizing">
                         <span>Typical host:</span> <span class="mono">{sizing}</span>
                     </div>
                 </button>"#,

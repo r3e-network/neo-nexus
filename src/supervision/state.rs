@@ -21,6 +21,11 @@ use crate::{
     watchdog::{unreadable_restart_policy, RestartPolicy, Watchdog},
 };
 
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static FLEET_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Everything the engine needs to run one tick.
 #[derive(Clone)]
 pub struct EngineState {
@@ -138,6 +143,8 @@ impl EngineState {
     /// acted on "there are no nodes", which is a different statement from
     /// "the database did not answer".
     pub(super) fn nodes(&self) -> anyhow::Result<Vec<NodeConfig>> {
+        #[cfg(test)]
+        FLEET_READS.set(FLEET_READS.get() + 1);
         self.repository.list_nodes()
     }
 
@@ -354,12 +361,12 @@ impl LoopState {
         self.reconcile_exits(state);
         self.run_due_restarts(state);
         self.watch_external_processes(state);
-        // Cheap: the store decides whether a sample is due, and a reading that
-        // is not due costs one comparison.
-        match state.nodes() {
-            Ok(nodes) => state.metrics.refresh_if_due(&nodes),
-            Err(error) => {
-                log::warn!("neo-nexus: could not read the node list for metrics: {error}")
+        if state.metrics.refresh_due() {
+            match state.nodes() {
+                Ok(nodes) => state.metrics.refresh_if_due(&nodes),
+                Err(error) => {
+                    log::warn!("neo-nexus: could not read the node list for metrics: {error}")
+                }
             }
         }
     }

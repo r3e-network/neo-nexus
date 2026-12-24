@@ -21,7 +21,7 @@
 
 use std::{
     collections::VecDeque,
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, MutexGuard, OnceLock, TryLockError},
     time::{Duration, Instant},
 };
 
@@ -66,6 +66,7 @@ pub struct MetricsStore {
 
 struct Inner {
     collector: MetricsCollector,
+    baseline: Option<Instant>,
     latest: Option<MetricsSnapshot>,
     history: VecDeque<HostSample>,
 }
@@ -73,25 +74,52 @@ struct Inner {
 impl MetricsStore {
     /// Reading a node detail must never start a host scan or wait behind one.
     /// Discard any sample belonging to a previous run of this node.
-    pub(crate) fn latest_node_process(&self, node: &NodeConfig) -> Option<NodeProcessMetrics> {
+    pub(crate) fn latest_node_process(
+        &self,
+        node: &NodeConfig,
+        now: u64,
+        last_process_change: Option<u64>,
+    ) -> Option<(u64, NodeProcessMetrics)> {
         let pid = node.pid.filter(|_| node.status.is_running())?;
-        self.inner
-            .get()?
-            .try_lock()
-            .ok()?
-            .latest
-            .as_ref()?
+        let inner = Self::try_lock(self.inner.get()?)?;
+        let snapshot = inner.latest.as_ref()?;
+        let captured = snapshot.captured_at_unix;
+        if now.checked_sub(captured)? > PROCESS_MAX_AGE
+            || last_process_change.is_some_and(|at| captured <= at)
+        {
+            return None;
+        }
+        snapshot
             .node_process(&node.id)
             .filter(|row| row.pid == pid)
-            .cloned()
+            .map(|row| (captured, row.clone()))
+    }
+
+    /// Check before loading the fleet. Release the lock before SQLite access,
+    /// then check again in refresh_if_due in case another reader sampled it.
+    pub(crate) fn refresh_due(&self) -> bool {
+        self.inner.get().is_none_or(|mutex| {
+            Self::try_lock(mutex).is_some_and(|inner| inner.refresh_due(Instant::now()))
+        })
     }
 
     /// Take a reading if one is due. Called from the supervision tick.
     pub fn refresh_if_due(&self, nodes: &[NodeConfig]) {
-        let mut inner = self.lock();
-        if let Some(snapshot) = inner.collector.refresh_if_due(nodes, Instant::now()) {
-            inner.remember(snapshot);
+        let Some(mut inner) = Self::try_lock(self.initialized()) else {
+            return;
+        };
+        let now = Instant::now();
+        if !inner.refresh_due(now) {
+            return;
         }
+        // The tick must never wait for CPU deltas. Leave the first reading
+        // unpublished until a later tick or an explicit snapshot settles it.
+        if inner.latest.is_none() && inner.baseline.is_none() {
+            inner.baseline = Some(inner.collector.prime(nodes));
+            return;
+        }
+        let snapshot = inner.collector.refresh(nodes, now);
+        inner.remember(snapshot);
     }
 
     /// The most recent reading, taking one if there is none.
@@ -106,7 +134,8 @@ impl MetricsStore {
         if let Some(latest) = inner.latest.clone() {
             return latest;
         }
-        let snapshot = inner.collector.refresh_settled(nodes);
+        let baseline = inner.baseline;
+        let snapshot = inner.collector.settle_from(nodes, baseline);
         inner.remember(snapshot.clone());
         snapshot
     }
@@ -119,23 +148,42 @@ impl MetricsStore {
         self.lock().history.iter().copied().collect()
     }
 
+    fn initialized(&self) -> &Mutex<Inner> {
+        self.inner.get_or_init(|| {
+            Mutex::new(Inner {
+                collector: MetricsCollector::new(SAMPLE_INTERVAL),
+                baseline: None,
+                latest: None,
+                history: VecDeque::with_capacity(HISTORY_SAMPLES),
+            })
+        })
+    }
+
+    fn try_lock(mutex: &Mutex<Inner>) -> Option<MutexGuard<'_, Inner>> {
+        match mutex.try_lock() {
+            Ok(inner) => Some(inner),
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
     /// A poisoned lock is recovered rather than propagated: a panicked reader
     /// must not take host telemetry down with it for the life of the process.
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner
-            .get_or_init(|| {
-                Mutex::new(Inner {
-                    collector: MetricsCollector::new(SAMPLE_INTERVAL),
-                    latest: None,
-                    history: VecDeque::with_capacity(HISTORY_SAMPLES),
-                })
-            })
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.initialized()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
 impl Inner {
+    fn refresh_due(&self, now: Instant) -> bool {
+        match self.baseline {
+            Some(at) => now.saturating_duration_since(at) >= super::collector::CPU_SETTLE,
+            None => self.collector.refresh_due(now),
+        }
+    }
+
     fn remember(&mut self, snapshot: MetricsSnapshot) {
         if self.history.len() == HISTORY_SAMPLES {
             self.history.pop_front();
@@ -145,6 +193,7 @@ impl Inner {
             cpu_usage_percent: snapshot.system.cpu_usage_percent,
             memory_usage_percent: snapshot.system.memory_usage_percent,
         });
+        self.baseline = None;
         self.latest = Some(snapshot);
     }
 }

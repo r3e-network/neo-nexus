@@ -29,7 +29,7 @@ use crate::{
     metrics::{HostSample, SAMPLE_INTERVAL},
 };
 
-use super::super::{html, pages::metrics_page::collect_snapshot, WebState};
+use super::super::{html, pages::metrics_page::workspace_snapshot, WebState};
 
 #[derive(Default, serde::Deserialize)]
 pub struct MonitorQuery {
@@ -49,29 +49,23 @@ pub async fn monitor(
     State(state): State<WebState>,
     Query(params): Query<MonitorQuery>,
 ) -> Response {
-    let body = match collect_snapshot(&state) {
-        Ok(snapshot) => {
-            // A node list that could not be read is not an empty one. Falling
-            // through would assert "no node named X is configured in this
-            // workspace" — telling an operator their instance is gone when this
-            // process simply could not look — and would leave the table listing
-            // every host process under a claim about scoping.
-            let (nodes, nodes_unreadable) = match state.workspace.list_nodes() {
-                Ok(nodes) => (nodes, None),
-                Err(error) => (Vec::new(), Some(error.to_string())),
-            };
+    crate::web::control::blocking_read(move || monitor_page(&state, params)).await
+}
+
+fn monitor_page(state: &WebState, params: MonitorQuery) -> Response {
+    let body = match workspace_snapshot(state) {
+        Ok((nodes, snapshot)) => {
             let wanted = params.node.trim();
             let focused_node = find_node(&nodes, wanted);
             // A node that cannot be resolved used to fall through silently:
             // no banner was drawn, so there was nothing to contradict, and the
             // table showed the whole host as though one node had never been
             // asked for.
-            let unknown_node =
-                if wanted.is_empty() || focused_node.is_some() || nodes_unreadable.is_some() {
-                    None
-                } else {
-                    Some(wanted)
-                };
+            let unknown_node = if wanted.is_empty() || focused_node.is_some() {
+                None
+            } else {
+                Some(wanted)
+            };
             // Scoped by id, and scoped whether or not a search was typed:
             // the banner says the table is about one node, so the table has
             // to be about one node.
@@ -92,17 +86,12 @@ pub async fn monitor(
                     &filter,
                 )
             };
-            render_body(
-                &state,
-                &snapshot,
-                &rows,
-                &params,
-                focused_node,
-                unknown_node,
-                nodes_unreadable.as_deref(),
-            )
+            render_body(state, &snapshot, &rows, &params, focused_node, unknown_node)
         }
-        Err(error) => html::note(&format!("failed to collect metrics: {error}")),
+        Err(_) => html::notice(
+            "warn",
+            "Cannot read the current workspace metrics. No processes are listed.",
+        ),
     };
     Html(html::layout("Host health", "monitor", "", &body)).into_response()
 }
@@ -192,7 +181,6 @@ fn render_body(
     params: &MonitorQuery,
     focused_node: Option<&crate::types::NodeConfig>,
     unknown_node: Option<&str>,
-    nodes_unreadable: Option<&str>,
 ) -> String {
     let system = &snapshot.system;
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Host health", "")]);
@@ -204,37 +192,21 @@ fn render_body(
 
     let cpu_pct = system.cpu_usage_percent.clamp(0.0, 100.0);
     let mem_pct = system.memory_usage_percent.clamp(0.0, 100.0);
-    let cpu_bar_color = if cpu_pct > 85.0 {
-        "var(--red)"
-    } else if cpu_pct > 70.0 {
-        "var(--amber)"
-    } else {
-        "var(--jade)"
-    };
-    let mem_bar_color = if mem_pct > 85.0 {
-        "var(--red)"
-    } else if mem_pct > 70.0 {
-        "var(--amber)"
-    } else {
-        "var(--cyan)"
-    };
-
+    let age = crate::web::time::now_unix().checked_sub(snapshot.captured_at_unix);
+    let measured = age.map_or_else(
+        || "Check the host clock".to_owned(),
+        |age| {
+            format!(
+                "Recorded {} ago",
+                crate::core::node_health::duration_label(age)
+            )
+        },
+    );
     let cpu_card = format!(
-        r#"<div class="card"><div class="stat-label">Host CPU</div><div class="stat-value">{:.1}%</div><div class="aws-metric-gauge"><div class="aws-metric-progress" style="width: {:.1}%; background: {};"></div></div><div class="stat-detail">read {} ago</div></div>"#,
-        cpu_pct,
-        cpu_pct,
-        cpu_bar_color,
-        // "Alarm threshold: 85%" named a threshold nothing evaluated. What is
-        // worth saying about a reading is how old it is.
-        html::escape(&crate::core::node_health::duration_label(captured_age(
-            snapshot.captured_at_unix
-        ))),
+        r#"<div class="card"><div class="stat-label">Host CPU</div><div class="stat-value">{cpu_pct:.1}%</div><meter aria-label="Host CPU" value="{cpu_pct:.1}" min="0" max="100" low="70" high="85" optimum="0"></meter><div class="stat-detail">{measured}</div></div>"#,
     );
     let mem_card = format!(
-        r#"<div class="card"><div class="stat-label">Host memory</div><div class="stat-value">{:.1}%</div><div class="aws-metric-gauge"><div class="aws-metric-progress" style="width: {:.1}%; background: {};"></div></div><div class="stat-detail">{} / {}</div></div>"#,
-        mem_pct,
-        mem_pct,
-        mem_bar_color,
+        r#"<div class="card"><div class="stat-label">Host memory</div><div class="stat-value">{mem_pct:.1}%</div><meter aria-label="Host memory" value="{mem_pct:.1}" min="0" max="100" low="70" high="85" optimum="0"></meter><div class="stat-detail">{} / {}</div></div>"#,
         format_bytes(system.used_memory_bytes),
         format_bytes(system.total_memory_bytes)
     );
@@ -248,7 +220,7 @@ fn render_body(
     let chart_box = host_chart(&state.metrics().history(), snapshot.captured_at_unix);
     let node_banner = focused_node.map_or_else(String::new, |node| {
         format!(
-            r#"<div class="notice info" style="margin-bottom: 12px;">Scoped to node <strong>{}</strong>: the table below lists that node only, and the search and state filters still apply inside it — <a href="/nodes/{}">View node</a> · <a href="/monitor">Show all nodes</a></div>"#,
+            r#"<div class="notice info">Scoped to node <strong>{}</strong>: the table below lists that node only, and the search and state filters still apply inside it — <a href="/nodes/{}">View node</a> · <a href="/monitor">Show all nodes</a></div>"#,
             html::escape(&node.name),
             html::urlencoding_lite(&node.id),
         )
@@ -264,16 +236,11 @@ fn render_body(
             ),
         )
     });
-    let unreadable_banner = nodes_unreadable.map_or_else(String::new, |error| {
-        html::notice(
-            "danger",
-            &format!(
-                "The node list could not be read ({error}), so this page cannot say whether \
-                 the requested node exists. The table below is not scoped to any \
-                 instance: it lists every managed process."
-            ),
-        )
-    });
+    let sample_notice = if age.is_none_or(|age| age > crate::metrics::PROCESS_MAX_AGE) {
+        html::notice("warn", "The host sample is historical or the clocks disagree. Process readings are unavailable until the next sample.")
+    } else {
+        String::new()
+    };
     let filter_banner = {
         let problems = filter_problems(params);
         if problems.is_empty() {
@@ -291,12 +258,12 @@ fn render_body(
     format!(
         r#"{breadcrumb}
 {head}
+{sample_notice}
 {metrics_strip}
 {chart_box}
 <h2>Supervised processes</h2>
 {node_banner}
 {unknown_banner}
-{unreadable_banner}
 {filter_banner}
 {filters}
 {table}"#,
@@ -306,7 +273,6 @@ fn render_body(
         chart_box = chart_box,
         node_banner = node_banner,
         unknown_banner = unknown_banner,
-        unreadable_banner = unreadable_banner,
         filter_banner = filter_banner,
         filters = html::typed_filter_form(
             "/monitor",
@@ -402,14 +368,6 @@ fn format_uptime(seconds: u64) -> String {
     }
 }
 
-fn captured_age(captured_at_unix: u64) -> u64 {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or(captured_at_unix);
-    now.saturating_sub(captured_at_unix)
-}
-
 /// The watchdog tile, read from the policy and the restart ledger.
 ///
 /// It was a constant `● Healthy` that never consulted `WatchdogStatus`, so it
@@ -422,7 +380,7 @@ fn watchdog_card(state: &WebState) -> String {
             "Automatic restart",
             "unreadable",
             "the policy could not be read",
-            "var(--amber)",
+            "warning",
         );
     };
     if !policy.enabled {
@@ -430,7 +388,7 @@ fn watchdog_card(state: &WebState) -> String {
             "Automatic restart",
             "Off",
             "a node that exits stays down",
-            "var(--idle)",
+            "",
         );
     }
     // A ledger that could not be read is not an empty one. The policy read
@@ -444,7 +402,7 @@ fn watchdog_card(state: &WebState) -> String {
                 "Automatic restart",
                 "unreadable",
                 &format!("the restart ledger could not be read: {error}"),
-                "var(--amber)",
+                "warning",
             );
         }
     };
@@ -453,7 +411,7 @@ fn watchdog_card(state: &WebState) -> String {
             "Automatic restart",
             "On",
             &format!("up to {} attempts per node", policy.max_restart_attempts),
-            "var(--jade)",
+            "positive",
         )
     } else {
         card(
@@ -463,14 +421,14 @@ fn watchdog_card(state: &WebState) -> String {
                 [node] => format!("{} is past its retry budget", node.name),
                 nodes => format!("{} nodes are past their retry budget", nodes.len()),
             },
-            "var(--red)",
+            "danger",
         )
     }
 }
 
-fn card(label: &str, value: &str, detail: &str, colour: &str) -> String {
+fn card(label: &str, value: &str, detail: &str, tone: &str) -> String {
     format!(
-        r#"<div class="card"><div class="stat-label">{label}</div><div class="stat-value" style="color: {colour};">{value}</div><div class="stat-detail">{detail}</div></div>"#,
+        r#"<div class="card stat {tone}"><div class="stat-label">{label}</div><div class="stat-value">{value}</div><div class="stat-detail">{detail}</div></div>"#,
         label = html::escape(label),
         value = html::escape(value),
         detail = html::escape(detail),
@@ -549,16 +507,16 @@ fn host_chart(history: &[HostSample], captured_at_unix: u64) -> String {
 
     let covered = crate::core::node_health::duration_label(span);
     format!(
-        r##"<div class="aws-chart-box" style="margin: 18px 0;">
+        r##"<div class="aws-chart-box">
             <div class="aws-chart-header">
-                <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
-                    <strong style="color: #fff; font-size: 13px;">Host load, as recorded</strong>
-                    <span style="font-size: 11px; color: var(--jade); font-weight: 600;">● CPU</span>
-                    <span style="font-size: 11px; color: var(--cyan); font-weight: 600;">● Memory</span>
+                <div class="actions">
+                    <strong>Host load, as recorded</strong>
+                    <span class="chart-cpu">● CPU</span>
+                    <span class="chart-memory">● Memory</span>
                 </div>
-                <div class="mono muted" style="font-size: 11px;">{points} readings · {covered} · {cadence}</div>
+                <div class="mono muted">{points} readings · {covered} · {cadence}</div>
             </div>
-            <svg class="aws-telemetry-chart aws-sparkline" viewBox="0 0 800 120" preserveAspectRatio="none" style="height: 100px;" role="img" aria-label="Host CPU and memory over the recorded window">
+            <svg class="aws-telemetry-chart aws-sparkline" viewBox="0 0 800 120" preserveAspectRatio="none" role="img" aria-label="Host CPU and memory over the recorded window">
                 <line x1="0" y1="15" x2="800" y2="15" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
                 <line x1="0" y1="45" x2="800" y2="45" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
                 <line x1="0" y1="75" x2="800" y2="75" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
@@ -566,7 +524,7 @@ fn host_chart(history: &[HostSample], captured_at_unix: u64) -> String {
                 <path d="{memory_line}" fill="none" stroke="#38bdf8" stroke-width="2"/>
                 <path d="{cpu_line}" fill="none" stroke="#3bd184" stroke-width="2"/>
             </svg>
-            <div style="display: flex; justify-content: space-between; font-size: 10px; color: var(--faint); font-family: var(--mono); margin-top: 4px;">
+            <div class="chart-axis">
                 <span>-{covered}</span><span>now</span>
             </div>
         </div>"##,

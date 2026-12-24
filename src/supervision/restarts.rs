@@ -49,6 +49,9 @@ impl LoopState {
     /// and decide what it means.
     pub(super) fn reconcile_exits(&mut self, state: &EngineState) {
         self.retry_pending_pid_clears(state);
+        if !state.supervisor().has_managed_children() {
+            return;
+        }
         // The fleet is read before anything is reaped. `reap_finished` consumes
         // the exits, and a failed read used to become an empty fleet: every exit
         // then matched no node and was dropped, so a crash was neither journalled
@@ -355,6 +358,9 @@ impl LoopState {
 
     pub(super) fn run_due_restarts(&mut self, state: &EngineState) {
         self.watchdog.clear_stable(std::time::Instant::now());
+        if !self.watchdog.has_pending_restart() {
+            return;
+        }
         // `due_restarts` consumes the pending timestamp, so the fleet is read
         // first: a failed read used to become an empty fleet, and every node it
         // could not see had its schedule cleared — a restart cancelled with

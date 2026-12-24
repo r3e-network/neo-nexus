@@ -2,16 +2,19 @@
 //! CLI support bundle runs. Read-only viewing is the default — truncating log
 //! files requires a deliberate POST with explicit confirmation.
 
+use std::fmt::{self, Write};
+
 use axum::{
-    extract::{Path, Query, RawQuery, State},
+    extract::{Path, Query, RawQuery, Request, State},
     http::{header, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
 };
+use sha2::{Digest, Sha256};
 
 use crate::{
     core::{
         operations::format_bytes,
-        runtime::{log_path_for, LogDiagnosis, LogLine, LogReader, LogSnapshot},
+        runtime::{log_path_for, LogDiagnosis, LogReader, LogSnapshot},
     },
     types::NodeConfig,
 };
@@ -21,8 +24,12 @@ use super::super::{html, WebState};
 /// How much of the tail to read. A supervised node can outwrite the page, so the
 /// window is stated rather than hidden.
 const READ_BUDGET_BYTES: usize = 256 * 1024;
+const MIN_VALIDATOR_BYTES: usize = 32 * 1024;
 const DEFAULT_VISIBLE_LINES: usize = 200;
 const MAX_VISIBLE_LINES: usize = 2_000;
+const LOG_UNAVAILABLE: &str =
+    "Log unavailable. Check the workspace log directory and read permissions.";
+const NODES_UNAVAILABLE: &str = "The node list is temporarily unavailable. Try again.";
 
 #[derive(Default, serde::Deserialize)]
 pub struct LogQuery {
@@ -34,26 +41,49 @@ pub struct LogQuery {
     level: String,
     #[serde(default)]
     lines: String,
+    #[serde(default)]
+    stream: String,
 }
 
 pub async fn logs(
     State(state): State<WebState>,
     RawQuery(flash): RawQuery,
     Query(params): Query<LogQuery>,
+    request: Request,
 ) -> Response {
-    let body = tokio::task::spawn_blocking(move || match state.workspace.list_nodes() {
-        Ok(nodes) => render_body(&state, &nodes, &params),
-        Err(error) => html::note(&format!("failed to load nodes: {error}")),
+    // Only one exact tag for a full representation may yield a 304.
+    // Release the request and its authentication headers before doing I/O.
+    let previous = stream_validator(request);
+    if params.stream == "1" {
+        // A refresh may only replace the stream that was explicitly requested.
+        // Never fall back to the first node or return a full workbench page.
+        return crate::web::control::blocking_read(move || {
+            let node = match state.workspace.node_by_id(&params.node) {
+                Ok(Some(node)) => node,
+                Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+                Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            };
+            match stream_panel(&state, &node, &params) {
+                Ok(panel) => stream_response(panel, previous.as_deref()),
+                Err(_) => (StatusCode::SERVICE_UNAVAILABLE, LOG_UNAVAILABLE).into_response(),
+            }
+        })
+        .await;
+    }
+    crate::web::control::blocking_read(move || {
+        let body = match state.workspace.list_nodes() {
+            Ok(nodes) => render_body(&state, &nodes, &params),
+            Err(_) => html::note(NODES_UNAVAILABLE),
+        };
+        Html(html::layout(
+            "Logs",
+            "logs",
+            html::flash(flash.as_deref()),
+            &body,
+        ))
+        .into_response()
     })
     .await
-    .unwrap_or_else(|_| html::note("Log reader unavailable."));
-    Html(html::layout(
-        "Logs",
-        "logs",
-        html::flash(flash.as_deref()),
-        &body,
-    ))
-    .into_response()
 }
 
 /// Download the redacted tail of the selected node's log as plain text.
@@ -62,36 +92,31 @@ pub async fn download_logs(
     axum::extract::Path(id): axum::extract::Path<String>,
     Query(params): Query<LogQuery>,
 ) -> Response {
-    let nodes = match state.workspace.list_nodes() {
-        Ok(nodes) => nodes,
-        Err(error) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("failed to load nodes: {error}"),
-            )
-                .into_response();
-        }
+    crate::web::control::blocking_read(move || download(&state, &id, params)).await
+}
+
+fn download(state: &WebState, id: &str, params: LogQuery) -> Response {
+    let selected = match state.workspace.node_by_id(id) {
+        Ok(Some(node)) => node,
+        Ok(None) => return (StatusCode::NOT_FOUND, "Node not found.").into_response(),
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, NODES_UNAVAILABLE).into_response(),
     };
-    let Some(selected) = nodes.iter().find(|node| node.id == id) else {
-        return (StatusCode::NOT_FOUND, format!("node {id} was not found")).into_response();
-    };
-    if let Some(problem) = level_problem(&params.level) {
-        return (StatusCode::BAD_REQUEST, problem).into_response();
+    if !valid_level(&params.level) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Choose a log level of warn or error, or leave it empty.",
+        )
+            .into_response();
     }
     if let Some(problem) = lines_problem(&params.lines) {
         return (StatusCode::BAD_REQUEST, problem).into_response();
     }
-    let log_path = log_path_for(state.workspace_child_dir("logs"), selected);
-    let snapshot = match LogReader::snapshot_with_file_positions(&log_path, READ_BUDGET_BYTES) {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("failed to read log: {error}"),
-            )
-                .into_response();
-        }
-    };
+    let log_path = log_path_for(state.workspace_child_dir("logs"), &selected);
+    let snapshot =
+        match LogReader::redacted_snapshot_with_file_positions(&log_path, READ_BUDGET_BYTES) {
+            Ok(snapshot) => snapshot,
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, LOG_UNAVAILABLE).into_response(),
+        };
     // A download is not the page: the operator asked for the log, so the whole
     // read window is written unless they narrowed it themselves. `lines` still
     // caps it when they did, and the header says which of the two happened.
@@ -101,8 +126,9 @@ pub async fn download_logs(
         visible_lines(&params.lines)
     };
     let (matching, shown) = matching_tail(&snapshot, &params, visible);
-    let mut body = download_header(selected, &snapshot, &params, matching, shown.len());
-    body.push_str(&numbered_lines(&shown));
+    let mut body = download_header(&selected, &snapshot, &params, matching, shown.indices.len());
+    body.reserve(shown.bytes);
+    write!(body, "{shown}").expect("write to String");
 
     let slug = super::nodes::sanitize_k8s_slug(&selected.name);
     let filename = format!("node-{slug}.log");
@@ -157,12 +183,12 @@ fn download_header(
     let numbers = if snapshot.numbers_are_file_positions() {
         "# line numbers are positions in the log file\n"
     } else {
-        "# line numbers count from the first line shown; the log before this window was not read\n"
+        "# line numbers count from the first complete line in this window, before filtering\n"
     };
     let mut header = format!(
-        "# NeoNexus log export\n# node: {}\n# file: {}\n# window: {window}\n# filters: {filters}\n# lines: {shown} of {matching} matching lines in that window\n{numbers}# secrets are masked before export\n",
+        "# NeoNexus log export\n# node: {}\n# file: {}\n# window: {window}\n# filters: {filters}\n# lines: {shown} of {matching} matching lines in that window\n{numbers}# common credentials are masked. Review before sharing.\n",
         node.name,
-        snapshot.path.display()
+        snapshot.path.file_name().unwrap_or_default().to_string_lossy()
     );
     if shown < matching {
         header.push_str(&format!(
@@ -183,8 +209,8 @@ pub async fn clear_logs_confirmation(
 ) -> Response {
     let nodes = match state.workspace.list_nodes() {
         Ok(nodes) => nodes,
-        Err(error) => {
-            let body = html::notice("danger", &format!("failed to load nodes: {error}"));
+        Err(_) => {
+            let body = html::notice("danger", NODES_UNAVAILABLE);
             return Html(html::layout("Clear logs", "logs", "", &body)).into_response();
         }
     };
@@ -209,8 +235,8 @@ pub async fn clear_node_logs_confirmation(
 ) -> Response {
     let nodes = match state.workspace.list_nodes() {
         Ok(nodes) => nodes,
-        Err(error) => {
-            let body = html::notice("danger", &format!("failed to load nodes: {error}"));
+        Err(_) => {
+            let body = html::notice("danger", NODES_UNAVAILABLE);
             return Html(html::layout("Clear log", "logs", "", &body)).into_response();
         }
     };
@@ -240,9 +266,7 @@ pub async fn clear_node_logs_confirmation(
         // changes the decision. A stat that failed for any other reason —
         // permissions, a lock, a busy volume — does not mean there is nothing
         // to lose.
-        Err(error) => format!(
-            "the size could not be read ({error}); the file may still hold content, so download it before clearing"
-        ),
+        Err(_) => "The size could not be read. Download the log before clearing it.".to_owned(),
     };
     let process = if node.status.is_running() {
         "running — it is still writing to this file"
@@ -266,7 +290,7 @@ pub async fn clear_node_logs_confirmation(
         r#"{breadcrumb}
 {head}
 {detail}
-<dl class="token-meta" style="display: grid; grid-template-columns: 140px 1fr; gap: 8px; font-size: 13px;">
+<dl class="token-meta">
     <dt class="muted">Node</dt>
     <dd>{name}</dd>
     <dt class="muted">Log file</dt>
@@ -292,7 +316,7 @@ pub async fn clear_node_logs_confirmation(
         ),
         detail = html::notice("danger", &detail),
         name = name,
-        path = html::escape(&log_path.display().to_string()),
+        path = html::escape(&log_path.file_name().unwrap_or_default().to_string_lossy()),
         size = size_text,
         process = process,
         hidden = hidden,
@@ -304,11 +328,7 @@ pub async fn clear_node_logs_confirmation(
 
 fn render_body(state: &WebState, nodes: &[NodeConfig], params: &LogQuery) -> String {
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Logs", "")]);
-    let head = html::page_head(
-        "Logs",
-        "Search recent node output, review diagnostics and download masked logs.",
-        r#"<a class="btn" href="/monitor">Health Metrics</a> <a class="btn" href="/alerts">🚨 Alarms</a>"#,
-    );
+    let head = html::page_head("Logs", "Check for sensitive data before sharing.", "");
 
     let Some(selected) = pick_node(nodes, &params.node) else {
         if !params.node.trim().is_empty() {
@@ -338,7 +358,6 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], params: &LogQuery) -> Str
         html::breadcrumb(&[("NeoNexus", "/"), ("Logs", "/logs"), (&log_stream_name, "")]);
 
     let visible = visible_lines(&params.lines);
-    let log_path = log_path_for(state.workspace_child_dir("logs"), selected);
     let enc_id = html::urlencoding_lite(&selected.id);
     let mut dl_query = Vec::new();
     if !params.query.trim().is_empty() {
@@ -353,12 +372,22 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], params: &LogQuery) -> Str
             html::urlencoding_lite(params.level.trim())
         ));
     }
-    if !params.lines.trim().is_empty() {
-        dl_query.push(format!(
-            "lines={}",
-            html::urlencoding_lite(&visible.to_string())
-        ));
+    // Keep invalid limits invalid until the operator applies the form.
+    // The refresh URL needs only the class of error, never the raw input.
+    let mut refresh_filters = String::new();
+    for field in &dl_query {
+        refresh_filters.push('&');
+        refresh_filters.push_str(field);
     }
+    if !params.lines.trim().is_empty() {
+        let requested = match params.lines.trim().parse::<usize>() {
+            Ok(value) => value.min(MAX_VISIBLE_LINES + 1).to_string(),
+            Err(_) => "invalid".to_owned(),
+        };
+        write!(refresh_filters, "&lines={requested}").expect("write to String");
+        dl_query.push(format!("lines={visible}"));
+    }
+    let (control_state, summary) = filter_summary(params, visible);
     let dl_suffix = if dl_query.is_empty() {
         String::new()
     } else {
@@ -376,26 +405,30 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], params: &LogQuery) -> Str
     format!(
         r#"{breadcrumb}
 {head}
-<div class="panel" style="margin-bottom: 14px; padding: 12px 16px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
-        <span style="font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted);">Instance Log Streams:</span>
-        <div class="mono muted" style="font-size: 11px;">Read from the workspace log directory. Secrets are masked before display.</div>
+<div class="panel log-streams">
+    <div class="section-head"><h2>Instance log streams</h2>
+      <a class="btn small" href="/nodes/{enc_id}?tab=tab-status">Health</a>
     </div>
-    <div class="actions" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-        {picker}
+    {picker}
+</div>
+<details class="log-controls"{control_state}>
+    <summary>Filter and manage logs{summary}</summary>
+    {filters}
+    <div class="actions">
+        <a class="btn" href="/monitor">Host metrics</a>
+        <a class="btn" href="/alerts">Alarms</a>
         {download_link}
         {clear_node_form}
         {clear_button}
     </div>
-</div>
-{filters}
+</details>
 <div class="actions">
     <a class="btn small" data-log-refresh href="/logs?node={enc_id}{refresh_filters}">Refresh</a>
     <button type="button" class="btn small" data-log-toggle aria-pressed="false" hidden>Auto-refresh every 5s</button>
     <span class="muted" role="status" data-log-status>Snapshot</span>
 </div>
-<section data-log-node="{enc_id}">{content}</section>"#,
-        refresh_filters = html::escape(&dl_suffix.replace('?', "&")),
+{content}"#,
+        refresh_filters = html::escape(&refresh_filters),
         breadcrumb = log_stream_breadcrumb,
         head = head,
         picker = node_picker(nodes, selected),
@@ -431,14 +464,85 @@ fn render_body(state: &WebState, nodes: &[NodeConfig], params: &LogQuery) -> Str
                 },
             ],
         ),
-        content = render_log(selected, &log_path, params, visible),
+        content = stream_panel(state, selected, params).unwrap_or_else(|_| format!(
+            r#"<section data-log-node="{enc_id}">{}</section>"#,
+            html::notice("warn", LOG_UNAVAILABLE),
+        )),
     )
+}
+
+/// Keep the actual search text in the editor, out of the collapsed summary.
+fn filter_summary(params: &LogQuery, visible: usize) -> (&'static str, String) {
+    let search = !params.query.trim().is_empty();
+    let level = params.level.trim();
+    if !search && level.is_empty() && params.lines.trim().is_empty() {
+        return ("", String::new());
+    }
+    if lines_problem(&params.lines).is_some() || !valid_level(level) {
+        return (" open", String::new());
+    }
+    let level = if level.eq_ignore_ascii_case("warn") {
+        "Warnings &amp; errors"
+    } else if level.eq_ignore_ascii_case("error") {
+        "Errors only"
+    } else {
+        "All levels"
+    };
+    let query = if search { " · Search on" } else { "" };
+    let unit = if visible == 1 { "line" } else { "lines" };
+    (
+        " data-log-filtered",
+        format!(" <span>· {level}{query} · Up to {visible} {unit}</span>"),
+    )
+}
+
+fn stream_validator(request: Request) -> Option<String> {
+    let headers = request.headers();
+    if headers.contains_key(header::RANGE) {
+        return None;
+    }
+    let tags = headers.get_all(header::IF_NONE_MATCH);
+    let mut tags = tags.iter();
+    let tag = tags.next()?.to_str().ok()?;
+    (tag.len() == 66 && tags.next().is_none()).then(|| tag.to_owned())
+}
+
+/// The fully rendered, masked panel includes its node ID. Never use the
+/// unmasked file, its length or its timestamp as a cache key.
+fn stream_response(panel: String, previous: Option<&str>) -> Response {
+    if panel.len() < MIN_VALIDATOR_BYTES {
+        return Html(panel).into_response();
+    }
+    let tag = format!("\"{:x}\"", Sha256::digest(panel.as_bytes()));
+    let response = if previous == Some(tag.as_str()) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        Html(panel).into_response()
+    };
+    ([(header::ETAG, tag)], response).into_response()
+}
+
+fn stream_panel(state: &WebState, node: &NodeConfig, params: &LogQuery) -> anyhow::Result<String> {
+    let path = log_path_for(state.workspace_child_dir("logs"), node);
+    // Polling must not rescan up to 8 MiB of preceding lines every five
+    // seconds. The full page and downloads still resolve file positions.
+    let snapshot = if params.stream == "1" {
+        LogReader::redacted_snapshot(&path, READ_BUDGET_BYTES)?
+    } else {
+        LogReader::redacted_snapshot_with_file_positions(&path, READ_BUDGET_BYTES)?
+    };
+    Ok(render_log(
+        node,
+        &snapshot,
+        params,
+        visible_lines(&params.lines),
+    ))
 }
 
 /// Plain links: switching nodes is a GET, so it works with JavaScript off and
 /// the result stays bookmarkable. The id travels, the name is what is read.
 fn node_picker(nodes: &[NodeConfig], selected: &NodeConfig) -> String {
-    nodes
+    let links: String = nodes
         .iter()
         .map(|node| {
             let current = if node.id == selected.id {
@@ -452,7 +556,15 @@ fn node_picker(nodes: &[NodeConfig], selected: &NodeConfig) -> String {
                 html::escape(&node.name)
             )
         })
-        .collect()
+        .collect();
+    let choices = format!(r#"<div class="actions">{links}</div>"#);
+    if nodes.len() <= 4 {
+        return choices;
+    }
+    format!(
+        r#"<details class="log-picker"><summary>Switch node · {}</summary>{choices}</details>"#,
+        html::escape(&selected.name)
+    )
 }
 
 fn pick_node<'a>(nodes: &'a [NodeConfig], wanted: &str) -> Option<&'a NodeConfig> {
@@ -485,19 +597,25 @@ fn lines_problem(raw: &str) -> Option<String> {
     }
     match trimmed.parse::<usize>() {
         Ok(value) if (1..=MAX_VISIBLE_LINES).contains(&value) => None,
-        Ok(_) => Some(format!(
-            "The max lines value '{trimmed}' is outside 1 to {MAX_VISIBLE_LINES}; showing {} line(s) instead.",
-            visible_lines(trimmed)
-        )),
+        Ok(value) => {
+            let shown = value.clamp(1, MAX_VISIBLE_LINES);
+            let unit = if shown == 1 { "line" } else { "lines" };
+            Some(format!("The max lines value is outside 1 to {MAX_VISIBLE_LINES}. Showing {shown} {unit} instead."))
+        }
         Err(_) => Some(format!(
-            "The max lines value '{trimmed}' is not a whole number; showing the last {DEFAULT_VISIBLE_LINES} lines instead."
+            "The max lines value is not a whole number. Showing the last {DEFAULT_VISIBLE_LINES} lines instead."
         )),
     }
 }
 
+fn valid_level(level: &str) -> bool {
+    let level = level.trim();
+    level.is_empty() || level.eq_ignore_ascii_case("warn") || level.eq_ignore_ascii_case("error")
+}
+
 fn level_problem(level: &str) -> Option<String> {
     let trimmed = level.trim();
-    if trimmed.is_empty() || matches!(trimmed.to_ascii_lowercase().as_str(), "warn" | "error") {
+    if valid_level(trimmed) {
         return None;
     }
     Some(format!(
@@ -505,53 +623,21 @@ fn level_problem(level: &str) -> Option<String> {
     ))
 }
 
-fn matches_level(line: &str, level: &str) -> bool {
-    let lower = level.trim().to_ascii_lowercase();
-    if lower.is_empty() {
-        return true;
-    }
-    let line_lower = line.to_ascii_lowercase();
-    match lower.as_str() {
-        "error" => {
-            line_lower.contains("error")
-                || line_lower.contains("fatal")
-                || line_lower.contains("panic")
-        }
-        "warn" => {
-            line_lower.contains("warn")
-                || line_lower.contains("error")
-                || line_lower.contains("fatal")
-                || line_lower.contains("panic")
-        }
-        _ => false,
-    }
+fn matches_level(lower: &str, warnings: bool) -> bool {
+    (warnings && lower.contains("warn"))
+        || lower.contains("error")
+        || lower.contains("fatal")
+        || lower.contains("panic")
 }
 
 fn render_log(
     node: &NodeConfig,
-    log_path: &std::path::Path,
+    snapshot: &LogSnapshot,
     params: &LogQuery,
     visible: usize,
 ) -> String {
-    let snapshot = match LogReader::snapshot_with_file_positions(log_path, READ_BUDGET_BYTES) {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            return html::note(&format!("failed to read {}: {error}", log_path.display()))
-        }
-    };
-    let diagnosis = LogReader::diagnose(&snapshot);
-    let (matching, shown) = matching_tail(&snapshot, params, visible);
-
-    let stream_header = format!(
-        r#"<div class="aws-log-header" style="margin-top: 18px; margin-bottom: 10px;">
-            <div style="display: flex; align-items: center; gap: 8px;">
-                <strong style="color: #fff; font-size: 13px;">Log Stream: {}</strong>
-            </div>
-            <span class="mono muted" style="font-size: 11px;">Path: {}</span>
-        </div>"#,
-        html::escape(&node.name),
-        html::escape(&snapshot.path.display().to_string())
-    );
+    let diagnosis = LogReader::diagnose(snapshot);
+    let (matching, shown) = matching_tail(snapshot, params, visible);
 
     let level_warning = level_problem(&params.level)
         .map(|message| html::notice("warn", &message))
@@ -559,81 +645,116 @@ fn render_log(
     let lines_warning = lines_problem(&params.lines)
         .map(|message| html::notice("warn", &message))
         .unwrap_or_default();
-    format!(
-        r#"{stream_header}
+    let diagnosis_panel = diagnosis_panel(&diagnosis);
+    let (alert, notes) = if diagnosis.findings.is_empty() {
+        ("", diagnosis_panel.as_str())
+    } else {
+        (diagnosis_panel.as_str(), "")
+    };
+    let id = html::urlencoding_lite(&node.id);
+    let mut panel = String::with_capacity(shown.bytes + diagnosis_panel.len() + 512);
+    write!(panel,
+        r#"<section data-log-node="{id}"><div class="log-facts"><strong>{}</strong><span>{}</span><span>{matching} of {} lines match</span><span class="badge">{}</span></div>
 {level_warning}
 {lines_warning}
-{tiles}
-{diagnosis}
-{body}"#,
-        stream_header = stream_header,
-        level_warning = level_warning,
-        lines_warning = lines_warning,
-        tiles = html::cards(&[
-            ("Size", format_bytes(snapshot.bytes)),
-            ("Lines", snapshot.lines.len().to_string()),
-            ("Matching", matching.to_string()),
-            ("Diagnosis", diagnosis.status.label().to_string()),
-        ]),
-        diagnosis = diagnosis_panel(&diagnosis),
-        body = log_body(
-            node,
-            &shown,
-            snapshot.truncated,
-            snapshot.numbers_are_file_positions(),
-            params,
-        ),
-    )
+{alert}
+"#,
+        html::escape(&node.name),
+        format_bytes(snapshot.bytes),
+        snapshot.lines.len(),
+        html::escape(diagnosis.status.label()),
+    ).expect("write to String");
+    log_body(
+        &mut panel,
+        node,
+        &shown,
+        snapshot.truncated,
+        snapshot.numbers_are_file_positions(),
+        params,
+    );
+    write!(panel, "\n{notes}</section>").expect("write to String");
+    panel
+}
+
+/// Borrow the masked window. Keep only the selected positions and enough
+/// capacity for the numbered text before HTML escaping.
+struct NumberedLines<'a> {
+    snapshot: &'a LogSnapshot,
+    indices: Vec<usize>,
+    bytes: usize,
+}
+
+impl fmt::Display for NumberedLines<'_> {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for &index in &self.indices {
+            writeln!(
+                output,
+                "{:>6} | {}",
+                self.snapshot.line_number(index),
+                self.snapshot.lines[index]
+            )?;
+        }
+        Ok(())
+    }
 }
 
 // Search the same masked representation used by display and download.
 // Retain only the requested tail, even for a window with many short lines.
-fn matching_tail(
-    snapshot: &LogSnapshot,
+fn matching_tail<'a>(
+    snapshot: &'a LogSnapshot,
     params: &LogQuery,
     visible: usize,
-) -> (usize, Vec<LogLine>) {
+) -> (usize, NumberedLines<'a>) {
+    let mut shown = NumberedLines {
+        snapshot,
+        indices: Vec::new(),
+        bytes: 0,
+    };
+    let level = params.level.trim();
+    let warnings = level.eq_ignore_ascii_case("warn");
+    if !level.is_empty() && !warnings && !level.eq_ignore_ascii_case("error") {
+        return (0, shown);
+    }
     let query = params.query.trim().to_ascii_lowercase();
+    let filtered = !level.is_empty() || !query.is_empty();
+    let mut lower = String::new();
     let mut matching = 0;
-    let mut shown = Vec::new();
+    if !filtered {
+        shown.indices.reserve(visible.min(snapshot.lines.len()));
+    }
     for (index, line) in snapshot.lines.iter().enumerate().rev() {
-        if query.is_empty() && params.level.trim().is_empty() && shown.len() == visible {
+        if filtered {
+            lower.clear();
+            lower.push_str(line);
+            lower.make_ascii_lowercase();
+            if (!query.is_empty() && !lower.contains(&query))
+                || (!level.is_empty() && !matches_level(&lower, warnings))
+            {
+                continue;
+            }
+        } else if shown.indices.len() == visible {
             matching += index + 1;
             break;
         }
-        let text = crate::redaction::redact_sensitive_text(line);
-        if (!query.is_empty() && !text.to_ascii_lowercase().contains(&query))
-            || !matches_level(&text, &params.level)
-        {
-            continue;
-        }
         matching += 1;
-        if shown.len() < visible {
-            shown.push(LogLine {
-                number: snapshot.line_number(index),
-                text,
-            });
+        if shown.indices.len() < visible {
+            shown.indices.push(index);
+            shown.bytes += 10 + line.len();
         }
     }
-    shown.reverse();
+    shown.indices.reverse();
     (matching, shown)
 }
 
-fn numbered_lines(lines: &[LogLine]) -> String {
-    lines
-        .iter()
-        .map(|line| format!("{:>6} | {}\n", line.number, line.text))
-        .collect()
-}
-
 fn log_body(
+    panel: &mut String,
     node: &NodeConfig,
-    lines: &[LogLine],
+    lines: &NumberedLines<'_>,
     truncated: bool,
     file_positions: bool,
     params: &LogQuery,
-) -> String {
-    if lines.is_empty() {
+) {
+    if lines.indices.is_empty() {
         // Two different empties: the instance has written nothing, or the
         // search matched nothing. The second has a way out the first does not.
         let (title, body, actions) =
@@ -669,18 +790,14 @@ fn log_body(
                     ),
                 )
             };
-        return format!(
-            "{}\n{}",
-            html::empty_state(title, &body, &actions),
-            truncation_note(truncated, file_positions)
-        );
+        panel.push_str(&html::empty_state(title, &body, &actions));
+    } else {
+        panel.push_str(r#"<pre tabindex="0" role="region" aria-label="Node log output">"#);
+        html::escape_into(panel, lines);
+        panel.push_str("</pre>");
     }
-    let text = numbered_lines(lines);
-    format!(
-        "{}\n{}",
-        html::text_block(&text),
-        truncation_note(truncated, file_positions)
-    )
+    panel.push('\n');
+    panel.push_str(&truncation_note(truncated, file_positions));
 }
 
 fn truncation_note(truncated: bool, file_positions: bool) -> String {
@@ -688,33 +805,49 @@ fn truncation_note(truncated: bool, file_positions: bool) -> String {
         return String::new();
     }
     if file_positions {
-        html::note("Only complete lines from the last 256 KiB are shown; the numbers beside them are their positions in the log file. Read the log file on the node host for older entries.")
+        html::note("Only complete lines from the last 256 KiB are shown with their positions in the log file. Read the log file on the node host for older entries.")
     } else {
-        html::note("Only complete lines from the last 256 KiB are shown, and the log before that window was too large to count, so the numbers beside them count from the first line shown rather than from the start of the file. Read the log file on the node host for older entries.")
+        html::note("Only complete lines from the last 256 KiB are shown. Numbers count from the first complete line in this window. Use the log file on the node host for exact positions.")
     }
 }
 
 fn diagnosis_panel(diagnosis: &LogDiagnosis) -> String {
-    if diagnosis.findings.is_empty() {
-        return format!("<h2>Diagnosis</h2>\n{}", html::note(&diagnosis.summary));
-    }
-    let rows = diagnosis
-        .findings
-        .iter()
-        .map(|finding| {
-            html::row(&[
-                html::cell(finding.status.label()),
-                html::cell(&finding.label),
-                html::cell(&finding.line_number.to_string()),
-                html::cell(&crate::redaction::redact_sensitive_text(&finding.excerpt)),
-                html::cell(&finding.recommendation),
-            ])
-        })
-        .collect::<Vec<_>>();
+    const SCOPE: &str = "All retained lines, before filtering";
+    let Some(primary) = diagnosis.findings.first() else {
+        return format!(
+            r#"<h2>Diagnosis</h2><p class="muted">{SCOPE} · {}</p>"#,
+            html::escape(&diagnosis.summary),
+        );
+    };
+    // Keep a single copy of each excerpt. The same table reads vertically on
+    // narrow screens, with the recommendation above its supporting evidence.
+    let rows = diagnosis.findings.iter().map(|finding| {
+        let severity = finding.status.label();
+        format!(
+            r#"<tr>
+<td><span class="badge event-{severity}">{severity}</span></td>
+<td class="log-pattern">{}</td>
+<td class="log-line"><span class="log-mobile">Line </span>{}</td>
+<td class="log-quote"><span class="log-mobile">Excerpt</span><div class="log-excerpt" tabindex="0" role="region" aria-label="Log excerpt">{}</div></td>
+<td class="log-advice"><span class="log-mobile">Recommendation</span>{}</td>
+</tr>"#,
+            html::escape(&finding.label), finding.line_number,
+            html::escape(&finding.excerpt), html::escape(&finding.recommendation),
+        )
+    }).collect::<Vec<_>>();
     format!(
-        "<h2>Diagnosis</h2>\n{}\n{}",
-        html::note(&diagnosis.summary),
-        html::table(
+        r#"<details class="log-diagnosis" open>
+<summary><strong>Diagnosis and recommendations</strong>
+<span class="log-primary"><span class="badge event-{severity}">{severity}</span> {pattern} · Line {line}</span>
+<span class="muted">{SCOPE}</span></summary>
+{summary}
+{table}
+</details>"#,
+        severity = primary.status.label(),
+        pattern = html::escape(&primary.label),
+        line = primary.line_number,
+        summary = html::note(&diagnosis.summary),
+        table = html::table(
             &["Severity", "Pattern", "Line", "Excerpt", "Recommendation"],
             &rows
         )

@@ -233,7 +233,8 @@ fn density_comfortable_rendering() {
         "the comfortable table keeps its own columns"
     );
     assert!(nodes.contains(">Chain health</th>"));
-    assert!(nodes.contains(">Height</th>"));
+    assert!(nodes.contains(">Block index</th>"));
+    assert!(nodes.contains(r#"<td data-label="Block index">"#));
 
     // The home page shares the shell and also renders comfortable by default.
     let home = get_page(&http, &session, &format!("{base}/"));

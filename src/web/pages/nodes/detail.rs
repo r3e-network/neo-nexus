@@ -1,5 +1,6 @@
 //! Node detail studio view: configuration facts, health history, plugins, and control bar.
 
+use anyhow::Context;
 use axum::{
     extract::{Form, Path, RawQuery, State},
     http::HeaderMap,
@@ -7,7 +8,8 @@ use axum::{
 };
 
 use crate::{
-    core::node::NodeConfig,
+    core::{chain_comparison::RouteRequest, node::NodeConfig, node_chain::rpc_failure},
+    events::RuntimeEventFilter,
     web::{html, WebState},
 };
 
@@ -20,18 +22,34 @@ pub async fn node_detail(
     headers: HeaderMap,
 ) -> Response {
     let origin = request_origin(&headers);
-    let wants_chain_probe = query
-        .as_deref()
-        .unwrap_or("")
-        .split('&')
-        .any(|pair| pair == "probe=chain");
     let active_tab = html::query_value(query.as_deref(), "tab");
-    let live_probe = if wants_chain_probe {
-        maybe_probe_live_chain(&state, &id).await
-    } else {
-        None
-    };
-    crate::web::control::blocking(move || {
+    // A pasted query on Health must not probe a running node for a hidden tab.
+    let probe = active_tab.as_deref() == Some("tab-networking")
+        && html::query_value(query.as_deref(), "probe").as_deref() == Some("chain");
+    // A dropped handler cancels queued work and stops the next RPC in a
+    // running probe. Never allocate a channel for a normal detail view.
+    let (request, _lifetime) = probe.then(tokio::sync::oneshot::channel::<()>).unzip();
+    let started = std::time::Instant::now();
+    crate::web::control::blocking_read(move || {
+        let session = crate::web::router::session_from_cookie(headers.get(axum::http::header::COOKIE));
+        let active = || {
+            request.as_ref().is_some_and(|r| !r.is_closed()) && state.auth.session_is_current(session)
+        };
+        let source = if active() {
+            state.workspace.node_by_id(&id).ok().flatten()
+                .filter(|n| n.rpc_port != 0 && n.status.is_running())
+        } else {
+            None
+        };
+        let role = source.as_ref()
+            .filter(|n| n.node_type.family() == crate::types::ChainFamily::NeoN3)
+            .and_then(|n| state.workspace.load_node_role(&n.id).ok());
+        let verify = source.as_ref()
+            .and_then(|n| state.engine_state().repository.networking_verifier(n, role).ok());
+        let current = RouteRequest::session(&active)
+            .guarding(|| verify.as_ref().context("Probe source unavailable")?());
+        let live_probe = source.as_ref()
+            .map(|node| probe_live_chain(&state, node, role, &current, started));
         let density = resolve_density(&state);
         let body = match render_detail(
             &state,
@@ -45,10 +63,13 @@ pub async fn node_detail(
             Ok(body) => body,
             Err(err) => {
                 log::error!("Error rendering node detail for '{id}': {err:?}");
-                return Redirect::to(
-                    &html::Flash::danger(format!("Node error: {err}")).redirect("/nodes"),
-                )
-                .into_response();
+                let reason = if err.to_string() == "failed to load plugin state" {
+                    "Node error. The workspace failed to load plugin state. Review installed plugins."
+                } else {
+                    "Node details unavailable. Reload the node list and try again."
+                };
+                let location = html::Flash::danger(reason.to_owned()).redirect("/nodes");
+                return Redirect::to(&location).into_response();
             }
         };
         Html(html::layout_with_density(
@@ -405,94 +426,86 @@ pub async fn execute_node_rpc(
     headers: HeaderMap,
     Form(input): Form<NodeRpcForm>,
 ) -> Response {
-    let method = input.method.trim().to_string();
-    let params_json = if input.params_json.trim().is_empty() {
-        "[]".to_string()
-    } else {
-        input.params_json.clone()
-    };
-    // A fleet that could not be read is not a missing node: the read error is
-    // named so the operator knows the node was never looked up, not absent.
-    let node = match state.workspace.list_nodes() {
-        Ok(nodes) => nodes.into_iter().find(|n| n.id == id),
-        Err(error) => {
-            return Redirect::to(
-                &html::Flash::danger(format!(
-                    "RPC console failed: the fleet could not be read: {error}"
-                ))
-                .redirect("/nodes"),
-            )
-            .into_response();
-        }
-    };
-    let Some(node) = node else {
-        return Redirect::to(
-            &html::Flash::danger(format!("node {id} was not found")).redirect("/nodes"),
-        )
-        .into_response();
-    };
-    let output = if node.rpc_port == 0 {
-        Err("JSON-RPC is disabled for this node (rpc_port is 0).".to_string())
-    } else if !node.status.is_running() {
-        Err("Start this node before sending a read-only JSON-RPC query.".to_string())
-    } else {
-        match serde_json::from_str::<serde_json::Value>(&params_json) {
-            Ok(params @ serde_json::Value::Array(_)) => {
-                let endpoint = crate::rpc_health::node_rpc_endpoint(&node);
-                let family = node.node_type.family();
-                let method_for_task = method.clone();
-                match tokio::task::spawn_blocking(move || {
-                    crate::core::node_chain::call_read_only_rpc(
-                        &endpoint,
-                        family,
-                        &method_for_task,
-                        params,
-                        std::time::Duration::from_secs(3),
-                    )
-                    .map_err(|err| err.message().to_string())
-                })
-                .await
-                {
-                    Ok(Ok(mut value)) => {
-                        crate::redaction::redact_rpc_result(&mut value);
-                        let rendered = serde_json::to_string_pretty(&value)
-                            .unwrap_or_else(|_| value.to_string());
-                        Ok(rendered)
-                    }
-                    Ok(Err(err)) => Err(crate::redaction::redact_sensitive_text(&err)),
-                    Err(err) => Err(format!("RPC console task failed: {err}")),
-                }
-            }
-            Ok(_) => Err("Params JSON must be a JSON array, e.g. [] or [0].".to_string()),
-            Err(err) => Err(format!("Invalid params JSON: {err}")),
-        }
-    };
-    // Journal what was asked before the answer is clipped for display: the entry
-    // records the size of the rendered answer, which is the whole of it.
-    let event = crate::core::node_chain::console_event(
-        &node,
-        "the node page console",
-        &method,
-        &params_json,
-        &output,
-    );
-    let output = match output {
-        Ok(body) => Ok(crate::core::node_chain::bounded_console_output(&body)),
-        Err(error) => Err(error),
-    };
-    let console = super::detail_tabs::RpcConsoleResult {
-        method,
-        params_json,
-        output,
-    };
+    use crate::core::node_chain::{console_audit, ConsoleParams, ConsoleReply, TelemetryProbe};
+
+    let session = crate::web::router::session_from_cookie(headers.get(axum::http::header::COOKIE))
+        .map(str::to_owned);
     let origin = request_origin(&headers);
-    crate::web::control::blocking(move || {
+    let (request, _lifetime) = tokio::sync::oneshot::channel::<()>();
+    tokio::task::spawn_blocking(move || {
+        let active = || !request.is_closed() && state.auth.session_is_current(session.as_deref());
+        if !active() {
+            return Redirect::to("/login?expired=1").into_response();
+        }
+        let node = match state.workspace.node_by_id(&id) {
+            Ok(Some(node)) => node,
+            Ok(None) => {
+                return Redirect::to(
+                    &html::Flash::danger(format!("node {id} was not found")).redirect("/nodes"),
+                )
+                .into_response()
+            }
+            Err(_) => {
+                return Redirect::to(
+                    &html::Flash::danger("RPC console failed: the fleet could not be read.")
+                        .redirect("/nodes"),
+                )
+                .into_response()
+            }
+        };
+        let verify = state.engine_state().repository.node_verifier(&node).ok();
+        let current = RouteRequest::session(&active)
+            .guarding(|| verify.as_ref().context("Console source unavailable")?());
+        let method = input.method.trim().to_string();
+        let params_json = if input.params_json.trim().is_empty() {
+            "[]".to_string()
+        } else {
+            input.params_json
+        };
+        let output = if node.rpc_port == 0 {
+            Err("JSON-RPC is disabled for this node (rpc_port is 0).".to_string())
+        } else if !node.status.is_running() {
+            Err("Start this node before sending a read-only JSON-RPC query.".to_string())
+        } else {
+            match serde_json::from_str::<serde_json::Value>(&params_json) {
+                Ok(params @ serde_json::Value::Array(_)) => {
+                    let endpoint = crate::rpc_health::node_rpc_endpoint(&node);
+                    let probe = TelemetryProbe::for_node(&endpoint, node.node_type, &current);
+                    probe
+                        .console(&method, params, std::time::Duration::from_secs(3))
+                        .and_then(|value| ConsoleReply::render_page(&method, value))
+                        .map_err(rpc_failure)
+                }
+                Ok(_) => Err("Params JSON must be a JSON array, e.g. [] or [0].".to_string()),
+                Err(err) => Err(format!("Invalid params JSON: {err}")),
+            }
+        };
+        let event = console_audit(
+            &node,
+            "the node page console",
+            &method,
+            ConsoleParams::Raw(&params_json),
+            output
+                .as_ref()
+                .map(ConsoleReply::bytes)
+                .map_err(String::as_str),
+        );
+        let console = super::detail_tabs::RpcConsoleResult {
+            source: &node,
+            current: &current,
+            method,
+            params_json,
+            output: output.map(|body| body.finish("")),
+        };
         // Recorded before the page renders, so the console's own history list
         // already contains the command that produced this page.
-        let journal_warning = state.commands.record_event(event).err().map(|error| {
-            log::warn!("console command was not journalled: {error}");
-            format!("the console query ran, but the journal entry could not be recorded: {error}")
+        let journal_warning = state.commands.record_event(event).err().map(|_| {
+            log::warn!("The console command was not journalled.");
+            "The console query ran, but its journal entry could not be recorded.".to_string()
         });
+        if !active() {
+            return Redirect::to("/login?expired=1").into_response();
+        }
         let density = resolve_density(&state);
         match render_detail(
             &state,
@@ -517,13 +530,22 @@ pub async fn execute_node_rpc(
                 ))
                 .into_response()
             }
-            Err(err) => {
-                Redirect::to(&html::Flash::danger(format!("Node error: {err}")).redirect("/nodes"))
-                    .into_response()
-            }
+            Err(_) => Redirect::to(
+                &html::Flash::danger(
+                    "Node details unavailable. Reload the node list and try again.",
+                )
+                .redirect("/nodes"),
+            )
+            .into_response(),
         }
     })
     .await
+    .unwrap_or_else(|_| {
+        Redirect::to(
+            &html::Flash::danger("The RPC query could not finish. Try again.").redirect("/nodes"),
+        )
+        .into_response()
+    })
 }
 
 /// The key this node signs with, read from the signer registry.
@@ -536,28 +558,16 @@ fn resolve_bound_public_key(
     registry: &crate::signing::SignerRegistry,
     key_ref: &crate::signing::SignerKeyRef,
 ) -> Result<String, String> {
-    let query_error = match registry.key_info(key_ref) {
-        Ok(crate::signer_client::Outcome::Allowed(info)) => return Ok(info.public_key),
-        Ok(crate::signer_client::Outcome::Refused(refusal)) => format!(
-            "the signer backend refused the key query for {} ({})",
-            key_ref.key_id,
-            refusal.summary()
-        ),
-        Err(error) => format!("{error:#}"),
-    };
-    let Ok(backend) = registry.backend(&key_ref.backend_id) else {
-        return Err(format!(
-            "the signing key {} could not be read: {query_error}",
-            key_ref.key_id
-        ));
-    };
-    match backend.local_signer_config() {
-        Some(config) => Ok(config.public_key().to_string()),
-        None => Err(format!(
-            "the signing key {} on backend {} could not be read: {query_error}",
-            key_ref.key_id, key_ref.backend_id
-        )),
+    if let Ok(crate::signer_client::Outcome::Allowed(info)) = registry.key_info(key_ref) {
+        return Ok(info.public_key);
     }
+    let backend = registry
+        .backend(&key_ref.backend_id)
+        .map_err(|_| "The signing backend is not configured.".to_string())?;
+    backend
+        .local_signer_config()
+        .map(|config| config.public_key().to_string())
+        .ok_or_else(|| "The signer could not confirm the node key.".to_string())
 }
 
 /// The key the live probe compares governance standing and role designation
@@ -589,80 +599,71 @@ fn probe_bound_key(
     (None, reason)
 }
 
-async fn maybe_probe_live_chain(
+fn probe_live_chain<'a>(
     state: &WebState,
-    id: &str,
-) -> Option<super::detail_tabs::LiveChainProbe> {
-    let node = state
-        .workspace
-        .list_nodes()
-        .ok()?
-        .into_iter()
-        .find(|n| n.id == id)?;
-    if node.rpc_port == 0 || !node.status.is_running() {
-        return None;
-    }
-    // The Result is kept: a duty that could not be read is not a duty with no
-    // chain designation, and the probe says which it was.
-    let role = state.workspace.load_node_role(&node.id);
+    node: &'a NodeConfig,
+    role: Option<Option<crate::roles::NodeRole>>,
+    current: &'a dyn Fn() -> bool,
+    started: std::time::Instant,
+) -> super::detail_tabs::LiveChainProbe<'a> {
+    use crate::core::node_chain;
+    use std::time::Duration;
     // Neither read may collapse into "this node has no key": the probe wires
     // the outcomes to the designation badge and governance standing, and a
     // binding that could not be read is reported as unknown.
     let signer = state
         .workspace
         .load_node_signer_key(&node.id)
-        .map_err(|error| format!("the stored signer binding could not be read: {error:#}"));
+        .map_err(|_| "The stored signer binding could not be read.".to_string());
     let lab_public = state
         .engine_state()
         .repository
         .lab_validator_key(&node.id)
-        .map_err(|error| format!("the private lab validator key could not be read: {error:#}"));
+        .map_err(|_| "The lab validator key could not be read.".to_string());
     let registry = state.custody().registry();
-    let endpoint = crate::rpc_health::node_rpc_endpoint(&node);
+    let endpoint = crate::rpc_health::node_rpc_endpoint(node);
     let family = node.node_type.family();
-    let timeout = std::time::Duration::from_secs(3);
-    tokio::task::spawn_blocking(move || {
-        let (bound_public_key, bound_public_key_error) =
-            probe_bound_key(&registry, signer, lab_public);
-        let peers = crate::core::node_chain::peer_telemetry(&endpoint, family, timeout)
-            .map_err(|err| err.message().to_string());
-        let mempool = crate::core::node_chain::mempool_telemetry(&endpoint, family, timeout)
-            .map_err(|err| err.message().to_string());
-        let governance = if family == crate::types::ChainFamily::NeoN3 {
-            Some(
-                crate::core::node_chain::governance_snapshot(&endpoint, timeout)
-                    .map_err(|err| err.message().to_string()),
-            )
-        } else {
-            None
-        };
-        let designation = if family == crate::types::ChainFamily::NeoN3 {
-            match role {
-                Err(_) => Some(Err("the node duty could not be read".to_string())),
-                Ok(role) => role.and_then(|r| r.designation()).map(|chain_role| {
-                    crate::core::node_chain::designation_status(
-                        &endpoint,
-                        chain_role,
-                        bound_public_key.as_deref(),
-                        timeout,
-                    )
-                    .map_err(|err| err.message().to_string())
-                }),
-            }
-        } else {
-            None
-        };
-        super::detail_tabs::LiveChainProbe {
-            peers,
-            mempool,
-            governance,
-            designation,
-            bound_public_key,
-            bound_public_key_error,
+    let (bound_public_key, bound_public_key_error) = probe_bound_key(&registry, signer, lab_public);
+    // Peer and pool reads may fall back to a second call. Designation
+    // also makes two calls. Governance already shares its own deadline.
+    let probe = node_chain::TelemetryProbe::for_node(&endpoint, node.node_type, current);
+    let budget = |calls: u32| {
+        Duration::from_secs(3)
+            .checked_sub(started.elapsed())
+            .map(|left| left / calls)
+            .filter(|timeout| *timeout >= Duration::from_millis(1) && !probe.http_limited())
+            .ok_or_else(|| "Probe stopped. Run a new check to update this section.".to_owned())
+    };
+    let n3 = family == crate::types::ChainFamily::NeoN3;
+    let peers = budget(if n3 { 2 } else { 1 })
+        .and_then(|timeout| probe.peers(timeout).map_err(rpc_failure));
+    let mempool = budget(2).and_then(|timeout| probe.mempool(timeout).map_err(rpc_failure));
+    let governance =
+        n3.then(|| budget(1).and_then(|timeout| probe.governance(timeout).map_err(rpc_failure)));
+    let designation = if n3 {
+        match role {
+            None => Some(Err("the node duty could not be read".to_string())),
+            Some(role) => role.and_then(|r| r.designation()).map(|chain_role| {
+                budget(2).and_then(|timeout| {
+                    probe
+                        .designation(chain_role, bound_public_key.as_deref(), timeout)
+                        .map_err(rpc_failure)
+                })
+            }),
         }
-    })
-    .await
-    .ok()
+    } else {
+        None
+    };
+    super::detail_tabs::LiveChainProbe {
+        source: node,
+        current,
+        peers,
+        mempool,
+        governance,
+        designation,
+        bound_public_key,
+        bound_public_key_error,
+    }
 }
 
 fn resolve_active_tab(requested: &str) -> &'static str {
@@ -684,8 +685,8 @@ fn render_detail(
     id: &str,
     new_token: Option<&str>,
     origin: Option<&str>,
-    live_probe: Option<&super::detail_tabs::LiveChainProbe>,
-    rpc_console: Option<&super::detail_tabs::RpcConsoleResult>,
+    live_probe: Option<&super::detail_tabs::LiveChainProbe<'_>>,
+    rpc_console: Option<&super::detail_tabs::RpcConsoleResult<'_>>,
     requested_tab: &str,
 ) -> anyhow::Result<String> {
     let nodes = state.workspace.list_nodes()?;
@@ -697,15 +698,19 @@ fn render_detail(
     let now_unix = crate::web::time::now_unix();
     let chain = state
         .workspace
-        .node_chain_view(&nodes, &node.id, now_unix)?;
+        .node_chain_detail(&nodes, &node.id, now_unix)?;
     let timeline = state
         .workspace
         .node_health_timeline(&node.id, crate::core::node_health::TIMELINE_LENGTH)?;
+    let events = state
+        .workspace
+        .list_events(RuntimeEventFilter::new(None, "", 25).for_node(id));
+    let last_process_change = chain.as_ref().and_then(|d| d.last_process_change);
     let signer = state.workspace.load_node_signer_key(&node.id)?;
     let encoded = html::urlencoding_lite(id);
 
     let header_actions = format!(
-        r#"<form method="post" action="/nodes/{encoded}/smoke" style="display:inline;"><button class="btn" type="submit" title="Run bounded --version/--help probes on the installed binary; the running instance and its RPC are not tested">🩺 Binary Probe</button></form><a class="btn" href="/nodes/{encoded}/edit">Edit</a><a class="btn" href="/nodes/new?from={encoded}">Clone</a><a class="btn" href="/logs?node={encoded}">Logs</a><a class="btn" href="/plugins?node={encoded}">Plugins</a><a class="btn" href="/config?node={encoded}">Config</a><a class="btn" href="/roles?node={encoded}">Role</a><a class="btn" href="/snapshots?node={encoded}">Snapshots</a>"#
+        r#"<form method="post" action="/nodes/{encoded}/smoke"><button class="btn" type="submit" title="Run bounded --version/--help probes on the installed binary; the running instance and its RPC are not tested">🩺 Binary Probe</button></form><a class="btn" href="/nodes/{encoded}/edit">Edit</a><a class="btn" href="/nodes/new?from={encoded}">Clone</a><a class="btn" href="/logs?node={encoded}">Logs</a><a class="btn" href="/plugins?node={encoded}">Plugins</a><a class="btn" href="/config?node={encoded}">Config</a><a class="btn" href="/roles?node={encoded}">Role</a><a class="btn" href="/snapshots?node={encoded}">Snapshots</a>"#
     );
 
     let now = i64::try_from(now_unix).unwrap_or_default();
@@ -734,18 +739,17 @@ fn render_detail(
     let lab_magic = labs.get(id).copied();
     // `None` means the stored lab profile could not be read, so the page cannot
     // say what the managed config asks this client to bind for P2P.
-    let p2p_bind = repo
-        .lab_profile(id)
+    let lab_profile = repo.lab_profile(id);
+    let p2p_bind = lab_profile
+        .as_ref()
         .ok()
         .map(|profile| crate::config::requested_p2p_bind(node, profile.as_ref()));
     // An unreadable stored lab profile is not "this member does not sign".
     // Propagating the error took the whole instance page down, and reading
     // it as false stated the opposite of what the profile might say. `None`
     // means the page could not tell, and the banner says exactly that.
-    let lab_validator = match repo.lab_validator_key(id) {
-        Ok(key) => Some(key.is_some()),
-        Err(_) => None,
-    };
+    let lab_key = repo.lab_validator_key(id);
+    let lab_validator = lab_key.as_ref().ok().map(Option::is_some);
     let configured_peers = nodes
         .iter()
         .filter(|n| {
@@ -771,7 +775,9 @@ fn render_detail(
         &super::detail_tabs::HealthTabFacts {
             role,
             signer: signer.as_ref(),
-            view: chain.as_ref(),
+            lab_validator,
+            chain: chain.as_ref(),
+            last_process_change,
             timeline: &timeline,
             assoc: &assoc,
             restart_hold: restart_hold.as_ref(),
@@ -779,7 +785,14 @@ fn render_detail(
             now,
         },
     );
-    let tab3 = super::detail_tabs::render_tab_monitoring(state, node, &history, chain.as_ref());
+    let tab3 = super::detail_tabs::render_tab_monitoring(
+        state,
+        node,
+        &history,
+        chain.as_ref(),
+        now_unix,
+        last_process_change,
+    );
     let tab4 = super::detail_tabs::render_tab_networking(
         state,
         node,
@@ -793,8 +806,18 @@ fn render_detail(
         },
         &configured_peers,
     );
-    let tab5 =
-        super::detail_tabs::render_tab_security(state, node, signer.as_ref(), new_token, origin);
+    let tab5 = super::detail_tabs::render_tab_security(
+        state,
+        node,
+        super::detail_tabs::SecurityFacts {
+            fleet: &nodes,
+            role,
+            signer: signer.as_ref(),
+            lab_profile,
+            lab_key,
+        },
+        &hermes_agent_card(state, node, &assoc, now, new_token, origin),
+    );
     // The config tab renders these as the plugin state — generated config,
     // drift and the toggle panel all read them — so an empty fallback would
     // describe a node whose plugins are all off. It shares the read above.
@@ -802,7 +825,7 @@ fn render_detail(
     let labels = state.workspace.load_node_labels(&node.id)?;
     let tab7 = super::detail_tabs::render_tab_tags(node, role, &labels);
     let tab8 = super::detail_tabs::render_tab_iac(node, role, signer.as_ref(), &assoc);
-    let activity = super::activity::instance_activity_card(state, node);
+    let activity = super::activity::instance_activity_card(node, events);
 
     let active_tab = resolve_active_tab(requested_tab);
     let tab_notice = if !requested_tab.trim().is_empty() && requested_tab != active_tab {
@@ -831,7 +854,7 @@ fn render_detail(
         let cls = if is_active { "aws-tab-btn active" } else { "aws-tab-btn" };
         let aria = if is_active { "true" } else { "false" };
         format!(
-            r#"<button type="button" class="{cls}" data-tab-target="{tid}" role="tab" aria-selected="{aria}">{label}</button>"#
+            r#"<a href="/nodes/{encoded}?tab={tid}" class="{cls}" data-tab-target="{tid}" id="{tid}-button" aria-controls="{tid}" role="tab" aria-selected="{aria}">{label}</a>"#
         )
     })
     .collect::<Vec<_>>()
@@ -854,32 +877,38 @@ fn render_detail(
         } else {
             "aws-tab-panel"
         };
-        let style = if is_active {
-            ""
-        } else {
-            r#" style="display: none;""#
-        };
         format!(
-            r#"<div class="{cls}" data-tab-panel="{tid}" role="tabpanel"{style}>{content}</div>"#
+            r#"<div class="{cls}" data-tab-panel="{tid}" id="{tid}" role="tabpanel" aria-labelledby="{tid}-button">{content}</div>"#
         )
     })
     .collect::<Vec<_>>()
     .join("\n            ");
 
     let tab_container = format!(
-        r#"<div class="aws-tab-container" style="margin-top: 16px;">
-            <div class="aws-tab-bar" role="tablist">
+        r#"<div class="aws-tab-container" data-node-path="/nodes/{encoded}">
+            <div class="aws-tab-bar" role="tablist" aria-label="Node information">
                 {tab_buttons}
             </div>
             {tab_panels}
         </div>"#
     );
 
+    // Open the workspace controls on Details. Deep links lead directly to
+    // their panel, with controls kept in a disclosure available without JS.
+    let tools_open = if active_tab == "tab-details" {
+        " open"
+    } else {
+        ""
+    };
     Ok(format!(
         r#"{breadcrumb}
 {head}
+<details class="node-operations"{tools_open}>
+<summary>Instance details and controls</summary>
+<div class="toolbar">{header_actions}</div>
 {controls}
 {summary}
+</details>
 {tab_notice}
 {tab_container}
 {activity}"#,
@@ -892,7 +921,7 @@ fn render_detail(
                 node.network,
                 node.status.label()
             ),
-            &header_actions,
+            "",
         ),
         controls = control_bar(node),
         summary = summary,
@@ -920,25 +949,25 @@ fn control_bar(node: &NodeConfig) -> String {
         " disabled"
     };
     format!(
-        r#"<div class="aws-action-bar" style="display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
-            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                <span class="muted" style="font-size: 11px; font-weight: 600; text-transform: uppercase;">Instance State:</span>
-                <form method="post" action="/nodes/{encoded}/start" style="display: inline;">
+        r#"<div class="aws-action-bar">
+            <div class="actions">
+                <span class="muted">Instance state</span>
+                <form method="post" action="/nodes/{encoded}/start">
                     <button type="submit" class="btn small primary"{start_disabled} title="Start virtual node instance">▶ Start</button>
                 </form>
-                <form method="post" action="/nodes/{encoded}/restart" style="display: inline;">
+                <form method="post" action="/nodes/{encoded}/restart">
                     <button type="submit" class="btn small"{restart_disabled} title="Reboot virtual node instance">🔄 Reboot</button>
                 </form>
-                <form method="post" action="/nodes/{encoded}/stop" style="display: inline;">
+                <form method="post" action="/nodes/{encoded}/stop">
                     <button type="submit" class="btn small danger"{stop_disabled} title="Quiesce virtual node instance process">⏹ Stop</button>
                 </form>
-                <span class="muted" style="font-size: 11px; font-weight: 600; text-transform: uppercase; margin-left: 8px;">Troubleshoot:</span>
-                <form method="post" action="/nodes/{encoded}/smoke" style="display: inline;">
+                <span class="muted">Troubleshoot</span>
+                <form method="post" action="/nodes/{encoded}/smoke">
                     <button type="submit" class="btn small" title="Run bounded --version/--help probes on the installed binary; the running instance and its RPC are not tested">🩺 Binary Probe</button>
                 </form>
                 <a class="btn small" href="/logs?node={encoded}" title="View live node log stream">📋 System Log</a>
             </div>
-            <div style="display: flex; align-items: center; gap: 8px;">
+            <div class="actions">
                 <a class="btn small" href="/assistant?node={encoded}">AI assistant</a>
                 <a class="btn small" href="/nodes/{encoded}/edit" title="Edit instance configuration">⚙️ Edit</a>
                 <a class="btn small danger" href="/nodes/{encoded}/delete" title="Terminate instance">🗑️ Terminate</a>
@@ -951,44 +980,15 @@ fn control_bar(node: &NodeConfig) -> String {
     )
 }
 
-pub(crate) fn hermes_agent_card(
+fn hermes_agent_card(
     state: &WebState,
     node: &NodeConfig,
+    assoc: &crate::agents::HermesAgentAssociation,
+    now: i64,
     new_token: Option<&str>,
     origin: Option<&str>,
 ) -> String {
-    let now = i64::try_from(crate::web::time::now_unix()).unwrap_or_default();
-    let assoc = match state.workspace.load_hermes_agent(&node.id) {
-        Ok(association) => association
-            .unwrap_or_else(|| crate::agents::HermesAgentAssociation::unenrolled(&node.id)),
-        // A read that failed is not an instance with no agent. This card is
-        // where an operator goes to find out whether a copilot is enrolled, and
-        // "no guest agent" would send them provisioning a second one while the
-        // first may still hold a live credential.
-        Err(error) => {
-            return format!(
-                r#"<div class="panel hermes-agent-card">
-            <div class="role-card-top" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    <span style="font-size: 20px;">🤖</span>
-                    <strong>Hermes AI Guest Agent</strong>
-                </div>
-                <div><span class="badge stopped">⚪ Agent state unknown</span></div>
-            </div>
-            {note}
-            {skills}
-        </div>"#,
-                note = html::notice(
-                    "warn",
-                    &format!(
-                        "The agent association for this instance could not be read ({error}), so this card cannot say whether a guest agent is enrolled, what it last reported, or whether autonomous healing is granted. Nothing was issued or revoked."
-                    ),
-                ),
-                skills = crate::web::pages::nodes::hermes_skills::hermes_skills_card(state, node),
-            );
-        }
-    };
-
+    let age = assoc.heartbeat_age_seconds(now);
     let is_alive = assoc.is_alive(now);
     let status_badge = if is_alive {
         r#"<span class="badge running">🟢 Hermes Guest Agent Active</span>"#
@@ -996,8 +996,10 @@ pub(crate) fn hermes_agent_card(
         r#"<span class="badge stopped">⚪ No Guest Agent — provision a scoped token to enrol this instance</span>"#
     } else if !assoc.enabled {
         r#"<span class="badge stopped">⚪ Guest Agent Disabled</span>"#
+    } else if age.is_some() {
+        r#"<span class="badge stopped">🟡 Hermes Stale (Last ping at least 2m ago)</span>"#
     } else if assoc.last_heartbeat_unix.is_some() {
-        r#"<span class="badge stopped">🟡 Hermes Stale (Last ping > 2m ago)</span>"#
+        r#"<span class="badge stopped">🟡 Invalid heartbeat time</span>"#
     } else {
         r#"<span class="badge stopped">⚪ Hermes Ready to Connect</span>"#
     };
@@ -1054,16 +1056,16 @@ pub(crate) fn hermes_agent_card(
 
     let token_reveal = if let Some(secret) = new_token {
         format!(
-            r#"<div class="notice" style="border-left: 3px solid #3584e4; background: rgba(53, 132, 228, 0.08); margin-bottom: 14px; padding: 12px 14px;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            r#"<div class="notice info">
+                <div class="section-head">
                     <strong>🔑 Hermes Agent Scoped Token Provisioned</strong>
                     <span class="badge running">Instance-Scoped</span>
                 </div>
-                <p class="muted" style="margin: 4px 0 8px 0; font-size: 13px;">
+                <p class="muted">
                     Copy this token now. It has been pre-injected into the configuration snippet below and grants scoped MCP execution solely to <strong>{node_name}</strong>.
                 </p>
-                <div style="display: flex; gap: 8px;">
-                    <input class="mono" readonly value="{secret}" style="flex: 1; padding: 6px 10px; background: var(--bg-card); border: 1px solid var(--line);" id="hermes-secret-box">
+                <div class="actions">
+                    <input class="mono" readonly value="{secret}" id="hermes-secret-box">
                 </div>
             </div>"#,
             node_name = html::escape(&node.name),
@@ -1073,16 +1075,14 @@ pub(crate) fn hermes_agent_card(
         String::new()
     };
 
-    let last_hb_text = match assoc.last_heartbeat_unix {
-        Some(t) => {
-            let diff = now.saturating_sub(t);
-            if diff < 60 {
-                format!("{diff}s ago")
-            } else {
-                format!("{}m ago", diff / 60)
-            }
+    let last_hb_text = match age {
+        Some(seconds) if seconds < 60 => format!("{seconds}s ago"),
+        Some(seconds) => format!("{}m ago", seconds / 60),
+        None if assoc.last_heartbeat_unix.is_some() => {
+            "Invalid heartbeat time. Check the clock.".to_owned()
         }
-        None => "Never (pending connection)".to_string(),
+        None if assoc.enabled => "Never (pending connection)".to_owned(),
+        None => "No heartbeat recorded".to_owned(),
     };
     // The version is whatever the agent reported and nothing else. An empty
     // one means no heartbeat has carried one — not a version this console
@@ -1094,14 +1094,14 @@ pub(crate) fn hermes_agent_card(
     };
     let healing_button = if assoc.autonomous_healing {
         format!(
-            r#"<form method="post" action="/nodes/{encoded_id}/agent/toggle-healing" style="display: inline;">
+            r#"<form method="post" action="/nodes/{encoded_id}/agent/toggle-healing">
                 <input type="hidden" name="healing" value="no">
                 <button type="submit" class="btn small" title="Temporarily disable autonomous self-healing restarts">Pause Healing</button>
             </form>"#
         )
     } else {
         format!(
-            r#"<form method="post" action="/nodes/{encoded_id}/agent/toggle-healing" style="display: inline;">
+            r#"<form method="post" action="/nodes/{encoded_id}/agent/toggle-healing">
                 <input type="hidden" name="healing" value="yes">
                 <button type="submit" class="btn small primary" title="Enable autonomous recovery restarts">Enable Healing</button>
             </form>"#
@@ -1117,44 +1117,44 @@ pub(crate) fn hermes_agent_card(
 
     format!(
         r#"<div class="panel hermes-agent-card">
-            <div class="role-card-top" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    <span style="font-size: 20px;">🤖</span>
+            <div class="role-card-top">
+                <div class="actions">
+                    <span>🤖</span>
                     <strong>Hermes AI Guest Agent</strong>
                 </div>
                 <div>{status_badge} {healing_badge} {circuit_breaker_badge}</div>
             </div>
             {token_reveal}
-            <p class="muted" style="margin-bottom: 12px; font-size: 13px;">
+            <p class="muted">
                 Hermes Agent operates as the guest AI copilot inside this virtual node instance, monitoring mempool health, tailing logs, and executing automated recovery restarts via scoped Model Context Protocol (MCP).
             </p>
-            <div class="grid" style="grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+            <div class="grid node-fields">
                 <div>
                     <span class="help">Scoped Node MCP Endpoint:</span>
-                    <input class="mono" style="width: 100%; margin-top: 4px;" readonly value="{mcp_url}">
+                    <input class="mono" readonly value="{mcp_url}">
                 </div>
                 <div>
                     <span class="help">Heartbeat & Telemetry:</span>
-                    <input class="mono" style="width: 100%; margin-top: 4px;" readonly value="{last_hb_text} ({agent_version})">
+                    <input class="mono" readonly value="{last_hb_text} ({agent_version})">
                 </div>
             </div>
-            <div style="margin-bottom: 12px; display: flex; gap: 8px; flex-wrap: wrap;">
-                <form method="post" action="/nodes/{encoded_id}/agent/token" style="display: inline-flex; gap: 6px; align-items: center; margin: 0;">
-                    <label class="field" style="margin: 0;"><span>Expires in days</span><input type="number" name="expires_days" min="1" max="3650" placeholder="Never" style="width: 110px;"></label>
+            <div class="actions">
+                <form class="actions" method="post" action="/nodes/{encoded_id}/agent/token">
+                    <label class="field"><span>Expires in days</span><input type="number" name="expires_days" min="1" max="3650" placeholder="Never"></label>
                     <button type="submit" class="btn small primary" title="Mint a new instance-scoped agent credential and revoke the one it replaces">🔑 Provision or Rotate Scoped Hermes Token</button>
                 </form>
                 {healing_button}
             </div>
-            <p class="muted" style="margin: 0 0 12px 0; font-size: 12px;">
+            <p class="muted">
                 NeoNexus cannot test whether the agent is reachable: the agent reports to this console, not the other way round, so only a heartbeat the agent itself sends can mark it active. Run the MCP curl below from the agent host to confirm its token and endpoint. Provisioning again rotates this instance's credential: every token that speaks only for this instance is revoked in the same step, so a leaked secret stops working as soon as the new one is issued. A token that also carries other grants is left alone and reported, because it was issued for something broader.
             </p>
-            <details class="panel" style="background: rgba(0,0,0,0.2); margin-top: 10px;">
-                <summary style="cursor: pointer; font-weight: 500;">📋 View Hermes profile config.yaml setup snippet</summary>
-                <pre style="margin-top: 8px; overflow-x: auto;"><code>{config_snippet}</code></pre>
+            <details class="panel">
+                <summary>📋 View Hermes profile config.yaml setup snippet</summary>
+                <pre><code>{config_snippet}</code></pre>
             </details>
-            <details class="panel" style="background: rgba(0,0,0,0.2); margin-top: 8px;">
-                <summary style="cursor: pointer; font-weight: 500;">🧪 View MCP test curl command</summary>
-                <pre style="margin-top: 8px; overflow-x: auto;"><code>{curl_example}</code></pre>
+            <details class="panel">
+                <summary>🧪 View MCP test curl command</summary>
+                <pre><code>{curl_example}</code></pre>
             </details>
             {skills}
         </div>"#,
@@ -1248,9 +1248,9 @@ pub(crate) fn endpoints_card(
         String::new()
     } else {
         format!(
-            r#"<div style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);">
+            r#"<div>
                 <span class="help">Other configured nodes on {network}</span>
-                <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px;">
+                <div class="actions">
                     {peers}
                 </div>
             </div>"#,
@@ -1261,30 +1261,30 @@ pub(crate) fn endpoints_card(
 
     format!(
         r#"<div class="panel endpoints-card">
-            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
-                <span style="font-size: 18px;">🌐</span>
+            <div class="actions">
+                <span>🌐</span>
                 <strong>Networking & Instance Endpoints</strong>
             </div>
-            <div class="grid" style="grid-template-columns: 1fr 1fr; gap: 12px;">
+            <div class="grid node-fields">
                 <div>
                     <span class="help">P2P Mesh Peering:</span>
-                    <input class="mono" readonly value="{p2p_text}" style="width: 100%; margin-top: 4px;">
+                    <input class="mono" readonly value="{p2p_text}">
                 </div>
                 <div>
                     <span class="help">JSON-RPC 2.0 API:</span>
-                    <input class="mono" readonly value="{rpc_text}" style="width: 100%; margin-top: 4px;">
+                    <input class="mono" readonly value="{rpc_text}">
                 </div>
                 <div>
                     <span class="help">WebSocket Subscriptions:</span>
-                    <input class="mono" readonly value="{ws_text}" style="width: 100%; margin-top: 4px;">
+                    <input class="mono" readonly value="{ws_text}">
                 </div>
                 <div>
                     <span class="help">Prometheus Scrape:</span>
-                    <input class="mono" readonly value="{metrics_text}" style="width: 100%; margin-top: 4px;">
+                    <input class="mono" readonly value="{metrics_text}">
                 </div>
-                <div style="grid-column: span 2;">
+                <div class="span-all">
                     <span class="help">P2P Node Multiaddress (Fleet Interconnect):</span>
-                    <input class="mono" readonly value="{p2p_multiaddr}" style="width: 100%; margin-top: 4px;">
+                    <input class="mono" readonly value="{p2p_multiaddr}">
                 </div>
             </div>
             {peer_section}

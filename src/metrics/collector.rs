@@ -11,7 +11,7 @@ use crate::types::{NodeConfig, NodeStatus};
 ///
 /// Comfortably above `sysinfo`'s 200 ms `MINIMUM_CPU_UPDATE_INTERVAL`, below
 /// which a refresh is discarded and the CPU delta is never recomputed.
-const CPU_SETTLE: Duration = Duration::from_millis(250);
+pub(super) const CPU_SETTLE: Duration = Duration::from_millis(250);
 
 use super::{
     formatter::{clean_usage_percent, percent},
@@ -107,8 +107,24 @@ impl MetricsCollector {
     /// the shared store for its first reading: a cold monitor page used to
     /// show the constructor baseline as a percentage.
     pub fn refresh_settled(&mut self, nodes: &[NodeConfig]) -> MetricsSnapshot {
+        self.settle_from(nodes, None)
+    }
+
+    pub(super) fn prime(&mut self, nodes: &[NodeConfig]) -> Instant {
         self.read_host(nodes);
-        std::thread::sleep(CPU_SETTLE);
+        Instant::now()
+    }
+
+    /// A supervision tick may already have established the CPU baseline.
+    pub(super) fn settle_from(
+        &mut self,
+        nodes: &[NodeConfig],
+        baseline: Option<Instant>,
+    ) -> MetricsSnapshot {
+        let baseline = baseline.unwrap_or_else(|| self.prime(nodes));
+        if let Some(wait) = CPU_SETTLE.checked_sub(baseline.elapsed()) {
+            std::thread::sleep(wait);
+        }
         self.refresh(nodes, Instant::now())
     }
 
@@ -119,15 +135,17 @@ impl MetricsCollector {
         self.readings
     }
 
+    pub(super) fn refresh_due(&self, now: Instant) -> bool {
+        self.last_refresh
+            .is_none_or(|last_refresh| now.duration_since(last_refresh) >= self.refresh_interval)
+    }
+
     pub fn refresh_if_due(
         &mut self,
         nodes: &[NodeConfig],
         now: Instant,
     ) -> Option<MetricsSnapshot> {
-        if self
-            .last_refresh
-            .is_none_or(|last_refresh| now.duration_since(last_refresh) >= self.refresh_interval)
-        {
+        if self.refresh_due(now) {
             Some(self.refresh(nodes, now))
         } else {
             None

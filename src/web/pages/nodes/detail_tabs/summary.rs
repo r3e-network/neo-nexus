@@ -65,43 +65,43 @@ pub fn summary_banner(
     // child process. There is no zone and no VPC; what there is, is a client
     // and a chain, so that is what they carry.
     format!(
-        r#"<div class="panel aws-summary-card" style="margin-bottom: 16px; padding: 16px 20px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; border-bottom: 1px solid var(--line); padding-bottom: 10px; flex-wrap: wrap; gap: 8px;">
-                <div style="display: flex; align-items: center; gap: 10px;">
-                    <span class="status-dot {status_class}" style="width: 10px; height: 10px;"></span>
-                    <h2 style="margin: 0; font-size: 16px;">Instance Summary: <span class="mono" style="color: var(--jade);">{id}</span> ({name})</h2>
+        r#"<div class="panel aws-summary-card">
+            <div class="section-head">
+                <div class="actions">
+                    <span class="status-dot {status_class}"></span>
+                    <h2>Instance Summary: <span class="mono">{id}</span> ({name})</h2>
                 </div>
-                <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                <div class="actions">
                     <span class="badge {status_class}">● {status}</span>
                     {held_badge}{quarantined_badge}
-                    <span class="badge" style="background: rgba(255,255,255,0.06);">{client}</span>
-                    <span class="badge" style="background: rgba(255,255,255,0.06);">{network}</span>
+                    <span class="badge">{client}</span>
+                    <span class="badge">{network}</span>
                 </div>
             </div>
-            <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px;">
+            <div class="grid head-facts">
                 <div>
-                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Instance ID</div>
-                    <div class="mono" style="font-size: 13px; font-weight: 500;">{id}</div>
+                    <div class="muted stat-label">Instance ID</div>
+                    <div class="mono">{id}</div>
                 </div>
                 <div>
-                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Profile Signature</div>
-                    <div style="font-size: 13px; font-weight: 500;">{instance_type}</div>
+                    <div class="muted stat-label">Profile Signature</div>
+                    <div>{instance_type}</div>
                 </div>
                 <div>
-                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Role Profile</div>
-                    <div style="font-size: 13px; font-weight: 500;">{role_label}</div>
+                    <div class="muted stat-label">Role Profile</div>
+                    <div>{role_label}</div>
                 </div>
                 <div>
-                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Local RPC</div>
-                    <div class="mono" style="font-size: 12px;">{rpc_text}</div>
+                    <div class="muted stat-label">Local RPC</div>
+                    <div class="mono">{rpc_text}</div>
                 </div>
                 <div>
-                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Local P2P</div>
-                    <div class="mono" style="font-size: 12px;">{p2p_text}</div>
+                    <div class="muted stat-label">Local P2P</div>
+                    <div class="mono">{p2p_text}</div>
                 </div>
                 <div>
-                    <div class="muted" style="font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Signing identity</div>
-                    <div class="mono" style="font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{signer_title}">{signer_text}</div>
+                    <div class="muted stat-label">Signing identity</div>
+                    <div class="mono" title="{signer_title}">{signer_text}</div>
                 </div>
             </div>
         </div>"#,
@@ -216,15 +216,15 @@ pub fn render_tab_details(state: &WebState, node: &NodeConfig, role: Option<Node
     let identity_duty_section = render_identity_duty_section(node, role);
 
     format!(
-        r#"<div style="margin-top: 12px;">
+        r#"<div>
             <h3>Instance Attributes</h3>
-            {table}
-            <h3 style="margin-top: 18px;">Binary Preflight &amp; Version Control</h3>
+            <div class="instance-facts">{table}</div>
+            <h3>Binary Preflight &amp; Version Control</h3>
             {preflight_section}
             {runtime_switch_section}
-            <h3 style="margin-top: 18px;">Identity &amp; Duty Control</h3>
+            <h3>Identity &amp; Duty Control</h3>
             {identity_duty_section}
-            <h3 style="margin-top: 18px;">Host Process Launch Command</h3>
+            <h3>Host Process Launch Command</h3>
             {command}
         </div>"#,
         table = table,
@@ -270,10 +270,10 @@ fn render_preflight_section(node: &NodeConfig) -> String {
         .collect::<Vec<_>>();
     let checks_table = html::table(&["Check", "Status", "Detail"], &rows);
     format!(
-        r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 14px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+        r#"<div class="panel">
+            <div class="section-head">
                 <div><strong>Binary preflight:</strong> <span class="badge {badge_cls}">{status}</span></div>
-                <span class="mono muted" style="font-size: 11px;">{resolved}</span>
+                <span class="mono muted">{resolved}</span>
             </div>
             {checks_table}
         </div>"#,
@@ -292,9 +292,9 @@ fn render_runtime_switch_section(state: &WebState, node: &NodeConfig) -> String 
         Ok(installations) => installations,
         Err(error) => {
             return format!(
-                r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
+                r#"<div class="panel">
                 <strong>Installed Runtimes</strong>
-                <div class="muted" style="font-size: 12px; margin-top: 4px;">{note}</div>
+                <div class="muted">{note}</div>
             </div>"#,
                 note = html::notice(
                     "warn",
@@ -316,11 +316,11 @@ fn render_runtime_switch_section(state: &WebState, node: &NodeConfig) -> String 
     let policy = state.workspace.load_runtime_upgrade_policy();
     let mut policy_note = match &policy {
         Ok(policy) => format!(
-            r#"<div class="muted" style="font-size: 11px; margin-top: 6px;">Fleet upgrade schedule: {} · <a href="/settings">Settings</a> · <a href="/runtimes">Manage runtimes</a></div>"#,
+            r#"<div class="muted">Fleet upgrade schedule: {} · <a href="/settings">Settings</a> · <a href="/runtimes">Manage runtimes</a></div>"#,
             html::escape(&policy.describe())
         ),
         Err(error) => format!(
-            r#"<div class="muted" style="font-size: 11px; margin-top: 6px;">Fleet upgrade schedule could not be read ({error}), so this panel cannot say whether scheduled upgrades would apply.</div>"#,
+            r#"<div class="muted">Fleet upgrade schedule could not be read ({error}), so this panel cannot say whether scheduled upgrades would apply.</div>"#,
             error = html::escape(&format!("{error:#}"))
         ),
     };
@@ -352,7 +352,7 @@ fn render_runtime_switch_section(state: &WebState, node: &NodeConfig) -> String 
         Ok(None) => ("Version unpinned", "pin version", "Review pin"),
         Err(_) => ("Pin status unavailable", "version history", "Check status"),
     };
-    policy_note.push_str(&format!(r#"<form method="post" action="/assistant" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px">
+    policy_note.push_str(&format!(r#"<form class="actions" method="post" action="/assistant">
         <input type="hidden" name="node" value="{}">
         <strong>{pin_label}</strong>
         <button class="btn small" name="question" value="upgrade review">Upgrade checks</button>
@@ -397,10 +397,10 @@ fn render_runtime_switch_section(state: &WebState, node: &NodeConfig) -> String 
             };
             match why {
                 Some(why) => format!(
-                    r#"<div style="margin-bottom: 8px;"><span class="badge">Newer package installed: {versions}</span><div class="muted" style="font-size: 11px; margin-top: 4px;">{why}</div></div>"#
+                    r#"<div><span class="badge">Newer package installed: {versions}</span><div class="muted">{why}</div></div>"#
                 ),
                 None => format!(
-                    r#"<div style="margin-bottom: 8px;"><span class="badge running">Upgrade available: {versions}</span></div>"#
+                    r#"<div><span class="badge running">Upgrade available: {versions}</span></div>"#
                 ),
             }
         });
@@ -415,9 +415,9 @@ fn render_runtime_switch_section(state: &WebState, node: &NodeConfig) -> String 
         .collect();
     if compatible.is_empty() {
         return format!(
-            r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
+            r#"<div class="panel">
                 <strong>Installed Runtimes ({node_type})</strong>
-                <div class="muted" style="font-size: 12px; margin-top: 4px;">No compatible {node_type} runtime is installed for this network. <a href="/runtimes">Install one on Runtimes</a>.</div>
+                <div class="muted">No compatible {node_type} runtime is installed for this network. <a href="/runtimes">Install one on Runtimes</a>.</div>
                 {policy_note}
             </div>"#,
             node_type = html::escape(&node.node_type.to_string()),
@@ -461,13 +461,13 @@ fn render_runtime_switch_section(state: &WebState, node: &NodeConfig) -> String 
     let stop_hint = if disabled_attr.is_empty() {
         String::new()
     } else {
-        r#" <span class="muted" style="font-size: 11px;">(Stop node before switching runtime)</span>"#.to_string()
+        r#" <span class="muted">(Stop node before switching runtime)</span>"#.to_string()
     };
     format!(
-        r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
+        r#"<div class="panel">
             {upgrade_banner}
-            <form method="post" action="/nodes/{enc_id}/rebind-runtime" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                <label style="font-size: 12px; font-weight: 600;">Switch installed runtime:</label>
+            <form class="actions" method="post" action="/nodes/{enc_id}/rebind-runtime">
+                <label>Switch installed runtime:</label>
                 <select name="installation_id" aria-label="Installed runtime" required><option value="" selected disabled>Choose a package</option>{options}</select>
                 <button type="submit" class="btn small primary"{disabled_attr}>Apply runtime</button>{stop_hint}
             </form>
@@ -486,8 +486,7 @@ fn render_identity_duty_section(node: &NodeConfig, current_role: Option<NodeRole
     let stop_hint = if disabled_attr.is_empty() {
         String::new()
     } else {
-        r#" <span class="muted" style="font-size: 11px;">(Stop node before changing duty)</span>"#
-            .to_string()
+        r#" <span class="muted">(Stop node before changing duty)</span>"#.to_string()
     };
     let options = NodeRole::ALL
         .iter()
@@ -517,10 +516,10 @@ fn render_identity_duty_section(node: &NodeConfig, current_role: Option<NodeRole
         .join("");
 
     format!(
-        r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
-            <form method="post" action="/nodes/{enc_id}/role" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+        r#"<div class="panel">
+            <form class="actions" method="post" action="/nodes/{enc_id}/role">
                 <input type="hidden" name="return_to" value="/nodes/{enc_id}?tab=tab-details">
-                <label style="font-size: 12px; font-weight: 600;">Assign node duty:</label>
+                <label>Assign node duty:</label>
                 <select name="role">{options}</select>
                 <button type="submit" class="btn small primary"{disabled_attr}>Apply duty</button>{stop_hint}
                 <a class="btn small" href="/roles?node={enc_id}">Compare plugins &amp; matrix</a>

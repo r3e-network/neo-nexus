@@ -6,9 +6,10 @@ use axum::{
 };
 
 use crate::{
-    core::node::{filter_nodes, NodeConfig, NodeInventoryFilter, NodeStatus},
+    core::node::{NodeConfig, NodeInventoryFilter, NodeStatus},
+    repository::NodeListInventory,
     types::NodeLabels,
-    web::{assets::DensityMode, chain_state_view as chain_view, fleet::Fleet, html, WebState},
+    web::{assets::DensityMode, chain_state_view as chain_view, html, WebState},
 };
 
 /// What `data-node-role` says when a node has no recorded duty.
@@ -45,19 +46,42 @@ pub async fn node_list(
     RawQuery(flash): RawQuery,
     Query(params): Query<NodeListQuery>,
 ) -> Response {
-    let density = resolve_density(&state);
-    let body = match state.workspace.workspace_node_inventory() {
-        Ok(inventory) => list_body(&state, &inventory, &params, density),
-        Err(error) => html::note(&format!("failed to load nodes: {error:#}")),
-    };
-    Html(html::layout_with_density(
-        "Nodes",
-        "nodes",
-        html::flash(flash.as_deref()),
-        &body,
-        density,
-    ))
-    .into_response()
+    crate::web::control::blocking_read(move || {
+        let density = resolve_density(&state);
+        let body = match state.workspace.node_list_inventory() {
+            Ok(inventory) => list_body(&state, &inventory, &params, density),
+            Err(error) => {
+                // Publish the repository's table-level context, never a path or a
+                // database error that could contain the original field value.
+                let context = error.to_string();
+                let message = if error
+                    .chain()
+                    .any(|e| e.to_string().ends_with("has an invalid signer binding"))
+                {
+                    "The signer leases could not be read. Check for an invalid signer binding."
+                } else if context.starts_with("the ")
+                    && context.ends_with(" could not be read")
+                    && context
+                        .bytes()
+                        .all(|b| b.is_ascii_alphabetic() || b == b' ')
+                {
+                    &context
+                } else {
+                    "The node list is unavailable. Reload to try again."
+                };
+                html::note(message)
+            }
+        };
+        Html(html::layout_with_density(
+            "Nodes",
+            "nodes",
+            html::flash(flash.as_deref()),
+            &body,
+            density,
+        ))
+        .into_response()
+    })
+    .await
 }
 
 /// Resolve the stored UI density preference, falling back to comfortable when
@@ -74,18 +98,17 @@ pub fn resolve_density(state: &WebState) -> DensityMode {
 
 fn list_body(
     state: &WebState,
-    inventory: &crate::repository::WorkspaceNodeInventory,
+    inventory: &NodeListInventory,
     params: &NodeListQuery,
     density: DensityMode,
 ) -> String {
-    let fleet = Fleet::from_parts(inventory.nodes.clone(), &inventory.latest_rpc_health);
     let breadcrumb = html::breadcrumb(&[("NeoNexus", "/"), ("Nodes", "")]);
     let head = html::page_head(
         "Nodes",
-        "Every node this workspace manages: what its process is doing, and what its chain says when asked.",
+        "Review process state, chain health and block indices.",
         &add_button(),
     );
-    if fleet.rows.is_empty() {
+    if inventory.nodes.is_empty() {
         return format!(
             "{breadcrumb}\n{head}\n{}",
             html::empty_state(
@@ -96,7 +119,6 @@ fn list_body(
         );
     }
 
-    let all = inventory.nodes.clone();
     // A filter value this build cannot decode is not "every node". Leaving
     // it out filtered nothing while the URL claimed a filter, so the list
     // showed a full fleet under a filter it had silently ignored.
@@ -140,26 +162,8 @@ fn list_body(
             }
         },
     };
-    let visible: Vec<_> = if filter_problems.is_empty() {
-        filter_nodes(&all, &NodeInventoryFilter::new(status, params.q.trim()))
-            .into_iter()
-            .filter(|node| wanted_type.is_none_or(|nt| node.node_type == nt))
-            .filter(|node| wanted_network.is_none_or(|net| node.network == net))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    // Every cell below states something about the fleet — "no duty",
-    // "Unbound", "0 consensus nodes" — so the snapshot read above fails the
-    // page rather than rendering any of them as absent.
-    let all_roles = inventory.roles.clone();
-    let all_hermes: Vec<_> = inventory.hermes_agents.values().cloned().collect();
-    let all_signers: Vec<_> = inventory
-        .signer_bindings
-        .iter()
-        .map(|(node_id, key)| (node_id.clone(), key.clone()))
-        .collect();
-    let all_labels = inventory.labels.clone();
+    let all_roles = &inventory.roles;
+    let all_labels = &inventory.labels;
     let role_query = params.role.trim();
     let role_known = role_query.is_empty()
         || crate::roles::NodeRole::ALL
@@ -175,40 +179,36 @@ fn list_body(
             "The role filter '{role_query}' is not one this build knows ({known}), so no instance is listed."
         ));
     }
-    let visible = if role_query.is_empty() {
-        visible
-    } else if !role_known {
-        Vec::new()
-    } else {
-        visible
-            .into_iter()
-            .filter(|node| {
-                all_roles
-                    .get(&node.id)
-                    .is_some_and(|r| r.slug() == role_query || r.persist_key() == role_query)
-            })
-            .collect::<Vec<_>>()
-    };
     let environment_query = params.environment.trim();
     let owner_query = params.owner.trim();
     let tag_query = params.tag.trim();
-    let visible = if environment_query.is_empty() && owner_query.is_empty() && tag_query.is_empty()
-    {
-        visible
-    } else {
-        visible
-            .into_iter()
+    let match_labels =
+        !environment_query.is_empty() || !owner_query.is_empty() || !tag_query.is_empty();
+    let visible: Vec<_> = if filter_problems.is_empty() {
+        NodeInventoryFilter::new(status, params.q.trim())
+            .matching(&inventory.nodes)
+            .filter(|node| wanted_type.is_none_or(|nt| node.node_type == nt))
+            .filter(|node| wanted_network.is_none_or(|net| node.network == net))
             .filter(|node| {
-                all_labels.get(&node.id).map_or_else(
-                    || NodeLabels::default().matches(environment_query, owner_query, tag_query),
-                    |labels| labels.matches(environment_query, owner_query, tag_query),
-                )
+                role_query.is_empty()
+                    || all_roles
+                        .get(&node.id)
+                        .is_some_and(|r| r.slug() == role_query || r.persist_key() == role_query)
             })
-            .collect::<Vec<_>>()
+            .filter(|node| {
+                !match_labels
+                    || all_labels.get(&node.id).map_or_else(
+                        || NodeLabels::default().matches(environment_query, owner_query, tag_query),
+                        |labels| labels.matches(environment_query, owner_query, tag_query),
+                    )
+            })
+            .collect()
+    } else {
+        Vec::new()
     };
-    let mut environment_choices: Vec<String> = all_labels
+    let mut environment_choices: Vec<&str> = all_labels
         .values()
-        .map(|labels| labels.environment.clone())
+        .map(|labels| labels.environment.as_str())
         .filter(|value| !value.is_empty())
         .collect();
     environment_choices.sort_by_key(|value| value.to_lowercase());
@@ -218,17 +218,13 @@ fn list_body(
             .iter()
             .any(|value| value.eq_ignore_ascii_case(environment_query))
     {
-        environment_choices.push(environment_query.to_string());
+        environment_choices.push(environment_query);
     }
     let mut environment_options = vec![("", "All environments")];
-    environment_options.extend(
-        environment_choices
-            .iter()
-            .map(|value| (value.as_str(), value.as_str())),
-    );
-    let mut owner_choices: Vec<String> = all_labels
+    environment_options.extend(environment_choices.iter().map(|&value| (value, value)));
+    let mut owner_choices: Vec<&str> = all_labels
         .values()
-        .map(|labels| labels.owner.clone())
+        .map(|labels| labels.owner.as_str())
         .filter(|value| !value.is_empty())
         .collect();
     owner_choices.sort_by_key(|value| value.to_lowercase());
@@ -238,14 +234,10 @@ fn list_body(
             .iter()
             .any(|value| value.eq_ignore_ascii_case(owner_query))
     {
-        owner_choices.push(owner_query.to_string());
+        owner_choices.push(owner_query);
     }
     let mut owner_options = vec![("", "All owners")];
-    owner_options.extend(
-        owner_choices
-            .iter()
-            .map(|value| (value.as_str(), value.as_str())),
-    );
+    owner_options.extend(owner_choices.iter().map(|&value| (value, value)));
     let filters = html::typed_filter_form(
         "/nodes",
         &[],
@@ -336,52 +328,54 @@ fn list_body(
             r#"<a class="btn" href="/nodes">Clear the filters</a>"#,
         )
     } else if density == DensityMode::Compact {
-        manager_table_compact(
-            &fleet,
-            &visible,
-            &all_roles,
-            &all_signers,
-            &all_hermes,
-            &all_labels,
-        )
+        manager_table_compact(&visible, inventory)
     } else {
-        manager_table(state, &fleet, &visible, inventory)
+        manager_table(state, &visible, inventory)
     };
-    let drawer = if visible.is_empty() {
-        String::new()
-    } else {
-        master_detail_drawer(&visible, &all_roles, &all_signers)
-    };
+    let drawer = master_detail_drawer(&visible, inventory);
     let problems = if filter_problems.is_empty() {
         String::new()
     } else {
         format!("{}\n", html::notice("warn", &filter_problems.join(" ")))
     };
+    let active = [
+        &params.status,
+        &params.role,
+        &params.node_type,
+        &params.network,
+        &params.environment,
+        &params.owner,
+        &params.tag,
+        &params.q,
+    ]
+    .iter()
+    .any(|value| !value.trim().is_empty());
+    let open = if active { " open" } else { "" };
     format!(
-        "{breadcrumb}\n{head}\n{problems}{}\n{filters}\n{table}\n{drawer}",
-        status_tiles(&fleet, &all_roles, &all_hermes),
+        r#"<div class="fleet-page">
+{breadcrumb}
+{head}
+{problems}{}
+<details class="fleet-tools"{open}><summary>Filter nodes</summary>{filters}</details>
+{table}
+{drawer}
+</div>"#,
+        status_tiles(inventory),
         table = table,
         drawer = drawer,
     )
 }
 
-fn master_detail_drawer(
-    visible: &[NodeConfig],
-    all_roles: &std::collections::HashMap<String, crate::roles::NodeRole>,
-    all_signers: &[(String, crate::signing::SignerKeyRef)],
-) -> String {
+fn master_detail_drawer(visible: &[&NodeConfig], inventory: &NodeListInventory) -> String {
     let first = match visible.first() {
         Some(node) => node,
         None => return String::new(),
     };
     let id = html::urlencoding_lite(&first.id);
-    let role = all_roles.get(&first.id).copied();
+    let role = inventory.roles.get(&first.id).copied();
     let role_label = role.map_or(NO_DUTY_ATTRIBUTE, crate::roles::NodeRole::label);
     let state_badge = html::status_badge(first.status.label());
-    let signer = all_signers
-        .iter()
-        .find(|(nid, _)| nid == &first.id)
-        .map(|(_, k)| k);
+    let signer = inventory.signer_bindings.get(&first.id);
     let signer_arn = signer.map_or_else(
         || "Unbound".to_string(),
         // The key id is the identifier the signer registry actually uses, and
@@ -393,27 +387,27 @@ fn master_detail_drawer(
 
     format!(
         r#"<div class="aws-detail-drawer" id="ec2-instance-drawer">
-            <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
-                <div style="display: flex; align-items: center; gap: 10px;">
+            <div class="section-head">
+                <div class="actions">
                     <span class="aws-pulse-dot"></span>
-                    <span style="font-weight: 700; font-size: 14px; color: #fff;">Instance: <span data-drawer-name>{}</span></span>
-                    <span class="muted mono" style="font-size: 12px;" data-drawer-id>({})</span>
+                    <span class="node-name">Instance: <span data-drawer-name>{}</span></span>
+                    <span class="muted mono" data-drawer-id>({})</span>
                     <span data-drawer-status>{}</span>
                 </div>
-                <div style="display: flex; align-items: center; gap: 8px;">
+                <div class="actions">
                     <a class="btn small primary" data-drawer-studio-link href="/nodes/{}">Open Node Studio ↗</a>
                     <a class="btn small" data-drawer-log-link href="/logs?node={}">View System Log</a>
                 </div>
             </div>
             <div class="aws-drawer-grid">
-                <div><span class="muted">Client Engine:</span> <strong style="color: #fff;" data-drawer-type>{}</strong></div>
+                <div><span class="muted">Client Engine:</span> <strong data-drawer-type>{}</strong></div>
                 <div><span class="muted">Runtime Version:</span> <span class="badge" data-drawer-ami>{}</span></div>
                 <div><span class="muted">Network / Chain:</span> <span class="badge" data-drawer-net>{}</span></div>
-                <div><span class="muted">Runs on:</span> <strong style="color: #fff;">this host, as a child process</strong></div>
+                <div><span class="muted">Runs on:</span> <strong>this host, as a child process</strong></div>
                 <div><span class="muted">RPC Endpoint:</span> <span class="mono" data-drawer-rpc>{}</span></div>
                 <div><span class="muted">P2P Port:</span> <span class="mono" data-drawer-p2p>{}</span></div>
-                <div><span class="muted">Signing key:</span> <span class="mono muted" style="font-size: 11px;" data-drawer-signer>{}</span></div>
-                <div><span class="muted">Consensus Role:</span> <strong style="color: var(--jade);" data-drawer-role>{}</strong></div>
+                <div><span class="muted">Signing key:</span> <span class="mono muted" data-drawer-signer>{}</span></div>
+                <div><span class="muted">Consensus Role:</span> <strong data-drawer-role>{}</strong></div>
             </div>
         </div>"#,
         html::escape(&first.name),
@@ -439,30 +433,34 @@ fn master_detail_drawer(
     )
 }
 
-fn status_tiles(
-    fleet: &Fleet,
-    roles: &std::collections::HashMap<String, crate::roles::NodeRole>,
-    all_hermes: &[crate::agents::HermesAgentAssociation],
-) -> String {
-    let counts = fleet.count_by_status();
+fn status_tiles(inventory: &NodeListInventory) -> String {
     let now = crate::web::time::now_unix() as i64;
-    let hermes_active = all_hermes.iter().filter(|h| h.is_alive(now)).count();
-    let validators = fleet
-        .rows
+    let hermes_active = inventory
+        .hermes_agents
+        .values()
+        .filter(|h| h.is_alive(now))
+        .count();
+    let running = inventory
+        .nodes
         .iter()
-        .filter(|r| roles.get(&r.node.id) == Some(&crate::roles::NodeRole::Consensus))
+        .filter(|n| n.status == NodeStatus::Running)
+        .count();
+    let validators = inventory
+        .nodes
+        .iter()
+        .filter(|node| inventory.roles.get(&node.id) == Some(&crate::roles::NodeRole::Consensus))
         .count();
 
     html::cards(&[
-        ("Total Instances", counts.total.to_string()),
-        ("Running Instances", counts.running.to_string()),
+        ("Total Instances", inventory.nodes.len().to_string()),
+        ("Running Instances", running.to_string()),
         ("Consensus Nodes", validators.to_string()),
         ("Hermes Copilots", format!("{hermes_active} active")),
     ])
 }
 
 fn add_button() -> String {
-    r#"<a class="btn" href="/api/fleet/iac?format=cloudformation" download="fleet-cloudformation.yaml" title="Export entire fleet as CloudFormation manifest">☁️ Export CloudFormation</a> <a class="btn" href="/api/fleet/iac?format=terraform" download="fleet-main.tf" title="Export entire fleet as Terraform manifest">🏗️ Export Terraform</a> <a class="btn" href="/api/fleet/iac?format=compose" download="docker-compose.yml" title="Export entire fleet as Docker Compose manifest">🐳 Export Compose</a> <a class="btn" href="/api/fleet/iac?format=k8s" download="k8s-fleet.yaml" title="Export entire fleet as Kubernetes Pod manifest">☸️ Export K8s Fleet</a> <a class="btn" href="/api/fleet" download="fleet-inventory.json" title="Export complete fleet inventory as JSON">📥 Fleet JSON</a> <a class="btn primary" href="/nodes/new">+ Launch Instance</a>"#.to_string()
+    r#"<details class="fleet-tools"><summary>Export fleet</summary><div class="actions"><a class="btn" href="/api/fleet/iac?format=cloudformation" download="fleet-cloudformation.yaml" title="Export entire fleet as CloudFormation manifest">CloudFormation</a> <a class="btn" href="/api/fleet/iac?format=terraform" download="fleet-main.tf" title="Export entire fleet as Terraform manifest">Terraform</a> <a class="btn" href="/api/fleet/iac?format=compose" download="docker-compose.yml" title="Export entire fleet as Docker Compose manifest">Compose</a> <a class="btn" href="/api/fleet/iac?format=k8s" download="k8s-fleet.yaml" title="Export entire fleet as Kubernetes Pod manifest">Kubernetes</a> <a class="btn" href="/api/fleet" download="fleet-inventory.json" title="Export complete fleet inventory as JSON">Fleet JSON</a></div></details> <a class="btn primary" href="/nodes/new">+ Launch Instance</a>"#.to_string()
 }
 
 fn status_filter(raw: &str) -> Option<NodeStatus> {
@@ -486,13 +484,13 @@ fn labels_badges(labels: &NodeLabels) -> String {
     }
     if !labels.owner.is_empty() {
         parts.push(format!(
-            r#"<span class="muted" style="font-size: 12px;">owner: {}</span>"#,
+            r#"<span class="muted">owner: {}</span>"#,
             html::escape(&labels.owner)
         ));
     }
     for tag in &labels.tags {
         parts.push(format!(
-            r#"<span class="badge" style="background: rgba(255,255,255,0.06);">#{}</span>"#,
+            r#"<span class="badge">#{}</span>"#,
             html::escape(tag)
         ));
     }
@@ -501,39 +499,54 @@ fn labels_badges(labels: &NodeLabels) -> String {
 
 fn manager_table(
     state: &WebState,
-    fleet: &Fleet,
-    visible: &[NodeConfig],
-    inventory: &crate::repository::WorkspaceNodeInventory,
+    visible: &[&NodeConfig],
+    inventory: &NodeListInventory,
 ) -> String {
+    const HEADERS: [&str; 12] = [
+        "Select",
+        "Instance",
+        "Process",
+        "Chain health",
+        "Block index",
+        "Role",
+        "Labels",
+        "Client / Net",
+        "Ports (P2P/RPC)",
+        "Signing Key",
+        "Hermes AI",
+        "Actions",
+    ];
     let now_unix = crate::web::time::now_unix();
     let now = now_unix as i64;
-    let all_nodes: Vec<NodeConfig> = fleet.rows.iter().map(|row| row.node.clone()).collect();
     // Fleet-wide, because a node's lag is measured against the highest height
     // among the nodes sharing its chain — one row's answer needs the group.
     // Both of these are rendered per row as facts about the instance, so a
     // failed read cannot be rendered as an empty one: "no verdict yet" and
     // an absent Hold badge are both claims the workspace cannot make.
-    let chain = match state.workspace.fleet_chain_view(&all_nodes, now_unix) {
+    let chain = match state
+        .workspace
+        .fleet_chain_details(&inventory.nodes, now_unix)
+    {
         Ok(view) => view,
-        Err(error) => {
+        Err(_) => {
             return html::notice(
                 "danger",
-                &format!(
-                    "The chain view could not be read ({error}), so the instance table was not rendered. Rendering it anyway would report every instance as having no verdict yet, which is a claim this workspace cannot make right now."
-                ),
+                "The chain status could not be read. Reload before using the instance table.",
             );
         }
     };
 
+    // Chain details follow inventory order. The filtered rows are a
+    // subsequence, so each detail is visited at most once.
+    let mut details = chain.iter();
     let rows = visible
         .iter()
-        .filter_map(|node| fleet.rows.iter().find(|row| row.node.id == node.id))
-        .map(|row| {
-            let id = html::urlencoding_lite(&row.node.id);
-            let role = inventory.roles.get(&row.node.id).copied();
-            let signer = inventory.signer_bindings.get(&row.node.id);
-            let hermes = inventory.hermes_agents.get(&row.node.id);
-            let labels_cell = inventory.labels.get(&row.node.id).map_or_else(
+        .map(|&node| {
+            let id = html::urlencoding_lite(&node.id);
+            let role = inventory.roles.get(&node.id).copied();
+            let signer = inventory.signer_bindings.get(&node.id);
+            let hermes = inventory.hermes_agents.get(&node.id);
+            let labels_cell = inventory.labels.get(&node.id).map_or_else(
                 || r#"<span class="muted">—</span>"#.to_string(),
                 |labels| {
                     if labels.is_empty() {
@@ -548,13 +561,8 @@ fn manager_table(
             // while the node it runs has not produced a block in an hour, and
             // that pair is the failure this workspace exists to catch — so the
             // two are never fused into a single "checks passed" score.
-            let view = chain.iter().find(|view| view.node_id == row.node.id);
-            let health_cell = view.map_or_else(chain_view::not_judged_badge, |view| {
-                chain_view::health_cell(view, now_unix)
-            });
-            let chain_cell = view.map(chain_view::chain_cell).unwrap_or_else(|| {
-                r#"<span class="muted">not checked yet</span>"#.to_string()
-            });
+            let detail = details.find(|d| d.view.node_id == node.id);
+            let (health_cell,chain_cell) = chain_view::fleet_cells(node, detail, now_unix);
 
             let role_badge = match role {
                 Some(crate::roles::NodeRole::Consensus) => "<span class=\"badge\">⚡ Validator</span>".to_string(),
@@ -566,7 +574,7 @@ fn manager_table(
                 // Not "Node", which reads as a duty. A node with no duty
                 // assigned is a fact, and the fleet list is where an operator
                 // notices it.
-                None => "<span class=\"muted\" style=\"font-size: 12px;\">no duty</span>".to_string(),
+                None => "<span class=\"muted\">no duty</span>".to_string(),
             };
 
             let signer_badge = match signer {
@@ -575,29 +583,32 @@ fn manager_table(
                     backend = html::escape(&key.backend_id),
                     key_id = html::escape(&key.key_id),
                 ),
-                None => r#"<span class="muted" style="font-size: 12px;">Unbound</span>"#.to_string(),
+                None => r#"<span class="muted">Unbound</span>"#.to_string(),
             };
 
             let hermes_badge = match hermes {
                 Some(h) if h.is_alive(now) => r#"<span class="badge running">🤖 Active</span>"#.to_string(),
-                Some(h) if h.enabled => r#"<span class="badge stopped">🤖 Ready</span>"#.to_string(),
-                _ => r#"<span class="muted" style="font-size: 12px;">—</span>"#.to_string(),
+                Some(h) if !h.enabled => r#"<span class="badge stopped">🤖 Disabled</span>"#.to_string(),
+                Some(h) if h.heartbeat_age_seconds(now).is_some() => r#"<span class="badge stopped">🤖 Stale</span>"#.to_string(),
+                Some(h) if h.last_heartbeat_unix.is_some() => r#"<span class="badge stopped">🤖 Check time</span>"#.to_string(),
+                Some(_) => r#"<span class="badge stopped">🤖 Ready</span>"#.to_string(),
+                None => r#"<span class="muted">—</span>"#.to_string(),
             };
 
-            let ports_cell = if row.node.rpc_port == 0 {
-                format!(r#"<span class="num">:{}</span> <span class="badge">RPC Off</span>"#, row.node.p2p_port)
+            let ports_cell = if node.rpc_port == 0 {
+                format!(r#"<span class="num">:{}</span> <span class="badge">RPC Off</span>"#, node.p2p_port)
             } else {
-                format!(r#"<span class="num">:{}</span> <span class="muted">/</span> <span class="num">:{}</span>"#, row.node.p2p_port, row.node.rpc_port)
+                format!(r#"<span class="num">:{}</span> <span class="muted">/</span> <span class="num">:{}</span>"#, node.p2p_port, node.rpc_port)
             };
 
-            let quick_power = if row.node.status.is_running() {
+            let quick_power = if node.status.is_running() {
                 format!(
-                    r#"<form method="post" action="/nodes/{id}/restart" style="display:inline;"><button class="btn small" type="submit" title="Restart Node Instance">🔄</button></form>
-<form method="post" action="/nodes/{id}/stop" style="display:inline; margin-left:2px;"><button class="btn small danger" type="submit" title="Stop Node Instance">⏹</button></form>"#
+                    r#"<form method="post" action="/nodes/{id}/restart"><button class="btn small" type="submit" title="Restart Node Instance">🔄</button></form>
+<form method="post" action="/nodes/{id}/stop"><button class="btn small danger" type="submit" title="Stop Node Instance">⏹</button></form>"#
                 )
             } else {
                 format!(
-                    r#"<form method="post" action="/nodes/{id}/start" style="display:inline;"><button class="btn small primary" type="submit" title="Start Node Instance">▶</button></form>"#
+                    r#"<form method="post" action="/nodes/{id}/start"><button class="btn small primary" type="submit" title="Start Node Instance">▶</button></form>"#
                 )
             };
 
@@ -606,37 +617,31 @@ fn manager_table(
             );
 
             let instance_cell = format!(
-                r#"<div><a href="/nodes/{id}" style="font-weight: 600;">{name}</a></div><div class="muted mono" style="font-size: 11px;">{raw_id}</div>"#,
-                name = html::escape(&row.node.name),
-                raw_id = html::escape(&row.node.id),
+                r#"<div class="actions"><a href="/nodes/{id}">{name}</a><a class="btn small" href="/nodes/{id}?tab=tab-status">Health</a></div><div class="muted mono">{raw_id}</div>"#,
+                name = html::escape(&node.name),
+                raw_id = html::escape(&node.id),
             );
 
-            let select_cell = format!(r#"<input type="checkbox" name="node_ids" value="{}" form="fleet-batch-form" style="cursor: pointer;">"#, html::escape(&row.node.id));
-            let hold_badge = if inventory.restart_holds.contains_key(&row.node.id) {
+            let select_cell = format!(r#"<input aria-label="Select {}" type="checkbox" name="node_ids" value="{}" form="fleet-batch-form">"#, html::escape(&node.name), html::escape(&node.id));
+            let hold_badge = if inventory.restart_holds.contains_key(&node.id) {
                 r#" <span class="badge stopped" title="Watchdog auto-restart held">Hold</span>"#
             } else {
                 ""
             };
             let process_cell = format!(
                 "{}{}",
-                html::status_badge(row.node.status.label()),
+                html::status_badge(node.status.label()),
                 hold_badge
             );
 
-            let cells = [
-                html::raw_cell(&select_cell),
-                html::raw_cell(&instance_cell),
-                html::raw_cell(&process_cell),
-                html::raw_cell(&health_cell),
-                html::raw_cell(&chain_cell),
-                html::raw_cell(&role_badge),
-                html::raw_cell(&labels_cell),
-                html::raw_cell(&format!(r#"<span class="badge">{}</span> <span class="badge">{}</span>"#, html::escape(&row.node.node_type.to_string()), html::escape(&row.node.network.to_string()))),
-                html::raw_cell(&ports_cell),
-                html::raw_cell(&signer_badge),
-                html::raw_cell(&hermes_badge),
-                html::raw_cell(&actions),
-            ];
+            let client = format!(r#"<span class="badge">{}</span> <span class="badge">{}</span>"#,
+                html::escape(&node.node_type.to_string()), html::escape(&node.network.to_string()));
+            // Keep the narrow layout's labels and table headings in lockstep.
+            let cells = [&select_cell, &instance_cell, &process_cell, &health_cell, &chain_cell,
+                &role_badge, &labels_cell, &client, &ports_cell, &signer_badge, &hermes_badge, &actions];
+            let cells = HEADERS.iter().zip(cells)
+                .map(|(heading, content)| format!(r#"<td data-label="{heading}">{content}</td>"#))
+                .collect::<String>();
             let signer_arn_attr = signer.map_or_else(
                 || "none".to_string(),
                 |key| format!("{}/{}", key.backend_id, key.key_id),
@@ -646,78 +651,54 @@ fn manager_table(
             let role_str = role.map_or(NO_DUTY_ATTRIBUTE, |r| r.label());
             format!(
                 r#"<tr data-node-id="{raw_id}" data-node-name="{name}" data-node-type="{node_type}" data-node-net="{net}" data-node-ver="{ver}" data-node-rpc-port="{rpc}" data-node-p2p-port="{p2p}" data-node-role="{role}" data-node-signer="{signer}" data-node-status="{status}">{}</tr>"#,
-                cells.join(""),
-                raw_id = html::escape(&row.node.id),
-                name = html::escape(&row.node.name),
-                node_type = html::escape(&row.node.node_type.to_string()),
-                net = html::escape(&row.node.network.to_string()),
-                ver = html::escape(&row.node.runtime_version),
-                rpc = row.node.rpc_port,
-                p2p = row.node.p2p_port,
+                cells,
+                raw_id = html::escape(&node.id),
+                name = html::escape(&node.name),
+                node_type = html::escape(&node.node_type.to_string()),
+                net = html::escape(&node.network.to_string()),
+                ver = html::escape(&node.runtime_version),
+                rpc = node.rpc_port,
+                p2p = node.p2p_port,
                 role = html::escape(role_str),
                 signer = html::escape(&signer_arn_attr),
-                status = html::escape(row.node.status.label()),
+                status = html::escape(node.status.label()),
             )
         })
         .collect::<Vec<_>>();
 
-    let batch_bar = r#"<div class="batch-bar aws-action-bar" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; padding: 10px 14px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; flex-wrap: wrap; gap: 8px;">
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+    let batch_bar = r#"<details class="fleet-tools"><summary>Batch actions</summary><div class="batch-bar aws-action-bar">
+        <div class="actions">
             <button type="button" class="btn small" data-action="toggle-all-nodes">☑ Toggle All</button>
-            <span style="font-size: 12px; font-weight: 600; margin-left: 4px; text-transform: uppercase; color: var(--muted);">Instance State:</span>
+            <span class="stat-label">Instance State:</span>
             <button type="submit" form="fleet-batch-form" name="action" value="start" class="btn small primary" title="Start all selected instances">▶ Start</button>
             <button type="submit" form="fleet-batch-form" name="action" value="restart" class="btn small" title="Restart all selected instances">🔄 Reboot</button>
             <button type="submit" form="fleet-batch-form" name="action" value="stop" class="btn small danger" title="Stop all selected instances">⏹ Stop</button>
-            <span style="font-size: 12px; font-weight: 600; margin-left: 8px; text-transform: uppercase; color: var(--muted);">Actions:</span>
+            <span class="stat-label">Actions:</span>
             <button type="submit" form="fleet-batch-form" name="action" value="smoke" class="btn small" title="Run bounded binary probes across all selected instances; the running instances are not tested">🩺 Probe Binaries</button>
         </div>
-        <div class="muted" style="font-size: 11px;">
-            Select instances to dispatch fleet orchestration commands
+        <div class="muted">
+            Select nodes before using a batch action.
         </div>
-    </div>"#;
+    </div></details>"#;
 
-    let table = html::table(
-        &[
-            "Select",
-            "Instance",
-            "Process",
-            "Chain health",
-            "Height",
-            "Role",
-            "Labels",
-            "Client / Net",
-            "Ports (P2P/RPC)",
-            "Signing Key",
-            "Hermes AI",
-            "Actions",
-        ],
-        &rows,
-    );
+    let table = html::table(&HEADERS, &rows);
 
     format!(
-        r#"<form method="post" action="/nodes/batch-action" id="fleet-batch-form"></form>{batch_bar}{table}"#
+        r#"<form method="post" action="/nodes/batch-action" id="fleet-batch-form"></form>{batch_bar}<div class="fleet-inventory">{table}</div>"#
     )
 }
 
-fn manager_table_compact(
-    fleet: &Fleet,
-    visible: &[NodeConfig],
-    all_roles: &std::collections::HashMap<String, crate::roles::NodeRole>,
-    all_signers: &[(String, crate::signing::SignerKeyRef)],
-    all_hermes: &[crate::agents::HermesAgentAssociation],
-    all_labels: &std::collections::HashMap<String, NodeLabels>,
-) -> String {
+fn manager_table_compact(visible: &[&NodeConfig], inventory: &NodeListInventory) -> String {
     let now = crate::web::time::now_unix() as i64;
 
     let rows = visible
         .iter()
-        .filter_map(|node| fleet.rows.iter().find(|row| row.node.id == node.id))
-        .map(|row| {
-            let id = html::urlencoding_lite(&row.node.id);
-            let role = all_roles.get(&row.node.id).copied();
-            let hermes = all_hermes.iter().find(|a| a.node_id == row.node.id);
-            let labels = all_labels
-                .get(&row.node.id)
+        .map(|&node| {
+            let id = html::urlencoding_lite(&node.id);
+            let role = inventory.roles.get(&node.id).copied();
+            let hermes = inventory.hermes_agents.get(&node.id);
+            let labels = inventory.labels
+                .get(&node.id)
                 .filter(|labels| !labels.is_empty())
                 .map(|labels| format!(r#"<span class="node-labels">{}</span>"#, labels_badges(labels)))
                 .unwrap_or_default();
@@ -726,34 +707,34 @@ fn manager_table_compact(
             } else {
                 ""
             };
-            let quick_power = if row.node.status.is_running() {
+            let quick_power = if node.status.is_running() {
                 format!(
-                    r#"<form method="post" action="/nodes/{id}/restart" style="display:inline;"><button class="btn small" type="submit" title="Restart">🔄</button></form>
-<form method="post" action="/nodes/{id}/stop" style="display:inline; margin-left:2px;"><button class="btn small danger" type="submit" title="Stop">⏹</button></form>"#
+                    r#"<form method="post" action="/nodes/{id}/restart"><button class="btn small" type="submit" title="Restart">🔄</button></form>
+<form method="post" action="/nodes/{id}/stop"><button class="btn small danger" type="submit" title="Stop">⏹</button></form>"#
                 )
             } else {
                 format!(
-                    r#"<form method="post" action="/nodes/{id}/start" style="display:inline;"><button class="btn small primary" type="submit" title="Start">▶</button></form>"#
+                    r#"<form method="post" action="/nodes/{id}/start"><button class="btn small primary" type="submit" title="Start">▶</button></form>"#
                 )
             };
             let actions = format!(
                 r#"<div class="row-actions">{quick_power}<a class="btn small" href="/nodes/{id}">View</a><a class="btn small" href="/nodes/{id}/edit">Edit</a><a class="btn small danger" href="/nodes/{id}/delete">Delete</a></div>"#
             );
-            let rpc_text = if row.node.rpc_port == 0 {
+            let rpc_text = if node.rpc_port == 0 {
                 "RPC off".to_string()
             } else {
-                format!("RPC {}", row.node.rpc_port)
+                format!("RPC {}", node.rpc_port)
             };
             let line = format!(
-                r#"<div class="node-line">{dot}<a class="node-name" href="/nodes/{id}">{name}</a><span class="badge">{node_type}</span><span class="badge">{network}</span>{labels}<span class="num node-port">{rpc}</span>{hermes}{pill}</div>"#,
-                dot = html::status_dot(row.node.status.label()),
-                name = html::escape(&row.node.name),
-                node_type = html::escape(&row.node.node_type.to_string()),
-                network = html::escape(&row.node.network.to_string()),
+                r#"<div class="node-line">{dot}<a class="node-name" href="/nodes/{id}">{name}</a><a class="btn small" href="/nodes/{id}?tab=tab-status">Health</a><span class="badge">{node_type}</span><span class="badge">{network}</span>{labels}<span class="num node-port">{rpc}</span>{hermes}{pill}</div>"#,
+                dot = html::status_dot(node.status.label()),
+                name = html::escape(&node.name),
+                node_type = html::escape(&node.node_type.to_string()),
+                network = html::escape(&node.network.to_string()),
                 labels = labels,
                 rpc = html::escape(&rpc_text),
                 hermes = hermes_badge,
-                pill = html::status_badge(row.node.status.label()),
+                pill = html::status_badge(node.status.label()),
             );
             // The drawer is populated by script from `tr[data-node-id]`, which
             // only the comfortable table emitted — so on the density setting
@@ -763,24 +744,21 @@ fn manager_table_compact(
             format!(
                 r#"<tr data-node-id="{raw_id}" data-node-name="{name}" data-node-type="{node_type}" data-node-net="{net}" data-node-ver="{ver}" data-node-rpc-port="{rpc}" data-node-p2p-port="{p2p}" data-node-role="{role}" data-node-signer="{signer}" data-node-status="{status}">{cells}</tr>"#,
                 cells = [html::raw_cell(&line), html::raw_cell(&actions)].concat(),
-                raw_id = html::escape(&row.node.id),
-                name = html::escape(&row.node.name),
-                node_type = html::escape(&row.node.node_type.to_string()),
-                net = html::escape(&row.node.network.to_string()),
-                ver = html::escape(&row.node.runtime_version),
-                rpc = row.node.rpc_port,
-                p2p = row.node.p2p_port,
+                raw_id = html::escape(&node.id),
+                name = html::escape(&node.name),
+                node_type = html::escape(&node.node_type.to_string()),
+                net = html::escape(&node.network.to_string()),
+                ver = html::escape(&node.runtime_version),
+                rpc = node.rpc_port,
+                p2p = node.p2p_port,
                 role = html::escape(role.map_or(NO_DUTY_ATTRIBUTE, crate::roles::NodeRole::label)),
                 signer = html::escape(
-                    &all_signers
-                        .iter()
-                        .find(|(node_id, _)| node_id == &row.node.id)
-                        .map_or_else(
+                    &inventory.signer_bindings.get(&node.id).map_or_else(
                             || "none".to_string(),
-                            |(_, key)| format!("{}/{}", key.backend_id, key.key_id)
+                            |key| format!("{}/{}", key.backend_id, key.key_id)
                         )
                 ),
-                status = html::escape(row.node.status.label()),
+                status = html::escape(node.status.label()),
             )
         })
         .collect::<Vec<_>>();

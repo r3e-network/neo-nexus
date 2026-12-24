@@ -384,6 +384,53 @@ fn route_alerts_skips_info_burst_and_delivers_later_critical_in_one_tick() {
 }
 
 #[test]
+fn idle_ticks_read_only_for_external_exits_and_due_metrics() {
+    use super::state::FLEET_READS;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _) = log_collection_state(dir.path());
+    let mut supervisor = LoopState::bootstrap(&state);
+    FLEET_READS.set(0);
+    supervisor.tick(&state);
+    let first = FLEET_READS.replace(0);
+    assert!(state.metrics.history().is_empty());
+    // The regular one-second tick can publish the first CPU delta.
+    thread::sleep(Duration::from_secs(1));
+    supervisor.tick(&state);
+    let settled = FLEET_READS.replace(0);
+    supervisor.tick(&state);
+    let idle = FLEET_READS.replace(0);
+    assert_eq!((first, settled, idle), (2, 2, 1));
+    assert_eq!(state.metrics.history().len(), 1);
+}
+
+#[test]
+fn an_unreadable_fleet_keeps_a_due_restart_and_retries_cold_metrics() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _) = log_collection_state(dir.path());
+    let policy =
+        RestartPolicy::with_enabled(true, 2, Duration::from_secs(1), Duration::from_secs(2));
+    let mut supervisor = LoopState::with_policy(policy, false);
+    let before = Instant::now() - Duration::from_secs(30);
+    supervisor.watchdog.record_failure("missing-node", before);
+    let moved = dir.path().join("moved.db");
+    let db = dir.path().join("workspace.db");
+    std::fs::rename(&db, &moved).unwrap();
+    supervisor.run_due_restarts(&state);
+    assert!(supervisor.watchdog.has_pending_restart());
+    supervisor.tick(&state);
+    assert!(state.metrics.history().is_empty());
+    std::fs::rename(moved, db).unwrap();
+    supervisor.run_due_restarts(&state);
+    assert!(!supervisor.watchdog.has_pending_restart());
+    supervisor.tick(&state);
+    assert!(state.metrics.history().is_empty());
+    thread::sleep(Duration::from_secs(1));
+    supervisor.tick(&state);
+    assert_eq!(state.metrics.history().len(), 1);
+}
+
+#[test]
 fn watchdog_stability_window_tracks_repeated_crashes_and_respects_hold() {
     let policy =
         RestartPolicy::with_enabled(true, 2, Duration::from_secs(1), Duration::from_secs(2));

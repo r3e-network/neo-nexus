@@ -16,14 +16,18 @@ use crate::{
 };
 
 /// Result of an on-demand read-only JSON-RPC console query on Tab 4.
-pub struct RpcConsoleResult {
+pub struct RpcConsoleResult<'a> {
+    pub source: &'a NodeConfig,
+    pub current: &'a dyn Fn() -> bool,
     pub method: String,
     pub params_json: String,
     pub output: Result<String, String>,
 }
 
 /// Optional on-demand live chain telemetry collected via `?probe=chain`.
-pub struct LiveChainProbe {
+pub struct LiveChainProbe<'a> {
+    pub source: &'a NodeConfig,
+    pub current: &'a dyn Fn() -> bool,
     pub peers: Result<PeerTelemetry, String>,
     pub mempool: Result<MempoolTelemetry, String>,
     pub governance: Option<Result<GovernanceSnapshot, String>>,
@@ -68,7 +72,7 @@ pub fn render_tab_config(
     let plugins_panel = render_inline_plugins_panel(state, node, plugins, &enc_id);
     let body = match rendered {
         Ok(rendered) => format!(
-            r#"<p class="muted" style="font-size: 12px;">This is what NeoNexus writes for {name} — {format} — with secrets masked. It is written on every start, so an edit made by hand here is replaced the next time this node launches.</p>
+            r#"<p class="muted">This is what NeoNexus writes for {name} — {format} — with secrets masked. It is written on every start, so an edit made by hand here is replaced the next time this node launches.</p>
 {text}"#,
             name = html::escape(&node.name),
             format = html::escape(rendered.format.label()),
@@ -85,7 +89,7 @@ pub fn render_tab_config(
         ),
     };
     format!(
-        r#"<div style="margin-top: 12px;">{plugins_panel}<h3>Managed configuration</h3>{drift_panel}{body}<div style="margin-top: 12px;"><a class="btn small" href="/config?node={enc_id}">Every node's config</a></div></div>"#,
+        r#"<div>{plugins_panel}<h3>Managed configuration</h3>{drift_panel}{body}<div><a class="btn small" href="/config?node={enc_id}">Every node's config</a></div></div>"#,
     )
 }
 
@@ -98,9 +102,9 @@ fn render_inline_plugins_panel(
     let applicable = PluginCatalog.for_node_type(node.node_type);
     if applicable.is_empty() {
         return format!(
-            r#"<div class="panel" style="padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 14px;">
+            r#"<div class="panel">
                 <strong>Plugins &amp; Extensions ({node_type})</strong>
-                <div class="muted" style="font-size: 12px; margin-top: 4px;">{}</div>
+                <div class="muted">{}</div>
             </div>"#,
             html::escape(crate::plugins::plugin_support_guidance(node.node_type)),
             node_type = html::escape(&node.node_type.to_string()),
@@ -112,7 +116,7 @@ fn render_inline_plugins_panel(
         Ok(installations) => installations,
         Err(error) => {
             return format!(
-                r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 16px;">
+                r#"<div class="panel">
             <div><strong>Plugins &amp; Sidecars</strong></div>
             {}
         </div>"#,
@@ -177,7 +181,7 @@ fn render_inline_plugins_panel(
                 )
             } else {
                 format!(
-                    r#"<form method="post" action="/plugins/{enc_id}/toggle" style="display:inline;"><input type="hidden" name="plugin" value="{id}"><input type="hidden" name="enable" value="{intent}"><input type="hidden" name="return_to" value="/nodes/{enc_id}?tab=tab-storage"><button type="submit" class="btn small">{label}</button></form>"#,
+                    r#"<form method="post" action="/plugins/{enc_id}/toggle"><input type="hidden" name="plugin" value="{id}"><input type="hidden" name="enable" value="{intent}"><input type="hidden" name="return_to" value="/nodes/{enc_id}?tab=tab-storage"><button type="submit" class="btn small">{label}</button></form>"#,
                     id = html::escape(&def.id.to_string()),
                     intent = if enabled { "false" } else { "true" },
                     label = if enabled { "Disable" } else { "Enable" },
@@ -193,9 +197,9 @@ fn render_inline_plugins_panel(
         .collect::<Vec<_>>();
     let table = html::table(&["Plugin", "Installed Package", "State", "Control"], &rows);
     format!(
-        r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 16px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
-                <div><strong>Plugins &amp; Sidecars</strong><div class="muted" style="font-size: 12px;">Toggle launch plugins directly or upload ZIP assemblies pinned to a SHA-256 digest.</div></div>
+        r#"<div class="panel">
+            <div class="section-head">
+                <div><strong>Plugins &amp; Sidecars</strong><div class="muted">Toggle launch plugins directly or upload ZIP assemblies pinned to a SHA-256 digest.</div></div>
                 <a class="btn small" href="/plugins?node={enc_id}">Upload / Manage ZIP Packages</a>
             </div>
             {table}
@@ -218,8 +222,8 @@ fn render_drift_panel(
     match ConfigDriftDetector::check_with_context(node, plugins, context, &managed_path) {
         Ok(report) => match report.status {
             ConfigDriftStatus::InSync => format!(
-                r#"<div class="panel" style="padding: 10px 14px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-                    <div><span class="badge running">Matches</span> <span class="mono muted" style="font-size: 11px; margin-left: 6px;">{path_str}</span></div>
+                r#"<div class="panel section-head">
+                    <div><span class="badge running">Matches</span> <span class="mono muted">{path_str}</span></div>
                 </div>"#
             ),
             ConfigDriftStatus::Drifted => {
@@ -238,30 +242,30 @@ fn render_drift_panel(
                     .join("");
                 let extra = if report.differences.len() > 5 {
                     format!(
-                        "<div class=\"muted\" style=\"font-size: 11px;\">+{} more difference(s)</div>",
+                        "<div class=\"muted\">+{} more difference(s)</div>",
                         report.differences.len() - 5
                     )
                 } else {
                     String::new()
                 };
                 format!(
-                    r#"<div class="notice warn" style="margin-bottom: 12px;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-                            <div><span class="badge error">Drifted</span> <span class="mono" style="font-size: 11px; margin-left: 6px;">{path_str}</span></div>
-                            <form method="post" action="/nodes/{enc_id}/config/reconcile" style="display:inline;">
+                    r#"<div class="notice warn">
+                        <div class="section-head">
+                            <div><span class="badge error">Drifted</span> <span class="mono">{path_str}</span></div>
+                            <form method="post" action="/nodes/{enc_id}/config/reconcile">
                                 <input type="hidden" name="return_to" value="/nodes/{enc_id}">
                                 <button type="submit" class="btn small primary">Put it back</button>{pending}
                             </form>
                         </div>
-                        <ul style="margin: 8px 0 0 18px; font-size: 12px;">{diffs}</ul>{extra}
+                        <ul>{diffs}</ul>{extra}
                     </div>"#,
                     pending = html::pending_marker("Rewriting…"),
                 )
             }
             ConfigDriftStatus::Missing => format!(
-                r#"<div class="panel" style="padding: 10px 14px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-                    <div><span class="badge stopped">Not written yet</span> <span class="mono muted" style="font-size: 11px; margin-left: 6px;">{path_str}</span></div>
-                    <form method="post" action="/nodes/{enc_id}/config/reconcile" style="display:inline;">
+                r#"<div class="panel section-head">
+                    <div><span class="badge stopped">Not written yet</span> <span class="mono muted">{path_str}</span></div>
+                    <form method="post" action="/nodes/{enc_id}/config/reconcile">
                         <input type="hidden" name="return_to" value="/nodes/{enc_id}">
                         <button type="submit" class="btn small">Write config now</button>{pending}
                     </form>
@@ -270,7 +274,7 @@ fn render_drift_panel(
             ),
         },
         Err(error) => format!(
-            r#"<div class="notice warn" style="margin-bottom: 12px;"><span class="badge">Cannot check</span> {}</div>"#,
+            r#"<div class="notice warn"><span class="badge">Cannot check</span> {}</div>"#,
             html::escape(&format!("{error:#}"))
         ),
     }
@@ -303,8 +307,8 @@ pub fn render_tab_networking(
     state: &WebState,
     node: &NodeConfig,
     origin: Option<&str>,
-    live_probe: Option<&LiveChainProbe>,
-    rpc_console: Option<&RpcConsoleResult>,
+    live_probe: Option<&LiveChainProbe<'_>>,
+    rpc_console: Option<&RpcConsoleResult<'_>>,
     facts: &NetworkingFacts,
     configured_peers: &[&NodeConfig],
 ) -> String {
@@ -449,7 +453,17 @@ pub fn render_tab_networking(
         facts.p2p_bind,
     );
     let network_control = render_network_control_panel(node, facts.lab_magic.is_some());
-    let live_chain = render_live_chain_section(node, live_probe);
+    let peers_panel = render_configured_peers_panel(state, node);
+    // The request can outlive a restart, port change or network switch.
+    // Check the same inventory snapshot used to render all the other tabs.
+    let changed = live_probe.is_some_and(|p| p.source != node || !(p.current)())
+        || rpc_console.is_some_and(|r| r.source != node || !(r.current)());
+    let warning = if changed {
+        html::notice("warn", "Results discarded. The node changed while the query was running. Review this selection before retrying.")
+    } else {
+        String::new()
+    };
+    let live_chain = render_live_chain_section(node, live_probe.filter(|_| !changed));
     // The history says who ran console commands — the operator or the agent.
     // Hiding it on a failed read looks the same as no command ever having
     // run, so the panel says it could not be read instead.
@@ -461,7 +475,7 @@ pub fn render_tab_networking(
     };
     let rpc_panel = render_rpc_console(
         node,
-        rpc_console,
+        rpc_console.filter(|_| !changed),
         &console_history,
         console_history_error.as_deref(),
     );
@@ -470,23 +484,27 @@ pub fn render_tab_networking(
     let cli_panel = render_cli_commands_card(state.workspace.db_path(), node, allow_transactions);
 
     format!(
-        r#"<div style="margin-top: 12px;">
+        r#"<div>
+            {warning}
             <h3>Ports</h3>
-            {table}
+            <div class="port-bindings">{table}</div>
             {caveat}
-            <div style="margin-top: 16px;">
+            <div>
                 {network_control}
             </div>
-            <div style="margin-top: 16px;">
+            <div>
+                {peers_panel}
+            </div>
+            <div>
                 {live_chain}
             </div>
-            <div style="margin-top: 16px;">
+            <div>
                 {rpc_panel}
             </div>
-            <div style="margin-top: 16px;">
+            <div>
                 {cli_panel}
             </div>
-            <div style="margin-top: 16px;">
+            <div>
                 {endpoints}
             </div>
         </div>"#
@@ -510,7 +528,7 @@ fn render_network_control_panel(node: &NodeConfig, lab: bool) -> String {
     let is_active = node.status.is_active() || node.pid.is_some();
     let disabled_attr = if is_active { " disabled" } else { "" };
     let stop_hint = if is_active {
-        r#" <span class="muted" style="font-size: 11px;">(Stop node before changing network or ports)</span>"#
+        r#" <span class="muted">(Stop node before changing network or ports)</span>"#
     } else {
         ""
     };
@@ -534,16 +552,16 @@ fn render_network_control_panel(node: &NodeConfig, lab: bool) -> String {
     };
     let ws_val = node.ws_port.map_or_else(String::new, |p| p.to_string());
     format!(
-        r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
-            <strong style="font-size: 14px;">Network &amp; Port Control</strong>
-            <div class="muted" style="font-size: 12px; margin: 4px 0 10px 0;">{topology_hint}</div>
-            <form method="post" action="/nodes/{enc_id}/network" style="display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap;">
+        r#"<div class="panel">
+            <strong>Network &amp; Port Control</strong>
+            <div class="muted">{topology_hint}</div>
+            <form class="actions" method="post" action="/nodes/{enc_id}/network">
                 <input type="hidden" name="rpc_configured" value="1">
-                <label class="field" style="margin:0;"><span>Network</span>{fixed_network}<select name="network"{network_lock}>{net_options}</select></label>
-                <label class="field" style="margin:0;"><span>P2P Port</span><input type="number" name="p2p_port" value="{p2p}"{port_lock} min="{min}" max="{max}" style="width:105px;"></label>
-                <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; margin-bottom:6px;"><input type="checkbox" name="enable_rpc" value="1"{rpc_checked}> Enable RPC</label>
-                <label class="field" style="margin:0;"><span>RPC Port</span><input type="number" name="rpc_port" value="{rpc_val}" min="{min}" max="{max}" placeholder="auto" style="width:105px;"></label>
-                <label class="field" style="margin:0;"><span>WS Port</span><input type="number" name="ws_port" value="{ws_val}" min="{min}" max="{max}" placeholder="optional" style="width:105px;"></label>
+                <label class="field"><span>Network</span>{fixed_network}<select name="network"{network_lock}>{net_options}</select></label>
+                <label class="field"><span>P2P Port</span><input type="number" name="p2p_port" value="{p2p}"{port_lock} min="{min}" max="{max}"></label>
+                <label class="actions"><input type="checkbox" name="enable_rpc" value="1"{rpc_checked}> Enable RPC</label>
+                <label class="field"><span>RPC Port</span><input type="number" name="rpc_port" value="{rpc_val}" min="{min}" max="{max}" placeholder="auto"></label>
+                <label class="field"><span>WS Port</span><input type="number" name="ws_port" value="{ws_val}" min="{min}" max="{max}" placeholder="optional"></label>
                 <button type="submit" class="btn small primary"{disabled_attr}>Save network</button>{stop_hint}
             </form>
         </div>"#,
@@ -553,7 +571,103 @@ fn render_network_control_panel(node: &NodeConfig, lab: bool) -> String {
     )
 }
 
-fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainProbe>) -> String {
+fn render_configured_peers_panel(state: &WebState, node: &NodeConfig) -> String {
+    let enc_id = html::urlencoding_lite(&node.id);
+    let allowed = crate::types::NodePeerKind::options_for(node.node_type);
+    let kind_options = allowed
+        .iter()
+        .map(|kind| {
+            format!(
+                r#"<option value="{val}">{label}</option>"#,
+                val = kind.as_str(),
+                label = html::escape(kind.label()),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    let placeholder = allowed
+        .first()
+        .map(|kind| kind.placeholder())
+        .unwrap_or("192.0.2.10:20333");
+    let guidance = match node.node_type {
+        crate::types::NodeType::NeoCli => {
+            "Seed peers (`host:port`) are merged into ProtocolConfiguration.SeedList; Oracle RPC nodes (`http://` or `https://`) populate Plugins/OracleService/OracleService.json Nodes."
+        }
+        crate::types::NodeType::NeoGo | crate::types::NodeType::NeoRs => {
+            "Seed peers (`host:port`) are merged into the generated seed list alongside the network defaults."
+        }
+        crate::types::NodeType::NeoXGeth => {
+            "Bootnode, static and trusted `enode://` URLs are written into Node.P2P in the managed geth TOML; configuring private bootnodes also keeps discovery enabled."
+        }
+        crate::types::NodeType::NeoXReth => {
+            "Trusted and static `enode://` URLs are written to `[peers].trusted_nodes` and passed via `--trusted-peers`; bootnodes are passed via `--bootnodes`."
+        }
+    };
+
+    let list_html = match state.workspace.load_node_peers(&node.id) {
+        Ok(peers) if peers.is_empty() => {
+            html::note("No extra peers or oracle endpoints configured for this node.")
+        }
+        Ok(peers) => {
+            let rows = peers
+                .iter()
+                .map(|peer| {
+                    let remove_form = format!(
+                        r#"<form method="post" action="/nodes/{enc_id}/peers">
+                            <input type="hidden" name="action" value="remove">
+                            <input type="hidden" name="kind" value="{kind}">
+                            <input type="hidden" name="address" value="{addr}">
+                            <button type="submit" class="btn small">Remove</button>
+                        </form>"#,
+                        kind = html::escape(peer.kind.as_str()),
+                        addr = html::escape(&peer.address),
+                    );
+                    let note = if peer.note.is_empty() {
+                        "—"
+                    } else {
+                        peer.note.as_str()
+                    };
+                    html::row(&[
+                        html::raw_cell(&format!(
+                            r#"<span class="badge">{}</span>"#,
+                            html::escape(peer.kind.label())
+                        )),
+                        html::raw_cell(&format!(
+                            r#"<code class="mono">{}</code>"#,
+                            html::escape(&peer.address)
+                        )),
+                        html::cell(note),
+                        html::raw_cell(&remove_form),
+                    ])
+                })
+                .collect::<Vec<_>>();
+            html::table(&["Kind", "Address / Endpoint", "Note", "Action"], &rows)
+        }
+        Err(error) => html::notice(
+            "warn",
+            &format!("Configured peers could not be read: {error}"),
+        ),
+    };
+
+    format!(
+        r#"<div class="panel">
+            <strong>Configured Peers &amp; Oracle Endpoints</strong>
+            <div class="muted">{guidance}</div>
+            {list_html}
+            <form class="actions" method="post" action="/nodes/{enc_id}/peers">
+                <input type="hidden" name="action" value="add">
+                <label class="field"><span>Kind</span><select name="kind">{kind_options}</select></label>
+                <label class="field wide-field"><span>Peer address</span><input type="text" class="mono" name="address" placeholder="{placeholder}" required></label>
+                <label class="field"><span>Note (optional)</span><input type="text" name="note" placeholder="e.g. private bootnode"></label>
+                <button type="submit" class="btn small primary">Add peer</button>
+            </form>
+        </div>"#,
+        guidance = html::escape(guidance),
+        placeholder = html::escape(placeholder),
+    )
+}
+
+fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainProbe<'_>>) -> String {
     let enc_id = html::urlencoding_lite(&node.id);
     if node.rpc_port == 0 {
         return html::note(
@@ -565,7 +679,7 @@ fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainPro
             r#"<a class="btn small primary" href="/nodes/{enc_id}?tab=tab-networking&probe=chain">Probe live peers &amp; mempool</a>"#
         )
     } else {
-        r#"<span class="muted" style="font-size: 12px;">Start this node to probe live peers and mempool over RPC.</span>"#
+        r#"<span class="muted">Start this node to probe live peers and mempool over RPC.</span>"#
             .to_string()
     };
 
@@ -578,29 +692,10 @@ fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainPro
                         crate::core::node_chain::PeerConnectivity::Sparse => "stopped",
                         crate::core::node_chain::PeerConnectivity::Isolated => "error",
                     };
-                    let sample_rows = peers
-                        .sample_peers
-                        .iter()
-                        .take(10)
-                        .map(|peer| {
-                            html::row(&[
-                                html::cell(&peer.address),
-                                html::cell(
-                                    &peer.port.map_or_else(|| "—".to_string(), |p| p.to_string()),
-                                ),
-                            ])
-                        })
-                        .collect::<Vec<_>>();
-                    let peers_table = if sample_rows.is_empty() {
-                        html::note("No sample peer addresses returned.")
-                    } else {
-                        html::table(&["Address", "Port"], &sample_rows)
-                    };
                     format!(
-                        r#"<div style="margin-top: 10px;">
+                        r#"<div>
                             <strong>Peer Connectivity:</strong> <span class="badge {badge_cls}">{status}</span>
-                            <span class="muted" style="font-size: 12px; margin-left: 8px;">connected: {connected} · unconnected: {unconnected} · bad: {bad}</span>
-                            <div style="margin-top: 8px;">{peers_table}</div>
+                            <span class="muted">connected: {connected} · unconnected: {unconnected} · bad: {bad}</span>
                         </div>"#,
                         status = html::escape(peers.connectivity.label()),
                         connected = peers.connected_count,
@@ -623,9 +718,9 @@ fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainPro
                         crate::core::node_chain::MempoolCongestion::Congested => "error",
                     };
                     format!(
-                        r#"<div style="margin-top: 12px;">
+                        r#"<div>
                             <strong>Mempool Depth:</strong> <span class="badge {badge_cls}">{status}</span>
-                            <span class="muted" style="font-size: 12px; margin-left: 8px;">total: {total} · verified: {verified} · unverified: {unverified}</span>
+                            <span class="muted">total: {total} · verified: {verified} · unverified: {unverified}</span>
                         </div>"#,
                         status = html::escape(pool.congestion.label()),
                         total = pool.total_count,
@@ -666,8 +761,8 @@ fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainPro
                                     .to_string(),
                             };
                             format!(
-                                r#"<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
-                                    <span class="muted" style="font-size:12px;">Bound key <code>{}</code>:</span>
+                                r#"<div>
+                                    <span class="muted">Bound key <code>{}</code>:</span>
                                     {committee_badge} {validator_badge} {candidate_badge}
                                 </div>"#,
                                 html::escape(pk)
@@ -696,14 +791,14 @@ fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainPro
                         String::new()
                     } else {
                         format!(
-                            r#"<div style="margin-top:8px;">{}</div>"#,
+                            r#"<div>{}</div>"#,
                             html::table(&["Candidate Public Key", "Votes (NEO)"], &candidate_rows)
                         )
                     };
                     format!(
-                        r#"<div style="margin-top: 12px;">
+                        r#"<div>
                             <strong>Governance Standing (Neo N3):</strong>
-                            <span class="muted" style="font-size: 12px; margin-left: 6px;">committee: {} · next validators: {} · candidates: {}</span>
+                            <span class="muted">committee: {} · next validators: {} · candidates: {}</span>
                             {standing}
                             {candidates_table}
                         </div>"#,
@@ -753,14 +848,14 @@ fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainPro
                         )
                     } else {
                         format!(
-                            r#"<div style="margin-top:6px;">{}</div>"#,
+                            r#"<div>{}</div>"#,
                             html::table(&["Designated Keys"], &key_rows)
                         )
                     };
                     format!(
-                        r#"<div style="margin-top: 12px;">
+                        r#"<div>
                             <strong>On-Chain Role Designation ({role}):</strong> {badge}
-                            <div class="muted" style="font-size: 12px; margin-top: 4px;">{summary}</div>
+                            <div class="muted">{summary}</div>
                             {keys_table}
                         </div>"#,
                         role = html::escape(desig.role.label()),
@@ -780,12 +875,12 @@ fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainPro
     };
 
     format!(
-        r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+        r#"<div class="panel">
+            <div class="section-head">
                 <div>
-                    <h3 style="margin: 0 0 2px 0;">Live Chain Telemetry</h3>
+                    <h3>Live Chain Telemetry</h3>
                     <a class="btn small" href="/compare?left={enc_id}">Compare block and state root</a>
-                    <div class="muted" style="font-size: 12px;">Check peers and mempool depth. Neo N3 also reports governance and applicable role designations. Each RPC has a 3-second timeout.</div>
+                    <div class="muted">Check peers and mempool depth. Neo N3 also reports governance and applicable role designations. These checks share a 3-second budget.</div>
                 </div>
                 {trigger}
             </div>
@@ -796,7 +891,7 @@ fn render_live_chain_section(node: &NodeConfig, live_probe: Option<&LiveChainPro
 
 fn render_rpc_console(
     node: &NodeConfig,
-    rpc_console: Option<&RpcConsoleResult>,
+    rpc_console: Option<&RpcConsoleResult<'_>>,
     history: &[RuntimeEvent],
     history_error: Option<&str>,
 ) -> String {
@@ -831,17 +926,17 @@ fn render_rpc_console(
     let runnable = node.rpc_port > 0 && node.status.is_running();
     let disabled_attr = if runnable { "" } else { " disabled" };
     let hint = if node.rpc_port == 0 {
-        r#" <span class="muted" style="font-size: 12px;">Disabled while RPC port is 0.</span>"#
+        r#" <span class="muted">Disabled while RPC port is 0.</span>"#
     } else if !node.status.is_running() {
-        r#" <span class="muted" style="font-size: 12px;">Start this node before running RPC queries.</span>"#
+        r#" <span class="muted">Start this node before running RPC queries.</span>"#
     } else {
         ""
     };
     let output_html = match rpc_console {
         Some(res) => match &res.output {
             Ok(body) => format!(
-                r#"<div style="margin-top: 10px;">
-                    <div class="muted" style="font-size: 11px; margin-bottom: 4px;">Response from <code>{}</code>:</div>
+                r#"<div>
+                    <div class="muted">Response from <code>{}</code>:</div>
                     {}
                 </div>"#,
                 html::escape(&res.method),
@@ -864,23 +959,23 @@ fn render_rpc_console(
             .map(|event| {
                 html::row(&[
                     html::raw_cell(&crate::web::time::time_cell(Some(event.occurred_at_unix))),
-                    html::cell(&event.message),
+                    html::cell(&crate::web::pages::events::journal_text(&event.message)),
                 ])
             })
             .collect::<Vec<_>>();
         format!(
-            r#"<details style="margin-top: 10px;"><summary>Last {count} console command(s) journalled on this node</summary>{table}</details>"#,
+            r#"<details><summary>Last {count} console command(s) journalled on this node</summary>{table}</details>"#,
             count = history.len(),
             table = html::table(&["When", "Command"], &rows),
         )
     };
     format!(
-        r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
-            <strong style="font-size: 14px;">Node JSON-RPC Console (Read-Only)</strong>
-            <div class="muted" style="font-size: 12px; margin: 4px 0 10px 0;">Strictly bounded to curated read-only {family} RPC methods; state-mutating or transaction broadcast RPCs are blocked.</div>
-            <form method="post" action="/nodes/{enc_id}/rpc" style="display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap;">
-                <label class="field" style="margin:0; min-width: 220px;"><span>Method</span><select name="method">{options}</select></label>
-                <label class="field" style="margin:0; flex: 1; min-width: 240px;"><span>Params JSON array</span><textarea class="mono" name="params_json" rows="2" style="width:100%;">{params}</textarea></label>
+        r#"<div class="panel">
+            <strong>Node JSON-RPC Console (Read-Only)</strong>
+            <div class="muted">Strictly bounded to curated read-only {family} RPC methods; state-mutating or transaction broadcast RPCs are blocked.</div>
+            <form class="actions" method="post" action="/nodes/{enc_id}/rpc">
+                <label class="field"><span>Method</span><select name="method">{options}</select></label>
+                <label class="field wide-field"><span>Params JSON array</span><textarea class="mono" name="params_json" rows="2">{params}</textarea></label>
                 <button type="submit" class="btn small primary"{disabled_attr}>Run query</button>{hint}
             </form>
             {output_html}
@@ -973,9 +1068,9 @@ fn render_cli_commands_card(
     };
     let commands = lines.join("\n");
     format!(
-        r#"<div class="panel" style="padding: 14px; border: 1px solid var(--line); border-radius: 6px;">
-            <strong style="font-size: 14px;">Headless CLI Commands</strong>
-            <div class="muted" style="font-size: 12px; margin: 4px 0 8px 0;">Inspect <code>{name}</code> from {shell} on the node host. Live queries appear when the node is running with RPC enabled.</div>
+        r#"<div class="panel">
+            <strong>Headless CLI Commands</strong>
+            <div class="muted">Inspect <code>{name}</code> from {shell} on the node host. Live queries appear when the node is running with RPC enabled.</div>
             {block}
             {transactions}
         </div>"#,

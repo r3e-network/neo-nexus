@@ -117,7 +117,7 @@ pub fn binary_field(
     }
     .render();
 
-    let inference_badge = r#"<div id="binary-inference-badge" class="binary-inference-badge" style="display:none;"></div>"#;
+    let inference_badge = r#"<div id="binary-inference-badge" class="binary-inference-badge" hidden role="status"></div>"#;
 
     let picker_html = if !matching_installations.is_empty() {
         let chips = matching_installations
@@ -210,8 +210,8 @@ pub fn p2p_field(draft: &NodeDraft, errors: &FieldErrors) -> String {
 pub fn rpc_section(draft: &NodeDraft, errors: &FieldErrors) -> String {
     let is_rpc_on = draft.is_rpc_enabled();
     let checked_attr = if is_rpc_on { "checked" } else { "" };
-    let panel_style = if is_rpc_on { "" } else { "display: none;" };
-    let notice_style = if is_rpc_on { "display: none;" } else { "" };
+    let panel_hidden = if is_rpc_on { "" } else { " hidden" };
+    let notice_hidden = if is_rpc_on { " hidden" } else { "" };
     let status_badge = if is_rpc_on {
         r#"<span class="badge running">RPC Enabled</span>"#
     } else {
@@ -253,19 +253,19 @@ pub fn rpc_section(draft: &NodeDraft, errors: &FieldErrors) -> String {
             <input type="hidden" name="rpc_configured" value="1">
             <div class="rpc-toggle-header">
                 <label class="toggle-control">
-                    <input type="checkbox" id="f-enable_rpc" name="enable_rpc" value="1" {checked_attr} data-rpc-toggle="1">
+                    <input type="checkbox" id="f-enable_rpc" aria-controls="rpc-config-panel rpc-disabled-notice" name="enable_rpc" value="1" {checked_attr} data-rpc-toggle="1">
                     <span class="toggle-slider"></span>
                     <span class="toggle-label-text"><strong>Enable JSON-RPC 2.0 API Service</strong> (Expose endpoints for wallets, dApps & explorer probes)</span>
                 </label>
-                <div id="rpc-status-tag">{status_badge}</div>
+                <div id="rpc-status-tag" role="status">{status_badge}</div>
             </div>
-            <div id="rpc-config-panel" class="rpc-config-body" style="{panel_style}">
+            <div id="rpc-config-panel" class="rpc-config-body"{panel_hidden}>
                 <div class="grid rpc-ports-grid">
                     {rpc_port_input}
                     {ws_port_input}
                 </div>
             </div>
-            <div id="rpc-disabled-notice" class="rpc-disabled-banner" style="{notice_style}">
+            <div id="rpc-disabled-notice" class="rpc-disabled-banner"{notice_hidden}>
                 <span class="notice-icon">🔒</span>
                 <div class="notice-body">
                     <strong>RPC API service is disabled.</strong>
@@ -275,8 +275,6 @@ pub fn rpc_section(draft: &NodeDraft, errors: &FieldErrors) -> String {
         </div>"#,
         checked_attr = checked_attr,
         status_badge = status_badge,
-        panel_style = panel_style,
-        notice_style = notice_style,
         rpc_port_input = rpc_port_input,
         ws_port_input = ws_port_input,
     )
@@ -372,7 +370,7 @@ pub fn hermes_section(draft: &NodeDraft) -> String {
         ""
     };
     format!(
-        r#"<div class="field span-all hermes-provision-box" style="margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line);">
+        r#"<div class="field span-all hermes-provision-box">
             <div class="section-lead-label">
                 <span class="lead-icon">🤖</span>
                 <div>
@@ -381,7 +379,7 @@ pub fn hermes_section(draft: &NodeDraft) -> String {
                 </div>
             </div>
             <input type="hidden" name="hermes_configured" value="1">
-            <label class="toggle-control" style="margin-top: 10px;">
+            <label class="toggle-control">
                 <input type="checkbox" name="hermes_enabled" value="1" {checked}>
                 <span class="toggle-slider"></span>
                 <span class="toggle-label-text"><strong>Enable Hermes Agent Integration</strong> (Scoped MCP tool execution and health heartbeat; autonomous recovery is granted separately on the instance page)</span>
@@ -498,7 +496,7 @@ pub fn signer_section(
         String::new()
     } else {
         format!(
-            r#"<div class="help" style="margin-top: 6px;">{} signer {} already leased to another instance and cannot be selected here.</div>"#,
+            r#"<div class="help">{} signer {} already leased to another instance and cannot be selected here.</div>"#,
             leased_keys.len(),
             if leased_keys.len() == 1 {
                 "key is"
@@ -509,19 +507,19 @@ pub fn signer_section(
     };
 
     format!(
-        r#"<div class="field span-all signer-capability-box" style="margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line);">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    <span style="font-size: 18px;">🔒</span>
+        r#"<div class="field span-all signer-capability-box">
+            <div class="section-head">
+                <div class="actions">
+                    <span>🔒</span>
                     <strong>Signer Profile & Key Identity</strong>
                 </div>
-                <span class="badge" style="background: rgba(46, 194, 116, 0.15); color: #2ec274;">Cryptographic Lease Isolation</span>
+                <span class="badge">Cryptographic Lease Isolation</span>
             </div>
             {marked}
-            <p class="muted" style="font-size: 13px; margin: 4px 0 10px 0;">
+            <p class="muted">
                 Lease an exclusive signer key or wallet to this virtual instance. Consensus Validators require an active signer lease for block signing. Cross-node key sharing is strictly prohibited.
             </p>
-            <div class="grid" style="grid-template-columns: 1fr 1fr; gap: 10px;">
+            <div class="grid">
                 <label class="field" for="node-signer-backend">
                     <span>Signer Backend Profile</span>
                     <select id="node-signer-backend" name="signer_backend">

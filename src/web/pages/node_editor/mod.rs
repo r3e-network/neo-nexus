@@ -602,13 +602,13 @@ fn render_with_notice(
 {source_notice}
 {summary}
 <form method="post" action="{target}">
-<div class="aws-wizard-container" style="display: flex; flex-direction: column; gap: 16px;">
+<div class="aws-wizard-container">
     <!-- Step 1: Name and tags -->
-    <div class="panel aws-wizard-card" style="padding: 16px; border: 1px solid var(--line); border-radius: 8px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px;">
+    <div class="panel aws-wizard-card">
+        <div class="section-head">
             <div>
-                <strong style="font-size: 15px;">1. Name and tags</strong>
-                <div class="muted" style="font-size: 12px;">Assign instance identification and architectural duty presets.</div>
+                <strong>1. Name and tags</strong>
+                <div class="muted">Assign instance identification and architectural duty presets.</div>
             </div>
             <span class="badge">Required</span>
         </div>
@@ -617,11 +617,11 @@ fn render_with_notice(
     </div>
 
     <!-- Step 2: Client Engine & Runtime Version -->
-    <div class="panel aws-wizard-card" style="padding: 16px; border: 1px solid var(--line); border-radius: 8px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px;">
+    <div class="panel aws-wizard-card">
+        <div class="section-head">
             <div>
-                <strong style="font-size: 15px;">2. Client Engine &amp; Runtime Version</strong>
-                <div class="muted" style="font-size: 12px;">Select blockchain client engine, executable binary path, and runtime version.</div>
+                <strong>2. Client Engine &amp; Runtime Version</strong>
+                <div class="muted">Select blockchain client engine, executable binary path, and runtime version.</div>
             </div>
             <span class="badge">Runtime</span>
         </div>
@@ -629,11 +629,11 @@ fn render_with_notice(
     </div>
 
     <!-- Step 3: Network settings & Ports -->
-    <div class="panel aws-wizard-card" style="padding: 16px; border: 1px solid var(--line); border-radius: 8px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px;">
+    <div class="panel aws-wizard-card">
+        <div class="section-head">
             <div>
-                <strong style="font-size: 15px;">3. Network settings &amp; Port Bindings</strong>
-                <div class="muted" style="font-size: 12px;">Configure network cluster, P2P listener port, and JSON-RPC listener rules.</div>
+                <strong>3. Network settings &amp; Port Bindings</strong>
+                <div class="muted">Configure network cluster, P2P listener port, and JSON-RPC listener rules.</div>
             </div>
             <span class="badge">Networking</span>
         </div>
@@ -641,17 +641,17 @@ fn render_with_notice(
             {network}
             {p2p}
         </div>
-        <div style="margin-top: 12px;">
+        <div>
             {rpc_section}
         </div>
     </div>
 
     <!-- Step 4: Configure storage -->
-    <div class="panel aws-wizard-card" style="padding: 16px; border: 1px solid var(--line); border-radius: 8px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px;">
+    <div class="panel aws-wizard-card">
+        <div class="section-head">
             <div>
-                <strong style="font-size: 15px;">4. Configure storage (Local Storage Engine)</strong>
-                <div class="muted" style="font-size: 12px;">Select local persistent RocksDB block store or LevelDB storage engine.</div>
+                <strong>4. Configure storage (Local Storage Engine)</strong>
+                <div class="muted">Select local persistent RocksDB block store or LevelDB storage engine.</div>
             </div>
             <span class="badge">Storage Engine</span>
         </div>
@@ -659,11 +659,11 @@ fn render_with_notice(
     </div>
 
     <!-- Step 5: Signer Identity -->
-    <div class="panel aws-wizard-card" style="padding: 16px; border: 1px solid var(--line); border-radius: 8px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px;">
+    <div class="panel aws-wizard-card">
+        <div class="section-head">
             <div>
-                <strong style="font-size: 15px;">5. Security &amp; Signer Identity (Cryptographic Signer Lease)</strong>
-                <div class="muted" style="font-size: 12px;">Bind isolated cryptographic consensus signing keys with double-signing prevention.</div>
+                <strong>5. Security &amp; Signer Identity (Cryptographic Signer Lease)</strong>
+                <div class="muted">Bind isolated cryptographic consensus signing keys with double-signing prevention.</div>
             </div>
             <span class="badge">Signer Lease</span>
         </div>
@@ -671,11 +671,11 @@ fn render_with_notice(
     </div>
 
     <!-- Step 6: Supervision & AI Copilot -->
-    <div class="panel aws-wizard-card" style="padding: 16px; border: 1px solid var(--line); border-radius: 8px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px;">
+    <div class="panel aws-wizard-card">
+        <div class="section-head">
             <div>
-                <strong style="font-size: 15px;">6. Supervision &amp; AI Copilot (Autonomous Supervision)</strong>
-                <div class="muted" style="font-size: 12px;">Enable autonomous self-healing, crash recovery, and guest copilot agent.</div>
+                <strong>6. Supervision &amp; AI Copilot (Autonomous Supervision)</strong>
+                <div class="muted">Enable autonomous self-healing, crash recovery, and guest copilot agent.</div>
             </div>
             <span class="badge">Guest Agent</span>
         </div>
@@ -683,11 +683,11 @@ fn render_with_notice(
     </div>
 
     <!-- Step 7: Plugins & Ecosystem Sidecars -->
-    <div class="panel aws-wizard-card" style="padding: 16px; border: 1px solid var(--line); border-radius: 8px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px;">
+    <div class="panel aws-wizard-card">
+        <div class="section-head">
             <div>
-                <strong style="font-size: 15px;">7. Modular Plugins &amp; Ecosystem Sidecars</strong>
-                <div class="muted" style="font-size: 12px;">Select and configure native plugins for state indexing, application logs, and RPC servers.</div>
+                <strong>7. Modular Plugins &amp; Ecosystem Sidecars</strong>
+                <div class="muted">Select and configure native plugins for state indexing, application logs, and RPC servers.</div>
             </div>
             <span class="badge">Sidecars</span>
         </div>
@@ -695,9 +695,9 @@ fn render_with_notice(
     </div>
 
     <!-- Sticky Launch Summary Bar -->
-    <div class="panel aws-wizard-summary" style="padding: 14px 18px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; position: sticky; bottom: 12px; z-index: 10; box-shadow: 0 4px 20px rgba(0,0,0,0.4);">
-        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
-            <button class="primary" type="submit" style="padding: 8px 18px; font-weight: 600;">{save}</button>
+    <div class="panel aws-wizard-summary">
+        <div class="actions">
+            <button class="primary" type="submit">{save}</button>
             <button type="submit" name="suggest" value="1" class="btn small">Suggest free ports</button>
             <button type="submit" name="client" value="1" class="btn small">Apply client defaults</button>
         </div>

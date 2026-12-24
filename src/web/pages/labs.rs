@@ -17,7 +17,7 @@ use axum::{
 use std::collections::BTreeMap;
 
 pub async fn page(State(state): State<WebState>, RawQuery(query): RawQuery) -> Html<String> {
-    let body = tokio::task::spawn_blocking(move || render(&state))
+    let body = crate::web::control::read_task(move || render(&state))
         .await
         .unwrap_or_else(|_| Err(anyhow::anyhow!("Unable to load private labs")))
         .unwrap_or_else(|e| html::notice("danger", &e.to_string()));
@@ -49,82 +49,81 @@ fn render(state: &WebState) -> Result<String> {
             )
         })
         .collect::<String>();
-    if options.is_empty() {
-        body.push_str(&html::notice(
-            "warn",
-            "Install a neo-go runtime for this platform to create a lab.",
-        ));
-    } else {
-        body.push_str(&format!(r#"<form method="post" action="/private-network">
-            <label class="field"><span>Installed runtime</span><select name="package" required>{options}</select></label>
-            <p>Creation starts the nodes and generates a separate encrypted test wallet for every validator. The local node needs its unlock password on disk. Never fund these wallets or use them outside the lab.</p>
-            <p class="muted">Seven nodes includes four validators, one RPC node, one state node and one indexer. Key generation may take a minute.</p>
-            <div class="actions"><button type="submit" class="btn primary" name="action" value="1">Create 1 node</button>
-            <button type="submit" class="btn" name="action" value="4">Create 4 nodes</button>
-            <button type="submit" class="btn" name="action" value="7">Create 7 nodes</button>{preparing}</div></form>"#));
-    }
-    let labs = state.engine_state().repository.lab_groups()?;
+    const HEADINGS: [&str; 10] = [
+        "Node",
+        "Duty",
+        "Version",
+        "Process",
+        "Health",
+        "Last height",
+        "Peers",
+        "Sample",
+        "RPC",
+        "P2P",
+    ];
     let roles = state.workspace.list_node_roles()?;
     let mut groups = BTreeMap::<u32, Vec<String>>::new();
-    let nodes = state
-        .workspace
-        .list_nodes()?
-        .into_iter()
-        .filter(|n| labs.contains_key(&n.id))
-        .collect::<Vec<_>>();
+    let nodes = state.workspace.list_nodes()?;
     let now = crate::web::time::now_unix();
     let repo = state.engine_state().repository;
-    let reports = crate::core::consensus::quorum::overview(&repo, &nodes, now)?;
-    let histories = repo.fleet_sample_histories(&nodes, 1)?;
-    let health_rows = repo
-        .list_node_health()?
-        .into_iter()
-        .map(|h| (h.node_id.clone(), h))
-        .collect::<BTreeMap<_, _>>();
+    let mut readings = BTreeMap::new();
+    let reports =
+        crate::core::consensus::quorum::display_overview(&repo, &nodes, now, Some(&mut readings))?;
     for n in &nodes {
-        if let Some(magic) = labs.get(&n.id) {
+        if let Some(member) = readings.get(&n.id) {
             let link = format!(
                 r#"<a href="/nodes/{}">{}</a>"#,
                 html::urlencoding_lite(&n.id),
                 html::escape(&n.name)
             );
-            let endpoint = crate::rpc_health::node_rpc_endpoint(n);
-            let sample = histories
-                .get(&n.id)
-                .and_then(|rows| rows.first())
-                .filter(|s| s.endpoint == endpoint);
-            let height = sample
-                .and_then(|s| s.block_height.value()?.checked_sub(1))
-                .map_or_else(|| "—".into(), |n| n.to_string());
+            let sample = member.reading.as_ref().ok();
+            let height = sample.map_or_else(|| "—".into(), |s| s.height.to_string());
             let peers = sample
-                .and_then(|s| s.peers_connected.value())
-                .map_or_else(|| "—".into(), u32::to_string);
-            let age = sample.map_or_else(
-                || "No sample".into(),
-                |s| crate::web::time::relative(s.sampled_at_unix, now),
-            );
+                .and_then(|s| s.peers)
+                .map_or_else(|| "—".into(), |n| n.to_string());
+            let age = match sample {
+                Some(s) => {
+                    let age = crate::web::time::relative(s.sampled_at_unix, now);
+                    if reports[&member.magic].monitor_enabled {
+                        age
+                    } else {
+                        format!("Historical · {age}")
+                    }
+                }
+                None => "No valid sample".into(),
+            };
             let health = if !n.status.is_running() {
                 "—"
             } else {
-                health_rows
-                    .get(&n.id)
-                    .filter(|h| h.state != crate::observe::HealthState::Stopped)
-                    .map_or("Checking", |h| h.state.label())
+                member
+                    .health
+                    .filter(|state| *state != crate::observe::HealthState::Stopped)
+                    .map_or("Checking", |state| state.label())
             };
-            groups.entry(*magic).or_default().push(html::row(&[
-                html::raw_cell(&link),
-                html::cell(roles.get(&n.id).map_or("Unknown", |r| r.label())),
-                html::cell(&n.runtime_version),
-                html::cell(&n.status.to_string()),
-                html::cell(health),
-                html::cell(&height),
-                html::cell(&peers),
-                html::cell(&age),
-                html::cell(&n.rpc_port.to_string()),
-                html::cell(&n.p2p_port.to_string()),
-            ]));
+            let cells = [
+                link,
+                html::escape(roles.get(&n.id).map_or("Unknown", |r| r.label())),
+                html::escape(&n.runtime_version),
+                n.status.to_string(),
+                health.to_owned(),
+                height,
+                peers,
+                age,
+                n.rpc_port.to_string(),
+                n.p2p_port.to_string(),
+            ];
+            let row = HEADINGS
+                .iter()
+                .zip(cells)
+                .map(|(heading, content)| format!(r#"<td data-label="{heading}">{content}</td>"#))
+                .collect::<String>();
+            groups
+                .entry(member.magic)
+                .or_default()
+                .push(format!("<tr>{row}</tr>"));
         }
     }
+    let has_labs = !groups.is_empty();
     for (magic, rows) in groups {
         body.push_str(&format!("<h2>Network {magic}</h2>"));
         if let Some(report) = reports.get(&magic) {
@@ -149,6 +148,9 @@ fn render(state: &WebState) -> Result<String> {
                 report.running,report.configured,report.required,report.sampled,report.aligned,
                 if report.monitor_enabled {""}else{" Monitoring is off."})));
         }
+        body.push_str(r#"<div class="lab-members">"#);
+        body.push_str(&html::table(&HEADINGS, &rows));
+        body.push_str(r#"</div><div class="lab-controls">"#);
         body.push_str(&format!(r#"<form method="post" action="/private-network" class="actions">
             <input type="hidden" name="magic" value="{magic}"><button class="btn" name="action" value="start">Start stopped nodes</button>
             <button class="btn" name="action" value="stop">Stop lab</button>{working}</form>"#));
@@ -165,21 +167,24 @@ fn render(state: &WebState) -> Result<String> {
                 <button type="submit" class="btn">Add read-only replica</button>{working}</form>
                 <p class="muted">The replica syncs into a new store and never receives validator keys. Compare its execution after it catches up.</p>"#));
         }
-        body.push_str(&html::table(
-            &[
-                "Node",
-                "Duty",
-                "Version",
-                "Process",
-                "Health",
-                "Last height",
-                "Peers",
-                "Sample",
-                "RPC",
-                "P2P",
-            ],
-            &rows,
+        body.push_str("</div>");
+    }
+    if has_labs {
+        body.push_str("<h2>Create a lab</h2>");
+    }
+    if options.is_empty() {
+        body.push_str(&html::notice(
+            "warn",
+            "Install a neo-go runtime for this platform to create a lab.",
         ));
+    } else {
+        body.push_str(&format!(r#"<form method="post" action="/private-network">
+            <label class="field"><span>Installed runtime</span><select name="package" required>{options}</select></label>
+            <p>Creation starts the nodes and generates a separate encrypted test wallet for every validator. The local node needs its unlock password on disk. Never fund these wallets or use them outside the lab.</p>
+            <p class="muted">Seven nodes includes four validators, one RPC node, one state node and one indexer. Key generation may take a minute.</p>
+            <div class="actions"><button type="submit" class="btn primary" name="action" value="1">Create 1 node</button>
+            <button type="submit" class="btn" name="action" value="4">Create 4 nodes</button>
+            <button type="submit" class="btn" name="action" value="7">Create 7 nodes</button>{preparing}</div></form>"#));
     }
     Ok(body)
 }

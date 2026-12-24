@@ -51,26 +51,106 @@ fn the_first_reading_is_settled_rather_than_a_constructor_sample() {
 }
 
 #[test]
+fn supervision_leaves_a_busy_collector_to_the_reader() {
+    let store = MetricsStore::default();
+    let held = store.lock();
+    std::thread::scope(|scope| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let metrics = &store;
+        scope.spawn(move || {
+            let due = metrics.refresh_due();
+            metrics.refresh_if_due(&[]);
+            let _ = tx.send(due);
+        });
+        let result = rx.recv_timeout(Duration::from_secs(1));
+        drop(held);
+        assert_eq!(result, Ok(false), "supervision waited on a reader");
+    });
+    assert_eq!(store.lock().collector.readings(), 0);
+    assert!(store.refresh_due());
+}
+
+#[test]
+fn supervision_primes_once_and_an_explicit_reader_finishes_the_same_sample() {
+    let store = MetricsStore::default();
+    assert!(store.refresh_due());
+    store.refresh_if_due(&[]);
+    assert!(store.history().is_empty());
+    assert!(!store.refresh_due());
+    store.refresh_if_due(&[]);
+    assert_eq!(store.lock().collector.readings(), 1);
+    let snapshot = store.snapshot(&[]);
+    assert!(snapshot.node_processes.is_empty());
+    assert_eq!(store.lock().collector.readings(), 2);
+    assert_eq!(store.history().len(), 1);
+    assert!(!store.refresh_due());
+    store.refresh_if_due(&[]);
+    assert_eq!(store.lock().collector.readings(), 2);
+}
+
+#[test]
+fn the_next_supervision_tick_settles_even_after_lock_poisoning() {
+    let store = MetricsStore::default();
+    let mut node = nodes().remove(0);
+    node.status = NodeStatus::Running;
+    node.pid = Some(std::process::id());
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = store.lock();
+        panic!("simulated reader failure");
+    }));
+    assert!(poisoned.is_err());
+    assert!(store.refresh_due());
+    store.refresh_if_due(std::slice::from_ref(&node));
+    assert!(store.history().is_empty());
+    std::thread::sleep(crate::metrics::collector::CPU_SETTLE);
+    assert!(store.refresh_due());
+    store.refresh_if_due(&[]);
+    assert!(!store.refresh_due());
+    assert_eq!(store.history().len(), 1);
+    assert_eq!(store.lock().collector.readings(), 2);
+    let published = store.snapshot(&[]);
+    assert!(published.node_processes.is_empty());
+    assert_eq!(store.lock().collector.readings(), 2);
+}
+
+#[test]
 fn node_lookup_never_scans_or_reuses_another_process_sample() {
     let store = MetricsStore::default();
     let mut node = nodes().remove(0);
     node.pid = Some(std::process::id());
     node.status = NodeStatus::Running;
-    assert!(store.latest_node_process(&node).is_none());
+    assert!(store.latest_node_process(&node, 0, None).is_none());
     assert!(store.inner.get().is_none());
     store.refresh_if_due(std::slice::from_ref(&node));
-    let process = store.latest_node_process(&node).unwrap();
+    assert!(store.latest_node_process(&node, 0, None).is_none());
+    let captured = store.snapshot(std::slice::from_ref(&node)).captured_at_unix;
+    let (stamp, process) = store.latest_node_process(&node, captured, None).unwrap();
+    assert_eq!(stamp, captured);
     assert_eq!(process.pid, std::process::id());
     assert!(process.memory_bytes > 0);
+    for age in [PROCESS_MAX_AGE - 1, PROCESS_MAX_AGE] {
+        assert!(store
+            .latest_node_process(&node, captured + age, Some(captured - 1))
+            .is_some());
+    }
+    for now in [captured - 1, captured + PROCESS_MAX_AGE + 1, u64::MAX] {
+        assert!(
+            store.latest_node_process(&node, now, None).is_none(),
+            "stale or future sample"
+        );
+    }
+    assert!(store
+        .latest_node_process(&node, captured, Some(captured))
+        .is_none());
     {
         let _busy = store.lock();
-        assert!(store.latest_node_process(&node).is_none());
+        assert!(store.latest_node_process(&node, captured, None).is_none());
     }
     node.status = NodeStatus::Stopped;
-    assert!(store.latest_node_process(&node).is_none());
+    assert!(store.latest_node_process(&node, captured, None).is_none());
     node.status = NodeStatus::Running;
     node.pid = Some(std::process::id().wrapping_add(1));
-    assert!(store.latest_node_process(&node).is_none());
+    assert!(store.latest_node_process(&node, captured, None).is_none());
 }
 
 /// Readers share the tick's reading rather than each taking their own.

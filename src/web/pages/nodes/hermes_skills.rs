@@ -249,7 +249,7 @@ pub async fn delete_hermes_skill_form(
         r#"{breadcrumb}
 {head}
 {detail}
-<dl class="token-meta" style="display: grid; grid-template-columns: 110px 1fr; gap: 8px; font-size: 13px;">
+<dl class="token-meta">
     <dt class="muted">Instance</dt>
     <dd>{node_name}</dd>
     <dt class="muted">Skill</dt>
@@ -543,7 +543,7 @@ pub(crate) fn hermes_skills_card(state: &WebState, node: &NodeConfig) -> String 
         Ok(skills) => skills,
         Err(error) => {
             return format!(
-                r#"<div class="panel" style="margin-top: 12px;">
+                r#"<div class="panel">
             <h3>🧩 Agent skills</h3>
             {note}
         </div>"#,
@@ -570,7 +570,7 @@ pub(crate) fn hermes_skills_card(state: &WebState, node: &NodeConfig) -> String 
     // stored as.
     let catalogue = crate::web::api::hermes_tools::catalogue(true);
     let body = if skills.is_empty() {
-        "<p class=\"muted\" style=\"font-size: 13px; margin: 0;\">This node has no stored skills. An enrolled agent can propose one, and you can write one below; either way it does nothing until you enable it here.</p>".to_string()
+        "<p class=\"muted\">This node has no stored skills. An enrolled agent can propose one, and you can write one below; either way it does nothing until you enable it here.</p>".to_string()
     } else {
         skills
             .iter()
@@ -580,9 +580,9 @@ pub(crate) fn hermes_skills_card(state: &WebState, node: &NodeConfig) -> String 
     };
     let draft = draft_form(&encoded_id);
     format!(
-        r#"<div class="panel" style="margin-top: 12px;">
+        r#"<div class="panel">
             <h3>🧩 Agent skills</h3>
-            <p class="muted" style="font-size: 13px;">
+            <p class="muted">
                 A skill is a stored procedure: an ordered list of tool calls the guest agent wrote down for itself, or that you write down for it. It grants nothing. Every step is an ordinary tool call, so the autonomous-healing grant, a restart hold and the hourly budgets still apply when a step runs.
             </p>
             {body}
@@ -635,7 +635,7 @@ fn skill_panel(encoded_id: &str, skill: &HermesSkill, catalogue: &[serde_json::V
         String::new()
     } else {
         format!(
-            "<p class=\"muted\" style=\"font-size: 13px; margin: 4px 0;\">Why: {}</p>",
+            "<p class=\"muted\">Why: {}</p>",
             html::escape(&skill.rationale)
         )
     };
@@ -654,17 +654,17 @@ fn skill_panel(encoded_id: &str, skill: &HermesSkill, catalogue: &[serde_json::V
         None => String::new(),
     };
     format!(
-        r#"<div style="border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+        r#"<div>
+            <div class="section-head">
                 <strong>{name}</strong>
                 <span>{badge}</span>
             </div>
-            <p style="margin: 6px 0;">{description}</p>
+            <p>{description}</p>
             {blocked}
             {rationale}
-            <ol style="margin: 6px 0 6px 20px; font-size: 13px;">{steps}</ol>
-            <p class="muted" style="font-size: 12px; margin: 4px 0 8px 0;">{origin}; {usage}.</p>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">{buttons}</div>
+            <ol>{steps}</ol>
+            <p class="muted">{origin}; {usage}.</p>
+            <div class="actions">{buttons}</div>
         </div>"#,
         name = html::escape(&skill.name),
         badge = state_badge(skill.state),
@@ -688,30 +688,30 @@ fn draft_form(encoded_id: &str) -> String {
         .map(|position| {
             format!(
                 r#"<tr>
-                        <td style="padding: 2px;"><input type="text" name="tool" maxlength="128" aria-label="Step {position} tool"></td>
-                        <td style="padding: 2px;"><input type="text" name="arguments" placeholder="{{}}" aria-label="Step {position} arguments"></td>
-                        <td style="padding: 2px;"><input type="text" name="note" maxlength="{max_note}" aria-label="Step {position} note"></td>
+                        <td><input type="text" name="tool" maxlength="128" aria-label="Step {position} tool"></td>
+                        <td><input type="text" name="arguments" placeholder="{{}}" aria-label="Step {position} arguments"></td>
+                        <td><input type="text" name="note" maxlength="{max_note}" aria-label="Step {position} note"></td>
                     </tr>"#,
                 max_note = MAX_SKILL_STEP_NOTE_CHARS,
             )
         })
         .collect();
     format!(
-        r#"<details style="margin-top: 12px;">
-            <summary style="cursor: pointer; font-size: 13px;">Write a procedure for this instance</summary>
-            <p class="muted" style="font-size: 13px; margin: 8px 0;">
+        r#"<details>
+            <summary>Write a procedure for this instance</summary>
+            <p class="muted">
                 A procedure you write lands proposed, exactly like one the agent proposes, and does nothing until you enable it here. Every step must name a tool the agent credential issued for this instance may call and pass an object of arguments that tool accepts. Leave a row empty to skip it.
             </p>
             <form method="post" action="/nodes/{node}/hermes/skills">
-                <label style="display: block; margin-bottom: 6px; font-size: 13px;">Name<br>
-                    <input type="text" name="name" maxlength="{max_name}" required style="width: 100%;"></label>
-                <label style="display: block; margin-bottom: 6px; font-size: 13px;">What it does<br>
-                    <input type="text" name="description" maxlength="{max_description}" required style="width: 100%;"></label>
-                <label style="display: block; margin-bottom: 6px; font-size: 13px;">Why it is worth having (optional)<br>
-                    <input type="text" name="rationale" maxlength="{max_rationale}" style="width: 100%;"></label>
-                <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 8px;">
+                <label class="field">Name<br>
+                    <input type="text" name="name" maxlength="{max_name}" required></label>
+                <label class="field">What it does<br>
+                    <input type="text" name="description" maxlength="{max_description}" required></label>
+                <label class="field">Why it is worth having (optional)<br>
+                    <input type="text" name="rationale" maxlength="{max_rationale}"></label>
+                <table>
                     <thead>
-                        <tr><th style="text-align: left;">Tool</th><th style="text-align: left;">Arguments (JSON object)</th><th style="text-align: left;">Note</th></tr>
+                        <tr><th>Tool</th><th>Arguments (JSON object)</th><th>Note</th></tr>
                     </thead>
                     <tbody>{rows}</tbody>
                 </table>
@@ -788,7 +788,7 @@ fn review_button(
     title: &str,
 ) -> String {
     format!(
-        r#"<form method="post" action="/nodes/{node}/hermes/skills/{skill}/state" style="display: inline;">
+        r#"<form method="post" action="/nodes/{node}/hermes/skills/{skill}/state">
                 <input type="hidden" name="state" value="{value}">
                 <button type="submit" class="btn small {class}" title="{title}">{label}</button>
             </form>"#,

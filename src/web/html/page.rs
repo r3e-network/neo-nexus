@@ -1,5 +1,7 @@
 //! Page shell layout, navigation chrome, header, and breadcrumb rendering.
 
+use std::{fmt::Write, sync::OnceLock};
+
 use crate::web::assets::DensityMode;
 
 use super::primitives::{escape, flash_banner, Flash};
@@ -63,7 +65,24 @@ pub fn layout_with_density(
     body: &str,
     density: DensityMode,
 ) -> String {
-    format!(
+    static SERVICE_MENU: OnceLock<String> = OnceLock::new();
+    let service_menu = SERVICE_MENU.get_or_init(crate::web::nav::service_menu);
+    let nav = crate::web::nav::render(active);
+    let css = crate::web::assets::css();
+    let script = crate::web::assets::SCRIPT;
+    // The fixed shell usually fits in 4 KiB. This is only a reservation,
+    // so escaped titles and long notices can still grow the page.
+    let mut page = String::with_capacity(
+        css.len()
+            + script.len()
+            + 2 * nav.len()
+            + service_menu.len()
+            + body.len()
+            + title.len()
+            + 4096,
+    );
+    write!(
+        page,
         r##"<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -81,7 +100,7 @@ pub fn layout_with_density(
       <span class="aws-brand-name">NeoNexus</span>
     </a>
     <div class="aws-service-menu-wrap">
-      <button type="button" class="btn small" style="background: rgba(255,255,255,0.06); border: 1px solid var(--line); font-size: 11px; padding: 3px 8px; color: #fff; cursor: pointer;">Go to ▾</button>
+      <button type="button" class="btn small">Go to ▾</button>
       <div class="aws-service-menu" role="menu">{service_menu}</div>
     </div>
   </div>
@@ -97,8 +116,8 @@ pub fn layout_with_density(
     </form>
   </div>
   <div class="aws-top-bar-right">
-    <form method="post" action="/logout" style="margin: 0;">
-      <button class="nav-item logout" type="submit" title="Sign out" style="padding: 4px 10px; font-size: 11px;">Sign out</button>
+    <form method="post" action="/logout">
+      <button class="nav-item logout" type="submit" title="Sign out">Sign out</button>
     </form>
   </div>
 </header>
@@ -106,7 +125,7 @@ pub fn layout_with_density(
 <details>
 <summary><span class="brand mobile-brand">NeoNexus</span><span class="menu-label">Menu</span></summary>
 <div class="mobile-nav-menu">
-<nav aria-label="Mobile navigation">{mobile_nav}</nav>
+<nav aria-label="Mobile navigation">{nav}</nav>
 <div class="mobile-utilities"><form method="post" action="/logout"><button class="nav-item logout" type="submit">Sign out</button></form></div>
 </div>
 </details>
@@ -127,13 +146,9 @@ pub fn layout_with_density(
 </body>
 </html>"##,
         title = escape(title),
-        css = crate::web::assets::css(),
-        script = crate::web::assets::SCRIPT,
-        nav = crate::web::nav::render(active),
-        service_menu = crate::web::nav::service_menu(),
-        mobile_nav = crate::web::nav::render(active),
         flash_banner = flash_banner(&flash.into()),
-        body = body,
         density_class = density.body_class(),
     )
+    .expect("writing HTML to a String cannot fail");
+    page
 }

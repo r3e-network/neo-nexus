@@ -1,8 +1,10 @@
 //! The health tab: the four independent facts, and the lifecycle panels.
 
+mod diagnosis;
+
 use crate::{
     agents::HermesAgentAssociation,
-    core::{node::NodeConfig, node_health::NodeChainView},
+    core::{node::NodeConfig, node_health::NodeChainDetail},
     observe::HealthTransition,
     roles::NodeRole,
     signing::SignerKeyRef,
@@ -30,7 +32,9 @@ use crate::{
 pub struct HealthTabFacts<'a> {
     pub role: Option<NodeRole>,
     pub signer: Option<&'a SignerKeyRef>,
-    pub view: Option<&'a NodeChainView>,
+    pub lab_validator: Option<bool>,
+    pub(crate) chain: Option<&'a NodeChainDetail>,
+    pub last_process_change: Option<u64>,
     pub timeline: &'a [HealthTransition],
     pub assoc: &'a HermesAgentAssociation,
     pub restart_hold: Option<&'a (u64, String)>,
@@ -46,7 +50,9 @@ pub fn render_tab_health(
     let HealthTabFacts {
         role,
         signer,
-        view,
+        lab_validator,
+        chain,
+        last_process_change,
         timeline,
         assoc,
         restart_hold,
@@ -54,18 +60,16 @@ pub fn render_tab_health(
         now,
     } = *facts;
     let now_unix = now.max(0) as u64;
-    let verdict = view
-        .map(|view| {
-            if node.status.is_running()
-                && view
-                    .health
-                    .as_ref()
-                    .is_some_and(|h| h.state == crate::observe::HealthState::Stopped)
-            {
-                html::note("The node has started. Waiting for fresh chain health samples.")
-            } else {
-                chain_view::verdict_panel(view, now_unix)
-            }
+    let verdict = chain
+        .map(|detail| {
+            let ttl = crate::web::node_diagnosis::current_verdict(
+                node,
+                detail,
+                now_unix,
+                last_process_change,
+            )
+            .map(|(_, ttl)| ttl);
+            chain_view::recorded_verdict(&detail.view, now_unix, ttl)
         })
         .unwrap_or_else(|| {
             html::notice(
@@ -76,20 +80,17 @@ pub fn render_tab_health(
         });
 
     let requires_signer = role.is_some_and(|role| role.requires_signer());
-    // Read once, and keep the failure distinct: a stored lab profile that no
-    // longer parses says nothing about whether a validator wallet exists, and
-    // "cannot do its job without one" would be an accusation, not a fact.
-    let lab_key = state.engine_state().repository.lab_validator_key(&node.id);
+    // An unreadable lab profile cannot establish that a required key is absent.
     let signer_line = match signer {
         Some(key) => format!(
             "leased to {}/{}",
             html::escape(&key.backend_id),
             html::escape(&key.key_id)
         ),
-        None if requires_signer && matches!(lab_key, Ok(Some(_))) => {
+        None if requires_signer && lab_validator == Some(true) => {
             "Dedicated lab validator wallet".into()
         }
-        None if requires_signer && lab_key.is_err() => {
+        None if requires_signer && lab_validator.is_none() => {
             "could not be read — the stored lab profile is invalid".into()
         }
         None if requires_signer => format!(
@@ -98,12 +99,16 @@ pub fn render_tab_health(
         ),
         None => "none bound; this node signs nothing".to_string(),
     };
-    let agent_line = if assoc.is_alive(now) {
-        "responding to heartbeats".to_string()
-    } else if assoc.enabled {
-        "enrolled, no recent heartbeat".to_string()
+    let agent_line = if !assoc.is_enrolled() {
+        "not enrolled"
+    } else if !assoc.enabled {
+        "enrolled, disabled"
+    } else if assoc.is_alive(now) {
+        "responding to heartbeats"
+    } else if assoc.last_heartbeat_unix.is_some() && assoc.heartbeat_age_seconds(now).is_none() {
+        "invalid heartbeat time. Check the clock."
     } else {
-        "not enrolled".to_string()
+        "enrolled, no recent heartbeat"
     };
 
     let membership = if node.node_type.family() == crate::types::ChainFamily::NeoN3 {
@@ -166,43 +171,44 @@ pub fn render_tab_health(
             // A log that could not be opened says nothing about consensus. The
             // sentence above is a factual claim about dBFT participation, and
             // on a validator during an incident it reads as "not signing".
-            Err(error) => html::note(&format!(
-                "The recent log could not be read ({error}), so this page cannot say whether a dBFT round was found."
-            )),
+            Err(_) => {
+                html::note("The recent log could not be read. The last dBFT round is unknown.")
+            }
         }
     } else {
         String::new()
     };
     let enc_id = html::urlencoding_lite(&node.id);
+    let diagnosis = diagnosis::render(node, chain, now_unix, last_process_change);
+    let assistant = if diagnosis.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<a href="/assistant?node={enc_id}" class="btn small">Open assistant</a>"#)
+    };
     format!(
-        r#"<div style="margin-top: 12px;">
+        r#"<div class="node-health">
+{diagnosis}
+<div class="node-review-links">
+  <a href="/logs?node={enc_id}" class="btn small">Read the log</a>
+  {assistant}
+</div>
 {verdict}
 {membership}
 {witness}
 {dbft}
-<div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 16px;">
-  <div style="padding: 10px 12px; background: var(--bg-subtle); border-radius: 6px; border: 1px solid var(--line);">
-    <div class="muted" style="font-size: 11px; margin-bottom: 4px;">PROCESS</div>
-    <div style="display: flex; align-items: center; gap: 6px;">{process_badge}<span style="font-size: 12px;">{process_line}</span></div>
-  </div>
-  <div style="padding: 10px 12px; background: var(--bg-subtle); border-radius: 6px; border: 1px solid var(--line);">
-    <div class="muted" style="font-size: 11px; margin-bottom: 4px;">SIGNING KEY</div>
-    <div style="font-size: 12px;">{signer_line}</div>
-  </div>
-  <div style="padding: 10px 12px; background: var(--bg-subtle); border-radius: 6px; border: 1px solid var(--line);">
-    <div class="muted" style="font-size: 11px; margin-bottom: 4px;">HERMES AGENT</div>
-    <div style="font-size: 12px;">{agent_line}</div>
-  </div>
-</div>
-<h3 style="margin-top: 20px;">How it got here</h3>
-<p class="muted" style="font-size: 12px; margin-top: 0;">Every change of state, newest first. A quiet timeline means the node has held one state since this workspace started watching it.</p>
+<dl class="grid health-facts">
+  <div><dt>Process</dt><dd>{process_badge} {process_line}</dd></div>
+  <div><dt>Signing key</dt><dd>{signer_line}</dd></div>
+  <div><dt>Hermes agent</dt><dd>{agent_line}</dd></div>
+</dl>
+<h3>How it got here</h3>
+<p class="muted">Recent changes of state, newest first.</p>
 {timeline}
 {quarantine}
 {restart_hold}
-<div style="margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap;">
-  <form method="post" action="/nodes/{enc_id}/smoke" style="display: inline;"><button type="submit" class="btn small primary" title="Run bounded --version/--help probes on the installed binary now; the running instance and its RPC are not tested">Probe the binary</button></form>
-  <form method="post" action="/nodes/{enc_id}/restart" style="display: inline;"><button type="submit" class="btn small">Restart</button></form>
-  <a href="/logs?node={enc_id}" class="btn small">Read the log</a>
+<div class="actions">
+  <form method="post" action="/nodes/{enc_id}/smoke"><button type="submit" class="btn small primary" title="Run bounded --version/--help probes on the installed binary now; the running instance and its RPC are not tested">Probe the binary</button></form>
+  <form method="post" action="/nodes/{enc_id}/restart"><button type="submit" class="btn small">Restart</button></form>
 </div>
 </div>"#,
         quarantine = quarantine_panel(node, quarantine),
@@ -230,14 +236,14 @@ fn quarantine_panel(
     };
     let enc_id = html::urlencoding_lite(&node.id);
     format!(
-        r#"<div class="notice warn" style="margin-top: 16px;">
+        r#"<div class="notice warn">
   <strong>This node was restored from a backup and cannot start yet.</strong>
   Its launch command was deliberately not trusted: a backup names a path on
   whatever host produced it, and running that here without a decision would let
   an archive choose what this machine executes. This is what the backup
   recorded — check it, then save it on the edit page to accept it.
-  <div class="mono" style="margin-top: 8px; font-size: 12px;">{binary}{args}</div>
-  <div style="margin-top: 8px;"><a class="btn small primary" href="/nodes/{enc_id}/edit">Review and accept it</a></div>
+  <div class="mono">{binary}{args}</div>
+  <div><a class="btn small primary" href="/nodes/{enc_id}/edit">Review and accept it</a></div>
 </div>"#,
         binary = html::escape(&held.binary_path.display().to_string()),
         args = if held.args.is_empty() {
@@ -258,11 +264,11 @@ fn restart_hold_panel(node: &NodeConfig, held: Option<&(u64, String)>) -> String
     let enc_id = html::urlencoding_lite(&node.id);
     match held {
         Some((at, reason)) => format!(
-            r#"<div class="notice warn" style="margin-top: 16px;">
+            r#"<div class="notice warn">
   <strong>Automatic restart is held for this node.</strong>
   If it exits, NeoNexus will mark it stopped and leave it alone. The rest of the fleet is
   unaffected. Held {when}{because}.
-  <form method="post" action="/nodes/{enc_id}/restart-hold" style="margin-top: 8px;"><input type="hidden" name="hold" value="no"><button type="submit" class="btn small">Let the watchdog manage it again</button>{pending}</form>
+  <form method="post" action="/nodes/{enc_id}/restart-hold"><input type="hidden" name="hold" value="no"><button type="submit" class="btn small">Let the watchdog manage it again</button>{pending}</form>
 </div>"#,
             when = html::escape(&crate::web::time::relative(
                 *at,
@@ -279,8 +285,8 @@ fn restart_hold_panel(node: &NodeConfig, held: Option<&(u64, String)>) -> String
         // state it found, so a double click or a stale tab undid the change
         // the operator had just made — under a success banner.
         None => format!(
-            r#"<div style="margin-top: 16px;">
-  <form method="post" action="/nodes/{enc_id}/restart-hold" style="display: inline;"><input type="hidden" name="hold" value="yes"><button type="submit" class="btn small" title="Stop the watchdog relaunching this node while you work on it. The rest of the fleet keeps its policy.">Hold automatic restart for this node</button>{pending}</form>
+            r#"<div>
+  <form method="post" action="/nodes/{enc_id}/restart-hold"><input type="hidden" name="hold" value="yes"><button type="submit" class="btn small" title="Stop the watchdog relaunching this node while you work on it. The rest of the fleet keeps its policy.">Hold automatic restart for this node</button>{pending}</form>
 </div>"#,
             pending = html::pending_marker("Updating…"),
         ),

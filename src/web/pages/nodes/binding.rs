@@ -175,7 +175,12 @@ fn unreadable_binding(subject: &str, error: &anyhow::Error) -> String {
     )
 }
 
-pub fn wallet_binding(state: &WebState, node: &NodeConfig, selected: Option<&str>) -> String {
+pub fn wallet_binding(
+    state: &WebState,
+    node: &NodeConfig,
+    selected: Option<&str>,
+    fleet: &[NodeConfig],
+) -> String {
     if node.node_type.family() == crate::types::ChainFamily::NeoX && selected.is_none() {
         return html::note(
             "NEP-6 profiles are for Neo N3. Configure Neo X custody using the signer settings.",
@@ -206,11 +211,7 @@ pub fn wallet_binding(state: &WebState, node: &NodeConfig, selected: Option<&str
         Ok(bindings) => bindings,
         Err(error) => return unreadable_binding("Which instances hold a wallet profile", &error),
     };
-    let fleet = match state.workspace.list_nodes() {
-        Ok(nodes) => nodes,
-        Err(error) => return unreadable_binding("The instance list", &error),
-    };
-    let name_of = crate::web::fleet::instance_namer(&fleet);
+    let name_of = crate::web::fleet::instance_namer(fleet);
     let options = std::iter::once(r#"<option value="">No wallet bound</option>"#.to_string())
         .chain(profiles.iter().map(|profile| {
             let is_selected = selected == Some(profile.id.as_str());
@@ -238,7 +239,7 @@ pub fn wallet_binding(state: &WebState, node: &NodeConfig, selected: Option<&str
         }))
         .collect::<String>();
     let empty_hint = if profiles.is_empty() {
-        r#"<div class="muted" style="font-size:12px; margin-bottom:8px;">No validated wallet profiles yet. Import one on <a href="/wallets">Wallets</a>.</div>"#
+        r#"<div class="muted">No validated wallet profiles yet. Import one on <a href="/wallets">Wallets</a>.</div>"#
     } else {
         ""
     };
@@ -258,6 +259,7 @@ pub fn signer_binding(
     state: &WebState,
     node: &NodeConfig,
     selected: Option<&SignerKeyRef>,
+    fleet: &[NodeConfig],
 ) -> String {
     let profiles = state.custody().profiles();
     let selected_backend = selected.map(|key| key.backend_id.as_str()).unwrap_or("");
@@ -296,11 +298,7 @@ pub fn signer_binding(
         Ok(leases) => leases,
         Err(error) => return unreadable_binding("Which instances hold a signer key", &error),
     };
-    let fleet = match state.workspace.list_nodes() {
-        Ok(nodes) => nodes,
-        Err(error) => return unreadable_binding("The instance list", &error),
-    };
-    let name_of = crate::web::fleet::instance_namer(&fleet);
+    let name_of = crate::web::fleet::instance_namer(fleet);
     let registry = state.custody().registry();
     let sole_keys = registry.sole_key_ids();
     let effective_key = if selected_key.is_empty() {
@@ -377,9 +375,9 @@ pub fn signer_binding(
     // no form, no link, no named mechanism. It now names the setting that
     // declares backends and links the page that manages the registry document.
     let availability = if profiles.is_empty() {
-        r#"<div class="notice warn" style="margin-bottom: 16px;">
+        r#"<div class="notice warn">
 <strong>No signer backend is available.</strong>
-<p class="muted" style="margin: 6px 0 0 0;">NeoNexus reads signer backends from its own process environment or a registry document declared by <code>NEONEXUS_SIGNER_PROFILES_FILE</code> when it starts. Open <a href="/signer/backends">Signer profiles</a> to add a profile to that document and reload it without a restart, or see the loaded backends on <a href="/signer">Security &amp; Signer</a>. This node can be bound to one below.</p>
+<p class="muted">NeoNexus reads signer backends from its own process environment or a registry document declared by <code>NEONEXUS_SIGNER_PROFILES_FILE</code> when it starts. Open <a href="/signer/backends">Signer profiles</a> to add a profile to that document and reload it without a restart, or see the loaded backends on <a href="/signer">Security &amp; Signer</a>. This node can be bound to one below.</p>
 </div>"#
             .to_string()
     } else {
@@ -389,9 +387,9 @@ pub fn signer_binding(
         r#"<h2>Node signer</h2>
 {current}
 {availability}
-<div class="notice" style="border-left: 3px solid #2ec274; background: rgba(46, 194, 116, 0.08); margin-bottom: 16px; padding: 12px;">
+<div class="notice success">
     <strong>🔒 Signer Key Isolation Boundary</strong>
-    <div class="help" style="margin-top: 4px;">Signer identities are leased exclusively to exactly one node instance. Cross-node key usage, usurpation, and concurrent consensus signing are strictly blocked.</div>
+    <div class="help">Signer identities are leased exclusively to exactly one node instance. Cross-node key usage, usurpation, and concurrent consensus signing are strictly blocked.</div>
 </div>
 <form method="post" action="/nodes/{id}/signer"><div class="panel"><div class="grid">
 <label class="field" for="node-signer-backend"><span>Signer backend</span><select id="node-signer-backend" name="backend_id">{options}</select><span class="help">Exactly one local wallet, local signer, or NeoOS signer profile. Unavailable/locked profiles are disabled, and profiles marked signing identity missing cannot sign until configured.</span></label>

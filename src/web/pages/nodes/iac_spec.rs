@@ -146,56 +146,56 @@ pub fn iac_spec_card(
     let enc_id = html::urlencoding_lite(&node.id);
 
     format!(
-        r#"<div class="panel" style="margin-top: 16px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 8px;">
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    <h3 style="margin: 0;">Launch Template &amp; IaC Export</h3>
+        r#"<div class="panel">
+            <div class="section-head">
+                <div class="actions">
+                    <h3>Launch Template &amp; IaC Export</h3>
                 </div>
             </div>
-            <p class="muted" style="font-size: 13px; margin-bottom: 12px;">
+            <p class="muted">
                 Starter manifests generated from this node's stored configuration. The container image reference uses the reserved example.invalid domain as a placeholder for an image you build and publish, and none of these files has been applied to a target: review every file before use.
             </p>
-            <div style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
-                <a href="/api/nodes/{id}/iac?format=cloudformation" download="node-{safe_name}-cfn.yaml" class="btn small" style="text-decoration:none;">📥 Download CloudFormation</a>
-                <a href="/api/nodes/{id}/iac?format=terraform" download="node-{safe_name}.tf" class="btn small" style="text-decoration:none;">📥 Download Terraform</a>
-                <a href="/api/nodes/{id}/iac?format=k8s" download="node-{safe_name}-k8s.yaml" class="btn small" style="text-decoration:none;">📥 Download K8s YAML</a>
-                <a href="/api/nodes/{id}/iac?format=docker" download="node-{safe_name}-docker.sh" class="btn small" style="text-decoration:none;">📥 Download Docker Script</a>
-                <a href="/api/nodes/{id}/iac?format=json" download="node-{safe_name}-spec.json" class="btn small" style="text-decoration:none;">📥 Download JSON Spec</a>
+            <div class="actions">
+                <a href="/api/nodes/{id}/iac?format=cloudformation" download="node-{safe_name}-cfn.yaml" class="btn small">📥 Download CloudFormation</a>
+                <a href="/api/nodes/{id}/iac?format=terraform" download="node-{safe_name}.tf" class="btn small">📥 Download Terraform</a>
+                <a href="/api/nodes/{id}/iac?format=k8s" download="node-{safe_name}-k8s.yaml" class="btn small">📥 Download K8s YAML</a>
+                <a href="/api/nodes/{id}/iac?format=docker" download="node-{safe_name}-docker.sh" class="btn small">📥 Download Docker Script</a>
+                <a href="/api/nodes/{id}/iac?format=json" download="node-{safe_name}-spec.json" class="btn small">📥 Download JSON Spec</a>
             </div>
-            <details class="panel" style="background: rgba(0,0,0,0.2); margin-bottom: 10px;">
-                <summary style="cursor: pointer; font-weight: 500;">CloudFormation template (YAML)</summary>
-                <div style="margin-top: 8px; display: flex; justify-content: flex-end; margin-bottom: 4px;">
+            <details class="panel">
+                <summary>CloudFormation template (YAML)</summary>
+                <div class="row-actions">
                     <button type="button" class="btn small" data-copy-target="iac-cfn-code">📋 Copy CloudFormation</button>
                 </div>
-                <pre style="max-height: 240px; overflow-y: auto;"><code id="iac-cfn-code">{cfn_yaml}</code></pre>
+                <pre class="template-preview"><code id="iac-cfn-code">{cfn_yaml}</code></pre>
             </details>
-            <details class="panel" style="background: rgba(0,0,0,0.2); margin-bottom: 10px;">
-                <summary style="cursor: pointer; font-weight: 500;">🏗️ Terraform HCL Specification (main.tf)</summary>
-                <div style="margin-top: 8px; display: flex; justify-content: flex-end; margin-bottom: 4px;">
+            <details class="panel">
+                <summary>🏗️ Terraform HCL Specification (main.tf)</summary>
+                <div class="row-actions">
                     <button type="button" class="btn small" data-copy-target="iac-tf-code">📋 Copy Terraform</button>
                 </div>
-                <pre style="max-height: 240px; overflow-y: auto;"><code id="iac-tf-code">{tf_hcl}</code></pre>
+                <pre class="template-preview"><code id="iac-tf-code">{tf_hcl}</code></pre>
             </details>
-            <details class="panel" style="background: rgba(0,0,0,0.2); margin-bottom: 10px;">
-                <summary style="cursor: pointer; font-weight: 500;">☸️ Kubernetes Pod template (YAML)</summary>
-                <div style="margin-top: 8px; display: flex; justify-content: flex-end; margin-bottom: 4px;">
+            <details class="panel">
+                <summary>☸️ Kubernetes Pod template (YAML)</summary>
+                <div class="row-actions">
                     <button type="button" class="btn small" data-copy-target="iac-k8s-code">📋 Copy K8s YAML</button>
                 </div>
-                <pre style="max-height: 240px; overflow-y: auto;"><code id="iac-k8s-code">{k8s_yaml}</code></pre>
+                <pre class="template-preview"><code id="iac-k8s-code">{k8s_yaml}</code></pre>
             </details>
-            <details class="panel" style="background: rgba(0,0,0,0.2); margin-bottom: 10px;">
-                <summary style="cursor: pointer; font-weight: 500;">🐳 Docker container command</summary>
-                <div style="margin-top: 8px; display: flex; justify-content: flex-end; margin-bottom: 4px;">
+            <details class="panel">
+                <summary>🐳 Docker container command</summary>
+                <div class="row-actions">
                     <button type="button" class="btn small" data-copy-target="iac-docker-code">📋 Copy Docker</button>
                 </div>
-                <pre style="max-height: 180px; overflow-y: auto;"><code id="iac-docker-code">{docker_cmd}</code></pre>
+                <pre class="template-preview"><code id="iac-docker-code">{docker_cmd}</code></pre>
             </details>
-            <details class="panel" style="background: rgba(0,0,0,0.2); margin-bottom: 10px;">
-                <summary style="cursor: pointer; font-weight: 500;">📄 JSON node specification</summary>
-                <div style="margin-top: 8px; display: flex; justify-content: flex-end; margin-bottom: 4px;">
+            <details class="panel">
+                <summary>📄 JSON node specification</summary>
+                <div class="row-actions">
                     <button type="button" class="btn small" data-copy-target="iac-json-code">📋 Copy JSON</button>
                 </div>
-                <pre style="max-height: 240px; overflow-y: auto;"><code id="iac-json-code">{json_spec}</code></pre>
+                <pre class="template-preview"><code id="iac-json-code">{json_spec}</code></pre>
             </details>
         </div>"#,
         id = enc_id,

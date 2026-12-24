@@ -801,7 +801,8 @@ fn node_and_fleet_iac_api_serves_cloud_manifests() {
     // The test pinned the defect in place, so it is replaced rather than
     // deleted: the tab must now carry a real verdict, or say plainly that this
     // node has not been judged.
-    assert!(detail_html.contains(">Health</button>"));
+    assert!(detail_html.contains(">Health</a>"));
+    assert!(detail_html.contains(&format!(r#"href="/nodes/{node_id}?tab=tab-status""#)));
     assert!(
         detail_html.contains("has not been judged yet") || detail_html.contains("data-node-health"),
         "the health tab must carry a verdict or say there is none yet"
@@ -864,7 +865,7 @@ fn node_and_fleet_iac_api_serves_cloud_manifests() {
     // are the node's two genuinely independent axes.
     assert!(list_html.contains(">Process</th>"));
     assert!(list_html.contains(">Chain health</th>"));
-    assert!(list_html.contains(">Height</th>"));
+    assert!(list_html.contains(">Block index</th>"));
     assert!(
         !list_html.contains("nexus-az-1a"),
         "no surface may invent an availability zone again"
@@ -22762,7 +22763,7 @@ fn an_invalid_log_lines_filter_is_reported_and_refused_on_download() {
     .into_string()
     .expect("logs page");
     assert!(
-        page.contains("max lines value &#39;abc&#39; is not a whole number"),
+        page.contains("max lines value is not a whole number. Showing the last 200 lines instead."),
         "a non-numeric line limit must be reported: {page}"
     );
     let overflow = get_page(
@@ -22773,11 +22774,11 @@ fn an_invalid_log_lines_filter_is_reported_and_refused_on_download() {
     .into_string()
     .expect("logs page");
     assert!(
-        overflow.contains("max lines value &#39;0&#39; is outside 1 to 2000"),
+        overflow.contains("max lines value is outside 1 to 2000"),
         "an out-of-range line limit must be reported: {overflow}"
     );
     assert!(
-        overflow.contains("showing 1 line(s) instead"),
+        overflow.contains("Showing 1 line instead."),
         "the warning names what is shown instead: {overflow}"
     );
     for lines in ["abc", "0", "999999"] {
