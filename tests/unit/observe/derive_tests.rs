@@ -36,8 +36,8 @@ fn time_since_the_height_last_moved_is_measured_from_the_change() {
     let derived = derive(&history, &ReferenceHead::SelfOnly, NOW);
     assert_eq!(
         derived.height_unchanged_seconds,
-        Some(180),
-        "the change is no earlier than the newest sample that predates it"
+        Some(120),
+        "the current count was first observed at T-120"
     );
 }
 
@@ -114,6 +114,80 @@ fn a_height_that_went_backwards_is_reported_and_suppresses_the_rate() {
         derived.blocks_per_minute, None,
         "a regression must not be reported as a negative block rate"
     );
+}
+
+fn monitored(count: u64, age: u64) -> NodeSample {
+    let mut sample = at(count, NOW - age);
+    sample.observed_magic = Observation::Unknown(NotSampled::NotRecorded);
+    sample
+}
+
+#[test]
+fn overlapping_drops_use_the_unrecovered_peak_but_rate_uses_only_the_latest_climb() {
+    // In time order: 9 → 3 → 7 → 4 → 5 → 6. The measured trend starts at 4.
+    let mut history = [
+        monitored(6, 0),
+        monitored(5, 15),
+        monitored(4, 30),
+        monitored(7, 45),
+        monitored(3, 60),
+        monitored(9, 75),
+    ];
+    let read = |s: &[NodeSample], seconds| {
+        derive_with_rollback_window(s, &ReferenceHead::SelfOnly, NOW, Some(seconds))
+    };
+    let latest = read(&history, 75);
+    assert_eq!(latest.height_regressed, Some((9, 6)));
+    assert_eq!(latest.blocks_per_minute, Some(4.0));
+    assert!(latest.height_advanced_in_window);
+    assert_eq!(latest.height_unchanged_seconds, Some(0));
+    assert_eq!(read(&history, 74).height_regressed, Some((7, 6)));
+    assert_eq!(read(&history, 44).height_regressed, None);
+    for count in [7, 8, 9, 10] {
+        history[0] = monitored(count, 0);
+        assert_eq!(
+            read(&history, 75).height_regressed,
+            (count < 9).then_some((9, count))
+        );
+    }
+    // Direct readers without a configured lifetime keep their adjacent-count contract.
+    assert_eq!(
+        derive(&history[1..], &ReferenceHead::SelfOnly, NOW).height_regressed,
+        None
+    );
+}
+
+#[test]
+fn a_monitored_drop_never_bridges_invalid_or_unrelated_evidence() {
+    let read = |s: &[NodeSample]| {
+        derive_with_rollback_window(s, &ReferenceHead::SelfOnly, NOW, Some(90)).height_regressed
+    };
+    let known = |magic: u64| {
+        Observation::Known(
+            magic,
+            Evidence::recorded("getversion", "network", magic.to_string(), "", NOW),
+        )
+    };
+    let mut history = [monitored(2, 0), monitored(1, 30), monitored(3, 90)];
+    history[0].observed_magic = known(10);
+    history[2].observed_magic = known(10);
+    assert_eq!(read(&history), Some((3, 2)));
+    for case in 0..9 {
+        let mut broken = history.clone();
+        match case {
+            0 => broken[1].block_height = Observation::Unknown(NotSampled::NotRecorded),
+            1 => broken[1].head_ok = false,
+            2 => broken[1].node_id = "other".into(),
+            3 => broken[1].endpoint = "other".into(),
+            4 => broken[1].observed_magic = known(11),
+            5 => broken[1].observed_magic = Observation::Unanswerable("identity unavailable"),
+            6 => broken[1].sampled_at_unix = NOW - 95,
+            7 => broken[0].sampled_at_unix = NOW + 1,
+            _ => broken[2].sampled_at_unix -= 1,
+        }
+        assert_eq!(read(&broken), None, "case {case}");
+    }
+    assert_eq!(read(&[monitored(1, 0), monitored(3, 91)]), None);
 }
 
 #[test]
@@ -222,6 +296,53 @@ fn a_single_block_of_progress_counts_as_advancing() {
 
     let never_read = [NodeSample::not_observable("node-1", NOW)];
     assert!(!derive(&never_read, &ReferenceHead::SelfOnly, NOW).height_advanced_in_window);
+}
+
+#[test]
+fn sparse_head_time_stops_at_a_missing_or_rolled_back_count_only() {
+    use crate::observe::NotSampled;
+    let sparse = |height, time| {
+        let mut sample = at(height, time);
+        sample.head_block_time_unix = Observation::Unknown(NotSampled::NotRecorded);
+        sample.observed_magic = Observation::Unknown(NotSampled::NotRecorded);
+        sample.peers_connected = Observation::Unknown(NotSampled::NotRecorded);
+        sample
+    };
+    let mut old = with_block_time(at(2, NOW - 60), NOW - 430);
+    old.observed_magic = Observation::Known(
+        42,
+        Evidence::recorded("getversion", "network", "42", "", NOW - 60),
+    );
+    old.peers_connected = Observation::Known(
+        4,
+        Evidence::recorded("getconnectioncount", "result", "4", "", NOW - 60),
+    );
+    let mut missing = sparse(1, NOW - 30);
+    missing.block_height = Observation::Unknown(NotSampled::NotRecorded);
+    for middle in [missing.clone(), sparse(1, NOW - 30)] {
+        for history in [
+            vec![middle.clone(), old.clone()],
+            vec![sparse(3, NOW), middle.clone(), old.clone()],
+        ] {
+            let d = derive(&history, &ReferenceHead::SelfOnly, NOW);
+            assert_eq!(d.chain_lag_seconds, None);
+            assert_eq!(d.observed_magic, Some(42));
+            assert_eq!(d.peers_connected, Some(4));
+        }
+        // A fresh direct reading, including Neo X's latest, needs no fallback.
+        let history = [with_block_time(middle, NOW - 10), old.clone()];
+        assert_eq!(
+            derive(&history, &ReferenceHead::SelfOnly, NOW).chain_lag_seconds,
+            Some(10)
+        );
+    }
+    for height in [2, 3] {
+        let history = [sparse(height, NOW), old.clone()];
+        assert_eq!(
+            derive(&history, &ReferenceHead::SelfOnly, NOW).chain_lag_seconds,
+            Some(430)
+        );
+    }
 }
 
 #[test]

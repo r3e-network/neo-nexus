@@ -11,6 +11,7 @@ fn quantities_are_hex_and_anything_else_is_unreadable() {
     assert_eq!(hex_quantity(&json!(1_846_077u64)), None);
     assert_eq!(hex_quantity(&json!("1846077")), None);
     assert_eq!(hex_quantity(&json!(null)), None);
+    assert_eq!(hex_quantity(&json!("0x+b")), None);
 }
 
 /// `eth_blockNumber` is a height; Neo N3's `getblockcount` is a count. Both are

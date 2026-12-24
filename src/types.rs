@@ -11,6 +11,7 @@ mod storage;
 
 pub use chain_family::ChainFamily;
 pub use network::Network;
+pub(crate) use node::NodeChoice;
 pub use node::{node_workspace_path, validate_node_id, NewNode, NodeConfig};
 pub use node_inventory::{filter_nodes, NodeInventoryFilter};
 pub use node_labels::{NodeLabels, MAX_NODE_LABEL_CHARS, MAX_NODE_TAGS, MAX_NODE_TAG_CHARS};

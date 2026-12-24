@@ -3,7 +3,9 @@ mod endpoint;
 mod methods;
 mod summary;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use anyhow::Context;
 
 use crate::types::{ChainFamily, NodeConfig};
 
@@ -35,26 +37,59 @@ pub fn probe_rpc_endpoint_for(
     endpoint: &str,
     timeout: Duration,
 ) -> RpcHealthReport {
+    probe_while(family, endpoint, timeout, &|| true)
+}
+
+/// The two independent methods share a single wall-clock budget. A fast
+/// failure still leaves the other method a chance to give a useful answer.
+pub(crate) fn probe_while(
+    family: ChainFamily,
+    endpoint: &str,
+    timeout: Duration,
+    current: &dyn Fn() -> bool,
+) -> RpcHealthReport {
+    let start = Instant::now();
     let methods = probe_methods(family);
     let normalized_endpoint = normalize_endpoint(endpoint);
     let agent = ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout_connect(timeout)
-        .timeout_read(timeout)
-        .timeout_write(timeout)
+        .timeout(timeout)
         .build();
 
-    let version_health = call_method(&agent, &normalized_endpoint, methods.version);
-    let block_health = call_method(&agent, &normalized_endpoint, methods.height);
-
-    let version = version_health.as_ref().ok().and_then(summarize_version);
-    let block_count = block_health
-        .as_ref()
-        .ok()
-        .and_then(|value| methods.block_count(value));
+    let mut limited = false;
+    let mut call = |method| {
+        anyhow::ensure!(!limited, "skipped after HTTP backpressure");
+        let remaining = timeout.saturating_sub(start.elapsed());
+        anyhow::ensure!(!remaining.is_zero(), "probe deadline reached");
+        let reply = call_method(
+            &agent,
+            &normalized_endpoint,
+            method,
+            remaining,
+            &mut limited,
+        )?;
+        anyhow::ensure!(start.elapsed() < timeout, "probe deadline reached");
+        Ok(reply)
+    };
+    let version = call(methods.version).and_then(|value| summarize_version(family, &value));
+    let block_count = if current() {
+        call(methods.height)
+            .and_then(|value| methods.block_count(&value).context("invalid block count"))
+    } else {
+        Err(anyhow::anyhow!("probe cancelled"))
+    };
 
     let methods = vec![
-        method_health(methods.version, &version_health),
-        method_health(methods.height, &block_health),
+        method_health(methods.version, &version, |label| {
+            label
+                .as_deref()
+                .unwrap_or("version response received")
+                .to_owned()
+        }),
+        method_health(methods.height, &block_count, |count| {
+            format!("block count {count}")
+        }),
     ];
     let ok_count = methods.iter().filter(|method| method.ok).count();
     let status = match ok_count {
@@ -66,8 +101,8 @@ pub fn probe_rpc_endpoint_for(
     RpcHealthReport {
         endpoint: normalized_endpoint,
         status,
-        version,
-        block_count,
+        version: version.ok().flatten(),
+        block_count: block_count.ok(),
         methods,
     }
 }

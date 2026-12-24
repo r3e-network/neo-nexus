@@ -35,6 +35,21 @@ pub struct NodeConfig {
     pub pid: Option<u32>,
 }
 
+/// Only the fields used by workspace selectors and process-bound read history.
+/// A choice cannot substitute for the full configuration in an operation.
+pub(crate) struct NodeChoice {
+    pub id: String,
+    pub last_process_event: Option<i64>,
+    pub lab_magic: Option<u32>,
+    pub name: String,
+    pub node_type: NodeType,
+    pub network: Network,
+    pub runtime_version: String,
+    pub rpc_port: u16,
+    pub status: NodeStatus,
+    pub pid: Option<u32>,
+}
+
 /// Validate the stable identifier used as both a database key and a workspace
 /// directory component.
 ///

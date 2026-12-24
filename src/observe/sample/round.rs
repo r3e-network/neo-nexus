@@ -60,6 +60,17 @@ pub struct NodeSample {
 }
 
 impl NodeSample {
+    /// A Neo X sync target comes from eth_syncing and may already have been
+    /// passed. Only a local header count must cover every committed block.
+    pub(crate) fn headers_trail_blocks(&self) -> bool {
+        !self.syncing.is_known()
+            && self
+                .header_height
+                .value()
+                .zip(self.block_height.value())
+                .is_some_and(|(headers, blocks)| headers < blocks)
+    }
+
     /// A round in which nothing was asked, for a node that cannot be.
     ///
     /// Used where `rpc_port == 0`: there is no endpoint to call, and the
@@ -120,6 +131,31 @@ impl NodeSample {
     }
 }
 
+/// Derive progress from exact measurements only. Keep the stored counts,
+/// peers and identity intact. An unanswerable time is a barrier to carrying
+/// the previous block's age across this round, even for old database rows.
+pub(crate) fn measurement_history(
+    client: crate::types::NodeType,
+    history: &[NodeSample],
+) -> std::borrow::Cow<'_, [NodeSample]> {
+    use super::neo_n3::{saturated_count, SATURATED_BLOCK, SATURATED_HEADER};
+
+    let mut measured = std::borrow::Cow::Borrowed(history);
+    if client == crate::types::NodeType::NeoRs {
+        for (i, sample) in history.iter().enumerate() {
+            if saturated_count(client, sample.block_height.value()) {
+                let row = &mut measured.to_mut()[i];
+                row.block_height = Observation::Unanswerable(SATURATED_BLOCK);
+                row.head_block_time_unix = Observation::Unanswerable(SATURATED_BLOCK);
+            }
+            if saturated_count(client, sample.header_height.value()) {
+                measured.to_mut()[i].header_height = Observation::Unanswerable(SATURATED_HEADER);
+            }
+        }
+    }
+    measured
+}
+
 /// Walk `history` (newest-first) on the current endpoint and return the newest
 /// measured value for a sparse-cadence observation, continuing past rounds where
 /// the class was not due (`NotRecorded` / `NeverSampled`) or the whole node
@@ -144,11 +180,31 @@ pub(crate) fn carry_forward<'a, T>(
     None
 }
 
-pub(crate) fn latest_chain_key(
-    history: &[NodeSample],
-    family: crate::types::ChainFamily,
-) -> Option<String> {
-    carry_forward(history, |sample| &sample.observed_magic).map(|magic| format!("{family}:{magic}"))
+/// The newest actual identity reading on one uninterrupted RPC source.
+/// Identity is sampled less often than height. A failed observation, changed
+/// endpoint, different node or reversed clock ends the usable history.
+pub(crate) fn latest_identity(history: &[NodeSample]) -> Option<(u64, u64)> {
+    let head = history.first()?;
+    if head.endpoint.is_empty() {
+        return None;
+    }
+    let mut newest = head.sampled_at_unix;
+    for sample in history {
+        if !sample.head_ok
+            || sample.node_id != head.node_id
+            || sample.endpoint != head.endpoint
+            || sample.sampled_at_unix > newest
+        {
+            return None;
+        }
+        match sample.observed_magic {
+            Observation::Known(magic, _) => return Some((magic, sample.sampled_at_unix)),
+            Observation::Unknown(NotSampled::NotRecorded | NotSampled::NeverSampled) => {}
+            _ => return None,
+        }
+        newest = sample.sampled_at_unix;
+    }
+    None
 }
 
 /// One sampling pass over the fleet.

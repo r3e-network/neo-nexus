@@ -24,7 +24,38 @@ use std::{
 };
 
 use super::sample::SampleClass;
-use crate::types::NodeConfig;
+use crate::types::{Network, NodeConfig, NodeType};
+
+/// A reused id and port can point at a new client or chain.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Instance {
+    pid: Option<u32>,
+    port: u16,
+    client: NodeType,
+    network: Network,
+}
+
+impl From<&NodeConfig> for Instance {
+    fn from(node: &NodeConfig) -> Self {
+        Self {
+            pid: node.pid,
+            port: node.rpc_port,
+            client: node.node_type,
+            network: node.network,
+        }
+    }
+}
+
+impl From<&crate::types::NodeChoice> for Instance {
+    fn from(node: &crate::types::NodeChoice) -> Self {
+        Self {
+            pid: node.pid,
+            port: node.rpc_port,
+            client: node.node_type,
+            network: node.network,
+        }
+    }
+}
 
 /// How the fleet is sampled.
 ///
@@ -73,13 +104,20 @@ pub struct DueWork {
     pub classes: Vec<SampleClass>,
 }
 
+/// Only failures and explicit server waits need entries. A healthy fleet
+/// can admit comparison work without looking up every instance and class.
+#[derive(Default)]
+struct Backoff {
+    failures: u32,
+    retry_after: Duration,
+}
+
 /// Remembers what has been asked and when, so the next pass can decide.
 #[derive(Default)]
 pub struct Scheduler {
     last_run: BTreeMap<String, BTreeMap<SampleClass, Instant>>,
-    instances: BTreeMap<String, (Option<u32>, u16)>,
-    /// Consecutive liveness failures, which drive the backoff.
-    failures: BTreeMap<String, u32>,
+    instances: BTreeMap<String, Instance>,
+    backoffs: BTreeMap<String, Backoff>,
 }
 
 impl Scheduler {
@@ -90,6 +128,26 @@ impl Scheduler {
     pub fn due(
         &self,
         nodes: &[NodeConfig],
+        now: Instant,
+        policy: &ObservationPolicy,
+    ) -> Vec<DueWork> {
+        self.due_for(nodes.iter(), now, policy)
+    }
+
+    /// Plan under the short inventory snapshot. This step does no I/O and
+    /// records no attempted calls. The database is released before probing.
+    pub(crate) fn plan_pass<'a>(
+        &mut self,
+        nodes: impl Iterator<Item = &'a NodeConfig> + Clone,
+        policy: &ObservationPolicy,
+    ) -> Vec<DueWork> {
+        self.sync_instances(nodes.clone());
+        self.due_for(nodes, Instant::now(), policy)
+    }
+
+    fn due_for<'a>(
+        &self,
+        nodes: impl Iterator<Item = &'a NodeConfig>,
         now: Instant,
         policy: &ObservationPolicy,
     ) -> Vec<DueWork> {
@@ -146,16 +204,22 @@ impl Scheduler {
         backoff: u32,
         policy: &ObservationPolicy,
     ) -> bool {
-        let period = (class.default_period() * backoff).max(policy.min_period);
-        self.last_run
-            .get(node_id)
-            .and_then(|row| row.get(&class))
+        let Some(run) = self.last_run.get(node_id) else {
+            return true;
+        };
+        let mut period = (class.default_period() * backoff).max(policy.min_period);
+        if class.is_liveness() {
+            if let Some(delay) = self.backoffs.get(node_id) {
+                period = period.max(delay.retry_after);
+            }
+        }
+        run.get(&class)
             .is_none_or(|last| now.duration_since(*last) >= period)
     }
 
     /// The current interval multiplier for a node.
     fn backoff_for(&self, node_id: &str) -> u32 {
-        match self.failures.get(node_id).copied().unwrap_or(0) {
+        match self.consecutive_failures(node_id) {
             0 => 1,
             failures => (1u32 << failures.min(3)).min(MAX_BACKOFF),
         }
@@ -167,6 +231,17 @@ impl Scheduler {
     /// down: a node that has come back should be watched closely again
     /// immediately, and the cost of being wrong is one extra request.
     pub fn record(&mut self, node_id: &str, classes: &[SampleClass], now: Instant, head_ok: bool) {
+        self.record_with_delay(node_id, classes, now, head_ok, Duration::ZERO);
+    }
+
+    pub(super) fn record_with_delay(
+        &mut self,
+        node_id: &str,
+        classes: &[SampleClass],
+        now: Instant,
+        head_ok: bool,
+        retry_after: Duration,
+    ) {
         let row = self.last_run.entry(node_id.to_owned()).or_default();
         if !head_ok && classes.contains(&SampleClass::Head) {
             // The sampler aborts after a failed head. Recheck identity and
@@ -181,20 +256,44 @@ impl Scheduler {
         if !classes.iter().any(|class| class.is_liveness()) {
             return;
         }
-        if head_ok {
-            self.failures.remove(node_id);
-        } else {
-            let failures = self.failures.entry(node_id.to_string()).or_insert(0);
-            *failures = failures.saturating_add(1);
+        // Delay only this source, anchored to the monotonic head attempt.
+        // The server can extend local pacing by up to five minutes.
+        if head_ok && retry_after.is_zero() {
+            self.backoffs.remove(node_id);
+            return;
         }
+        let backoff = self.backoffs.entry(node_id.to_owned()).or_default();
+        backoff.retry_after = retry_after.min(Duration::from_secs(300));
+        backoff.failures = if head_ok {
+            0
+        } else {
+            backoff.failures.saturating_add(1)
+        };
     }
 
     /// A transient getversion / eth_chainId failure must not defer identity
     /// for fifteen minutes. Retry alongside the next due head, never sooner.
     pub(super) fn retry_identity(&mut self, node_id: &str) {
-        if let Some(classes) = self.last_run.get_mut(node_id) {
-            classes.remove(&SampleClass::Identity);
+        if let Some(run) = self.last_run.get_mut(node_id) {
+            run.remove(&SampleClass::Identity);
         }
+    }
+
+    /// A comparison must not bypass a failed head or a server's wait after
+    /// a partial pass. Only the sampler retries liveness on this instance.
+    pub(crate) fn can_compare(&self, node: &NodeConfig, now: Instant) -> bool {
+        let Some(backoff) = self.backoffs.get(&node.id) else {
+            return true;
+        };
+        if self.instances.get(&node.id) != Some(&Instance::from(node)) {
+            return true;
+        }
+        backoff.failures == 0
+            && self
+                .last_run
+                .get(&node.id)
+                .and_then(|run| run.get(&SampleClass::Head))
+                .is_none_or(|last| now.saturating_duration_since(*last) >= backoff.retry_after)
     }
 
     /// How many consecutive times a node has failed to answer.
@@ -202,7 +301,9 @@ impl Scheduler {
     /// The health state machine needs this to tell a single missed reply from
     /// a node that is genuinely down.
     pub fn consecutive_failures(&self, node_id: &str) -> u32 {
-        self.failures.get(node_id).copied().unwrap_or(0)
+        self.backoffs
+            .get(node_id)
+            .map_or(0, |backoff| backoff.failures)
     }
 
     /// Forget a node that no longer exists, so a deleted node's history does
@@ -210,33 +311,38 @@ impl Scheduler {
     pub fn forget(&mut self, node_id: &str) {
         self.last_run.remove(node_id);
         self.instances.remove(node_id);
-        self.failures.remove(node_id);
+        self.backoffs.remove(node_id);
     }
 
     /// A new process at a reused address may serve a different network.
-    pub(super) fn sync_instances(&mut self, running: &[NodeConfig]) {
-        if self.instances.len() == running.len()
-            && running
-                .iter()
-                .all(|n| self.instances.get(&n.id) == Some(&(n.pid, n.rpc_port)))
+    pub(super) fn sync_instances<'a>(
+        &mut self,
+        running: impl IntoIterator<Item = &'a NodeConfig> + Clone,
+    ) {
+        // Count while comparing, since a filtered inventory has no exact length.
+        let mut seen = 0;
+        if running.clone().into_iter().all(|node| {
+            seen += 1;
+            self.instances.get(&node.id) == Some(&Instance::from(node))
+        }) && seen == self.instances.len()
         {
             return;
         }
         let mut current = BTreeMap::new();
         for node in running {
-            let instance = (node.pid, node.rpc_port);
+            let instance = Instance::from(node);
             if self
                 .instances
                 .get(&node.id)
                 .is_some_and(|old| *old != instance)
             {
                 self.last_run.remove(&node.id);
-                self.failures.remove(&node.id);
+                self.backoffs.remove(&node.id);
             }
             current.insert(node.id.clone(), instance);
         }
         self.last_run.retain(|id, _| current.contains_key(id));
-        self.failures.retain(|id, _| current.contains_key(id));
+        self.backoffs.retain(|id, _| current.contains_key(id));
         self.instances = current;
     }
 }

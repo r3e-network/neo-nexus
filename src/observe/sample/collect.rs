@@ -6,6 +6,8 @@
 //! replaces derived a node's whole status from "how many of two calls
 //! answered", so one unimplemented method condemned a node that was working.
 
+use std::time::Duration;
+
 use serde_json::{json, Value};
 
 use super::{neo_n3, neox, NodeSample, SampleClass};
@@ -14,7 +16,7 @@ use crate::{
         client::{self, TimedCall},
         evidence::{Evidence, NotSampled, Observation},
     },
-    types::{ChainFamily, NodeConfig},
+    types::{ChainFamily, NodeConfig, NodeType},
 };
 
 /// Where this workspace reaches a node.
@@ -24,20 +26,25 @@ use crate::{
 /// node runs on is the next thing to become real, and there are otherwise a
 /// dozen places that would each need finding.
 fn endpoint_for(node: &NodeConfig) -> String {
-    format!("http://127.0.0.1:{}", node.rpc_port)
+    crate::rpc_health::node_rpc_endpoint(node)
 }
 
-/// Ask one node the classes that are due.
+/// Return the readings, completed class prefix and any minimum wait.
+/// A refused head still controls the next wake.
 pub(crate) fn sample_node(
     agent: &ureq::Agent,
     node: &NodeConfig,
     due: &[SampleClass],
     now_unix: u64,
-) -> NodeSample {
+) -> (NodeSample, usize, Duration) {
     // Nothing to ask. Not a failure, and it must not read as one: an operator
     // who turned RPC off should see that decision reflected, not an outage.
     if node.rpc_port == 0 {
-        return NodeSample::not_observable(&node.id, now_unix);
+        return (
+            NodeSample::not_observable(&node.id, now_unix),
+            due.len(),
+            Duration::ZERO,
+        );
     }
 
     let endpoint = endpoint_for(node);
@@ -45,24 +52,44 @@ pub(crate) fn sample_node(
     let mut sample =
         NodeSample::unreachable(&node.id, now_unix, &endpoint, NotSampled::NeverSampled);
 
-    let ran_head = due.contains(&SampleClass::Head);
-    for class in due {
-        match class {
-            SampleClass::Head => {
-                read_head(agent, &endpoint, family, now_unix, &mut sample);
-                if ran_head && !sample.head_ok {
-                    break;
-                }
-            }
-            SampleClass::HeadTime => {
-                read_head_time(agent, &endpoint, family, now_unix, &mut sample)
-            }
+    let mut completed = due.len();
+    let mut retry_after = Duration::ZERO;
+    for (index, class) in due.iter().enumerate() {
+        let stop_round = match class {
+            SampleClass::Head => read_head(agent, &endpoint, family, now_unix, &mut sample),
+            SampleClass::HeadTime => read_head_time(agent, &endpoint, node, now_unix, &mut sample),
             SampleClass::Peers => read_peers(agent, &endpoint, family, now_unix, &mut sample),
-            SampleClass::Identity => read_identity(agent, &endpoint, family, now_unix, &mut sample),
+            SampleClass::Identity => {
+                read_identity(agent, &endpoint, node.node_type, now_unix, &mut sample)
+            }
             SampleClass::Pool => read_pool(agent, &endpoint, family, now_unix, &mut sample),
+        };
+        if let Some(delay) = stop_round {
+            retry_after = delay;
+            completed = index + usize::from(class.is_liveness());
+            break;
         }
     }
-    sample
+    if family == ChainFamily::NeoX {
+        // The wire accepts u64. A single value outside the SQLite INTEGER
+        // range must not discard the whole round, even on an early stop.
+        for (field, method) in [
+            (&mut sample.block_height, neox::BLOCK_NUMBER),
+            (&mut sample.header_height, neox::SYNCING),
+            (&mut sample.head_block_time_unix, neox::BLOCK_BY_NUMBER),
+            (&mut sample.observed_magic, neox::CHAIN_ID),
+            (&mut sample.mempool_verified, neox::TXPOOL_STATUS),
+            (&mut sample.mempool_unverified, neox::TXPOOL_STATUS),
+        ] {
+            if field.value().is_some_and(|&value| value > i64::MAX as u64) {
+                *field = Observation::Unknown(NotSampled::CallFailed {
+                    method,
+                    detail: "quantity exceeds the observation storage range".into(),
+                });
+            }
+        }
+    }
+    (sample, completed, retry_after)
 }
 
 /// Convert a call's raw answer into a typed reading.
@@ -81,12 +108,57 @@ fn read<T>(
             Some(parsed) => Observation::Known(parsed, evidence.clone()),
             None => Observation::Unknown(NotSampled::CallFailed {
                 method,
-                detail: format!("reply was not in the expected shape: {}", evidence.value()),
+                detail: if matches!(method, neo_n3::BLOCK_COUNT | neox::BLOCK_NUMBER) {
+                    "reply carried no usable block count".into()
+                } else {
+                    format!("reply was not in the expected shape: {}", evidence.value())
+                },
             }),
         },
         Observation::Unknown(reason) => Observation::Unknown(reason.clone()),
         Observation::Unanswerable(reason) => Observation::Unanswerable(reason),
     }
+}
+
+/// A single operator-requested N3 status read. Reuse the sampler's two
+/// parsers and transport bounds without scheduling or persisting a round.
+pub(crate) fn probe_n3_head(
+    node: &NodeConfig,
+    timeout: std::time::Duration,
+    now: u64,
+    current: &dyn Fn() -> bool,
+) -> NodeSample {
+    let endpoint = endpoint_for(node);
+    let mut sample = NodeSample::unreachable(&node.id, now, &endpoint, NotSampled::NeverSampled);
+    let started = std::time::Instant::now();
+    let _ = read_n3_count(&client::agent(timeout), &endpoint, now, &mut sample);
+    if !sample.block_height.is_known() || !current() {
+        return sample;
+    }
+    let remaining = timeout.saturating_sub(started.elapsed());
+    if !remaining.is_zero() {
+        let _ = read_identity(
+            &client::agent(remaining),
+            &endpoint,
+            node.node_type,
+            now,
+            &mut sample,
+        );
+    }
+    sample
+}
+
+fn read_n3_count(
+    agent: &ureq::Agent,
+    endpoint: &str,
+    now: u64,
+    sample: &mut NodeSample,
+) -> Option<Duration> {
+    let count = client::call(agent, endpoint, neo_n3::BLOCK_COUNT, json!([]), now);
+    sample.head_ok = count.value.is_known();
+    sample.head_latency_ms = count.latency_ms;
+    sample.block_height = read(&count, neo_n3::BLOCK_COUNT, neo_n3::block_count);
+    count.stop_round
 }
 
 /// The liveness class. This one decides whether the node answered at all.
@@ -96,24 +168,28 @@ fn read_head(
     family: ChainFamily,
     now: u64,
     sample: &mut NodeSample,
-) {
+) -> Option<Duration> {
     match family {
         ChainFamily::NeoN3 => {
-            let count = client::call(agent, endpoint, neo_n3::BLOCK_COUNT, json!([]), now);
-            sample.head_ok = count.value.is_known();
-            sample.head_latency_ms = count.latency_ms;
-            sample.block_height = read(&count, neo_n3::BLOCK_COUNT, neo_n3::block_count);
+            let stop = read_n3_count(agent, endpoint, now, sample);
+            if !sample.head_ok {
+                return Some(stop.unwrap_or_default());
+            }
 
             // Headers run ahead of blocks while a Neo N3 node syncs, so the gap
             // between them is a sync signal that needs no reference node.
             let headers = client::call(agent, endpoint, neo_n3::HEADER_COUNT, json!([]), now);
             sample.header_height = read(&headers, neo_n3::HEADER_COUNT, neo_n3::block_count);
+            headers.stop_round
         }
         ChainFamily::NeoX => {
             let number = client::call(agent, endpoint, neox::BLOCK_NUMBER, json!([]), now);
             sample.head_ok = number.value.is_known();
             sample.head_latency_ms = number.latency_ms;
             sample.block_height = read(&number, neox::BLOCK_NUMBER, neox::block_count);
+            if !sample.head_ok {
+                return Some(number.stop_round.unwrap_or_default());
+            }
 
             let syncing = client::call(agent, endpoint, neox::SYNCING, json!([]), now);
             sample.syncing = read(&syncing, neox::SYNCING, neox::syncing);
@@ -124,6 +200,7 @@ fn read_head(
                     sample.header_height = Observation::Known(target, evidence.clone());
                 }
             }
+            syncing.stop_round
         }
     }
 }
@@ -131,17 +208,13 @@ fn read_head(
 fn read_head_time(
     agent: &ureq::Agent,
     endpoint: &str,
-    family: ChainFamily,
+    node: &NodeConfig,
     now: u64,
     sample: &mut NodeSample,
-) {
-    match family {
+) -> Option<Duration> {
+    match node.node_type.family() {
         ChainFamily::NeoN3 => {
-            // The newest block's index is one below the count.
-            let Some(height) = sample.block_height.value().copied() else {
-                return;
-            };
-            let index = height.saturating_sub(1);
+            let index = neo_n3::exact_index(node.node_type, sample.block_height.value())?;
             let header = client::call(
                 agent,
                 endpoint,
@@ -149,8 +222,10 @@ fn read_head_time(
                 json!([index, true]),
                 now,
             );
-            sample.head_block_time_unix =
-                read(&header, neo_n3::BLOCK_HEADER, neo_n3::block_time_unix);
+            sample.head_block_time_unix = read(&header, neo_n3::BLOCK_HEADER, |value| {
+                neo_n3::block_time_unix(value, index, now, node.network)
+            });
+            header.stop_round
         }
         ChainFamily::NeoX => {
             let block = client::call(
@@ -162,6 +237,7 @@ fn read_head_time(
             );
             sample.head_block_time_unix =
                 read(&block, neox::BLOCK_BY_NUMBER, neox::block_time_unix);
+            block.stop_round
         }
     }
 }
@@ -172,30 +248,28 @@ fn read_peers(
     family: ChainFamily,
     now: u64,
     sample: &mut NodeSample,
-) {
-    sample.peers_connected = match family {
-        ChainFamily::NeoN3 => {
-            let call = client::call(agent, endpoint, neo_n3::CONNECTION_COUNT, json!([]), now);
-            read(&call, neo_n3::CONNECTION_COUNT, |value| {
-                value.as_u64().and_then(|count| u32::try_from(count).ok())
-            })
-        }
-        ChainFamily::NeoX => {
-            let call = client::call(agent, endpoint, neox::PEER_COUNT, json!([]), now);
-            read(&call, neox::PEER_COUNT, neox::peer_count)
-        }
+) -> Option<Duration> {
+    let method = match family {
+        ChainFamily::NeoN3 => neo_n3::CONNECTION_COUNT,
+        ChainFamily::NeoX => neox::PEER_COUNT,
     };
+    let call = client::call(agent, endpoint, method, json!([]), now);
+    sample.peers_connected = read(&call, method, |value| match family {
+        ChainFamily::NeoN3 => value.as_u64().and_then(|count| u32::try_from(count).ok()),
+        ChainFamily::NeoX => neox::peer_count(value),
+    });
+    call.stop_round
 }
 
 /// The protocol constants every threshold derives from.
 fn read_identity(
     agent: &ureq::Agent,
     endpoint: &str,
-    family: ChainFamily,
+    node_type: NodeType,
     now: u64,
     sample: &mut NodeSample,
-) {
-    match family {
+) -> Option<Duration> {
+    match node_type.family() {
         ChainFamily::NeoN3 => {
             let call = client::call(agent, endpoint, neo_n3::VERSION, json!([]), now);
             let Observation::Known(value, evidence) = &call.value else {
@@ -207,9 +281,9 @@ fn read_identity(
                 sample.validators_count = absent_u32;
                 let absent_str = read(&call, neo_n3::VERSION, |_: &Value| None::<String>);
                 sample.client_version = absent_str;
-                return;
+                return call.stop_round;
             };
-            let protocol = neo_n3::protocol(value);
+            let protocol = neo_n3::protocol(node_type, value);
             let keep = |field: &'static str, raw: String| {
                 Evidence::recorded(neo_n3::VERSION, field, raw, endpoint, now)
             };
@@ -248,14 +322,29 @@ fn read_identity(
                 neo_n3::VERSION,
                 evidence,
             );
+            call.stop_round
         }
         ChainFamily::NeoX => {
             let chain_id = client::call(agent, endpoint, neox::CHAIN_ID, json!([]), now);
             sample.observed_magic = read(&chain_id, neox::CHAIN_ID, neox::hex_quantity);
+            if chain_id.stop_round.is_some() {
+                return chain_id.stop_round;
+            }
             let version = client::call(agent, endpoint, neox::CLIENT_VERSION, json!([]), now);
-            sample.client_version = read(&version, neox::CLIENT_VERSION, |value| {
-                value.as_str().map(str::to_string)
-            });
+            sample.client_version = match version.value {
+                Observation::Known(Value::String(text), evidence)
+                    if crate::observe::valid_client_version(&text) =>
+                {
+                    Observation::Known(text, evidence)
+                }
+                Observation::Known(..) => Observation::Unknown(NotSampled::CallFailed {
+                    method: neox::CLIENT_VERSION,
+                    detail: "reply carried no usable client version".into(),
+                }),
+                Observation::Unknown(reason) => Observation::Unknown(reason),
+                Observation::Unanswerable(reason) => Observation::Unanswerable(reason),
+            };
+            version.stop_round
         }
     }
 }
@@ -287,23 +376,27 @@ fn read_pool(
     family: ChainFamily,
     now: u64,
     sample: &mut NodeSample,
-) {
+) -> Option<Duration> {
     match family {
         ChainFamily::NeoN3 => {
-            let call = client::call(agent, endpoint, neo_n3::RAW_MEMPOOL, json!([true]), now);
-            match &call.value {
+            let call = match client::call_pool(agent, endpoint, neo_n3::RAW_MEMPOOL, now) {
+                client::PoolReply::Counts(verified, unverified) => {
+                    (sample.mempool_verified, sample.mempool_unverified) =
+                        neo_n3::pool_observations(Some(verified), Some(unverified), endpoint, now);
+                    return None;
+                }
+                client::PoolReply::Full(call) => call,
+            };
+            (sample.mempool_verified, sample.mempool_unverified) = match &call.value {
                 Observation::Known(value, _) => {
-                    let (verified, unverified) =
-                        neo_n3::mempool_counts_with_context(value, endpoint, now);
-                    sample.mempool_verified = verified;
-                    sample.mempool_unverified = unverified;
+                    neo_n3::mempool_counts_with_context(value, endpoint, now)
                 }
                 _ => {
                     let absent = read(&call, neo_n3::RAW_MEMPOOL, |_: &Value| None::<u64>);
-                    sample.mempool_verified = absent.clone();
-                    sample.mempool_unverified = absent;
+                    (absent.clone(), absent)
                 }
-            }
+            };
+            call.stop_round
         }
         ChainFamily::NeoX => {
             let call = client::call(agent, endpoint, neox::TXPOOL_STATUS, json!([]), now);
@@ -335,6 +428,7 @@ fn read_pool(
                     sample.mempool_unverified = absent;
                 }
             }
+            call.stop_round
         }
     }
 }

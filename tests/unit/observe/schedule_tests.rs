@@ -90,18 +90,99 @@ fn a_failed_start_does_not_defer_identity_for_fifteen_minutes() {
 }
 
 #[test]
-fn pid_and_endpoint_changes_and_restart_clear_prior_backoff() {
+fn a_retry_delay_is_bounded_and_never_shortens_the_local_schedule() {
+    let mut scheduler = Scheduler::default();
+    let start = Instant::now();
+    let nodes = fleet(1);
+    let head = &[SampleClass::Head];
+    let due = |scheduler: &Scheduler, seconds, minimum| {
+        let policy = ObservationPolicy {
+            min_period: Duration::from_secs(minimum),
+            ..ObservationPolicy::default()
+        };
+        !scheduler
+            .due(&nodes, start + Duration::from_secs(seconds), &policy)
+            .is_empty()
+    };
+    scheduler.record_with_delay("node-0", head, start, true, Duration::MAX);
+    assert!(!due(&scheduler, 299, 15));
+    assert!(due(&scheduler, 300, 15));
+    assert!(!due(&scheduler, 300, 600));
+    assert!(due(&scheduler, 600, 600));
+    scheduler.record("node-0", head, start, true);
+    assert!(due(&scheduler, 15, 15));
+    for _ in 0..3 {
+        scheduler.record_with_delay("node-0", head, start, false, Duration::from_secs(5));
+    }
+    assert!(!due(&scheduler, 119, 15));
+    assert!(due(&scheduler, 120, 15));
+}
+
+#[test]
+fn comparisons_wait_for_head_recovery_and_honor_partial_round_delays() {
+    let mut scheduler = Scheduler::default();
+    let nodes = fleet(2);
+    scheduler.sync_instances(&nodes);
+    let start = Instant::now();
+    let first = &nodes[0];
+    let later = start + Duration::from_secs(600);
+    assert!(scheduler.can_compare(first, start));
+    scheduler.record(&first.id, &[SampleClass::Head], start, false);
+    assert!(!scheduler.can_compare(first, later));
+    assert!(scheduler.can_compare(&nodes[1], start));
+
+    scheduler.record_with_delay(
+        &first.id,
+        &SampleClass::ALL,
+        start,
+        true,
+        Duration::from_secs(120),
+    );
+    assert!(!scheduler.can_compare(first, start + Duration::from_secs(119)));
+    assert!(scheduler.can_compare(first, start + Duration::from_secs(120)));
+    // A delay can lapse before the next configured sampling interval.
+    assert!(scheduler.can_compare(first, later));
+    scheduler.record(&first.id, &[SampleClass::Head], later, true);
+    assert!(scheduler.can_compare(first, later));
+    assert!(scheduler.backoffs.is_empty());
+
+    scheduler.record_with_delay(&first.id, &SampleClass::ALL, later, true, Duration::MAX);
+    assert!(!scheduler.can_compare(first, later + Duration::from_secs(299)));
+    assert!(scheduler.can_compare(first, later + Duration::from_secs(300)));
+    scheduler.forget(&first.id);
+    scheduler.sync_instances(&nodes);
+    assert!(scheduler.can_compare(first, later));
+    assert_eq!(
+        scheduler
+            .due(&nodes, later, &ObservationPolicy::default())
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn sampling_source_changes_and_restart_clear_prior_backoff() {
     let mut scheduler = Scheduler::default();
     let start = Instant::now();
     let mut nodes = fleet(1);
     scheduler.sync_instances(&nodes);
-    for change in 0..3 {
-        scheduler.record("node-0", &SampleClass::ALL, start, false);
+    for change in 0..6 {
+        scheduler.record_with_delay(
+            "node-0",
+            &SampleClass::ALL,
+            start,
+            false,
+            Duration::from_secs(120),
+        );
         match change {
             0 => nodes[0].pid = Some(9000),
             1 => nodes[0].rpc_port += 2,
+            2 => nodes[0].network = Network::Mainnet,
+            3 => nodes[0].network = Network::Testnet,
+            4 => nodes[0].node_type = NodeType::NeoRs,
             _ => scheduler.sync_instances(&[]),
         }
+        assert!(scheduler.can_compare(&nodes[0], start));
         scheduler.sync_instances(&nodes);
         assert_eq!(scheduler.consecutive_failures("node-0"), 0);
         let due = scheduler.due(&nodes, start, &ObservationPolicy::default());

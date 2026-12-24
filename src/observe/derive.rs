@@ -11,7 +11,10 @@
 //! tells an operator their single-node private chain is perfectly in sync with
 //! a network that does not exist.
 
-use super::sample::{carry_forward, NodeSample};
+use super::{
+    evidence::{NotSampled, Observation},
+    sample::{carry_forward, NodeSample},
+};
 
 /// Where the chain's head is believed to be, and how confident that belief is.
 ///
@@ -76,11 +79,25 @@ const CLOCK_SKEW_TOLERANCE_SECONDS: i64 = 30;
 
 /// Compute everything derivable from a node's samples.
 ///
-/// `history` is newest-first and includes `latest` at index 0.
+/// `history` is newest-first and includes `latest` at index 0. Without a
+/// monitor policy only a drop between adjacent counts is reported.
 pub fn derive(history: &[NodeSample], reference: &ReferenceHead, now_unix: u64) -> Derived {
+    derive_with_rollback_window(history, reference, now_unix, None)
+}
+
+pub(crate) fn derive_with_rollback_window(
+    history: &[NodeSample],
+    reference: &ReferenceHead,
+    now_unix: u64,
+    lifetime: Option<u64>,
+) -> Derived {
     let Some(latest) = history.first() else {
         return Derived::default();
     };
+    if latest.sampled_at_unix > now_unix {
+        return Derived::default();
+    }
+    let history = current_source(history);
     let mut derived = Derived {
         block_interval_seconds: carry_forward(history, |sample| &sample.ms_per_block)
             .map(|ms| (ms / 1000).max(1)),
@@ -89,11 +106,15 @@ pub fn derive(history: &[NodeSample], reference: &ReferenceHead, now_unix: u64) 
         ..Derived::default()
     };
 
-    let height = latest.block_height.value().copied();
+    let height = history
+        .first()
+        .and_then(|sample| sample.block_height.value())
+        .copied();
 
     // Headers ahead of blocks means the node knows about work it has not done.
     if let (Some(headers), Some(blocks)) = (latest.header_height.value(), height.as_ref()) {
-        derived.header_gap = Some(headers.saturating_sub(*blocks));
+        derived.header_gap =
+            (!latest.headers_trail_blocks()).then(|| headers.saturating_sub(*blocks));
     }
 
     if let (Some(height), ReferenceHead::Known { height: head, .. }) = (height, reference) {
@@ -101,105 +122,117 @@ pub fn derive(history: &[NodeSample], reference: &ReferenceHead, now_unix: u64) 
         derived.head_lag = Some(head.saturating_sub(height));
     }
 
-    if let Some(block_time) = carry_forward(history, |sample| &sample.head_block_time_unix).copied()
+    // Only the uninterrupted count history can supply an earlier head's
+    // timestamp. A direct measurement (e.g. Neo X latest) stands on its own.
+    let span = match height {
+        Some(height) => measure_progress(&mut derived, history, height, now_unix, lifetime),
+        None => history.len().min(1),
+    };
+    if let Some(block_time) =
+        carry_forward(&history[..span], |sample| &sample.head_block_time_unix).copied()
     {
-        let lag = now_unix as i64 - block_time as i64;
-        if lag < -CLOCK_SKEW_TOLERANCE_SECONDS {
+        let lag = i128::from(now_unix) - i128::from(block_time);
+        if lag < -i128::from(CLOCK_SKEW_TOLERANCE_SECONDS) {
             // A block from the future. Whatever is wrong, chain lag computed
             // from it would be a negative number presented as freshness.
             derived.clock_suspect = true;
         } else {
-            derived.chain_lag_seconds = Some(lag.max(0));
+            derived.chain_lag_seconds = i64::try_from(lag.max(0)).ok();
         }
     }
 
-    derived.height_unchanged_seconds = height_unchanged_seconds(history, now_unix);
-    derived.height_regressed = height_regression(history);
-    derived.blocks_per_minute = blocks_per_minute(history);
     derived.mempool_utilisation = mempool_utilisation(history);
-    derived.height_advanced_in_window = height_advanced_in_window(history);
     derived
 }
 
-/// Whether the height is higher now than at the oldest sample in hand.
-///
-/// Deliberately not derived from `blocks_per_minute`, which returns `None`
-/// until the window is thirty seconds wide: a node that has produced one block
-/// since it was first sampled is advancing, and a rate too short to divide by
-/// is not evidence to the contrary.
-fn height_advanced_in_window(history: &[NodeSample]) -> bool {
-    let Some(newest) = history
-        .iter()
-        .find_map(|sample| sample.block_height.value().copied())
-    else {
-        return false;
+/// Sparse classes can span many successful head rounds. Never carry prior
+/// identity, peer or timing data through a source change or a failed round.
+fn current_source(history: &[NodeSample]) -> &[NodeSample] {
+    let Some(head) = history.first() else {
+        return history;
     };
+    let mut newest = head.sampled_at_unix;
+    let mut magic = None;
+    for (i, sample) in history.iter().enumerate() {
+        if !sample.head_ok
+            || sample.node_id != head.node_id
+            || sample.endpoint != head.endpoint
+            || sample.sampled_at_unix > newest
+        {
+            return &history[..i];
+        }
+        if let Some(&observed) = sample.observed_magic.value() {
+            if magic.is_some_and(|known| known != observed) {
+                return &history[..i];
+            }
+            magic = Some(observed);
+        }
+        newest = sample.sampled_at_unix;
+    }
     history
-        .iter()
-        .rev()
-        .find_map(|sample| sample.block_height.value().copied())
-        .is_some_and(|oldest| newest > oldest)
 }
 
-/// Seconds since the height last increased.
-///
-/// Walks back to the newest sample whose height is lower than the current one.
-/// `None` when every sample in the window shares a height — the node may have
-/// been stalled for longer than the window, which is not the same as "it just
-/// changed", and the caller has to know the difference.
-fn height_unchanged_seconds(history: &[NodeSample], now_unix: u64) -> Option<u64> {
-    let current = history.first()?.block_height.value().copied()?;
-    for sample in history.iter().skip(1) {
-        let Some(height) = sample.block_height.value().copied() else {
-            continue;
+/// Measure from the first observation of the current count. The last lower
+/// reading may have been minutes earlier and says nothing about how long the
+/// new count has persisted. A missing reading or rollback ends the trend.
+/// Return the number of consecutive samples used for the calculation.
+fn measure_progress(
+    derived: &mut Derived,
+    history: &[NodeSample],
+    height: u64,
+    now_unix: u64,
+    lifetime: Option<u64>,
+) -> usize {
+    let at = history[0].sampled_at_unix;
+    let mut unchanged_since = at;
+    let mut samples = 1;
+    let (mut oldest, mut oldest_at) = (height, at);
+    for (i, sample) in history.iter().enumerate().skip(1) {
+        let Some(&previous) = sample.block_height.value() else {
+            break;
         };
-        if height < current {
-            // This sample predates the current height, so the change happened
-            // no earlier than here.
-            return Some(now_unix.saturating_sub(sample.sampled_at_unix));
+        if previous > oldest {
+            // The trend restarts here. A monitored drop still needs a
+            // second evaluation, even if the new count has already risen.
+            derived.height_regressed = match lifetime {
+                Some(seconds) => rollback_peak(history, now_unix.saturating_sub(seconds))
+                    .filter(|&peak| peak > height)
+                    .map(|peak| (peak, height)),
+                None => (i == 1).then_some((previous, height)),
+            };
+            break;
+        }
+        samples = i + 1;
+        oldest = previous;
+        oldest_at = sample.sampled_at_unix;
+        if previous == height {
+            unchanged_since = oldest_at;
         }
     }
-    // Every observed height matches: report the span covered so far, so a node
-    // stalled since the workspace started still accumulates a duration.
-    let oldest = history
-        .iter()
-        .rev()
-        .find(|sample| sample.block_height.is_known())?;
-    Some(now_unix.saturating_sub(oldest.sampled_at_unix))
+    derived.height_unchanged_seconds = now_unix.checked_sub(unchanged_since);
+    derived.height_advanced_in_window = height > oldest;
+    let span = at - oldest_at;
+    if span >= 30 {
+        derived.blocks_per_minute = Some((height - oldest) as f64 * 60.0 / span as f64);
+    }
+    samples
 }
 
-/// A height that went backwards, as `(from, to)`.
-fn height_regression(history: &[NodeSample]) -> Option<(u64, u64)> {
-    let current = history.first()?.block_height.value().copied()?;
-    let previous = history
+/// Only reached after finding a drop in the current source. A partial
+/// recovery can clear a smaller drop while an earlier, larger one remains.
+fn rollback_peak(history: &[NodeSample], oldest: u64) -> Option<u64> {
+    history
         .iter()
-        .skip(1)
-        .find_map(|sample| sample.block_height.value().copied())?;
-    (current < previous).then_some((previous, current))
-}
-
-/// Blocks per minute across the sampled window.
-///
-/// Requires a real span and a non-decreasing height, so a regression produces
-/// `None` rather than a confident negative rate.
-fn blocks_per_minute(history: &[NodeSample]) -> Option<f64> {
-    let newest = history.first()?;
-    let newest_height = newest.block_height.value().copied()?;
-    let oldest = history
-        .iter()
-        .rev()
-        .find(|sample| sample.block_height.is_known())?;
-    let oldest_height = oldest.block_height.value().copied()?;
-    if newest_height < oldest_height {
-        return None;
-    }
-    let span = newest.sampled_at_unix.checked_sub(oldest.sampled_at_unix)?;
-    if span < 30 {
-        // Too short a window to divide by without amplifying one late block
-        // into an alarming rate.
-        return None;
-    }
-    Some((newest_height - oldest_height) as f64 * 60.0 / span as f64)
+        .take_while(|sample| {
+            sample.sampled_at_unix >= oldest
+                && matches!(
+                    sample.observed_magic,
+                    Observation::Known(_, _)
+                        | Observation::Unknown(NotSampled::NeverSampled | NotSampled::NotRecorded)
+                )
+        })
+        .map_while(|sample| sample.block_height.value().copied())
+        .max()
 }
 
 /// How full the transaction pool is, against the capacity the node reported.
@@ -218,7 +251,7 @@ fn mempool_utilisation(history: &[NodeSample]) -> Option<f64> {
     // ratio built from verified alone reports an unread pool as emptier than
     // it is.
     let unverified = carry_forward(history, |sample| &sample.mempool_unverified).copied()?;
-    Some((verified + unverified) as f64 / capacity as f64)
+    Some((verified as f64 + unverified as f64) / capacity as f64)
 }
 
 #[cfg(test)]

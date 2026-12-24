@@ -27,8 +27,8 @@ pub(crate) mod neo_n3;
 pub(crate) mod neox;
 mod round;
 
-pub(crate) use collect::sample_node;
-pub(crate) use round::{carry_forward, latest_chain_key};
+pub(crate) use collect::{probe_n3_head, sample_node};
+pub(crate) use round::{carry_forward, latest_identity, measurement_history};
 pub use round::{NodeSample, SampleRound};
 
 use std::time::Duration;

@@ -47,21 +47,10 @@ impl ProbeMethods {
     /// number mean the same thing on both chains.
     pub(super) fn block_count(self, value: &Value) -> Option<u64> {
         match self.family {
-            ChainFamily::NeoN3 => value
-                .as_u64()
-                .or_else(|| value.as_str().and_then(|text| text.parse().ok())),
-            ChainFamily::NeoX => hex_quantity(value).map(|height| height.saturating_add(1)),
+            ChainFamily::NeoN3 => crate::observe::neo_n3::block_count(value),
+            ChainFamily::NeoX => crate::observe::neox::block_count(value),
         }
     }
-}
-
-/// An EVM `QUANTITY`: `0x`-prefixed, minimal-length hex.
-fn hex_quantity(value: &Value) -> Option<u64> {
-    let text = value.as_str()?;
-    let digits = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))?;
-    u64::from_str_radix(digits, 16).ok()
 }
 
 #[cfg(test)]

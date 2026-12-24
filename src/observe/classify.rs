@@ -79,7 +79,7 @@ impl HealthPolicy {
         Self {
             confirm_n: 2,
             unreachable_after: UNREACHABLE_AFTER_FAILURES,
-            stall_seconds: (interval * 20).clamp(60, 900),
+            stall_seconds: interval.saturating_mul(20).clamp(60, 900),
             sync_enter_lag: (120 / interval).max(10),
             stale_sample_seconds: DEFAULT_STALE_SAMPLE_SECONDS,
             latency_degraded_ms: 1000,
@@ -224,9 +224,10 @@ pub fn classify(inputs: &HealthInputs<'_>) -> Verdict {
             NextStep::here("Open the node", node_link(&node_id)),
         );
     };
-    if !latest.block_height.is_known() {
+    if !latest.head_ok || !latest.block_height.is_known() {
         let reason = match &latest.block_height {
             super::evidence::Observation::Unknown(reason) => reason.to_string(),
+            super::evidence::Observation::Unanswerable(reason) => (*reason).to_string(),
             _ => "no height was read".to_string(),
         };
         let next = if latest.endpoint.is_empty() {
@@ -236,7 +237,14 @@ pub fn classify(inputs: &HealthInputs<'_>) -> Verdict {
         };
         return Verdict::new(HealthState::Unknown, reason, Vec::new(), next);
     }
-    let age = inputs.now_unix.saturating_sub(latest.sampled_at_unix);
+    let Some(age) = inputs.now_unix.checked_sub(latest.sampled_at_unix) else {
+        return Verdict::new(
+            HealthState::Unknown,
+            "the newest reading is dated in the future. Check the clocks before comparing heights",
+            evidence(Some(latest)),
+            NextStep::here("Open the node", node_link(&node_id)),
+        );
+    };
     if age > inputs.policy.stale_sample_seconds {
         return Verdict::new(
             HealthState::Unknown,
@@ -272,14 +280,15 @@ pub fn classify(inputs: &HealthInputs<'_>) -> Verdict {
     if let Some(scope) = stall_scope(inputs) {
         let local = inputs.derived.height_unchanged_seconds.unwrap_or(0);
         let height = latest.block_height.value().copied().unwrap_or(0);
-        let reason = match scope {
-            StallScope::Chain => format!(
-                "height {height} has not advanced in {local}s, the node is still answering, and no node on this chain in this workspace is ahead of it — the chain is what stopped",
-            ),
-            StallScope::Node => format!(
-                "height {height} has not advanced in {local}s, and the node is still answering",
-            ),
+        let mut reason = if local >= inputs.policy.stall_seconds {
+            format!("block count {height} has not advanced in {local}s, and the node is still answering")
+        } else {
+            let lag = inputs.derived.chain_lag_seconds.unwrap_or_default();
+            format!("the latest block is {lag}s old, and the node is still answering at block count {height}")
         };
+        if scope == StallScope::Chain {
+            reason.push_str(". No node on this chain in this workspace is ahead of it — the chain is what stopped");
+        }
         return Verdict::new(
             HealthState::Stalled,
             reason,
@@ -300,10 +309,28 @@ pub fn classify(inputs: &HealthInputs<'_>) -> Verdict {
         return verdict;
     }
 
+    // Preserve independent failures above. A contradictory pair of counts
+    // cannot establish that a node is keeping up.
+    if latest.headers_trail_blocks() {
+        return Verdict::new(
+            HealthState::Unknown,
+            super::neo_n3::INVERTED_HEADERS,
+            [
+                latest.block_height.evidence(),
+                latest.header_height.evidence(),
+            ]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect(),
+            NextStep::here("Check the next sample", node_link(&node_id)),
+        );
+    }
+
     Verdict::new(
         HealthState::Healthy,
         format!(
-            "at height {}, answering, and keeping up",
+            "at block count {}, answering, and keeping up",
             latest.block_height.value().copied().unwrap_or(0)
         ),
         evidence(Some(latest)),
@@ -393,31 +420,15 @@ fn syncing(
 ) -> Option<Verdict> {
     let latest = inputs.latest?;
     // Neo X answers the question directly; nothing needs to be inferred.
-    let says_syncing = latest.syncing.value() == Some(&true);
-    let behind_reference = inputs
-        .derived
-        .head_lag
-        .is_some_and(|lag| lag > inputs.policy.sync_enter_lag);
-    // Headers ahead of blocks means the node knows about work it has not done.
-    let behind_own_headers = inputs
-        .derived
-        .header_gap
-        .is_some_and(|gap| gap > inputs.policy.sync_enter_lag);
-    if !(says_syncing || behind_reference || behind_own_headers) {
-        return None;
-    }
-
-    let detail = inputs
-        .derived
-        .head_lag
-        .map(|lag| format!("{lag} blocks behind the chain head"))
-        .or_else(|| {
-            inputs
-                .derived
-                .header_gap
-                .map(|gap| format!("{gap} blocks behind the headers it already holds"))
-        })
-        .unwrap_or_else(|| "the node reports it is still catching up".to_string());
+    let behind = |gap: &u64| *gap > inputs.policy.sync_enter_lag;
+    let detail = if latest.syncing.value() == Some(&true) {
+        "the node reports it is still catching up".to_owned()
+    } else if let Some(lag) = inputs.derived.head_lag.filter(behind) {
+        format!("{lag} blocks behind the chain head")
+    } else {
+        let gap = inputs.derived.header_gap.filter(behind)?;
+        format!("{gap} blocks behind the headers it already holds")
+    };
     Some(Verdict::new(
         HealthState::Syncing,
         detail,
@@ -473,7 +484,7 @@ fn degraded(
     if let Some((from, to)) = inputs.derived.height_regressed {
         return Some(Verdict::new(
             HealthState::Degraded,
-            format!("height went backwards from {from} to {to}, which means a reorg or a changed data directory"),
+            format!("block count went backwards from {from} to {to}, which means a reorg or a changed data directory"),
             evidence.to_vec(),
             NextStep::here("Read the log", format!("/logs?node={node_id}")),
         ));

@@ -31,6 +31,77 @@ fn answering(height: u64, at: u64) -> NodeSample {
 }
 
 #[test]
+fn inverted_n3_counts_are_not_equal_or_proof_of_a_healthy_chain() {
+    use crate::observe::{derive, ReferenceHead};
+    let mut sample = answering(2, NOW);
+    for (headers, gap, state) in [
+        (1, None, HealthState::Unknown),
+        (2, Some(0), HealthState::Healthy),
+        (3, Some(1), HealthState::Healthy),
+    ] {
+        sample.header_height = Observation::Known(
+            headers,
+            Evidence::recorded(
+                "getblockheadercount",
+                "result",
+                headers.to_string(),
+                "",
+                NOW,
+            ),
+        );
+        let d = derive(std::slice::from_ref(&sample), &ReferenceHead::SelfOnly, NOW);
+        assert_eq!(d.header_gap, gap);
+        let verdict = classify(&inputs(Some(&sample), &d));
+        assert_eq!(verdict.state(), state);
+        if gap.is_none() {
+            assert!(verdict.reason().contains("Repeat both readings"));
+        }
+    }
+    // On Neo X this field is the eth_syncing target and can already be passed.
+    sample.header_height = Observation::Known(
+        1,
+        Evidence::recorded("eth_syncing", "highestBlock", "0x0", "", NOW),
+    );
+    sample.syncing = Observation::Known(
+        true,
+        Evidence::recorded("eth_syncing", "result", "{}", "", NOW),
+    );
+    let d = derive(std::slice::from_ref(&sample), &ReferenceHead::SelfOnly, NOW);
+    assert_eq!(d.header_gap, Some(0));
+    let verdict = classify(&inputs(Some(&sample), &d));
+    assert_eq!(verdict.state(), HealthState::Syncing);
+    assert!(verdict.reason().contains("reports it is still catching up"));
+}
+
+#[test]
+fn a_sync_verdict_names_the_measurement_that_crossed_the_threshold() {
+    let sample = answering(2, NOW);
+    for (head, headers, reason) in [
+        (0, 10, None),
+        (10, 10, None),
+        (0, 11, Some("11 blocks behind the headers")),
+        (10, 11, Some("11 blocks behind the headers")),
+        (11, 0, Some("11 blocks behind the chain head")),
+        (11, 298, Some("11 blocks behind the chain head")),
+    ] {
+        let d = Derived {
+            head_lag: Some(head),
+            header_gap: Some(headers),
+            ..Default::default()
+        };
+        let mut sample_inputs = inputs(Some(&sample), &d);
+        sample_inputs.policy.sync_enter_lag = 10;
+        let verdict = classify(&sample_inputs);
+        if let Some(detail) = reason {
+            assert_eq!(verdict.state(), HealthState::Syncing);
+            assert!(verdict.reason().contains(detail), "{}", verdict.reason());
+        } else {
+            assert_eq!(verdict.state(), HealthState::Healthy);
+        }
+    }
+}
+
+#[test]
 fn solo_validator_still_detects_stalls_without_requiring_a_peer() {
     let mut latest = answering(20, NOW);
     latest.peers_connected = Observation::Known(
@@ -62,6 +133,73 @@ fn inputs<'a>(latest: Option<&'a NodeSample>, derived: &'a Derived) -> HealthInp
         consecutive_failures: 0,
         expected_peers: Some(3),
         policy: HealthPolicy::for_block_interval(Some(15)),
+    }
+}
+
+#[test]
+fn a_stale_timestamp_from_before_a_rollback_cannot_mask_the_incident() {
+    use crate::observe::{derive, ReferenceHead};
+    let mut old = answering(2, NOW - 30);
+    old.head_block_time_unix = Observation::Known(
+        NOW - 430,
+        Evidence::recorded("getblockheader", "time", "0", "", NOW - 30),
+    );
+    for (height, state) in [
+        (1, HealthState::Degraded),
+        (2, HealthState::Stalled),
+        (3, HealthState::Healthy),
+    ] {
+        let mut current = answering(height, NOW);
+        current.head_block_time_unix = Observation::Unknown(NotSampled::NotRecorded);
+        let history = [current, old.clone()];
+        let derived = derive(&history, &ReferenceHead::SelfOnly, NOW);
+        let verdict = classify(&inputs(history.first(), &derived));
+        assert_eq!(verdict.state(), state, "{}", verdict.reason());
+    }
+}
+
+#[test]
+fn future_and_cross_source_samples_do_not_create_a_healthy_or_stalled_verdict() {
+    use crate::observe::{derive, ReferenceHead};
+    let now = answering(2, NOW);
+    let state = |history: &[NodeSample]| {
+        let readings = derive(history, &ReferenceHead::SelfOnly, NOW);
+        classify(&inputs(history.first(), &readings)).state()
+    };
+    assert_eq!(state(&[answering(2, NOW + 1)]), HealthState::Unknown);
+    assert_eq!(
+        state(&[now.clone(), answering(2, NOW - 299)]),
+        HealthState::Healthy
+    );
+    assert_eq!(
+        state(&[now.clone(), answering(2, NOW - 300)]),
+        HealthState::Stalled
+    );
+    for case in 0..6 {
+        let mut current = now.clone();
+        let mut old = answering(2, NOW - 420);
+        match case {
+            0 => old = answering(1, NOW - 420),
+            1 => old.endpoint = "fixture-source".into(),
+            2 => old.node_id = "other".into(),
+            3 => {
+                current.observed_magic = Observation::Known(
+                    1,
+                    Evidence::recorded("getversion", "network", "1", "", NOW),
+                );
+                old.observed_magic = Observation::Known(
+                    2,
+                    Evidence::recorded("getversion", "network", "2", "", NOW - 420),
+                );
+            }
+            4 => old.head_ok = false,
+            _ => old = answering(3, NOW - 420),
+        }
+        let history = [current, old];
+        let readings = derive(&history, &ReferenceHead::SelfOnly, NOW);
+        assert_eq!(readings.height_unchanged_seconds, Some(0), "case {case}");
+        assert_ne!(state(&history), HealthState::Stalled, "case {case}");
+        assert_eq!(readings.height_regressed, (case == 5).then_some((3, 2)));
     }
 }
 

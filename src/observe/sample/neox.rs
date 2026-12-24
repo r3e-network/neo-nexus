@@ -19,11 +19,14 @@ pub(super) const CLIENT_VERSION: &str = "web3_clientVersion";
 pub(super) const TXPOOL_STATUS: &str = "txpool_status";
 
 /// An EVM `QUANTITY`.
-pub(super) fn hex_quantity(value: &Value) -> Option<u64> {
+pub(crate) fn hex_quantity(value: &Value) -> Option<u64> {
     let text = value.as_str()?;
     let digits = text
         .strip_prefix("0x")
         .or_else(|| text.strip_prefix("0X"))?;
+    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     u64::from_str_radix(digits, 16).ok()
 }
 
@@ -31,7 +34,7 @@ pub(super) fn hex_quantity(value: &Value) -> Option<u64> {
 ///
 /// `eth_blockNumber` is the **height** of the newest block, so the count is one
 /// more. Normalised to a count to match Neo N3's `getblockcount`.
-pub(super) fn block_count(value: &Value) -> Option<u64> {
+pub(crate) fn block_count(value: &Value) -> Option<u64> {
     hex_quantity(value).map(|height| height.saturating_add(1))
 }
 

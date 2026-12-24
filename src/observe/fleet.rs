@@ -8,9 +8,12 @@ use std::collections::BTreeMap;
 
 use super::{
     derive::ReferenceHead,
-    sample::{latest_chain_key, NodeSample},
+    sample::{latest_identity, NodeSample, SampleClass},
 };
-use crate::types::NodeConfig;
+use crate::{
+    rpc_health::node_rpc_endpoint,
+    types::{ChainFamily, NodeConfig},
+};
 
 /// Where each node's chain believes its head to be.
 ///
@@ -49,6 +52,13 @@ pub fn reference_heads(
         let Some(latest) = history.first() else {
             continue;
         };
+        if !node.status.is_running()
+            || node.rpc_port == 0
+            || latest.node_id != node.id
+            || latest.endpoint != node_rpc_endpoint(node)
+        {
+            continue;
+        }
         // A sample this old is not evidence of where the chain is now. A
         // timestamp in the future is a clock problem and is refused for the
         // same reason.
@@ -58,13 +68,30 @@ pub fn reference_heads(
         {
             continue;
         }
-        let (Some(key), Some(height)) = (
-            latest_chain_key(history, node.node_type.family()),
+        let (Some((magic, observed_at)), Some(height)) = (
+            latest_identity(history),
             latest.block_height.value().copied(),
         ) else {
             continue;
         };
-        chains.entry(key).or_default().push((node, height));
+        let family = node.node_type.family();
+        let identity_age = SampleClass::Identity
+            .default_period()
+            .as_secs()
+            .max(max_age_seconds);
+        if now_unix
+            .checked_sub(observed_at)
+            .is_none_or(|age| age > identity_age)
+            || height == 0
+            || (family == ChainFamily::NeoN3
+                && super::neo_n3::exact_index(node.node_type, Some(&height)).is_none())
+        {
+            continue;
+        }
+        chains
+            .entry(format!("{family}:{magic}"))
+            .or_default()
+            .push((node, height));
     }
 
     let mut heads = BTreeMap::new();

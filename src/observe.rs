@@ -37,19 +37,36 @@ mod record;
 mod run;
 mod sample;
 pub(crate) use sample::carry_forward;
+pub(crate) use sample::{latest_identity, measurement_history, neo_n3, neox, probe_n3_head};
 mod schedule;
 
 pub use classify::{
     classify, stale_sample_seconds, HealthInputs, HealthPolicy, UNREACHABLE_AFTER_FAILURES,
 };
+pub(crate) use client::MAX_RESPONSE_BYTES;
+pub(crate) use derive::derive_with_rollback_window;
 pub use derive::{derive, Derived, ReferenceHead};
 pub use evidence::{Evidence, NotSampled, Observation};
 pub use fleet::reference_heads;
 pub use health::{Cause, HealthState, HealthTone, NextStep, StallScope, Verdict};
 pub use record::{HealthTransition, NodeHealth};
+pub(crate) use run::run_pass_for;
 pub use run::{forget_missing, run_pass};
 pub use sample::{head_method, NodeSample, SampleClass, SampleRound};
+pub(crate) use schedule::Instance;
 pub use schedule::{DueWork, ObservationPolicy, Scheduler};
+
+/// Local observation budget for text that can be retained once per field.
+/// The RPC envelope has a separate limit. This does not constrain the protocol.
+pub(crate) const MAX_OBSERVATION_TEXT_BYTES: usize = 1024;
+
+fn bounded_text(text: &str) -> bool {
+    text.len() <= MAX_OBSERVATION_TEXT_BYTES && !text.chars().any(char::is_control)
+}
+
+pub(crate) fn valid_client_version(text: &str) -> bool {
+    bounded_text(text) && !text.trim().is_empty()
+}
 
 /// How many rounds are retained per node.
 ///

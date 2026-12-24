@@ -55,5 +55,22 @@ pub(in crate::cli::actions) fn rpc_health_json_action(args: &[String]) -> Result
 fn rpc_health_report(args: &[String]) -> Result<RpcHealthReport> {
     let option = args.get(1).map_or("--rpc-health", String::as_str);
     require_arg_count(args, 3, option)?;
-    Ok(probe_rpc_endpoint(&args[2], Duration::from_secs(3)))
+    let mut report = probe_rpc_endpoint(&args[2], Duration::from_secs(3));
+    // Only a bare HTTP origin may be echoed. User info and any path,
+    // query or fragment belong to the request, not the printed report.
+    let bare = report
+        .endpoint
+        .split_once("://")
+        .is_some_and(|(scheme, host)| {
+            let host = host.strip_suffix('/').unwrap_or(host);
+            matches!(scheme, "http" | "https")
+                && !host.is_empty()
+                && host.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']')
+                })
+        });
+    if !bare {
+        report.endpoint = crate::redaction::REDACTED_VALUE.to_owned();
+    }
+    Ok(report)
 }

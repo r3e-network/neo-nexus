@@ -4,12 +4,12 @@
 //! pure and testable, and the blocking I/O lives in one place that a caller
 //! can choose where to run.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::{
     client,
     sample::{sample_node, SampleClass, SampleRound},
-    schedule::{ObservationPolicy, Scheduler},
+    schedule::{DueWork, ObservationPolicy, Scheduler},
 };
 use crate::types::NodeConfig;
 
@@ -28,8 +28,19 @@ pub fn run_pass(
     policy: &ObservationPolicy,
     now_unix: u64,
 ) -> SampleRound {
-    scheduler.sync_instances(nodes);
-    let mut due = scheduler.due(nodes, Instant::now(), policy);
+    let due = scheduler.plan_pass(nodes.iter(), policy);
+    run_pass_for(scheduler, nodes.iter(), due, policy.probe_timeout, now_unix)
+}
+
+/// The automatic loop borrows running nodes from its current inventory.
+/// Only the iterator is cloned, never a node's arguments or configuration.
+pub(crate) fn run_pass_for<'a>(
+    scheduler: &mut Scheduler,
+    nodes: impl Iterator<Item = &'a NodeConfig> + Clone,
+    mut due: Vec<DueWork>,
+    timeout: Duration,
+    now_unix: u64,
+) -> SampleRound {
     if due.is_empty() {
         return SampleRound::default();
     }
@@ -47,7 +58,7 @@ pub fn run_pass(
     // One agent for the pass: `ureq` pools connections on the agent, and a
     // manager polling the same nodes every fifteen seconds should not open a
     // fresh connection each time.
-    let agent = client::agent(policy.probe_timeout);
+    let agent = client::agent(timeout);
     // Poll independent endpoints together but keep both the upper bound and
     // deterministic scheduler order even when responses finish out of order.
     let mut samples = Vec::with_capacity(due.len());
@@ -55,7 +66,7 @@ pub fn run_pass(
         std::thread::scope(|scope| {
             let mut pending = Vec::with_capacity(batch.len());
             for work in batch {
-                let Some(node) = nodes.iter().find(|node| node.id == work.node_id) else {
+                let Some(node) = nodes.clone().find(|node| node.id == work.node_id) else {
                     continue;
                 };
                 let probe = || sample_node(&agent, node, &work.classes, now_unix);
@@ -70,7 +81,7 @@ pub fn run_pass(
                 pending.push((work, node, handle));
             }
             for (work, node, handle) in pending {
-                let sample = match handle {
+                let (sample, completed, retry_after) = match handle {
                     Some(task) => match task.join() {
                         Ok(sample) => sample,
                         Err(_) => {
@@ -80,9 +91,18 @@ pub fn run_pass(
                     },
                     None => sample_node(&agent, node, &work.classes, now_unix),
                 };
-                scheduler.record(&node.id, &work.classes, Instant::now(), sample.head_ok);
+                // Rejected and unattempted sparse work remains due. The
+                // head still controls when this endpoint may be tried again.
+                let classes = &work.classes[..completed];
+                scheduler.record_with_delay(
+                    &node.id,
+                    classes,
+                    Instant::now(),
+                    sample.head_ok,
+                    retry_after,
+                );
                 if sample.head_ok
-                    && work.classes.contains(&SampleClass::Identity)
+                    && classes.contains(&SampleClass::Identity)
                     && matches!(
                         sample.observed_magic,
                         super::Observation::Unknown(super::NotSampled::CallFailed { .. })
@@ -102,6 +122,9 @@ pub fn run_pass(
 /// Without this a workspace that churns nodes grows the scheduler's maps for
 /// the life of the process.
 pub fn forget_missing(scheduler: &mut Scheduler, nodes: &[NodeConfig], known: &mut Vec<String>) {
+    if known.iter().eq(nodes.iter().map(|node| &node.id)) {
+        return;
+    }
     known.retain(|id| {
         let present = nodes.iter().any(|node| &node.id == id);
         if !present {

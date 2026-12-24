@@ -32,7 +32,14 @@ fn a_neo_n3_block_count_is_read_as_a_plain_number() {
     let n3 = probe_methods(ChainFamily::NeoN3);
     assert_eq!(n3.block_count(&json!(8_675_309)), Some(8_675_309));
     assert_eq!(n3.block_count(&json!("8675309")), Some(8_675_309));
-    assert_eq!(n3.block_count(&json!(null)), None);
+    assert_eq!(n3.block_count(&json!("4294967295")), Some(4_294_967_295));
+    assert_eq!(
+        n3.block_count(&json!(4_294_967_296u64)),
+        Some(4_294_967_296)
+    );
+    for bad in [json!(null), json!(0), json!("+11"), json!("4294967297")] {
+        assert_eq!(n3.block_count(&bad), None, "{bad}");
+    }
 }
 
 /// `eth_blockNumber` is the height of the latest block, one less than a count,
@@ -51,7 +58,13 @@ fn an_evm_block_number_is_decoded_and_turned_into_a_count() {
 #[test]
 fn a_malformed_evm_quantity_is_reported_as_unknown_rather_than_guessed() {
     let neox = probe_methods(ChainFamily::NeoX);
-    for malformed in [json!("10"), json!("0xzz"), json!(17), json!(null)] {
+    for malformed in [
+        json!("10"),
+        json!("0xzz"),
+        json!("0x+b"),
+        json!(17),
+        json!(null),
+    ] {
         assert_eq!(neox.block_count(&malformed), None, "{malformed}");
     }
 }
