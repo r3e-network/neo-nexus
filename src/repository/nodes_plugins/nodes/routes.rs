@@ -113,6 +113,23 @@ fn read_checkpoint(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReadRoute> {
     Ok(route)
 }
 
+fn read_route_on(db: &Connection, name: &str) -> Result<Option<ReadRoute>> {
+    db.query_row(
+        "SELECT name,node_id,checkpoint FROM read_routes WHERE name=?1",
+        [name],
+        read_checkpoint,
+    )
+    .optional()
+    .context("Cannot load read route checkpoint")
+}
+
+fn route_member(db: &Connection, id: &str) -> Result<NodeConfig> {
+    crate::types::validate_node_id(id)?;
+    super::query::exact_node(db, id)
+        .context("保护成员配置不可用，请检查目标和见证节点。")?
+        .context("保护成员缺失，请检查路由。")
+}
+
 fn check_node(tx: &rusqlite::Transaction<'_>, node: &NodeConfig) -> Result<()> {
     let unchanged: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM nodes WHERE id=?1 AND network=?2 AND node_type=?3
@@ -156,6 +173,12 @@ impl Repository {
             node.id == report.node_id && report.revision > 0,
             "Invalid review target"
         );
+        if node.network == crate::types::Network::Private {
+            anyhow::ensure!(
+                Self::member_labs(&tx, Self::private_members(&[node]))?[0] == Some(report.magic),
+                "Private lab changed during checkpoint review"
+            );
+        }
         let changed=tx.execute(
             "INSERT INTO n3_cache_reviews(node_id,magic,revision,report)
                 SELECT ?1,?2,?3,?4 WHERE ?3=1 OR EXISTS (
@@ -168,14 +191,85 @@ impl Repository {
         Ok(())
     }
     pub(crate) fn read_route(&self, name: &str) -> Result<Option<ReadRoute>> {
-        self.connection()?
-            .query_row(
-                "SELECT name,node_id,checkpoint FROM read_routes WHERE name=?1",
-                [name],
-                read_checkpoint,
-            )
-            .optional()
-            .context("Cannot load read route checkpoint")
+        read_route_on(&self.connection()?, name)
+    }
+
+    /// Read the checkpoint and both members from one short snapshot. None
+    /// means the route exists but has no guard. No lock survives into RPC.
+    pub(crate) fn protected_route(
+        &self,
+        name: &str,
+        selected: Option<&str>,
+    ) -> Result<Option<(ReadRoute, [NodeConfig; 2])>> {
+        let mut db = self.connection()?;
+        let tx = db.transaction()?;
+        let route = read_route_on(&tx, name)?.context("未找到只读路由。")?;
+        let Some(guard) = &route.guard else {
+            return Ok(None);
+        };
+        anyhow::ensure!(
+            selected.is_none_or(|id| id == route.node_id),
+            "所选节点与路由目标不同，请选择路由主节点或工作区后重试。"
+        );
+        let members = [
+            route_member(&tx, &route.node_id)?,
+            route_member(&tx, &guard.witness_id)?,
+        ];
+        Ok(Some((route, members)))
+    }
+
+    /// Single and guarded queries use only the selected route's members.
+    pub(crate) fn query_route(
+        &self,
+        name: &str,
+    ) -> Result<(ReadRoute, NodeConfig, Option<NodeConfig>)> {
+        let mut db = self.connection()?;
+        let tx = db.transaction()?;
+        Self::query_route_on(&tx, name, None)
+    }
+
+    fn query_route_on(
+        db: &Connection,
+        name: &str,
+        selected: Option<&NodeConfig>,
+    ) -> Result<(ReadRoute, NodeConfig, Option<NodeConfig>)> {
+        let route = read_route_on(db, name)?.context("Unknown read route")?;
+        anyhow::ensure!(
+            selected.is_none_or(|node| node.id == route.node_id),
+            "所选节点与路由目标不同，请选择路由主节点或工作区后重试。"
+        );
+        let current = route_member(db, &route.node_id)?;
+        anyhow::ensure!(
+            selected.is_none_or(|node| node == &current),
+            "节点或网络已变化，请检查路由后重试。"
+        );
+        let witness = route
+            .guard
+            .as_ref()
+            .map(|guard| route_member(db, &guard.witness_id))
+            .transpose()?;
+        Ok((route, current, witness))
+    }
+
+    pub(crate) fn bound_route(
+        &self,
+        name: &str,
+        selected: Option<&NodeConfig>,
+    ) -> Result<crate::repository::BoundRoute> {
+        let db = self.connection()?;
+        let tx = db.unchecked_transaction()?;
+        let (route, primary, witness) = Self::query_route_on(&tx, name, selected)?;
+        let mark = match &witness {
+            Some(peer) => Self::receipt_mark_on(&tx, &[&primary, peer]),
+            None => Self::receipt_mark_on(&tx, &[&primary]),
+        }
+        .context("无法核验节点进程，请重新查询。")?;
+        Ok(crate::repository::BoundRoute {
+            route,
+            primary,
+            witness,
+            mark,
+        })
     }
 
     pub(crate) fn read_routes(&self) -> Result<Vec<ReadRoute>> {
@@ -190,11 +284,19 @@ impl Repository {
     }
 
     pub(crate) fn confirm_route(&self, route: &ReadRoute, nodes: &[&NodeConfig]) -> Result<()> {
-        let mut db = self.connection()?;
-        let tx = db.transaction()?;
-        confirm_reviews(&tx, route, nodes)?;
+        let db = self.connection()?;
+        let tx = db.unchecked_transaction()?;
+        Self::confirm_route_on(&tx, route, nodes)
+    }
+
+    fn confirm_route_on(
+        tx: &rusqlite::Transaction<'_>,
+        route: &ReadRoute,
+        nodes: &[&NodeConfig],
+    ) -> Result<()> {
+        confirm_reviews(tx, route, nodes)?;
         for node in nodes {
-            check_node(&tx, node)?;
+            check_node(tx, node)?;
         }
         let stored = tx
             .query_row(
@@ -208,6 +310,31 @@ impl Repository {
             "Read route changed. Retry the request"
         );
         Ok(())
+    }
+
+    /// Recheck the route and both process lifetimes after any workspace commit.
+    /// Ok(true) means a fresh snapshot, Ok(false) reuses a verified revision.
+    /// No transaction remains open while waiting for the node.
+    pub(crate) fn route_verifier<'a>(
+        &self,
+        route: &'a ReadRoute,
+        nodes: &'a [&'a NodeConfig],
+        since: Option<crate::repository::ReceiptMark>,
+    ) -> Result<impl Fn() -> Result<bool> + 'a> {
+        let labs = Self::lab_guard(Self::private_members(nodes), since);
+        let verify = super::query::refreshable_reader(
+            self.connection()?,
+            true,
+            since.map(|m| m.event),
+            move |tx, changed| {
+                anyhow::ensure!(
+                    nodes.iter().all(|node| !changed.contains(&node.id)) && labs(tx)?,
+                    "Route member changed during verification"
+                );
+                Self::confirm_route_on(tx, route, nodes)
+            },
+        );
+        Ok(move || verify(false).map(|((), refreshed)| refreshed))
     }
 
     pub(crate) fn remove_route(&self, name: &str, expected_node: &str) -> Result<()> {
@@ -228,6 +355,17 @@ impl Repository {
         prior: Option<&ReadRoute>,
         nodes: &[&NodeConfig],
         audits: &[RouteAudit],
+    ) -> Result<()> {
+        self.save_route_while(route, prior, nodes, audits, None)
+    }
+
+    pub(crate) fn save_route_while(
+        &self,
+        route: &ReadRoute,
+        prior: Option<&ReadRoute>,
+        nodes: &[&NodeConfig],
+        audits: &[RouteAudit],
+        active: Option<&dyn Fn() -> bool>,
     ) -> Result<()> {
         let mut db = self.connection()?;
         // Acquire the writer before checking lifecycle rows. Concurrent
@@ -253,6 +391,7 @@ impl Repository {
                 clear_pair(&tx, &route.name, &route.node_id, &guard.witness_id)?;
             }
         }
+        anyhow::ensure!(active.is_none_or(|check| check()), "Read request expired");
         let data = serde_json::to_string(route)?;
         let count = if let Some(prior) = prior {
             tx.execute(

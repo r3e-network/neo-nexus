@@ -73,14 +73,39 @@ impl Repository {
     /// An unrecognised stored value also reads as `None` rather than failing:
     /// a role removed in a later version must not make the node unloadable.
     pub fn load_node_role(&self, node_id: &str) -> Result<Option<NodeRole>> {
-        let connection = self.connection()?;
-        let mut statement = connection.prepare("SELECT role FROM node_roles WHERE node_id = ?1")?;
+        Self::load_node_role_on(&self.connection()?, node_id)
+    }
+
+    pub(in crate::repository) fn load_node_role_on(
+        connection: &Connection,
+        node_id: &str,
+    ) -> Result<Option<NodeRole>> {
+        let mut statement =
+            connection.prepare_cached("SELECT role FROM node_roles WHERE node_id = ?1")?;
         let mut rows = statement.query(rusqlite::params![node_id])?;
         let Some(row) = rows.next()? else {
             return Ok(None);
         };
         let key: String = row.get(0)?;
         Ok(NodeRole::from_persist_key(&key))
+    }
+
+    /// Check the duty used for this manual probe in the same snapshot as its
+    /// node and process. An unreadable duty cannot support a designation.
+    pub(crate) fn networking_verifier<'a>(
+        &self,
+        node: &'a NodeConfig,
+        role: Option<Option<NodeRole>>,
+    ) -> Result<impl Fn() -> Result<bool> + 'a> {
+        self.source_verifier(node, None, move |db, _| {
+            if let Some(role) = role {
+                anyhow::ensure!(
+                    Self::load_node_role_on(db, &node.id)? == role,
+                    "Node duty changed"
+                );
+            }
+            Ok(())
+        })
     }
 
     /// Every recorded duty, keyed by node.

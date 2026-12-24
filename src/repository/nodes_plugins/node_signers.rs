@@ -154,7 +154,13 @@ impl Repository {
 
     pub fn load_node_signer_key(&self, node_id: &str) -> Result<Option<SignerKeyRef>> {
         crate::types::validate_node_id(node_id)?;
-        let connection = self.connection()?;
+        Self::load_node_signer_key_on(&self.connection()?, node_id)
+    }
+
+    pub(in crate::repository) fn load_node_signer_key_on(
+        connection: &Connection,
+        node_id: &str,
+    ) -> Result<Option<SignerKeyRef>> {
         let stored = connection
             .query_row(
                 "SELECT backend_id, key_id

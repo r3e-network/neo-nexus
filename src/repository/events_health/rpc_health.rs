@@ -16,40 +16,59 @@ impl Repository {
         checked_at_unix: u64,
     ) -> Result<RpcHealthRecord> {
         let connection = self.connection()?;
-        connection.execute(
+        let mut statement = Self::prepare_rpc_insert(&connection)?;
+        Self::insert_rpc_health_on(&mut statement, node, report, checked_at_unix)?;
+        self.get_rpc_health_record(&connection, connection.last_insert_rowid())
+    }
+
+    pub(super) fn prepare_rpc_insert(
+        connection: &Connection,
+    ) -> rusqlite::Result<rusqlite::CachedStatement<'_>> {
+        connection.prepare_cached(
             "INSERT INTO rpc_health_checks (
                 checked_at_unix, node_id, node_name, endpoint, status,
                 version, block_count, message
              )
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                checked_at_unix,
-                &node.id,
-                &node.name,
-                &report.endpoint,
-                report.status.to_string(),
-                report.version.as_deref(),
-                report.block_count,
-                report.message(),
-            ],
-        )?;
-        let id = connection.last_insert_rowid();
-        self.get_rpc_health_record(&connection, id)
+        )
+    }
+
+    pub(super) fn insert_rpc_health_on(
+        statement: &mut rusqlite::Statement<'_>,
+        node: &NodeConfig,
+        report: &RpcHealthReport,
+        checked_at_unix: u64,
+    ) -> rusqlite::Result<usize> {
+        statement.execute(params![
+            checked_at_unix,
+            &node.id,
+            &node.name,
+            &report.endpoint,
+            report.status.to_string(),
+            report.version.as_deref(),
+            report.block_count,
+            report.message(),
+        ])
     }
 
     pub fn latest_rpc_health(&self, node_id: &str) -> Result<Option<RpcHealthRecord>> {
-        let connection = self.connection()?;
+        Self::latest_rpc_health_on(&self.connection()?, node_id)
+    }
+
+    pub(super) fn latest_rpc_health_on(
+        connection: &Connection,
+        node_id: &str,
+    ) -> Result<Option<RpcHealthRecord>> {
         connection
-            .query_row(
+            .prepare_cached(
                 "SELECT id, checked_at_unix, node_id, node_name, endpoint, status,
                         version, block_count, message
                  FROM rpc_health_checks
                  WHERE node_id = ?1
                  ORDER BY checked_at_unix DESC, id DESC
                  LIMIT 1",
-                params![node_id],
-                rpc_health_record_from_row,
-            )
+            )?
+            .query_row(params![node_id], rpc_health_record_from_row)
             .optional()
             .context("failed to load latest RPC health record")
     }
@@ -73,10 +92,10 @@ impl Repository {
             "SELECT current.id, current.checked_at_unix, current.node_id,
                     current.node_name, current.endpoint, current.status,
                     current.version, current.block_count, current.message
-             FROM rpc_health_checks current
-             WHERE current.id = (
+             FROM (SELECT DISTINCT node_id FROM rpc_health_checks) AS members
+             JOIN rpc_health_checks current ON current.id = (
                  SELECT latest.id FROM rpc_health_checks latest
-                 WHERE latest.node_id = current.node_id
+                 WHERE latest.node_id = members.node_id
                  ORDER BY latest.checked_at_unix DESC, latest.id DESC
                  LIMIT 1
              )",
@@ -107,31 +126,6 @@ impl Repository {
     }
 
     pub fn prune_rpc_health_keep_recent_per_node(&self, keep_recent: usize) -> Result<usize> {
-        let mut connection = self.connection()?;
-        let node_ids = {
-            let mut statement =
-                connection.prepare("SELECT DISTINCT node_id FROM rpc_health_checks")?;
-            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()
-                .context("failed to load RPC health node ids")?
-        };
-
-        let transaction = connection.transaction()?;
-        let mut deleted = 0;
-        for node_id in node_ids {
-            deleted += transaction.execute(
-                "DELETE FROM rpc_health_checks
-                 WHERE node_id = ?1
-                   AND id NOT IN (
-                       SELECT id FROM rpc_health_checks
-                       WHERE node_id = ?1
-                       ORDER BY checked_at_unix DESC, id DESC
-                       LIMIT ?2
-                   )",
-                params![node_id, keep_recent as i64],
-            )?;
-        }
-        transaction.commit()?;
-        Ok(deleted)
+        self.prune_history(History::Rpc, keep_recent)
     }
 }

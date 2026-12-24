@@ -28,6 +28,62 @@ fn repo_with_node() -> (tempfile::TempDir, Repository, String) {
 }
 
 #[test]
+fn workspace_read_grant_observes_revocation_without_holding_a_read_lock() {
+    let (_dir, repository, id) = repo_with_node();
+    let mut association = crate::agents::HermesAgentAssociation::enrolled(&id);
+    repository.save_hermes_agent(&association).unwrap();
+    let snapshot = |guard| repository.agent_snapshot(&id, guard).unwrap().unwrap();
+    assert!(snapshot(false).recheck.is_none());
+    let review = snapshot(true).recheck.unwrap();
+    repository
+        .set_node_role(&id, Some(NodeRole::Consensus))
+        .unwrap();
+    assert!(review.enabled().unwrap());
+
+    let review = snapshot(true).recheck.unwrap();
+    association.enabled = false;
+    repository.save_hermes_agent(&association).unwrap();
+    assert!(!review.enabled().unwrap());
+}
+
+#[test]
+fn a_config_read_rejects_replaced_nodes_before_the_snapshot_and_before_delivery() {
+    let (_dir, repository, id) = repo_with_node();
+    repository
+        .save_hermes_agent(&crate::agents::HermesAgentAssociation::enrolled(&id))
+        .unwrap();
+    let snapshot = || repository.agent_snapshot(&id, true).unwrap().unwrap();
+    let grant = snapshot();
+    let mut ready = grant.recheck.unwrap();
+    let mut queued = snapshot().recheck.unwrap();
+    let fields = ready.node_settings(&grant.node).unwrap();
+    assert_eq!(fields.role, None);
+    assert!(fields.assoc.unwrap().enabled);
+
+    repository
+        .update_node_status(&id, NodeStatus::Running, Some(42))
+        .unwrap();
+    assert!(queued.node_settings(&grant.node).is_err());
+    assert_eq!(
+        ready.enabled(),
+        Err(crate::repository::AgentReadFailure::Configuration)
+    );
+    let current = snapshot();
+    let mut check = current.recheck.unwrap();
+    assert!(check.node_settings(&current.node).is_ok());
+    assert!(check.enabled().unwrap());
+
+    let broken = snapshot().recheck.unwrap();
+    let db = rusqlite::Connection::open(repository.db_path()).unwrap();
+    db.execute("UPDATE node_hermes_agents SET enabled=-1", [])
+        .unwrap();
+    assert_eq!(
+        broken.enabled(),
+        Err(crate::repository::AgentReadFailure::Enrolment)
+    );
+}
+
+#[test]
 fn a_node_starts_with_no_assigned_duty() {
     let (_dir, repository, id) = repo_with_node();
     assert_eq!(repository.load_node_role(&id).unwrap(), None);

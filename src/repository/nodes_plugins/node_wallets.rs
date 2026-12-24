@@ -90,7 +90,13 @@ impl Repository {
     /// The wallet profile assigned to a node, or `None` when it signs with
     /// nothing.
     pub fn load_node_wallet(&self, node_id: &str) -> Result<Option<String>> {
-        let connection = self.connection()?;
+        Self::load_node_wallet_on(&self.connection()?, node_id)
+    }
+
+    pub(in crate::repository) fn load_node_wallet_on(
+        connection: &Connection,
+        node_id: &str,
+    ) -> Result<Option<String>> {
         let mut statement =
             connection.prepare("SELECT wallet_profile_id FROM node_wallets WHERE node_id = ?1")?;
         let mut rows = statement.query(rusqlite::params![node_id])?;

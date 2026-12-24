@@ -20,83 +20,97 @@ use crate::observe::{Evidence, NodeSample, NotSampled, Observation};
 /// this is the raw tail that the derivations walk.
 pub(crate) const SAMPLES_KEPT_PER_NODE: usize = 200;
 
+// Persisted bit positions. Keep them stable when adding fields. Each bit
+// blocks carry-forward for just that field, never for a whole response.
+const HEAD_TIME: u8 = 1;
+const PEERS: u8 = 1 << 1;
+const MAGIC: u8 = 1 << 2;
+const INTERVAL: u8 = 1 << 3;
+const CAPACITY: u8 = 1 << 4;
+const VERIFIED: u8 = 1 << 5;
+const UNVERIFIED: u8 = 1 << 6;
+
+fn sparse_failures(sample: &NodeSample) -> u8 {
+    fn flag<T>(observation: &Observation<T>, bit: u8) -> u8 {
+        match observation {
+            Observation::Known(..)
+            | Observation::Unknown(NotSampled::NeverSampled | NotSampled::NotRecorded) => 0,
+            _ => bit,
+        }
+    }
+    if !sample.head_ok {
+        return 0;
+    }
+    flag(&sample.head_block_time_unix, HEAD_TIME)
+        | flag(&sample.peers_connected, PEERS)
+        | flag(&sample.observed_magic, MAGIC)
+        | flag(&sample.ms_per_block, INTERVAL)
+        | flag(&sample.mempool_capacity, CAPACITY)
+        | flag(&sample.mempool_verified, VERIFIED)
+        | flag(&sample.mempool_unverified, UNVERIFIED)
+}
+
 impl Repository {
     /// Record one round.
     pub fn record_node_sample(&self, sample: &NodeSample) -> Result<()> {
         crate::types::validate_node_id(&sample.node_id)?;
-        let connection = self.connection()?;
+        Self::insert_node_sample_on(&self.connection()?, sample)?;
+        Ok(())
+    }
+
+    pub(super) fn insert_node_sample_on(
+        connection: &Connection,
+        sample: &NodeSample,
+    ) -> Result<usize> {
         connection
-            .execute(
+            .prepare_cached(
                 "INSERT INTO node_samples (
                     node_id, sampled_at_unix, endpoint, head_ok, head_latency_ms,
                     block_height, header_height, syncing, head_block_time_unix,
                     peers_connected, observed_magic, ms_per_block, mempool_capacity,
-                    mempool_verified, mempool_unverified, validators_count, client_version
+                    mempool_verified, mempool_unverified, validators_count, client_version,
+                    sparse_failures
                  )
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-                params![
-                    sample.node_id,
-                    sample.sampled_at_unix,
-                    sample.endpoint,
-                    i64::from(sample.head_ok),
-                    sample.head_latency_ms,
-                    sample.block_height.value().copied(),
-                    sample.header_height.value().copied(),
-                    sample.syncing.value().copied().map(i64::from),
-                    sample.head_block_time_unix.value().copied(),
-                    sample.peers_connected.value().copied(),
-                    sample.observed_magic.value().copied(),
-                    sample.ms_per_block.value().copied(),
-                    sample.mempool_capacity.value().copied(),
-                    sample.mempool_verified.value().copied(),
-                    sample.mempool_unverified.value().copied(),
-                    sample.validators_count.value().copied(),
-                    sample.client_version.value().cloned(),
-                ],
-            )
-            .with_context(|| format!("failed to record a sample for node {}", sample.node_id))?;
-        Ok(())
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+            )?
+            .execute(params![
+                sample.node_id,
+                sample.sampled_at_unix,
+                sample.endpoint,
+                i64::from(sample.head_ok),
+                sample.head_latency_ms,
+                sample.block_height.value().copied(),
+                sample.header_height.value().copied(),
+                sample.syncing.value().copied().map(i64::from),
+                sample.head_block_time_unix.value().copied(),
+                sample.peers_connected.value().copied(),
+                sample.observed_magic.value().copied(),
+                sample.ms_per_block.value().copied(),
+                sample.mempool_capacity.value().copied(),
+                sample.mempool_verified.value().copied(),
+                sample.mempool_unverified.value().copied(),
+                sample.validators_count.value().copied(),
+                sample.client_version.value(),
+                sparse_failures(sample),
+            ])
+            .with_context(|| format!("failed to record a sample for node {}", sample.node_id))
     }
 
     /// The most recent rounds for one node, newest first.
-    ///
-    /// Newest-first is the order the derivations walk: they look back from the
-    /// current head until they have the window they need, so they can stop
-    /// early instead of loading a whole history in order to reverse it.
     pub fn recent_node_samples(&self, node_id: &str, limit: usize) -> Result<Vec<NodeSample>> {
         crate::types::validate_node_id(node_id)?;
-        let connection = self.connection()?;
-        let limit = limit.clamp(1, SAMPLES_KEPT_PER_NODE) as i64;
-        let mut statement = connection.prepare(RECENT_SAMPLES)?;
-        read_history(&mut statement, node_id, limit)
+        HealthReader(&self.connection()?).validated_history(node_id, limit)
     }
 
-    /// Share one SQLite snapshot and one prepared index lookup across the fleet.
-    /// The limit applies to each node independently, including unsampled nodes.
     pub(crate) fn fleet_sample_histories(
         &self,
         nodes: &[NodeConfig],
         limit: usize,
     ) -> Result<BTreeMap<String, Vec<NodeSample>>> {
-        let mut histories = BTreeMap::new();
         if nodes.is_empty() {
-            return Ok(histories);
+            return Ok(BTreeMap::new());
         }
-        let mut connection = self.connection()?;
-        let tx = connection.transaction()?;
-        let limit = limit.clamp(1, SAMPLES_KEPT_PER_NODE) as i64;
-        {
-            let mut statement = tx.prepare(RECENT_SAMPLES)?;
-            for node in nodes {
-                crate::types::validate_node_id(&node.id)?;
-                histories.insert(
-                    node.id.clone(),
-                    read_history(&mut statement, &node.id, limit)?,
-                );
-            }
-        }
-        tx.commit()?;
-        Ok(histories)
+        self.with_health_snapshot(|view| view.fleet_sample_histories(nodes, limit))
     }
 
     /// The newest round for one node, if any has been taken.
@@ -110,38 +124,64 @@ impl Repository {
     /// history evict a quiet node's entirely, and the quiet node is precisely
     /// the one whose last known height an operator will want after an outage.
     pub fn prune_node_samples_keep_recent_per_node(&self, keep_recent: usize) -> Result<usize> {
-        let mut connection = self.connection()?;
-        let node_ids = {
-            let mut statement = connection.prepare("SELECT DISTINCT node_id FROM node_samples")?;
-            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()
-                .context("failed to load node ids with samples")?
-        };
-
-        let transaction = connection.transaction()?;
-        let mut deleted = 0;
-        for node_id in node_ids {
-            deleted += transaction.execute(
-                "DELETE FROM node_samples
-                 WHERE node_id = ?1
-                   AND id NOT IN (
-                       SELECT id FROM node_samples
-                       WHERE node_id = ?1
-                       ORDER BY sampled_at_unix DESC, id DESC
-                       LIMIT ?2
-                   )",
-                params![node_id, keep_recent as i64],
-            )?;
-        }
-        transaction.commit()?;
-        Ok(deleted)
+        self.prune_history(History::Samples, keep_recent)
     }
 }
 
+impl HealthReader<'_> {
+    /// The most recent rounds for one node, newest first.
+    ///
+    /// Newest-first is the order the derivations walk: they look back from the
+    /// current head until they have the window they need, so they can stop
+    /// early instead of loading a whole history in order to reverse it.
+    pub(crate) fn recent_node_samples(
+        &self,
+        node_id: &str,
+        limit: usize,
+    ) -> Result<Vec<NodeSample>> {
+        crate::types::validate_node_id(node_id)?;
+        self.validated_history(node_id, limit)
+    }
+
+    fn validated_history(&self, node_id: &str, limit: usize) -> Result<Vec<NodeSample>> {
+        let limit = limit.clamp(1, SAMPLES_KEPT_PER_NODE) as i64;
+        let mut statement = self.0.prepare(RECENT_SAMPLES)?;
+        read_history(&mut statement, node_id, limit)
+    }
+
+    /// Share one SQLite snapshot and one prepared index lookup across the fleet.
+    /// The limit applies to each node independently, including unsampled nodes.
+    pub(crate) fn fleet_sample_histories(
+        &self,
+        nodes: &[impl std::borrow::Borrow<NodeConfig>],
+        limit: usize,
+    ) -> Result<BTreeMap<String, Vec<NodeSample>>> {
+        let mut histories = BTreeMap::new();
+        if nodes.is_empty() {
+            return Ok(histories);
+        }
+        let limit = limit.clamp(1, SAMPLES_KEPT_PER_NODE) as i64;
+        let mut statement = self.0.prepare(RECENT_SAMPLES)?;
+        for node in nodes {
+            let node: &NodeConfig = node.borrow();
+            crate::types::validate_node_id(&node.id)?;
+            histories.insert(
+                node.id.clone(),
+                read_history(&mut statement, &node.id, limit)?,
+            );
+        }
+        Ok(histories)
+    }
+}
+
+// SQLite can read a text column's byte count from its record header, so
+// old oversized user agents need not be materialized or rewritten.
 const RECENT_SAMPLES: &str = "SELECT node_id, sampled_at_unix, endpoint, head_ok, head_latency_ms,
                     block_height, header_height, syncing, head_block_time_unix,
                     peers_connected, observed_magic, ms_per_block, mempool_capacity,
-                    mempool_verified, mempool_unverified, validators_count, client_version
+                    mempool_verified, mempool_unverified, validators_count,
+                    CASE WHEN octet_length(client_version) <= ?3 THEN client_version END,
+                    sparse_failures
              FROM node_samples
              WHERE node_id = ?1
              ORDER BY sampled_at_unix DESC, id DESC
@@ -152,7 +192,10 @@ fn read_history(
     node_id: &str,
     limit: i64,
 ) -> Result<Vec<NodeSample>> {
-    let rows = statement.query_map(params![node_id, limit], node_sample_from_row)?;
+    let rows = statement.query_map(
+        params![node_id, limit, crate::observe::MAX_OBSERVATION_TEXT_BYTES],
+        node_sample_from_row,
+    )?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .with_context(|| format!("failed to load node samples for {node_id}"))
 }
@@ -163,6 +206,7 @@ fn node_sample_from_row(row: &Row<'_>) -> rusqlite::Result<NodeSample> {
         endpoint: row.get(2)?,
         sampled_at_unix: row.get(1)?,
         head_ok: row.get::<_, i64>(3)? != 0,
+        sparse_failures: row.get(17)?,
     };
     Ok(NodeSample {
         node_id: row.get(0)?,
@@ -170,20 +214,23 @@ fn node_sample_from_row(row: &Row<'_>) -> rusqlite::Result<NodeSample> {
         endpoint: reader.endpoint.clone(),
         head_ok: reader.head_ok,
         head_latency_ms: row.get(4)?,
-        block_height: reader.number(row, 5, "block_height")?,
-        header_height: reader.number(row, 6, "header_height")?,
+        block_height: reader.number(row, 5, "block_height", 0)?,
+        header_height: reader.number(row, 6, "header_height", 0)?,
         syncing: reader
-            .number::<u64>(row, 7, "syncing")?
+            .number::<u64>(row, 7, "syncing", 0)?
             .map(|flag| flag != 0),
-        head_block_time_unix: reader.number(row, 8, "head_block_time_unix")?,
-        peers_connected: reader.number(row, 9, "peers_connected")?,
-        observed_magic: reader.number(row, 10, "observed_magic")?,
-        ms_per_block: reader.number(row, 11, "ms_per_block")?,
-        mempool_capacity: reader.number(row, 12, "mempool_capacity")?,
-        mempool_verified: reader.number(row, 13, "mempool_verified")?,
-        mempool_unverified: reader.number(row, 14, "mempool_unverified")?,
-        validators_count: reader.number(row, 15, "validators_count")?,
-        client_version: match row.get::<_, Option<String>>(16)? {
+        head_block_time_unix: reader.number(row, 8, "head_block_time_unix", HEAD_TIME)?,
+        peers_connected: reader.number(row, 9, "peers_connected", PEERS)?,
+        observed_magic: reader.number(row, 10, "observed_magic", MAGIC)?,
+        ms_per_block: reader.number(row, 11, "ms_per_block", INTERVAL)?,
+        mempool_capacity: reader.number(row, 12, "mempool_capacity", CAPACITY)?,
+        mempool_verified: reader.number(row, 13, "mempool_verified", VERIFIED)?,
+        mempool_unverified: reader.number(row, 14, "mempool_unverified", UNVERIFIED)?,
+        validators_count: reader.number(row, 15, "validators_count", 0)?,
+        client_version: match row
+            .get::<_, Option<String>>(16)?
+            .filter(|text| crate::observe::valid_client_version(text))
+        {
             Some(version) => {
                 Observation::Known(version.clone(), reader.evidence("client_version", version))
             }
@@ -197,6 +244,7 @@ struct StoredSample {
     endpoint: String,
     sampled_at_unix: u64,
     head_ok: bool,
+    sparse_failures: u8,
 }
 
 impl StoredSample {
@@ -221,9 +269,8 @@ impl StoredSample {
 
     /// Why a null column is null, read off the row rather than guessed.
     ///
-    /// No reason is stored per column — that would be a sentence per null on
-    /// every row — but the row still distinguishes the three cases an operator
-    /// reads differently, because the round itself recorded enough:
+    /// After checking for an interrupted sparse reading, these three
+    /// cases are still distinguished by the round itself:
     ///
     /// * an empty endpoint is a node with no RPC port, which is the one shape
     ///   [`NodeSample::not_observable`] writes and the only way a row can have
@@ -250,12 +297,16 @@ impl StoredSample {
         row: &Row<'_>,
         index: usize,
         field: &'static str,
+        failure_bit: u8,
     ) -> rusqlite::Result<Observation<T>>
     where
         T: rusqlite::types::FromSql + ToString + Copy,
     {
         Ok(match row.get::<_, Option<T>>(index)? {
             Some(value) => Observation::Known(value, self.evidence(field, value.to_string())),
+            None if self.sparse_failures & failure_bit != 0 => Observation::Unanswerable(
+                "a usable value was not recorded for this field in this round",
+            ),
             None => Observation::Unknown(self.absence()),
         })
     }

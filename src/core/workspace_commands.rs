@@ -411,6 +411,16 @@ impl WorkspaceCommands {
             .record_hermes_heartbeat(node_id, agent_version)
     }
 
+    pub(crate) fn record_hermes_heartbeat_while(
+        &self,
+        node_id: &str,
+        agent_version: Option<&str>,
+        active: impl Fn() -> bool,
+    ) -> Result<Option<bool>> {
+        self.repository
+            .record_hermes_heartbeat_while(node_id, agent_version, active)
+    }
+
     pub fn save_hermes_skill(
         &self,
         skill: &crate::agents::hermes_skill::HermesSkill,

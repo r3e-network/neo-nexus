@@ -224,4 +224,28 @@ fn lists_the_latest_rpc_probe_for_each_node_in_one_read() {
         RpcHealthStatus::Degraded
     );
     assert!(!latest.contains_key(&idle.id));
+
+    // A departed node's history still belongs in this inventory, while older
+    // malformed rows must not mask a newer valid reading at the same time.
+    let db = rusqlite::Connection::open(temp_dir.path().join("neonexus.db")).unwrap();
+    db.execute(
+        "UPDATE rpc_health_checks SET node_id='departed' WHERE node_id=?1",
+        [&second.id],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE rpc_health_checks SET status='invalid' WHERE node_id=?1 AND id<>?2",
+        rusqlite::params![first.id, newest.id],
+    )
+    .unwrap();
+    let latest = repository.list_latest_rpc_health().unwrap();
+    assert_eq!(latest.len(), 2);
+    assert_eq!(latest[&first.id].id, newest.id);
+    assert_eq!(latest["departed"].status, RpcHealthStatus::Degraded);
+    db.execute(
+        "UPDATE rpc_health_checks SET status='invalid' WHERE id=?1",
+        [newest.id],
+    )
+    .unwrap();
+    assert!(repository.list_latest_rpc_health().is_err());
 }

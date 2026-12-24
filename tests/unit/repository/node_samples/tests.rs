@@ -166,6 +166,142 @@ fn rounds_come_back_newest_first() {
     assert_eq!(heights, vec![3, 2, 1]);
 }
 
+#[test]
+fn schema_26_preserves_previous_samples_on_upgrade_and_backup_reopen() {
+    let (dir, repo) = workspace();
+    let id = node(&repo, "rpc-upgrade", 30332);
+    let path = dir.path().join("n.db");
+    let backup = dir.path().join("backup-26.db");
+    drop(repo);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    if db
+        .prepare("SELECT sparse_failures FROM node_samples")
+        .is_ok()
+    {
+        db.execute_batch("ALTER TABLE node_samples DROP COLUMN sparse_failures")
+            .unwrap();
+    }
+    db.execute_batch("PRAGMA user_version=26").unwrap();
+    db.execute("INSERT INTO node_samples (node_id,sampled_at_unix,endpoint,head_ok,block_height,observed_magic,peers_connected)
+      VALUES (?1,100,'http://127.0.0.1:30332',1,1,42,0), (?1,101,'http://127.0.0.1:30332',1,2,NULL,NULL)",
+      [&id]).unwrap();
+    drop(db);
+    // This is a closed, disposable workspace. Both copies must migrate independently.
+    std::fs::copy(&path, &backup).unwrap();
+    for database in [&path, &backup] {
+        for _ in 0..2 {
+            let repo = Repository::open(database).unwrap();
+            let db = rusqlite::Connection::open(database).unwrap();
+            let version: u32 = db
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .unwrap();
+            assert!(version >= 27);
+            assert_eq!(version, crate::repository::supported_schema_version());
+            let failures: i64 = db
+                .query_row("SELECT SUM(sparse_failures) FROM node_samples", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(failures, 0);
+            let history = repo.recent_node_samples(&id, 3).unwrap();
+            assert_eq!(history.len(), 2);
+            assert!(matches!(
+                history[0].observed_magic,
+                Observation::Unknown(NotSampled::NotRecorded)
+            ));
+            assert_eq!(crate::observe::latest_identity(&history), Some((42, 100)));
+            assert_eq!(history[1].peers_connected.value(), Some(&0));
+            let integrity =
+                crate::workspace_integrity::WorkspaceIntegrityChecker::check(database, "test")
+                    .unwrap();
+            assert!(integrity
+                .required_tables
+                .iter()
+                .all(|t| t.present && t.missing_columns.is_empty()));
+            assert!(integrity.required_indexes.iter().all(|i| i.present));
+        }
+    }
+}
+
+#[test]
+fn sparse_failures_survive_storage_without_reviving_old_zeroes_or_error_text() {
+    use crate::observe::{derive, ReferenceHead};
+    let (dir, repo) = workspace();
+    let id = node(&repo, "rpc-sparse", 30332);
+    let base = |at| {
+        let mut sample =
+            NodeSample::unreachable(&id, at, "http://127.0.0.1:30332", NotSampled::NeverSampled);
+        sample.head_ok = true;
+        sample.block_height = Observation::Known(
+            at,
+            Evidence::recorded("getblockcount", "result", at.to_string(), "", at),
+        );
+        sample
+    };
+    let value = |v: u64| {
+        Observation::Known(
+            v,
+            Evidence::recorded("fixture", "value", v.to_string(), "", 100),
+        )
+    };
+    let mut prior = base(100);
+    prior.observed_magic = value(42);
+    prior.ms_per_block = value(15000);
+    prior.mempool_capacity = value(10);
+    prior.mempool_verified = value(2);
+    prior.mempool_unverified = value(1);
+    prior.head_block_time_unix = value(97);
+    prior.peers_connected = value(0).map(|v| v as u32);
+    let failed = NotSampled::CallFailed {
+        method: "fixture",
+        detail: "never-store-this-failure".into(),
+    };
+    for (case, reason) in [failed, NotSampled::MethodUnsupported { method: "fixture" }]
+        .into_iter()
+        .enumerate()
+    {
+        for field in 0..7 {
+            let at = 110 + case as u64 * 100 + field * 4;
+            let mut fresh = prior.clone();
+            fresh.sampled_at_unix = at;
+            let mut error = base(at + 1);
+            let unknown = Observation::Unknown(reason.clone());
+            match field {
+                0 => error.observed_magic = unknown,
+                1 => error.ms_per_block = unknown,
+                2 => error.mempool_capacity = unknown,
+                3 => error.mempool_verified = unknown,
+                4 => error.mempool_unverified = unknown,
+                5 => error.head_block_time_unix = unknown,
+                _ => error.peers_connected = Observation::Unknown(reason.clone()),
+            }
+            let rows = [base(at + 2), error, fresh];
+            for row in rows.iter().rev() {
+                repo.record_node_sample(row).unwrap();
+            }
+            let stored = repo.recent_node_samples(&id, 3).unwrap();
+            let expected = derive(&rows, &ReferenceHead::SelfOnly, at + 2);
+            let observed = derive(&stored, &ReferenceHead::SelfOnly, at + 2);
+            assert_eq!(observed, expected, "{case} {field}");
+            assert_eq!(
+                observed.peers_connected,
+                if field == 6 { None } else { Some(0) }
+            );
+            assert_eq!(
+                observed.mempool_utilisation,
+                if (2..=4).contains(&field) {
+                    None
+                } else {
+                    Some(0.3)
+                }
+            );
+        }
+    }
+    let bytes = std::fs::read(dir.path().join("n.db")).unwrap();
+    let marker = b"never-store-this-failure";
+    assert!(!bytes.windows(marker.len()).any(|w| w == marker));
+}
+
 /// Two rounds can land in the same second on a fast local node. Ordering by
 /// time alone would then make "the latest sample" whichever row SQLite happened
 /// to return, so the insertion order breaks the tie.
@@ -182,6 +318,36 @@ fn rounds_in_the_same_second_keep_the_order_they_were_written() {
 
     let latest = repository.latest_node_sample(&id).unwrap().unwrap();
     assert_eq!(latest.block_height.value().copied(), Some(12));
+}
+
+#[test]
+fn historical_client_versions_are_bounded_without_rewriting_the_row() {
+    let (dir, repo) = workspace();
+    let id = node(&repo, "versions", 30332);
+    repo.record_node_sample(&answered(&id, 100, 10)).unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("n.db")).unwrap();
+    for (version, keep) in [
+        ("界".repeat(341) + "x", true),
+        ("界".repeat(341) + "xx", false),
+        (" \u{2003} ".to_owned(), false),
+        ("bad\rversion".to_owned(), false),
+        ("x".repeat(2_095_104), false),
+    ] {
+        db.execute("UPDATE node_samples SET client_version = ?1", [&version])
+            .unwrap();
+        let latest = repo.latest_node_sample(&id).unwrap().unwrap();
+        assert_eq!(latest.block_height.value(), Some(&10));
+        assert_eq!(latest.client_version.is_known(), keep);
+        assert_eq!(latest.client_version.evidence().is_some(), keep);
+        let bytes: usize = db
+            .query_row(
+                "SELECT length(CAST(client_version AS BLOB)) FROM node_samples",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(bytes, version.len());
+    }
 }
 
 #[test]
@@ -207,6 +373,54 @@ fn fleet_history_keeps_limits_order_and_empty_nodes_independent() {
     assert_eq!(batch[&quiet].len(), 1);
     assert_eq!(batch[&quiet][0].block_height.value(), Some(&20));
     assert!(batch[&empty].is_empty());
+}
+
+#[test]
+fn retention_matches_reverse_time_and_id_for_all_three_histories() {
+    type Prune = fn(&Repository, usize) -> anyhow::Result<usize>;
+    let (dir, repository) = workspace();
+    let db = rusqlite::Connection::open(dir.path().join("n.db")).unwrap();
+    let first = node(&repository, "one", 30432);
+    let second = node(&repository, "two", 30434);
+    // Include a row from an old inventory. Cleanup enumerates the histories,
+    // so the absence of a current node cannot leave unbounded stale records.
+    db.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+    for (table, time, insert, prune) in [
+        ("node_samples", "sampled_at_unix",
+         "INSERT INTO node_samples(node_id,sampled_at_unix,endpoint,head_ok) VALUES(?1,?2,'',1)",
+         Repository::prune_node_samples_keep_recent_per_node as Prune),
+        ("rpc_health_checks", "checked_at_unix",
+         "INSERT INTO rpc_health_checks(node_id,checked_at_unix,node_name,endpoint,status,message) VALUES(?1,?2,'fixture','','healthy','')",
+         Repository::prune_rpc_health_keep_recent_per_node as Prune),
+        ("node_health_transitions", "at_unix",
+         "INSERT INTO node_health_transitions(node_id,at_unix,to_state,reason) VALUES(?1,?2,'healthy','fixture')",
+         Repository::prune_health_transitions_keep_recent_per_node as Prune),
+    ] {
+        let ids = || {
+            db.prepare(&format!("SELECT node_id,id FROM {table} ORDER BY node_id, {time} DESC, id DESC"))
+                .unwrap().query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+                .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()
+        };
+        assert_eq!(prune(&repository, 1).unwrap(), 0);
+        for id in [first.as_str(), second.as_str(), "old-inventory"] {
+            for at in [4, 1, 5, 5, 4] {
+                db.execute(insert, rusqlite::params![id, at]).unwrap();
+            }
+        }
+        let original = ids();
+        db.execute_batch(&format!("CREATE TRIGGER reject_prune BEFORE DELETE ON {table}
+            WHEN (SELECT count(*) FROM {table}) < 14 BEGIN SELECT RAISE(ABORT,'fixture'); END;")).unwrap();
+        assert!(prune(&repository, 0).is_err());
+        assert_eq!(ids(), original);
+        db.execute_batch("DROP TRIGGER reject_prune").unwrap();
+        for keep in [usize::MAX, usize::MAX / 2 + 1, 6, 5, 4, 2, 1, 0] {
+            let before = ids();
+            let expected: Vec<_> = before.chunk_by(|a,b| a.0 == b.0)
+                .flat_map(|group| group.iter().take(keep)).cloned().collect();
+            assert_eq!(prune(&repository, keep).unwrap(), before.len() - expected.len());
+            assert_eq!(ids(), expected, "{table}, keep {keep}");
+        }
+    }
 }
 
 /// Pruning is per node. A single global cap would let one node sampled every

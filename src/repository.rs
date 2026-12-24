@@ -64,8 +64,13 @@ pub use self::backup_restore::{
     RestoredHermesAgent, RestoredIdentityBinding, RestoredIdentityWatch, RestoredN3CacheSource,
     RestoredNeoFsMonitor, RestoredNodeBundle, WorkspaceBackupRestore, WorkspaceBackupRestoreCounts,
 };
+pub(crate) use self::events_health::observation::{
+    ObservationWrite, ObservationWriter, StoredObservation,
+};
 pub(crate) use self::events_health::outbox;
-pub(crate) use self::events_health::{SAMPLES_KEPT_PER_NODE, TRANSITIONS_KEPT_PER_NODE};
+pub(crate) use self::events_health::{
+    HealthReader, SAMPLES_KEPT_PER_NODE, TRANSITIONS_KEPT_PER_NODE,
+};
 use self::helpers::*;
 pub(crate) use self::helpers::{validate_backup_setting, validate_node_config};
 pub use self::model::QuarantinedRuntimeSpec;
@@ -73,6 +78,7 @@ pub use self::model::{
     RestoreNodeOutcome, RestoredRuntimeEvent, WorkspaceSetting, WorkspaceWriteFence,
 };
 pub use self::nodes_plugins::WorkspaceNodeInventory;
+pub(crate) use self::nodes_plugins::{AgentNodeInventory, NodeListInventory};
 use self::rows::*;
 pub(crate) use self::schema::create_schema;
 
@@ -85,6 +91,68 @@ pub(crate) fn supported_schema_version() -> u32 {
     schema::SCHEMA_VERSION
 }
 use self::settings_keys::*;
+
+/// A receipt is tied to one live process window and its primary and optional
+/// witness registrations. Private nodes may legitimately have no lab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReceiptMark {
+    pub(crate) event: i64,
+    pub(crate) labs: [Option<u32>; 2],
+}
+
+/// A named chat read records the exact route members and their process
+/// boundaries in the same snapshot, before reading any account data.
+pub(crate) struct BoundRoute {
+    pub(crate) route: crate::core::chain_comparison::ReadRoute,
+    pub(crate) primary: NodeConfig,
+    pub(crate) witness: Option<NodeConfig>,
+    pub(crate) mark: ReceiptMark,
+}
+
+/// A live read publishes only while its initial grant and source still match.
+#[derive(Clone, Copy)]
+pub(crate) enum AgentCheck {
+    Changed,
+    Disabled,
+    Granted { lab_magic: Option<u32> },
+}
+
+/// A missing instance, an unenrolled instance and an unreadable grant
+/// have different HTTP contracts, all decided from the same read snapshot.
+pub(crate) struct AgentSnapshot {
+    pub(crate) node: NodeConfig,
+    pub(crate) association: Result<Option<crate::agents::HermesAgentAssociation>>,
+    pub(crate) recheck: Option<AgentReadCheck>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AgentReadFailure {
+    Enrolment,
+    Configuration,
+}
+
+/// A local read may finish after an agent was disabled. Retain its original
+/// connection, without a transaction, for one fresh indexed grant lookup.
+pub(crate) struct AgentReadCheck {
+    db: Connection,
+    id: String,
+    configuration: Option<Box<NodeConfig>>,
+}
+
+/// All stored inputs to get_node_config, without live clients or credentials.
+pub(crate) struct AgentNodeSettings {
+    pub role: Option<crate::roles::NodeRole>,
+    pub signer: Option<crate::signing::SignerKeyRef>,
+    pub wallet_binding: Option<String>,
+    pub assoc: Option<crate::agents::HermesAgentAssociation>,
+    pub labels: crate::types::NodeLabels,
+    pub peers: Vec<NodePeer>,
+    pub restart_hold: Option<(u64, String)>,
+    pub version_pin: Option<crate::core::runtime_change::Pin>,
+    pub inspection_source: Option<crate::core::inspection::Source>,
+    pub identity_witness: Option<crate::core::inspection::Source>,
+    pub identity_watches: Vec<crate::core::identity::Watch>,
+}
 
 #[derive(Debug, Clone)]
 pub struct Repository {

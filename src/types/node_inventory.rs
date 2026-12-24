@@ -17,16 +17,23 @@ impl NodeInventoryFilter {
     pub fn is_empty(&self) -> bool {
         self.status.is_none() && self.query.trim().is_empty()
     }
+
+    /// Borrow matches in inventory order for views that only render them.
+    pub(crate) fn matching<'a>(
+        &self,
+        nodes: &'a [NodeConfig],
+    ) -> impl Iterator<Item = &'a NodeConfig> {
+        let query = self.query.trim().to_lowercase();
+        let status = self.status;
+        nodes
+            .iter()
+            .filter(move |node| status.is_none_or(|s| node.status == s))
+            .filter(move |node| query.is_empty() || node_matches(node, &query))
+    }
 }
 
 pub fn filter_nodes(nodes: &[NodeConfig], filter: &NodeInventoryFilter) -> Vec<NodeConfig> {
-    let query = filter.query.trim().to_lowercase();
-    nodes
-        .iter()
-        .filter(|node| filter.status.is_none_or(|status| node.status == status))
-        .filter(|node| query.is_empty() || node_matches(node, &query))
-        .cloned()
-        .collect()
+    filter.matching(nodes).cloned().collect()
 }
 
 fn node_matches(node: &NodeConfig, query: &str) -> bool {

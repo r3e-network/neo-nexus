@@ -3,9 +3,10 @@ mod consensus;
 mod sources;
 use crate::core::identity::{Check, Duty, Failure, Report, Snapshot, Watch};
 use anyhow::ensure;
+pub(super) use sources::{source, witness};
 use std::collections::HashSet;
 
-fn watches(db: &Connection, id: &str) -> Result<Vec<Watch>> {
+pub(super) fn watches(db: &Connection, id: &str) -> Result<Vec<Watch>> {
     let mut query=db.prepare("SELECT duty,fingerprint FROM identity_watches WHERE node_id=?1 ORDER BY duty,fingerprint LIMIT 33")?;
     let mut rows = query.query([id])?;
     let mut out = Vec::new();
@@ -202,6 +203,36 @@ impl Repository {
         };
         tx.commit()?;
         Ok(result)
+    }
+
+    /// Guard interactive observations only. An event is significant even
+    /// when a replacement reader has the same PID and endpoint.
+    pub(crate) fn identity_verifier<'a>(
+        &self,
+        node: &'a NodeConfig,
+        before: &'a Snapshot,
+    ) -> Result<impl Fn() -> Result<bool> + 'a> {
+        let readers = [&before.source, &before.witness].map(|reader| {
+            reader
+                .as_ref()
+                .filter(|_| node.network == crate::types::Network::Private)
+                .map(|r| r.id.as_str())
+        });
+        let labs = Self::lab_guard(readers, None);
+        self.source_verifier(node, None, move |db, changed| {
+            ensure!(
+                [&before.source, &before.witness]
+                    .into_iter()
+                    .flatten()
+                    .all(|reader| !changed.contains(&reader.id))
+                    && sources::source(db, &node.id)? == before.source
+                    && sources::witness(db, &node.id)? == before.witness
+                    && binding(db, node)? == before.binding
+                    && labs(db)?,
+                "Identity source changed"
+            );
+            Ok(())
+        })
     }
 
     pub(crate) fn save_identity_check(

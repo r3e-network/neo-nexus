@@ -4,6 +4,23 @@ use rusqlite::{params, OptionalExtension};
 use super::*;
 use crate::agents::HermesAgentAssociation;
 
+fn agent_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HermesAgentAssociation> {
+    // Keep grant decoding consistent with the heartbeat UPDATE's enabled = 1.
+    let flag = |index| match row.get::<_, i64>(index)? {
+        0 => Ok(false),
+        1 => Ok(true),
+        raw => Err(rusqlite::Error::IntegralValueOutOfRange(index, raw)),
+    };
+    Ok(HermesAgentAssociation {
+        node_id: row.get(0)?,
+        enabled: flag(1)?,
+        autonomous_healing: flag(2)?,
+        last_heartbeat_unix: row.get(3)?,
+        agent_version: row.get(4)?,
+        recorded: true,
+    })
+}
+
 impl Repository {
     pub fn save_hermes_agent(&self, assoc: &HermesAgentAssociation) -> Result<()> {
         crate::types::validate_node_id(&assoc.node_id)?;
@@ -30,23 +47,20 @@ impl Repository {
     pub fn load_hermes_agent(&self, node_id: &str) -> Result<Option<HermesAgentAssociation>> {
         crate::types::validate_node_id(node_id)?;
         let connection = self.connection()?;
+        Self::load_hermes_agent_on(&connection, node_id)
+    }
+
+    pub(in crate::repository) fn load_hermes_agent_on(
+        connection: &Connection,
+        node_id: &str,
+    ) -> Result<Option<HermesAgentAssociation>> {
         let row = connection
-            .query_row(
+            .prepare_cached(
                 "SELECT node_id, enabled, autonomous_healing, last_heartbeat, agent_version
                  FROM node_hermes_agents
                  WHERE node_id = ?1",
-                params![node_id],
-                |row| {
-                    Ok(HermesAgentAssociation {
-                        node_id: row.get(0)?,
-                        enabled: row.get::<_, i32>(1)? != 0,
-                        autonomous_healing: row.get::<_, i32>(2)? != 0,
-                        last_heartbeat_unix: row.get(3)?,
-                        agent_version: row.get(4)?,
-                        recorded: true,
-                    })
-                },
-            )
+            )?
+            .query_row(params![node_id], agent_row)
             .optional()
             .with_context(|| format!("failed to load Hermes agent for node {node_id}"))?;
         Ok(row)
@@ -71,11 +85,40 @@ impl Repository {
         agent_version: Option<&str>,
     ) -> Result<bool> {
         crate::types::validate_node_id(node_id)?;
+        Self::write_heartbeat(&self.connection()?, node_id, agent_version)
+    }
+
+    /// A browser may have logged out while this request waited for the writer.
+    /// None means expired, distinct from a disabled or missing association.
+    pub(crate) fn record_hermes_heartbeat_while(
+        &self,
+        node_id: &str,
+        agent_version: Option<&str>,
+        active: impl Fn() -> bool,
+    ) -> Result<Option<bool>> {
+        crate::types::validate_node_id(node_id)?;
+        let mut db = self.connection()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !active() {
+            return Ok(None);
+        }
+        let recorded = Self::write_heartbeat(&tx, node_id, agent_version)?;
+        if !active() {
+            return Ok(None);
+        }
+        tx.commit()?;
+        Ok(Some(recorded))
+    }
+
+    fn write_heartbeat(
+        connection: &Connection,
+        node_id: &str,
+        agent_version: Option<&str>,
+    ) -> Result<bool> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
-        let connection = self.connection()?;
         let updated = match agent_version {
             Some(version) => connection.execute(
                 "UPDATE node_hermes_agents
@@ -105,20 +148,7 @@ impl Repository {
             "SELECT node_id, enabled, autonomous_healing, last_heartbeat, agent_version
              FROM node_hermes_agents",
         )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(HermesAgentAssociation {
-                node_id: row.get(0)?,
-                enabled: row.get::<_, i32>(1)? != 0,
-                autonomous_healing: row.get::<_, i32>(2)? != 0,
-                last_heartbeat_unix: row.get(3)?,
-                agent_version: row.get(4)?,
-                recorded: true,
-            })
-        })?;
-        let mut results = Vec::new();
-        for row in rows {
-            results.push(row?);
-        }
-        Ok(results)
+        let rows = stmt.query_map([], agent_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 }

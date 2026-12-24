@@ -131,6 +131,33 @@ fn an_empty_node_scope_matches_everything_rather_than_nothing() {
     assert_eq!(repository.list_events(filter).unwrap().len(), 2);
 }
 
+#[test]
+fn journal_workspace_scope_keeps_literal_search_and_disjoint_node_counts() {
+    let (_dir, repo) = workspace();
+    let (id, name) = node(&repo, "sample", 30332);
+    let kind = EventKind::BackupExported;
+    record(&repo, None, kind, "workspace TEST_%");
+    record(&repo, None, kind, "workspace test-ab");
+    record(&repo, Some((&id, &name)), kind, "node test_%");
+    let all = RuntimeEventFilter::new(None, "   ", 1).for_node("  ");
+    assert_eq!(repo.count_events(&all).unwrap(), 3);
+    assert_eq!(repo.list_events(all).unwrap().len(), 1);
+    let workspace = RuntimeEventFilter::new(None, "", 10).workspace_level_only();
+    assert_eq!(repo.count_events(&workspace).unwrap(), 2);
+    assert_eq!(repo.list_events(workspace).unwrap().len(), 2);
+    let scoped = RuntimeEventFilter::new(Some(EventSeverity::Info), "test_%", 10)
+        .of(Some(kind))
+        .workspace_level_only();
+    assert_eq!(repo.count_events(&scoped).unwrap(), 1);
+    assert_eq!(
+        repo.list_events(scoped.clone()).unwrap()[0].message,
+        "workspace TEST_%"
+    );
+    let disjoint = scoped.for_node(id);
+    assert_eq!(repo.count_events(&disjoint).unwrap(), 0);
+    assert!(repo.list_events(disjoint).unwrap().is_empty());
+}
+
 /// The scopes compose, and the count agrees with the rows — a page that shows
 /// "3 matching" above one row has lost the operator's trust in both numbers.
 #[test]
@@ -242,6 +269,94 @@ fn kind_counts_since_respect_kind_node_and_cutoff() {
             .unwrap(),
         1
     );
+}
+
+#[test]
+fn monitoring_reads_one_warning_per_requested_kind_in_order() {
+    let (dir, repo) = workspace();
+    let warning = EventKind::NodeHistoryUnreadable;
+    let other = EventKind::NodeHealthUnreadable;
+    for (kind, severity, message, time) in [
+        (warning, EventSeverity::Warning, "first", 6),
+        (warning, EventSeverity::Warning, "second", 6),
+        (warning, EventSeverity::Warning, "older", 4),
+        (warning, EventSeverity::Info, "recovered", 7),
+        (other, EventSeverity::Warning, "unrelated", 8),
+    ] {
+        repo.record_event_at(
+            NewRuntimeEvent {
+                node_id: None,
+                node_name: None,
+                kind,
+                severity,
+                message: message.to_owned(),
+            },
+            time,
+        )
+        .unwrap();
+    }
+    let kinds = [other, EventKind::NodeRolesUnreadable, warning];
+    let latest = repo.latest_event_warnings(kinds.into_iter()).unwrap();
+    assert_eq!(latest.len(), kinds.len());
+    assert_eq!(latest[0].as_ref().unwrap().message, "unrelated");
+    assert!(latest[1].is_none());
+    assert_eq!(latest[2].as_ref().unwrap().message, "second");
+    for (kind, event) in kinds.into_iter().zip(latest) {
+        let filter = RuntimeEventFilter::of_kind(kind, 1).at_severity(EventSeverity::Warning);
+        let baseline = repo.list_events(filter).unwrap();
+        assert_eq!(event.map(|x| x.id), baseline.first().map(|x| x.id));
+    }
+    let db = rusqlite::Connection::open(dir.path().join("n.db")).unwrap();
+    db.execute("ALTER TABLE runtime_events RENAME TO unavailable", [])
+        .unwrap();
+    assert!(repo.latest_event_warnings(kinds.into_iter()).is_err());
+}
+
+#[test]
+fn action_budget_counts_all_four_kinds_in_one_window_and_fails_closed() {
+    let (dir, repo) = workspace();
+    let db = rusqlite::Connection::open(dir.path().join("n.db")).unwrap();
+    let kinds = [
+        EventKind::NodeStarted,
+        EventKind::NodeStopped,
+        EventKind::NodeRestarted,
+        EventKind::NodeStartFailed,
+    ];
+    let (id, _) = node(&repo, "mine", 30332);
+    let (other, _) = node(&repo, "other", 30432);
+    for kind in kinds {
+        db.execute(
+            "INSERT INTO runtime_events(occurred_at_unix,node_id,kind,severity,message)
+             VALUES (100,?1,?3,'info','old'),(101,?1,?3,'info','new'),(101,?2,?3,'info','other')",
+            rusqlite::params![id, other, kind.label()],
+        )
+        .unwrap();
+    }
+    record(&repo, None, EventKind::BackupExported, "other kind");
+    let workspace = crate::core::workspace_queries::WorkspaceQueries::new(repo);
+    let budget = |node| workspace.count_event_kinds_since(&kinds, node, 100);
+    let padded = format!(" {id} ");
+    assert_eq!(budget(Some(&padded)).unwrap(), 4);
+    assert_eq!(budget(None).unwrap(), 8);
+    assert_eq!(budget(Some("  ")).unwrap(), 8);
+    assert_eq!(
+        workspace
+            .count_event_kinds_since(&kinds, Some(&id), 101)
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        workspace
+            .count_event_kinds_since(&[], Some(&id), 0)
+            .unwrap(),
+        0
+    );
+    db.execute("ALTER TABLE runtime_events RENAME TO unavailable", [])
+        .unwrap();
+    assert!(budget(Some(&id)).is_err());
+    db.execute("ALTER TABLE unavailable RENAME TO runtime_events", [])
+        .unwrap();
+    assert_eq!(budget(Some(&id)).unwrap(), 4);
 }
 
 /// The monitor tile used to read the newest two hundred exhausted entries, so

@@ -32,9 +32,15 @@ impl Repository {
     }
 
     pub(crate) fn runtime_pin(&self, node_id: &str) -> Result<Option<Pin>> {
+        Self::runtime_pin_on(&self.connection()?, node_id)
+    }
+
+    pub(in crate::repository) fn runtime_pin_on(
+        connection: &Connection,
+        node_id: &str,
+    ) -> Result<Option<Pin>> {
         use rusqlite::OptionalExtension;
-        Ok(self
-            .connection()?
+        Ok(connection
             .query_row(
                 "SELECT reason,at_unix,revision FROM node_runtime_pins WHERE node_id=?1",
                 [node_id],

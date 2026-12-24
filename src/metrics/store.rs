@@ -38,6 +38,9 @@ use super::{
 /// the fleet costs less than running it.
 pub const SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
+/// A detail page may reuse the last observation for at most three sample intervals.
+pub(crate) const PROCESS_MAX_AGE: u64 = 3 * SAMPLE_INTERVAL.as_secs();
+
 /// How many readings are kept.
 ///
 /// At the sample interval above this is one hour, which is what the chart's

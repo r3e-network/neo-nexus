@@ -48,7 +48,13 @@ impl Repository {
     /// When this node's hold was placed, and why, if it is held.
     pub fn node_restart_hold(&self, node_id: &str) -> Result<Option<(u64, String)>> {
         crate::types::validate_node_id(node_id)?;
-        let connection = self.connection()?;
+        Self::node_restart_hold_on(&self.connection()?, node_id)
+    }
+
+    pub(in crate::repository) fn node_restart_hold_on(
+        connection: &Connection,
+        node_id: &str,
+    ) -> Result<Option<(u64, String)>> {
         connection
             .query_row(
                 "SELECT held_at_unix, reason FROM node_restart_holds WHERE node_id = ?1",

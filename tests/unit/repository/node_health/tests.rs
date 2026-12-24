@@ -43,6 +43,132 @@ fn health(node_id: &str, state: HealthState, since_unix: u64) -> NodeHealth {
     }
 }
 
+#[test]
+fn health_snapshot_pins_same_second_updates_and_releases_the_journal() -> anyhow::Result<()> {
+    let (_dir, repo) = workspace();
+    let id = node(&repo, "read", 30332);
+    let nodes = repo.list_nodes()?;
+    let mut saved = health(&id, HealthState::Healthy, 70);
+    saved.reason = "A".to_string();
+    repo.save_node_health(&saved)?;
+    let writer = repo.connection()?;
+    writer.busy_timeout(std::time::Duration::ZERO)?;
+    writer.execute(
+        "INSERT INTO node_samples(node_id,sampled_at_unix,endpoint,head_ok,block_height)
+         VALUES (?1,100,'http://127.0.0.1:30332',1,11)",
+        [&id],
+    )?;
+    let update = || {
+        let tx = writer.unchecked_transaction()?;
+        tx.execute("UPDATE node_health_state SET reason='B'", [])?;
+        tx.execute("UPDATE node_samples SET block_height=101", [])?;
+        tx.execute(
+            "INSERT INTO runtime_events(occurred_at_unix,node_id,kind,severity,message)
+             VALUES (99,?1,'node-restarted','info','fixture')",
+            [&id],
+        )?;
+        tx.execute("INSERT OR REPLACE INTO workspace_settings VALUES('rpc_health_monitor.enabled','false')", [])?;
+        tx.commit()
+    };
+    repo.with_health_snapshot(|view| {
+        assert_eq!(view.load_node_health(&id)?.unwrap().reason, "A");
+        // The workspace uses a rollback journal. The other writer can prepare
+        // but cannot commit between our reads. No sleeps or racing threads.
+        assert_eq!(
+            update().unwrap_err().sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy)
+        );
+        assert_eq!(
+            view.recent_node_samples(&id, 1)?[0].block_height.value(),
+            Some(&11)
+        );
+        assert!(view.monitor()?.enabled);
+        assert!(view.process_boundaries(Some(&id), 0)?.is_empty());
+        Ok(())
+    })?;
+    update()?;
+    let detail = crate::core::node_health::node_chain_detail(&repo, &nodes, &id, 101)?.unwrap();
+    assert!(!detail.monitor.unwrap().enabled);
+    assert_eq!(detail.last_process_change, Some(99));
+    let fleet = crate::core::node_health::fleet_chain_view(&repo, &nodes, 101)?;
+    for view in [&detail.view, &fleet[0]] {
+        assert_eq!(view.health.as_ref().unwrap().reason, "B");
+        assert_eq!(
+            view.latest.as_ref().unwrap().block_height.value(),
+            Some(&101)
+        );
+    }
+    writer.execute(
+        "UPDATE workspace_settings SET value=x'81' WHERE key='rpc_health_monitor.enabled'",
+        [],
+    )?;
+    let detail = crate::core::node_health::node_chain_detail(&repo, &nodes, &id, 101)?.unwrap();
+    assert!(detail.monitor.is_none());
+    writer.execute("UPDATE node_health_state SET state='invalid'", [])?;
+    assert!(crate::core::node_health::node_chain_detail(&repo, &nodes, &id, 101).is_err());
+    assert!(crate::core::node_health::fleet_chain_view(&repo, &nodes, 101).is_err());
+    Ok(())
+}
+
+fn assert_local_rejection(timing: &str, reject: &str) {
+    let (dir, repository) = workspace();
+    let mut rows = (0..4)
+        .map(|i| {
+            let id = node(&repository, &format!("fixture-{i}"), 30332 + i * 2);
+            let row = health(&id, HealthState::Stopped, 10);
+            repository.save_node_health(&row).unwrap();
+            row
+        })
+        .collect::<Vec<_>>();
+    let db = rusqlite::Connection::open(dir.path().join("n.db")).unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER reject_fixture {timing} UPDATE ON node_health_state WHEN NEW.node_id='{}'
+         BEGIN SELECT RAISE({reject}); END;",
+        rows[1].node_id
+    ))
+    .unwrap();
+    for row in &mut rows {
+        row.evaluated_at_unix = 50;
+    }
+    let failures = repository.refresh_node_healths(rows.iter()).unwrap();
+    assert_eq!(failures.len(), 1);
+    assert!(failures.contains_key(&rows[1].node_id));
+    let saved = |id: &str| {
+        repository
+            .load_node_health(id)
+            .unwrap()
+            .unwrap()
+            .evaluated_at_unix
+    };
+    for (index, row) in rows.iter().enumerate() {
+        assert_eq!(saved(&row.node_id), if index == 1 { 40 } else { 50 });
+    }
+    assert!(repository.save_node_health(&rows[1]).is_err());
+    assert_eq!(saved(&rows[1].node_id), 40);
+    db.execute_batch("DROP TRIGGER reject_fixture").unwrap();
+    assert!(repository
+        .refresh_node_healths(rows.iter())
+        .unwrap()
+        .is_empty());
+    assert_eq!(saved(&rows[1].node_id), 50);
+}
+
+#[test]
+fn a_health_refresh_isolates_automatic_rollbacks() {
+    assert_local_rejection("BEFORE", "ROLLBACK, 'fixture'");
+}
+
+#[test]
+fn a_health_refresh_isolates_ignored_writes() {
+    assert_local_rejection("BEFORE", "IGNORE");
+}
+
+#[test]
+fn a_health_refresh_isolates_failures_after_writes() {
+    assert_local_rejection("AFTER", "FAIL, 'fixture'");
+    assert_local_rejection("BEFORE", "FAIL, 'fixture'");
+}
+
 /// The whole verdict survives, including the parts a surface cannot recompute:
 /// when the state was entered, what it was blamed on, and where to go next.
 #[test]

@@ -10,7 +10,7 @@ use crate::{
     repository::Repository,
     rpc_health::RpcHealthRecord,
     snapshots::FastSyncSnapshot,
-    types::{NodeConfig, NodeLabels},
+    types::{NodeConfig, NodeLabels, NodeStatus},
 };
 
 use super::operations::RuntimeEventFilter;
@@ -35,6 +35,36 @@ impl WorkspaceQueries {
 
     pub fn list_nodes(&self) -> Result<Vec<NodeConfig>> {
         self.repository.list_nodes()
+    }
+
+    pub(crate) fn agent_snapshot(
+        &self,
+        id: &str,
+        recheck_grant: bool,
+    ) -> Result<Option<crate::repository::AgentSnapshot>> {
+        self.repository.agent_snapshot(id, recheck_grant)
+    }
+
+    pub(crate) fn node_by_id(&self, id: &str) -> Result<Option<NodeConfig>> {
+        self.repository.node_by_id(id)
+    }
+
+    pub(crate) fn agent_verifier<'a>(
+        &self,
+        target: &'a NodeConfig,
+    ) -> Result<impl Fn() -> Result<crate::repository::AgentCheck> + 'a> {
+        self.repository.agent_verifier(target)
+    }
+
+    pub(crate) fn node_choices(
+        &self,
+        receipts: Option<(i64, bool)>,
+    ) -> Result<(Vec<crate::types::NodeChoice>, bool, Option<i64>)> {
+        self.repository.node_choices(receipts)
+    }
+
+    pub(crate) fn node_processes(&self) -> Result<Vec<(String, NodeStatus)>> {
+        self.repository.node_processes()
     }
 
     pub fn db_path(&self) -> &std::path::Path {
@@ -136,6 +166,16 @@ impl WorkspaceQueries {
             .count_events_since(kind, node_id, since_unix)
     }
 
+    pub(crate) fn count_event_kinds_since(
+        &self,
+        kinds: &[crate::events::EventKind],
+        node_id: Option<&str>,
+        since_unix: u64,
+    ) -> Result<usize> {
+        self.repository
+            .count_event_kinds_since(kinds, node_id, since_unix)
+    }
+
     pub fn latest_node_rpc_health(&self, node_id: &str) -> Result<Option<RpcHealthRecord>> {
         crate::core::node_health::latest_node_rpc_health(&self.repository, node_id)
     }
@@ -167,6 +207,14 @@ impl WorkspaceQueries {
         crate::core::node_health::fleet_chain_view(&self.repository, nodes, now_unix)
     }
 
+    pub(crate) fn fleet_chain_details(
+        &self,
+        nodes: &[NodeConfig],
+        now_unix: u64,
+    ) -> Result<Vec<crate::core::node_health::NodeChainDetail>> {
+        crate::core::node_health::fleet_chain_details(&self.repository, nodes, now_unix)
+    }
+
     pub fn node_chain_view(
         &self,
         nodes: &[NodeConfig],
@@ -174,6 +222,19 @@ impl WorkspaceQueries {
         now_unix: u64,
     ) -> Result<Option<crate::core::node_health::NodeChainView>> {
         crate::core::node_health::node_chain_view(&self.repository, nodes, node_id, now_unix)
+    }
+
+    pub(crate) fn node_chain_detail(
+        &self,
+        nodes: &[NodeConfig],
+        node_id: &str,
+        now_unix: u64,
+    ) -> Result<Option<crate::core::node_health::NodeChainDetail>> {
+        crate::core::node_health::node_chain_detail(&self.repository, nodes, node_id, now_unix)
+    }
+
+    pub(crate) fn load_node_health(&self, id: &str) -> Result<Option<crate::observe::NodeHealth>> {
+        self.repository.load_node_health(id)
     }
 
     /// Every node's stored verdict, worst first.
@@ -385,8 +446,15 @@ impl WorkspaceQueries {
         self.repository.list_all_node_wallets()
     }
 
-    /// Every per-node fact the fleet API and the node inventory need, read on
-    /// one connection instead of one per table.
+    pub(crate) fn node_list_inventory(&self) -> Result<crate::repository::NodeListInventory> {
+        self.repository.node_list_inventory()
+    }
+
+    pub(crate) fn agent_node_inventory(&self) -> Result<crate::repository::AgentNodeInventory> {
+        self.repository.agent_node_inventory()
+    }
+
+    /// Every per-node fact the fleet API needs, read on one connection.
     pub fn workspace_node_inventory(&self) -> Result<crate::repository::WorkspaceNodeInventory> {
         self.repository.workspace_node_inventory()
     }

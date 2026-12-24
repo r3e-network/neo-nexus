@@ -4,7 +4,13 @@ impl Repository {
     /// Grouping labels for one node; an unlabelled node reads as default empty.
     pub fn load_node_labels(&self, node_id: &str) -> Result<NodeLabels> {
         crate::types::validate_node_id(node_id)?;
-        let connection = self.connection()?;
+        Self::load_node_labels_on(&self.connection()?, node_id)
+    }
+
+    pub(in crate::repository) fn load_node_labels_on(
+        connection: &Connection,
+        node_id: &str,
+    ) -> Result<NodeLabels> {
         let row = connection
             .query_row(
                 "SELECT environment, owner, tags FROM node_labels WHERE node_id = ?1",

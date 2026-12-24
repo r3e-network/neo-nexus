@@ -14,3 +14,4 @@ mod plugin_installations;
 mod plugin_states;
 
 pub use node_inventory::WorkspaceNodeInventory;
+pub(crate) use node_inventory::{AgentNodeInventory, NodeListInventory};

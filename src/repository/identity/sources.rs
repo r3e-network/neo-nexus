@@ -3,7 +3,7 @@ use crate::core::inspection::{Change, ReaderState, Source};
 use crate::events::{EventKind, EventSeverity};
 use std::collections::BTreeMap;
 
-pub(super) fn source(db: &Connection, id: &str) -> Result<Option<Source>> {
+pub(in crate::repository) fn source(db: &Connection, id: &str) -> Result<Option<Source>> {
     selected(db, id, false)
 }
 
@@ -15,7 +15,7 @@ fn table(witness: bool) -> &'static str {
     }
 }
 
-pub(super) fn witness(db: &Connection, id: &str) -> Result<Option<Source>> {
+pub(in crate::repository) fn witness(db: &Connection, id: &str) -> Result<Option<Source>> {
     selected(db, id, true)
 }
 
