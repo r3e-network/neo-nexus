@@ -6,15 +6,17 @@ use crate::logs::LogFinding;
 
 use self::catalog::known_failure_rules;
 
-pub(super) fn classify_known_failure(
-    line_number: usize,
-    trimmed: &str,
-    lower: &str,
-) -> Option<LogFinding> {
-    known_failure_rules()
-        .iter()
-        .find(|rule| rule.matches(lower))
-        .map(|rule| {
+impl super::Classifier {
+    pub(super) fn classify_known_failure(
+        &mut self,
+        line_number: usize,
+        trimmed: &str,
+    ) -> Option<LogFinding> {
+        let rule = known_failure_rules()
+            .iter()
+            .find(|rule| rule.matches(&self.lower))?;
+        self.matched += 1;
+        self.seen_labels.insert(rule.label).then(|| {
             finding(
                 rule.label,
                 line_number,
@@ -23,4 +25,5 @@ pub(super) fn classify_known_failure(
                 rule.status,
             )
         })
+    }
 }

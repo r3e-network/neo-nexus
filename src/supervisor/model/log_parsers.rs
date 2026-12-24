@@ -23,6 +23,8 @@ pub struct LogEntry {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FatalError {
     pub line_number: u32,
+    pub last_line_number: u32,
+    pub occurrences: u32,
     pub pattern: String,
     pub suggestion: String,
 }
@@ -41,9 +43,36 @@ pub trait LogParserAdapter: std::fmt::Debug + Send + Sync {
     /// Returns None if the line doesn't match expected format.
     fn parse_line(&self, line: &str) -> Option<LogEntry>;
 
-    /// Scan entire log content for fatal errors that require operator intervention.
-    /// Returns vector of potential issues with line numbers and suggested fixes.
-    fn detect_fatal_errors(&self, log_content: &str) -> Vec<FatalError>;
+    /// Return a fixed error class and remedy, never arbitrary log content.
+    fn fatal_pattern(&self, line: &str) -> Option<(&'static str, &'static str)>;
+
+    /// Group only within this read. Each registered parser has one error class,
+    /// so even a full window fits the atomic event batch alongside progress.
+    fn detect_fatal_errors(&self, log_content: &str) -> Vec<FatalError> {
+        let mut errors: Vec<FatalError> = Vec::new();
+        for (index, line) in log_content.lines().enumerate() {
+            let Some((pattern, suggestion)) = self.fatal_pattern(line) else {
+                continue;
+            };
+            let number = (index + 1) as u32;
+            if let Some(error) = errors
+                .iter_mut()
+                .find(|error| error.pattern == pattern && error.suggestion == suggestion)
+            {
+                error.occurrences += 1;
+                error.last_line_number = number;
+            } else {
+                errors.push(FatalError {
+                    line_number: number,
+                    last_line_number: number,
+                    occurrences: 1,
+                    pattern: pattern.to_owned(),
+                    suggestion: suggestion.to_owned(),
+                });
+            }
+        }
+        errors
+    }
 
     /// Extract synchronization progress from recent log lines in chronological order.
     /// Returns Some only when both current and target heights are known.
@@ -109,19 +138,12 @@ impl LogParserAdapter for NeoCliLogParser {
         })
     }
 
-    fn detect_fatal_errors(&self, log_content: &str) -> Vec<FatalError> {
-        let mut errors = Vec::new();
-        for (line_num, line) in log_content.lines().enumerate() {
-            if line.to_uppercase().contains("FATAL") || line.to_uppercase().contains("PANIC") {
-                errors.push(FatalError {
-                    line_number: (line_num + 1) as u32,
-                    pattern: "FATAL/PANIC".to_string(),
-                    suggestion: "Check database integrity and restart with recovery mode enabled"
-                        .to_string(),
-                });
-            }
-        }
-        errors
+    fn fatal_pattern(&self, line: &str) -> Option<(&'static str, &'static str)> {
+        let upper = line.to_uppercase();
+        (upper.contains("FATAL") || upper.contains("PANIC")).then_some((
+            "FATAL/PANIC",
+            "Check database integrity and restart with recovery mode enabled",
+        ))
     }
 
     fn extract_sync_progress(&self, lines: &[&str]) -> Option<SyncProgress> {
@@ -223,19 +245,11 @@ impl LogParserAdapter for NeoGoLogParser {
         })
     }
 
-    fn detect_fatal_errors(&self, log_content: &str) -> Vec<FatalError> {
-        let mut errors = Vec::new();
-        for (line_num, line) in log_content.lines().enumerate() {
-            if line.to_lowercase().contains("fatal") || line.to_lowercase().contains("panic") {
-                errors.push(FatalError {
-                    line_number: (line_num + 1) as u32,
-                    pattern: "FATAL/PANIC".to_string(),
-                    suggestion: "Verify config.yml correctness and check port availability"
-                        .to_string(),
-                });
-            }
-        }
-        errors
+    fn fatal_pattern(&self, line: &str) -> Option<(&'static str, &'static str)> {
+        (contains_any_case(line, &["fatal", "panic"])).then_some((
+            "FATAL/PANIC",
+            "Verify config.yml correctness and check port availability",
+        ))
     }
 
     fn extract_sync_progress(&self, lines: &[&str]) -> Option<SyncProgress> {
@@ -302,18 +316,11 @@ impl LogParserAdapter for NeoRsLogParser {
         })
     }
 
-    fn detect_fatal_errors(&self, log_content: &str) -> Vec<FatalError> {
-        let mut errors = Vec::new();
-        for (line_num, line) in log_content.lines().enumerate() {
-            if contains_any_case(line, &["panicked at", "panic:", "fatal:"]) {
-                errors.push(FatalError {
-                    line_number: (line_num + 1) as u32,
-                    pattern: "PANIC/FATAL".to_string(),
-                    suggestion: "Check rust panic backtrace and runtime dependencies".to_string(),
-                });
-            }
-        }
-        errors
+    fn fatal_pattern(&self, line: &str) -> Option<(&'static str, &'static str)> {
+        (contains_any_case(line, &["panicked at", "panic:", "fatal:"])).then_some((
+            "PANIC/FATAL",
+            "Check rust panic backtrace and runtime dependencies",
+        ))
     }
 
     fn extract_sync_progress(&self, _lines: &[&str]) -> Option<SyncProgress> {
@@ -408,34 +415,27 @@ impl LogParserAdapter for NeoXGethLogParser {
         })
     }
 
-    fn detect_fatal_errors(&self, log_content: &str) -> Vec<FatalError> {
-        let mut errors = Vec::new();
-        for (line_num, line) in log_content.lines().enumerate() {
-            if contains_any_case(
-                line,
-                &[
-                    "crit [",
-                    "crit:",
-                    "fatal:",
-                    "fatal ",
-                    "levelfatal",
-                    "level=fatal",
-                    "level=crit",
-                    "lvl=crit",
-                    "lvl=fatal",
-                    "\"level\":\"fatal\"",
-                    "\"level\":\"crit\"",
-                ],
-            ) {
-                errors.push(FatalError {
-                    line_number: (line_num + 1) as u32,
-                    pattern: "FATAL".to_string(),
-                    suggestion: "Check Geth-specific error logs for database or consensus issues"
-                        .to_string(),
-                });
-            }
-        }
-        errors
+    fn fatal_pattern(&self, line: &str) -> Option<(&'static str, &'static str)> {
+        (contains_any_case(
+            line,
+            &[
+                "crit [",
+                "crit:",
+                "fatal:",
+                "fatal ",
+                "levelfatal",
+                "level=fatal",
+                "level=crit",
+                "lvl=crit",
+                "lvl=fatal",
+                "\"level\":\"fatal\"",
+                "\"level\":\"crit\"",
+            ],
+        ))
+        .then_some((
+            "FATAL",
+            "Check Geth-specific error logs for database or consensus issues",
+        ))
     }
 
     fn extract_sync_progress(&self, lines: &[&str]) -> Option<SyncProgress> {
@@ -478,22 +478,14 @@ impl LogParserAdapter for NeoXRethLogParser {
         })
     }
 
-    fn detect_fatal_errors(&self, log_content: &str) -> Vec<FatalError> {
-        let mut errors = Vec::new();
-        for (line_num, line) in log_content.lines().enumerate() {
-            if line.to_lowercase().contains("panicked at")
-                || ((line.contains("reth:") || line.contains("reth"))
-                    && contains_any_case(line, &["fatal", "crash"]))
-            {
-                errors.push(FatalError {
-                    line_number: (line_num + 1) as u32,
-                    pattern: "Reth Fatal".to_string(),
-                    suggestion: "Inspect Reth-specific panics and verify MDBX database integrity"
-                        .to_string(),
-                });
-            }
-        }
-        errors
+    fn fatal_pattern(&self, line: &str) -> Option<(&'static str, &'static str)> {
+        (line.to_lowercase().contains("panicked at")
+            || ((line.contains("reth:") || line.contains("reth"))
+                && contains_any_case(line, &["fatal", "crash"])))
+        .then_some((
+            "Reth Fatal",
+            "Inspect Reth-specific panics and verify MDBX database integrity",
+        ))
     }
 
     fn extract_sync_progress(&self, lines: &[&str]) -> Option<SyncProgress> {
@@ -526,8 +518,8 @@ impl LogParserAdapter for NoOpLogParserAdapter {
         None
     }
 
-    fn detect_fatal_errors(&self, _log_content: &str) -> Vec<FatalError> {
-        vec![]
+    fn fatal_pattern(&self, _line: &str) -> Option<(&'static str, &'static str)> {
+        None
     }
 
     fn extract_sync_progress(&self, _lines: &[&str]) -> Option<SyncProgress> {

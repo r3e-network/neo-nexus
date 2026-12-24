@@ -22,7 +22,41 @@ const SENSITIVE_KEY_FRAGMENTS: &[&str] = &[
     "credential",
     "jwt",
     "cookie",
+    "accesstoken",
+    "refreshtoken",
+    "walletkey",
+    "clientsecret",
 ];
+
+const SENSITIVE_PAIRS: &[(&str, &str)] = &[
+    ("api", "key"),
+    ("access", "key"),
+    ("routing", "key"),
+    ("private", "key"),
+    ("wallet", "key"),
+    ("chat", "id"),
+];
+
+/// A conservative fast path for bounded log windows. The parser can only
+/// match a key containing a fragment or both words of a sensitive pair.
+/// Embedded controls can split a word and must go through the parser.
+pub(super) fn needs_log_redaction(text: &str) -> bool {
+    // C0/DEL or a possible UTF-8 C1 control, including a split key.
+    if text
+        .bytes()
+        .any(|b| b == 0xc2 || (b.is_ascii_control() && !b.is_ascii_whitespace()))
+        || (text.contains('@') && text.contains("://"))
+    {
+        return true;
+    }
+    let lower = text.to_ascii_lowercase();
+    SENSITIVE_KEY_FRAGMENTS
+        .iter()
+        .any(|word| lower.contains(word))
+        || SENSITIVE_PAIRS
+            .iter()
+            .any(|(first, last)| lower.contains(first) && lower.contains(last))
+}
 
 pub(super) fn redact_sensitive_assignment(value: &str) -> Option<(String, bool)> {
     let (key, separator, assigned_value) = sensitive_assignment(value)?;
@@ -33,7 +67,7 @@ pub(super) fn redact_sensitive_assignment(value: &str) -> Option<(String, bool)>
 }
 
 pub(super) fn redact_embedded_sensitive_values(value: &str) -> Option<String> {
-    let mut output = String::with_capacity(value.len());
+    let mut output = String::new();
     let mut cursor = 0;
     let mut scan_from = 0;
     let mut changed = false;
@@ -70,21 +104,28 @@ pub(super) fn redact_embedded_sensitive_values(value: &str) -> Option<String> {
 }
 
 pub(super) fn sensitive_value_extends_to_next(value: &str) -> bool {
-    matches!(
-        normalized_sensitive_key(value).as_str(),
-        "bearer" | "basic" | "token"
-    )
+    let key = trimmed_key(value);
+    ["bearer", "basic", "token"]
+        .iter()
+        .any(|word| key.eq_ignore_ascii_case(word))
 }
 
 pub(super) fn is_sensitive_arg(value: &str) -> bool {
-    let normalized = normalized_sensitive_key(value);
-    let mut previous = "";
-    for part in normalized.split('-').filter(|s| !s.is_empty()) {
-        if SENSITIVE_KEY_FRAGMENTS.contains(&part)
-            || matches!(
-                (previous, part),
-                ("api" | "access" | "routing" | "private" | "wallet", "key") | ("chat", "id")
-            )
+    let key = trimmed_key(value);
+    let sensitive = |part: &str| {
+        SENSITIVE_KEY_FRAGMENTS
+            .iter()
+            .any(|word| part.eq_ignore_ascii_case(word))
+    };
+    if !key.contains(['-', '_']) {
+        return sensitive(key);
+    }
+    let mut previous: &str = "";
+    for part in key.split(['-', '_']).filter(|s| !s.is_empty()) {
+        if sensitive(part)
+            || SENSITIVE_PAIRS.iter().any(|(first, last)| {
+                part.eq_ignore_ascii_case(last) && previous.eq_ignore_ascii_case(first)
+            })
         {
             return true;
         }
@@ -104,14 +145,14 @@ fn sensitive_assignment(value: &str) -> Option<(&str, char, &str)> {
     })
 }
 
-fn normalized_sensitive_key(value: &str) -> String {
+// Preserve the original trimming order. Only fragment matching treats
+// hyphens and underscores alike. Continuation markers require a whole key.
+fn trimmed_key(value: &str) -> &str {
     value
         .trim_start_matches('-')
         .trim_matches(|character: char| {
             matches!(character, '"' | '\'' | ':' | ',' | '{' | '}' | '[' | ']')
         })
-        .to_ascii_lowercase()
-        .replace('_', "-")
 }
 
 fn next_parameter_delimiter(value: &str, from: usize) -> Option<usize> {

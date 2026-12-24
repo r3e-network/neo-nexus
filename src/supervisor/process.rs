@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{atomic::AtomicBool, Arc},
     thread::{self, JoinHandle},
@@ -12,7 +12,7 @@ use log::warn;
 use crate::{
     events::{EventKind, EventSeverity, NewRuntimeEvent},
     logs::{
-        cursor::{CursorStore, BASELINE_READ_WINDOW},
+        cursor::{CursorStore, FileIdentity, BASELINE_READ_WINDOW},
         observations::LogObservations,
     },
     repository::Repository,
@@ -86,6 +86,12 @@ impl ProcessSupervisor {
     /// "stopped" node keeps running.
     pub fn is_managing(&self, node_id: &str) -> bool {
         self.children.contains_key(node_id)
+    }
+
+    /// Both node and NeoFS processes enter this map through start_process_inner.
+    /// The separate NeoFS slot may remain while a retry is pending.
+    pub(crate) fn has_managed_children(&self) -> bool {
+        !self.children.is_empty()
     }
 
     /// Every node this supervisor can control.
@@ -171,7 +177,10 @@ impl ProcessSupervisor {
                 while !stop.load(Ordering::Relaxed) {
                     match repository.list_nodes() {
                         Ok(nodes) => {
-                            store.retain(&nodes);
+                            let node_ids: HashSet<_> =
+                                nodes.iter().map(|node| node.id.as_str()).collect();
+                            store.retain(&node_ids);
+                            cursors.retain(&node_ids);
                             for node in &nodes {
                                 if stop.load(Ordering::Relaxed) {
                                     break;
@@ -234,72 +243,44 @@ impl ProcessSupervisor {
     ) -> anyhow::Result<()> {
         use std::fs;
 
-        // Detect file changes (rotation/truncation/deletion) before touching the cursor.
-        let file_changed = cursors.detect_file_change(&node.id, log_path);
-        let is_baseline = file_changed.is_some() || cursors.get_cursor(&node.id).is_none();
-
-        // Read the log size once, telling absence apart from an inspection failure.
-        let file_size_opt = log_file_size(log_path, fs::metadata(log_path))?;
-
-        // Ensure a cursor exists, then snapshot its offset into a local value so we can
-        // release the borrow and freely call the store's budget methods below.
-        let byte_offset = {
-            let cursor = cursors.get_or_create(node);
-            cursor.byte_offset
+        // Inspect once, and never invalidate a checkpoint on transient I/O errors.
+        let identity = log_file_identity(log_path, fs::metadata(log_path))?;
+        let changed = cursors.detect_file_change(&node.id, identity).is_some();
+        let Some(identity) = identity else {
+            return Ok(());
         };
+        let file_size = identity.file_size;
+        let cursor = cursors.get_cursor(&node.id);
+        let byte_offset = cursor.map_or(0, |cursor| cursor.byte_offset);
+        let is_baseline = changed || cursor.is_none() || file_size < byte_offset;
+        if file_size == 0 && is_baseline {
+            // An empty file is a valid baseline. Its first append is new evidence.
+            cursors.get_or_create(node).reset(identity);
+            return Ok(());
+        }
+        if !is_baseline && file_size == byte_offset {
+            return Ok(());
+        }
 
         let (remaining_bytes, remaining_lines) = cursors.remaining_budget();
         let max_chunk = crate::logs::cursor::NODE_BUFFER_LIMIT.min(remaining_bytes);
         if max_chunk == 0 || remaining_lines == 0 {
             return Ok(());
         }
-
-        // Determine read range and mode
-        let (read_start, reset_offset) = if is_baseline {
-            let start = file_size_opt
-                .map(|size| size.saturating_sub(BASELINE_READ_WINDOW.min(max_chunk) as u64))
-                .unwrap_or(0);
-            (start, true)
-        } else if file_size_opt.is_some_and(|size| size < byte_offset) {
-            let start = file_size_opt
-                .map(|size| size.saturating_sub(BASELINE_READ_WINDOW.min(max_chunk) as u64))
-                .unwrap_or(0);
-            (start, true)
+        let read_start = if is_baseline {
+            file_size.saturating_sub(BASELINE_READ_WINDOW.min(max_chunk) as u64)
         } else {
-            (byte_offset, false)
+            byte_offset
         };
-
-        let read_result = if let Some(file_size) = file_size_opt {
-            if is_baseline || file_size < byte_offset {
-                // Baseline or truncation fallback: read tail up to BASELINE_READ_WINDOW (64K)
-                let window = BASELINE_READ_WINDOW.min(max_chunk).min(file_size as usize);
-                optional_log_read(Self::read_range(
-                    log_path,
-                    read_start,
-                    window,
-                    file_size,
-                    remaining_lines,
-                ))?
-            } else if file_size == byte_offset {
-                // UpToDate: nothing new since last read
-                None
-            } else {
-                // Incremental: read bounded chunk from offset toward end
-                let pending = usize::try_from(file_size - byte_offset).unwrap_or(max_chunk);
-                let chunk_len = pending.min(max_chunk);
-                optional_log_read(Self::read_range(
-                    log_path,
-                    byte_offset,
-                    chunk_len,
-                    file_size,
-                    remaining_lines,
-                ))?
-            }
-        } else {
-            // File doesn't exist yet or disappeared
-            None
-        };
-
+        let length = (file_size - read_start).min(max_chunk as u64) as usize;
+        let read_result = optional_log_read(Self::read_range(
+            log_path,
+            read_start,
+            length,
+            file_size,
+            remaining_lines,
+            is_baseline,
+        ))?;
         if let Some((raw_bytes_read, content)) = read_result {
             if raw_bytes_read == 0 {
                 return Ok(());
@@ -333,10 +314,22 @@ impl ProcessSupervisor {
                         node_name: Some(node.name.clone()),
                         kind: EventKind::LogFatalErrorDetected,
                         severity: EventSeverity::Critical,
-                        message: format!(
-                            "{}: log tail line {}: [{}] - {}",
-                            node.name, error.line_number, error.pattern, error.suggestion
-                        ),
+                        message: if error.occurrences == 1 {
+                            format!(
+                                "{}: log tail line {}: [{}] - {}",
+                                node.name, error.line_number, error.pattern, error.suggestion
+                            )
+                        } else {
+                            format!(
+                                "{}: {} occurrences in log tail lines {}-{}: [{}] - {}",
+                                node.name,
+                                error.occurrences,
+                                error.line_number,
+                                error.last_line_number,
+                                error.pattern,
+                                error.suggestion
+                            )
+                        },
                     });
                 }
             }
@@ -374,23 +367,14 @@ impl ProcessSupervisor {
                 observations.publish(node, epoch, Some(Arc::new(progress)));
             }
 
-            // Advance cursor and bind identity AFTER DB success.
-            let identity = crate::logs::cursor::file_identity_from_path(log_path);
-            if let Some(cursor) = cursors.get_cursor_mut(&node.id) {
-                if reset_offset {
-                    let target_offset = read_start.saturating_add(raw_bytes_read as u64);
-                    if let Some(identity) = identity {
-                        cursor.reset(identity);
-                    }
-                    cursor.advance(target_offset);
-                } else {
-                    cursor.advance(raw_bytes_read as u64);
-                    // Bind current file identity so the next round is treated as incremental,
-                    // not baseline. This makes rotation/truncation detection meaningful.
-                    if let Some(identity) = identity {
-                        cursor.bind_identity(identity);
-                    }
-                }
+            // Bind the inspected generation only after the whole batch commits.
+            if is_baseline {
+                let cursor = cursors.get_or_create(node);
+                cursor.reset(identity);
+                cursor.advance(read_start + raw_bytes_read as u64);
+            } else if let Some(cursor) = cursors.get_cursor_mut(&node.id) {
+                cursor.advance(raw_bytes_read as u64);
+                cursor.bind_identity(identity);
             }
             cursors.release_budget(allowed_bytes, allowed_lines);
         }
@@ -407,6 +391,7 @@ impl ProcessSupervisor {
         length: usize,
         file_size: u64,
         max_lines: usize,
+        is_baseline: bool,
     ) -> anyhow::Result<(usize, String)> {
         use std::fs::File;
         use std::io::{Read, Seek, SeekFrom};
@@ -424,6 +409,22 @@ impl ProcessSupervisor {
             return Ok((0, String::new()));
         }
 
+        if is_baseline {
+            // Only the newest lines can inform the initial sync status. Consume
+            // the entire window so older fatals never replay as fresh appends.
+            let end = bytes_read - usize::from(buffer[bytes_read - 1] == b'\n');
+            let first = buffer[..end]
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(_, byte)| **byte == b'\n')
+                .nth(max_lines - 1)
+                .map_or(0, |(index, _)| index + 1);
+            return Ok((
+                bytes_read,
+                String::from_utf8_lossy(&buffer[first..bytes_read]).into_owned(),
+            ));
+        }
         // Cap at `max_lines` newlines so dense short-line logs stay within the
         // line budget and advance cleanly instead of retrying the same offset.
         if max_lines > 0 {
@@ -450,7 +451,7 @@ impl ProcessSupervisor {
 
         Ok((
             bytes_read,
-            String::from_utf8_lossy(&buffer[..bytes_read]).to_string(),
+            String::from_utf8_lossy(&buffer[..bytes_read]).into_owned(),
         ))
     }
 
@@ -470,7 +471,7 @@ impl ProcessSupervisor {
         sync_percentage: f32,
         peers_connected: i32,
     ) -> Option<(crate::supervisor::model::SyncProgress, u64)> {
-        let existing = observations.sync_progress(node);
+        let existing = observations.last_published(node);
         let new_progress = crate::supervisor::model::SyncProgress {
             current_height,
             target_height,
@@ -511,17 +512,19 @@ impl ProcessSupervisor {
     }
 }
 
-/// Read the log file size while telling absence apart from an inspection failure.
+/// Read the log file identity and size, distinguishing absence from a failed inspection.
 ///
 /// Only NotFound means there is no log to tail. Any other metadata failure is
 /// returned so the collector warns instead of silently treating the log as
 /// missing and stalling its observations.
-fn log_file_size(
+fn log_file_identity(
     log_path: &std::path::Path,
     metadata: std::io::Result<std::fs::Metadata>,
-) -> anyhow::Result<Option<u64>> {
+) -> anyhow::Result<Option<FileIdentity>> {
     match metadata {
-        Ok(metadata) => Ok(Some(metadata.len())),
+        Ok(metadata) => Ok(Some(crate::logs::cursor::file_identity(
+            log_path, &metadata,
+        ))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => {
             Err(error).with_context(|| format!("failed to inspect log {}", log_path.display()))

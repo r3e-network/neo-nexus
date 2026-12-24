@@ -16,6 +16,31 @@ pub(crate) fn redact_multiline(value: &str) -> String {
     redact(value, true)
 }
 
+/// Mask the whole bounded window before taking a tail, filtering or building
+/// excerpts. A value can start before the first line the caller will show.
+pub(crate) fn redacted_log_lines(text: &str, prefix: &str) -> Vec<String> {
+    if !super::patterns::needs_log_redaction(text) && !super::patterns::needs_log_redaction(prefix)
+    {
+        return text.lines().map(str::to_owned).collect();
+    }
+    // Prefix bytes are context only. Even a value that is still open at the
+    // cut must leave every retained line in its original numbered position.
+    let masked = if prefix.is_empty() {
+        redact_multiline(text)
+    } else {
+        redact_multiline(&[prefix, text].concat())
+    };
+    let mut safe = masked.split('\n').skip(prefix.matches('\n').count());
+    text.lines()
+        .map(|_| {
+            safe.next()
+                .unwrap_or(REDACTED_VALUE)
+                .trim_end_matches('\r')
+                .to_owned()
+        })
+        .collect()
+}
+
 fn redact(value: &str, multiline: bool) -> String {
     let cleaned;
     let value = if value
@@ -38,6 +63,14 @@ fn redact(value: &str, multiline: bool) -> String {
     let mut previous_end = 0;
     for token in value.split_whitespace() {
         if let Some(delimiter) = quote {
+            if multiline {
+                let start = token.as_ptr() as usize - value.as_ptr() as usize;
+                for _ in value[previous_end..start].matches('\n') {
+                    redacted.push('\n');
+                    redacted.push_str(REDACTED_VALUE);
+                }
+                previous_end = start + token.len();
+            }
             if closes_quote(token, delimiter) {
                 quote = None;
             }
@@ -46,13 +79,7 @@ fn redact(value: &str, multiline: bool) -> String {
         if multiline {
             let start = token.as_ptr() as usize - value.as_ptr() as usize;
             let gap = &value[previous_end..start];
-            if gap.chars().all(char::is_whitespace) {
-                redacted.push_str(gap);
-            } else if gap.contains('\n') {
-                redacted.push('\n');
-            } else {
-                redacted.push(' ');
-            }
+            redacted.push_str(gap);
             previous_end = start + token.len();
         } else if !redacted.is_empty() {
             redacted.push(' ');
@@ -71,6 +98,15 @@ fn redact(value: &str, multiline: bool) -> String {
                 break;
             }
             redact_next = next || sensitive_value_extends_to_next(assigned);
+        } else if token.contains('@')
+            && token.split("://").skip(1).any(|suffix| {
+                suffix
+                    .split(['/', '?', '#'])
+                    .next()
+                    .is_some_and(|authority| authority.contains('@'))
+            })
+        {
+            redacted.push_str(REDACTED_VALUE);
         } else if let Some(masked) = redact_embedded_sensitive_values(token) {
             redacted.push_str(&masked);
         } else {

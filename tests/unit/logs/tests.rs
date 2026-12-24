@@ -3,6 +3,38 @@ use std::path::PathBuf;
 use super::*;
 
 #[test]
+fn redacted_windows_keep_boundaries_and_mask_a_continuation_at_the_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("window.log");
+    for limit in [32 * 1024, 64 * 1024, 256 * 1024] {
+        for (before, after) in [
+            ("WARN token=\"private\n", "fixture-hidden\"\n"),
+            ("{\"accessToken\":\"private\n", "fixture-hidden\"}\n"),
+            ("--password\n", "fixture-hidden\n"),
+        ] {
+            let tail = "INFO end\n";
+            let filler = "x".repeat(limit - after.len() - 1 - tail.len());
+            let log = format!("INFO before\n{before}{after}{filler}\n{tail}");
+            std::fs::write(&file, log).unwrap();
+            let raw = LogReader::snapshot_with_file_positions(&file, limit).unwrap();
+            assert_eq!(raw.line_number(0), 3);
+            assert!(raw.lines[0].contains("fixture-hidden"));
+            let shown = LogReader::redacted_snapshot_with_file_positions(&file, limit).unwrap();
+            let tail = LogReader::redacted_snapshot(&file, limit).unwrap();
+            assert_eq!(tail.lines, shown.lines);
+            assert_eq!(tail.line_number(0), 1);
+            assert!(shown.truncated);
+            assert_eq!(shown.lines.len(), 3);
+            assert!(shown.lines[0].contains("<redacted>"));
+            assert!(!shown.lines[0].contains("fixture-hidden"));
+            assert_eq!(shown.lines[1], filler);
+            assert_eq!(shown.line_number(2), 5);
+            assert_eq!(shown.lines[2], "INFO end");
+        }
+    }
+}
+
+#[test]
 fn neo_rs_signing_evidence_distinguishes_failure_and_launch_generations() {
     use super::neo_rs::ServiceEvidence;
     use crate::roles::NodeRole::{Consensus, StateValidator};
@@ -63,6 +95,51 @@ fn tail_keeps_an_exact_line_boundary_and_discards_partial_utf8() -> anyhow::Resu
     assert_eq!(LogReader::snapshot(&path, window)?.lines, ["节点", "end"]);
     assert_eq!(LogReader::snapshot(&path, window - 1)?.lines, ["end"]);
     Ok(())
+}
+
+#[test]
+fn log_diagnosis_keeps_first_evidence_and_counts_every_kind_before_limiting() {
+    let first = r#"FaIlEd To PeRsIsT bLoCk {"index":61}"#;
+    let mut snapshot = snapshot_with_lines([
+        " warning ",
+        " [WARN] duplicate ",
+        " \t ",
+        first,
+        r#"failed to persist block {"index":62}"#,
+        "INFO 恢复 🦀",
+        "error: failed to parse config",
+        "panic: crashed",
+        "permission denied",
+        "file not found",
+        "address already in use",
+    ]);
+    snapshot.first_line_number = Some(100);
+    let report = LogReader::diagnose(&snapshot);
+    assert_eq!(report.status, LogDiagnosisStatus::Critical);
+    assert!(report
+        .summary
+        .contains("Found 9 actionable log pattern(s) in 7 kind(s); showing the 5 most severe"));
+    let shown = report
+        .findings
+        .iter()
+        .map(|finding| (finding.label.as_str(), finding.line_number))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        shown,
+        [
+            ("Block replay failed", 103),
+            ("Configuration parse failure", 106),
+            ("Runtime crash", 107),
+            ("Permission failure", 108),
+            ("Missing file or command", 109),
+        ]
+    );
+    assert_eq!(report.findings[0].excerpt, first);
+    assert!(report.findings[0].recommendation.starts_with("Block 61. "));
+    // The set of seen labels does not outlive the window.
+    let next = LogReader::diagnose(&snapshot_with_lines([" warning "]));
+    assert_eq!(next.status, LogDiagnosisStatus::Warning);
+    assert_eq!(next.findings[0].excerpt, "warning");
 }
 
 #[test]

@@ -136,6 +136,39 @@ fn test_file_identity_rotation_detection() {
     assert_eq!(rotated.file_size, 0);
 }
 
+#[cfg(windows)]
+#[test]
+fn a_replacement_windows_file_is_not_an_append_at_the_same_path() {
+    use std::os::windows::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("same.log");
+    std::fs::write(&path, [0; 79]).unwrap();
+    let first = std::fs::metadata(&path).unwrap();
+    let initial = super::file_identity(&path, &first);
+    let node = create_test_node("node-1", "node");
+    let mut store = CursorStore::new();
+    store.get_or_create(&node).reset(initial);
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"\n")
+        .unwrap();
+    let appended = super::file_identity(&path, &std::fs::metadata(&path).unwrap());
+    assert!(store.detect_file_change(&node.id, Some(appended)).is_none());
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    for length in [79, 100] {
+        let other = dir.path().join(format!("replacement-{length}.log"));
+        std::fs::write(&other, vec![1; length]).unwrap();
+        let replacement = std::fs::metadata(&other).unwrap();
+        assert_ne!(replacement.creation_time(), first.creation_time());
+        let changed = super::file_identity(&path, &replacement);
+        store.get_or_create(&node).reset(initial);
+        assert!(store.detect_file_change(&node.id, Some(changed)).is_some());
+    }
+}
+
 #[test]
 fn test_cursor_store_does_not_duplicate_round_robin_entries() {
     let mut store = CursorStore::new();
@@ -144,6 +177,23 @@ fn test_cursor_store_does_not_duplicate_round_robin_entries() {
         store.get_or_create(&node1);
     }
     assert_eq!(store.round_robin_queue.len(), 1);
+}
+
+#[test]
+fn a_successful_inventory_releases_only_removed_cursors_and_queue_entries() {
+    let mut store = CursorStore::new();
+    for id in ["one", "two", "three"] {
+        let cursor = store.get_or_create(&create_test_node(id, id));
+        cursor.advance(42);
+        cursor.updated_at = 0;
+    }
+    store.retain(&std::collections::HashSet::from(["one", "three"]));
+    assert_eq!(store.get_cursor("one").unwrap().byte_offset, 42);
+    assert!(store.get_cursor("two").is_none());
+    assert_eq!(store.round_robin_queue, ["one", "three"]);
+    store.retain(&std::collections::HashSet::new());
+    assert!(store.cursors.is_empty());
+    assert!(store.round_robin_queue.is_empty());
 }
 
 #[test]
@@ -191,7 +241,7 @@ fn a_log_that_cannot_be_read_releases_the_cursor_instead_of_claiming_no_change()
 
     let node = create_test_node("node-1", "Node 1");
     let mut store = CursorStore::new();
-    let identity = super::file_identity_from_path(&path).unwrap();
+    let identity = super::file_identity(&path, &std::fs::metadata(&path).unwrap());
     let cursor = store.get_or_create(&node);
     cursor.reset(identity);
     cursor.advance(11);
@@ -199,7 +249,12 @@ fn a_log_that_cannot_be_read_releases_the_cursor_instead_of_claiming_no_change()
 
     std::fs::remove_file(&path).unwrap();
 
-    let changed = store.detect_file_change("node-1", &path);
+    let changed = store.detect_file_change(
+        "node-1",
+        std::fs::metadata(&path)
+            .ok()
+            .map(|metadata| super::file_identity(&path, &metadata)),
+    );
     assert!(
         changed.is_some(),
         "a log that disappeared must be reported as a change, not as no change"

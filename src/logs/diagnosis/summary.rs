@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::{
     super::model::{LogDiagnosis, LogDiagnosisStatus, LogFinding, LogSnapshot},
-    classifier::classify_log_line,
+    classifier::Classifier,
 };
 
 pub(in crate::logs) fn diagnose_snapshot(snapshot: &LogSnapshot) -> LogDiagnosis {
@@ -94,25 +94,18 @@ pub(in crate::logs) fn diagnose_snapshot(snapshot: &LogSnapshot) -> LogDiagnosis
 /// kinds those matches fell into.
 fn collect_findings(snapshot: &LogSnapshot) -> (Vec<LogFinding>, usize, usize) {
     let mut findings = Vec::new();
-    let mut seen_labels = BTreeSet::new();
-    let mut matched = 0_usize;
-
+    let mut classifier = Classifier::default();
     for (index, line) in snapshot.lines.iter().enumerate() {
-        let Some(finding) = classify_log_line(snapshot.line_number(index), line) else {
-            continue;
-        };
-        matched += 1;
-        if !seen_labels.insert(finding.label.clone()) {
-            continue;
+        if let Some(finding) = classifier.classify_log_line(snapshot.line_number(index), line) {
+            findings.push(finding);
         }
-        findings.push(finding);
     }
-    let distinct = seen_labels.len();
+    let distinct = findings.len();
 
     // A warning early in the window must not hide a later fatal error.
     findings.sort_by_key(|finding| std::cmp::Reverse(finding.status.rank()));
     findings.truncate(5);
-    (findings, matched, distinct)
+    (findings, classifier.matched, distinct)
 }
 
 fn recommendations_for(findings: &[LogFinding]) -> Vec<String> {

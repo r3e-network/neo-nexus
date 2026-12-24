@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, RwLock,
@@ -8,7 +8,7 @@ use std::{
 
 use crate::{
     supervisor::model::SyncProgress,
-    types::{NodeConfig, NodeType},
+    types::{Network, NodeConfig, NodeType},
 };
 
 /// In-memory, same-source observations. This store owns no files or workers.
@@ -21,18 +21,51 @@ struct Store {
     entries: RwLock<HashMap<String, Entry>>,
 }
 
+#[derive(PartialEq, Eq)]
+struct LogSource {
+    client: NodeType,
+    pid: Option<u32>,
+    network: Network,
+    rpc: u16,
+    p2p: u16,
+    ws: Option<u16>,
+}
+
+impl From<&NodeConfig> for LogSource {
+    fn from(node: &NodeConfig) -> Self {
+        Self {
+            client: node.node_type,
+            pid: node.pid,
+            network: node.network,
+            rpc: node.rpc_port,
+            p2p: node.p2p_port,
+            ws: node.ws_port,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Entry {
     epoch: u64,
-    source: Option<(NodeType, Option<u32>)>,
+    source: Option<LogSource>,
     sync: Option<Arc<SyncProgress>>,
 }
 
 impl LogObservations {
+    /// An untimed log observation is available to the metrics API only
+    /// while the publishing process and its configuration still match.
     pub(crate) fn sync_progress(&self, node: &NodeConfig) -> Option<Arc<SyncProgress>> {
+        if !node.status.is_running() || node.pid.is_none() {
+            return None;
+        }
+        self.last_published(node)
+    }
+
+    /// The collector deduplicates even a stopped node's final log lines.
+    pub(crate) fn last_published(&self, node: &NodeConfig) -> Option<Arc<SyncProgress>> {
         let entries = self.0.entries.read().unwrap_or_else(|e| e.into_inner());
         let entry = entries.get(&node.id)?;
-        (entry.source == Some((node.node_type, node.pid)))
+        (entry.source == Some(LogSource::from(node)))
             .then(|| entry.sync.clone())
             .flatten()
     }
@@ -59,17 +92,17 @@ impl LogObservations {
         let mut entries = self.0.entries.write().unwrap_or_else(|e| e.into_inner());
         let entry = entries.entry(node.id.clone()).or_default();
         if entry.epoch == epoch {
-            entry.source = Some((node.node_type, node.pid));
+            entry.source = Some(LogSource::from(node));
             entry.sync = sync;
         }
     }
 
-    pub(crate) fn retain(&self, nodes: &[NodeConfig]) {
+    pub(crate) fn retain(&self, node_ids: &HashSet<&str>) {
         self.0
             .entries
             .write()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|id, _| nodes.iter().any(|node| &node.id == id));
+            .retain(|id, _| node_ids.contains(id.as_str()));
     }
 
     pub(crate) fn claim(&self) -> anyhow::Result<CollectionLease> {

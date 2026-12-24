@@ -18,12 +18,16 @@ pub struct LogReader;
 /// inside the window and leaves the surface to say so.
 const PREFIX_SCAN_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
+/// Bounded context for credentials begun just before the visible window.
+/// It never increases the number of lines shown, searched or downloaded.
+const MASK_CONTEXT_BYTES: u64 = 4 * 1024;
+
 impl LogReader {
     /// The tail window, without reading anything before it. A number taken
     /// from this snapshot is a position in the file only when the window
     /// starts at the beginning of the file.
     pub fn snapshot(path: impl AsRef<Path>, max_bytes: usize) -> Result<LogSnapshot> {
-        Self::read_window(path, max_bytes, false)
+        Self::read_window(path, max_bytes, false, false)
     }
 
     /// The same window, plus the position of its first line in the file, found
@@ -34,13 +38,28 @@ impl LogReader {
         path: impl AsRef<Path>,
         max_bytes: usize,
     ) -> Result<LogSnapshot> {
-        Self::read_window(path, max_bytes, true)
+        Self::read_window(path, max_bytes, true, false)
+    }
+
+    pub(crate) fn redacted_snapshot(
+        path: impl AsRef<Path>,
+        max_bytes: usize,
+    ) -> Result<LogSnapshot> {
+        Self::read_window(path, max_bytes, false, true)
+    }
+
+    pub(crate) fn redacted_snapshot_with_file_positions(
+        path: impl AsRef<Path>,
+        max_bytes: usize,
+    ) -> Result<LogSnapshot> {
+        Self::read_window(path, max_bytes, true, true)
     }
 
     fn read_window(
         path: impl AsRef<Path>,
         max_bytes: usize,
         resolve_positions: bool,
+        redact: bool,
     ) -> Result<LogSnapshot> {
         let path = path.as_ref().to_path_buf();
         let mut file = match File::open(&path) {
@@ -78,28 +97,48 @@ impl LogReader {
             None
         };
 
-        file.seek(SeekFrom::Start(offset))
+        let read_from = if redact {
+            offset.saturating_sub(MASK_CONTEXT_BYTES)
+        } else {
+            offset
+        };
+        file.seek(SeekFrom::Start(read_from))
             .with_context(|| format!("failed to seek log {}", path.display()))?;
 
         let mut buffer = Vec::new();
-        file.take(bytes - offset)
+        file.take(bytes - read_from)
             .read_to_end(&mut buffer)
             .with_context(|| format!("failed to read log {}", path.display()))?;
 
-        let text = String::from_utf8_lossy(&buffer);
-        // When `start > 0` the window opens inside a line, so everything up to
-        // the first newline is the tail of the line before `lines[0]`. That
-        // newline, plus the ones before the window, is what `lines[0]` is
-        // preceded by in the file.
-        let (lines, first_line_number) = if start > 0 {
-            text.find('\n').map_or((Vec::new(), None), |index| {
-                (
-                    collect_lines(&text[index + 1..]),
-                    prefix_newlines.map(|count| count + 2),
-                )
-            })
+        // Locate the first complete line using byte offsets, even if the
+        // read begins inside a UTF-8 character or the file shrank mid-read.
+        let skipped = (offset - read_from) as usize;
+        let first = if start == 0 {
+            Some(0)
         } else {
-            (collect_lines(&text), Some(1))
+            buffer.get(skipped..).and_then(|window| {
+                window
+                    .iter()
+                    .position(|b| *b == b'\n')
+                    .map(|i| skipped + i + 1)
+            })
+        };
+        let (lines, first_line_number) = if let Some(first) = first {
+            let text = String::from_utf8_lossy(&buffer[first..]);
+            let lines = if redact {
+                let prefix = String::from_utf8_lossy(&buffer[..first]);
+                crate::redaction::redacted_log_lines(&text, &prefix)
+            } else {
+                collect_lines(&text)
+            };
+            let number = if start == 0 {
+                Some(1)
+            } else {
+                prefix_newlines.map(|count| count + 2)
+            };
+            (lines, number)
+        } else {
+            (Vec::new(), None)
         };
 
         Ok(LogSnapshot {

@@ -11,7 +11,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use crate::types::NodeConfig;
 
@@ -30,10 +30,6 @@ pub(crate) const GLOBAL_LINE_LIMIT: usize = 8192;
 
 /// Baseline read window size for first-time tails
 pub(crate) const BASELINE_READ_WINDOW: usize = 64 * 1024; // 64 KiB
-
-/// Inactive cursor retention window, kept well above `LOG_COLLECTION_INTERVAL`
-/// so cursors for nodes 2..N are not pruned while processing earlier nodes.
-const CURSOR_STALE_TTL_SECS: u64 = 600;
 
 // ============================================================================
 // Core Data Types
@@ -116,6 +112,7 @@ impl LogCursor {
         self.updated_at = unix_timestamp();
     }
 
+    #[cfg(test)]
     pub fn is_stale(&self, age_seconds: u64) -> bool {
         unix_timestamp().saturating_sub(self.updated_at) > age_seconds
     }
@@ -201,37 +198,25 @@ impl CursorStore {
     pub fn release_budget(&mut self, bytes: usize, lines: usize) {
         self.pending_bytes = self.pending_bytes.saturating_sub(bytes);
         self.pending_lines = self.pending_lines.saturating_sub(lines);
-
-        // Prune cursors only after extended inactivity so multi-node fleets do
-        // not drop earlier nodes' cursors between 30-second collection passes.
-        if self.pending_bytes == 0 && self.pending_lines == 0 {
-            self.prune_stale(CURSOR_STALE_TTL_SECS);
-        }
     }
 
-    /// Remove cursors older than `age_seconds` from inactive nodes
-    pub fn prune_stale(&mut self, age_seconds: u64) {
-        self.cursors
-            .retain(|_, cursor| !cursor.is_stale(age_seconds));
+    /// Quiet logs still need their checkpoint. Only a successful inventory
+    /// read can establish that a node has left this workspace.
+    pub(crate) fn retain(&mut self, node_ids: &HashSet<&str>) {
+        self.cursors.retain(|id, _| node_ids.contains(id.as_str()));
         self.round_robin_queue
-            .retain(|id| self.cursors.contains_key(id));
+            .retain(|id| node_ids.contains(id.as_str()));
     }
 
     /// Detect file rotation/truncation/deletion events
     pub fn detect_file_change(
         &mut self,
         node_id: &str,
-        current_path: &Path,
+        current: Option<FileIdentity>,
     ) -> Option<FileIdentity> {
         let cursor = self.cursors.get(node_id)?;
-        let Some(current) = file_identity_from_path(current_path) else {
-            // The path cannot be read at all: the log was deleted, or the
-            // account running NeoNexus can no longer see it. Neither is
-            // "nothing changed", and this method claims to detect deletion. A
-            // cursor left pointing into a file that is gone resumes at a stale
-            // offset when a new file appears at the same path - past its
-            // beginning, and possibly in the middle of a line - so the offset
-            // is released here and whatever appears next is read as a baseline.
+        let Some(current) = current else {
+            // The log disappeared. A replacement must start with a baseline.
             let new_identity = cursor.file_identity.rotate();
             if let Some(c) = self.cursors.get_mut(node_id) {
                 c.reset(new_identity);
@@ -316,24 +301,17 @@ impl CursorStore {
 }
 
 /// Compute file identity from filesystem metadata without requiring std::os traits
-pub(crate) fn file_identity_from_path(path: &Path) -> Option<FileIdentity> {
-    use std::fs;
-
-    let metadata = fs::metadata(path).ok()?;
+pub(crate) fn file_identity(path: &Path, metadata: &std::fs::Metadata) -> FileIdentity {
     let file_size = metadata.len();
 
-    // Simple hash-based device ID for cross-platform uniqueness.
-    // On Unix, incorporate the inode number so log rotation at the same path
-    // with a larger initial size is also detected.
+    // Reuse the metadata already read for size. Creation time does not change
+    // on ordinary appends, but cannot distinguish replacements that preserve it.
+    let key = u64::from(crc32fast::hash(path.to_string_lossy().as_ref()));
     #[cfg(unix)]
-    let path_hash = {
-        use std::os::unix::fs::MetadataExt;
-        (crc32fast::hash(path.to_string_lossy().as_ref()) as u64) ^ metadata.ino().rotate_left(17)
-    };
-    #[cfg(not(unix))]
-    let path_hash = crc32fast::hash(path.to_string_lossy().as_ref()) as u64;
-
-    Some(FileIdentity::new(0, path_hash, file_size))
+    let key = key ^ std::os::unix::fs::MetadataExt::ino(metadata).rotate_left(17);
+    #[cfg(windows)]
+    let key = key ^ std::os::windows::fs::MetadataExt::creation_time(metadata).rotate_left(17);
+    FileIdentity::new(0, key, file_size)
 }
 
 /// CRC32 checksum for simple hashing (Windows compatible)

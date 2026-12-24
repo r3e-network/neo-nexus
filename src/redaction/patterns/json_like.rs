@@ -3,7 +3,7 @@ use crate::redaction::REDACTED_VALUE;
 use super::is_sensitive_arg;
 
 pub(in crate::redaction) fn redact_json_like_sensitive_values(value: &str) -> Option<String> {
-    let mut output = String::with_capacity(value.len());
+    let mut output = String::new();
     let mut cursor = 0;
     let mut scan_from = 0;
     let mut changed = false;
@@ -26,9 +26,17 @@ pub(in crate::redaction) fn redact_json_like_sensitive_values(value: &str) -> Op
             break;
         };
         if is_sensitive_arg(key) {
+            if !changed {
+                output.reserve(value.len());
+            }
             let value_end = json_like_value_end(value, value_start);
             output.push_str(&value[cursor..colon + 1]);
             output.push_str(REDACTED_VALUE);
+            // A multiline value still occupies its original physical lines.
+            for _ in value[colon + 1..value_end].matches('\n') {
+                output.push('\n');
+                output.push_str(REDACTED_VALUE);
+            }
             cursor = value_end;
             changed = true;
             scan_from = value_end;
