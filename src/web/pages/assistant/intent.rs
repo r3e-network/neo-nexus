@@ -8,6 +8,8 @@ pub(super) enum Action {
     Help,
     Fleet,
     Diagnose,
+    #[serde(skip_deserializing)]
+    PreviewNodeDiagnosis,
     Logs,
     Plugins,
     Runtimes,
@@ -192,6 +194,15 @@ pub(super) fn check_message(text: &str) -> Result<()> {
 
 pub(super) fn parse(text: &str) -> Result<Intent> {
     check_message(text)?;
+    // Reserve this literal before natural-language normalization and any model fallback.
+    let preview = crate::web::node_diagnosis::INTENT;
+    if text.to_ascii_lowercase().contains(preview) {
+        ensure!(text == preview, "请单独输入 node.diagnose。");
+        return Ok(Intent {
+            action: Action::PreviewNodeDiagnosis,
+            value: String::new(),
+        });
+    }
     let text = text.trim_end_matches(['。', '？', '?', '！', '!']).trim();
     let text = text.strip_prefix("请").unwrap_or(text).trim();
     let text = text.strip_prefix("帮我").unwrap_or(text).trim();

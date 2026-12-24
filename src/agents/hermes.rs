@@ -70,11 +70,17 @@ impl HermesAgentAssociation {
         self.recorded
     }
 
+    /// A timestamp outside the elapsed Unix interval is not a recent ping.
+    pub(crate) fn heartbeat_age_seconds(&self, current_unix: i64) -> Option<u64> {
+        let last = u64::try_from(self.last_heartbeat_unix?).ok()?;
+        u64::try_from(current_unix).ok()?.checked_sub(last)
+    }
+
     pub fn is_alive(&self, current_unix: i64) -> bool {
         self.enabled
             && self
-                .last_heartbeat_unix
-                .is_some_and(|last| current_unix.saturating_sub(last) < 120)
+                .heartbeat_age_seconds(current_unix)
+                .is_some_and(|age| age < 120)
     }
 
     /// The enrolment and heartbeat as inventories publish it.

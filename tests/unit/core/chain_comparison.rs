@@ -92,6 +92,40 @@ fn simultaneous_public_networks_never_compare_across_magic_or_family() -> Result
 }
 
 #[test]
+fn n3_identity_requires_an_exact_tip_for_the_selected_client() {
+    let max = u64::from(u32::MAX);
+    for network in [Network::Mainnet, Network::Testnet] {
+        let mut n = node("n", 1001);
+        n.network = network;
+        for client in [NodeType::NeoRs, NodeType::NeoGo, NodeType::NeoCli] {
+            n.node_type = client;
+            for (count, tip) in [
+                (0, None),
+                (1, Some(0)),
+                (max - 1, Some(max - 2)),
+                (max, (client != NodeType::NeoRs).then_some(max - 1)),
+                (max + 1, Some(max)),
+                (max + 2, None),
+                (u64::MAX, None),
+            ] {
+                let read = identity(&n, &|_, method, _| {
+                    Ok(match method {
+                        "getversion" => json!({"protocol":{"network":network_magic(network)}}),
+                        "getblockcount" => json!(count),
+                        _ => panic!("unexpected {method}"),
+                    })
+                });
+                assert_eq!(
+                    read.ok().map(|r| r.1),
+                    tip,
+                    "{network:?} {client:?} {count}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn pairs_use_the_common_height_and_fail_closed_on_malformed_identity() -> Result<()> {
     let (a, b) = (node("a", 1001), node("b", 1003));
     let report = compare_with(&a, &b, None, &n3)?;
@@ -294,11 +328,46 @@ fn neox_logs_are_bound_to_the_receipt_before_comparing_events() {
 }
 
 #[test]
+fn n3_application_logs_must_identify_one_transaction_and_one_known_block() {
+    let id = format!("0x{}", "ab".repeat(32));
+    let block = format!("0x{}", "ef".repeat(32));
+    let log = json!({"txid":id,"txId":id[2..].to_uppercase(),
+        "blockhash":block,"blockHash":&block[2..],
+        "executions":[{"trigger":"Application","vmstate":"HALT",
+            "gasconsumed":"0","stack":[],"notifications":[]}]});
+    assert!(execution::n3(log.clone(), &id, &block).is_some());
+    for field in ["txid", "txId", "blockhash", "blockHash"] {
+        for bad in [
+            Value::Null,
+            json!(9),
+            json!(""),
+            json!(format!("0x{:064x}", 0)),
+        ] {
+            let mut value = log.clone();
+            value[field] = bad;
+            assert!(execution::n3(value, &id, &block).is_none(), "{field}");
+        }
+    }
+    for invalid in [
+        json!(1.25),
+        json!(false),
+        json!(""),
+        json!("-1"),
+        json!("+1"),
+        json!("18446744073709551616"),
+    ] {
+        let mut value = log.clone();
+        value["executions"][0]["gasconsumed"] = invalid;
+        assert!(execution::n3(value, &id, &block).is_none());
+    }
+}
+
+#[test]
 fn n3_halt_with_exception_is_incomplete_evidence() {
     let id = format!("0x{}", "ab".repeat(32));
     let log = json!({"txid":id,"executions":[{"trigger":"Application","vmstate":"HALT",
         "gasconsumed":"124","stack":[],"notifications":[],"exception":"contradiction"}]});
-    assert!(execution::n3(log, &id).is_none());
+    assert!(execution::n3(log, &id, &format!("0x{:064x}", 3)).is_none());
 }
 
 #[test]

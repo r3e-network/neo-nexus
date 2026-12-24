@@ -17,24 +17,48 @@ struct Pause {
     exhausted: bool,
 }
 
+impl Pause {
+    fn remaining(self) -> Duration {
+        self.delay.saturating_sub(self.since.elapsed())
+    }
+}
+
 impl Pacing {
+    fn pause(&self, endpoint: &str) -> Option<Pause> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(endpoint)
+            .copied()
+    }
+
+    pub(super) fn blocked_for(&self, endpoint: &str, budget: Duration) -> bool {
+        self.pause(endpoint)
+            .is_some_and(|p| p.exhausted || p.remaining() >= budget)
+    }
+
     pub(super) fn run<T>(
         &self,
         endpoint: &str,
         timeout: Duration,
+        read: impl FnMut(Duration) -> Result<T, ChainQueryError>,
+    ) -> Result<T, ChainQueryError> {
+        self.run_while(endpoint, timeout, || true, read)
+    }
+
+    pub(super) fn run_while<T>(
+        &self,
+        endpoint: &str,
+        timeout: Duration,
+        may_retry: impl Fn() -> bool,
         mut read: impl FnMut(Duration) -> Result<T, ChainQueryError>,
     ) -> Result<T, ChainQueryError> {
         let started = Instant::now();
         let mut attempt = 0;
         loop {
-            let pause = self
-                .0
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(endpoint)
-                .copied();
+            let pause = self.pause(endpoint);
             if let Some(p) = pause {
-                let wait = p.delay.saturating_sub(p.since.elapsed());
+                let wait = p.remaining();
                 if p.exhausted || wait >= timeout.saturating_sub(started.elapsed()) {
                     return Err(ChainQueryError::RateLimited {
                         retry_after: Some(wait),
@@ -52,6 +76,9 @@ impl Pacing {
             }
             let result = read(remaining);
             if let Err(ChainQueryError::RateLimited { retry_after }) = &result {
+                if !may_retry() {
+                    return result;
+                }
                 // Retry only explicit throttling. Respect a longer HTTP Retry-After,
                 // even if it exceeds this operation's remaining budget.
                 let delay = retry_after

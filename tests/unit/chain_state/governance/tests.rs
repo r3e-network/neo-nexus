@@ -97,10 +97,45 @@ fn invalid_governance_data_is_not_a_zero_vote_or_an_extra_member() {
 }
 
 #[test]
+fn conflicting_memberships_require_a_new_head_before_resampling() {
+    use std::cell::Cell;
+    for changed in [false, true] {
+        let hashes = Cell::new(0);
+        let votes = Cell::new(0);
+        let report = super::read_governance(None, |method, _| {
+            Ok(match method {
+                "getblockcount" => json!(5),
+                "getblockhash" => {
+                    let n = hashes.get();
+                    hashes.set(n + 1);
+                    json!(format!("{:064x}", if changed { n.min(1) } else { 0 }))
+                }
+                "getcommittee" => json!([A.to_uppercase(), B]),
+                "getnextblockvalidators" => json!([A, if hashes.get() == 1 { C } else { B }]),
+                "getcandidates" => {
+                    votes.set(votes.get() + 1);
+                    json!([{"publickey":C}])
+                }
+                _ => unreachable!(),
+            })
+        });
+        if changed {
+            let (_, _, snapshot) = report.unwrap();
+            assert_eq!(snapshot.next_validators, [A, B]);
+            assert_eq!(snapshot.candidates[0].votes, 0);
+            assert_eq!((hashes.get(), votes.get()), (4, 1));
+        } else {
+            assert!(report.is_err());
+            assert_eq!((hashes.get(), votes.get()), (2, 0));
+        }
+    }
+}
+
+#[test]
 fn governance_retries_only_once_and_never_mixes_two_heads() {
     for stable in [true, false] {
         let count = std::cell::Cell::new(0);
-        let report = super::read_governance(|method, _| {
+        let report = super::read_governance(None, |method, _| {
             let index = count.get();
             Ok(match method {
                 "getblockcount" => json!(5),

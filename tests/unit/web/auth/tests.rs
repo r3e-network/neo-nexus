@@ -10,6 +10,69 @@ use super::{
 const TOKEN: &str = "9f1c2b3a4d5e6f708192a3b4c5d6e7f89f1c2b3a4d5e6f708192a3b4c5d6e7f8";
 
 #[test]
+fn automatic_reads_validate_both_deadlines_without_moving_them() {
+    use crate::web::router::passive_refresh;
+    use axum::http::Method;
+    use std::time::Instant;
+
+    let auth = AuthStore::from_token(TOKEN).unwrap();
+    let session = auth.create_session();
+    let id = Some(session.as_str());
+    let idle = Instant::now() + Duration::from_secs(60);
+    let hard = idle + Duration::from_secs(60);
+    {
+        let mut sessions = auth.sessions.lock().unwrap();
+        let entry = sessions.get_mut(&session).unwrap();
+        entry.idle_until = idle;
+        entry.absolute_until = hard;
+    }
+    for target in [
+        "/api/fleet?view=process",
+        "/logs?node=fixture&stream=1",
+        "/logs?str%65am=1",
+        "/api/logs?stream=1",
+        "/api/logs?node=fixture&stream=%31",
+        "/api/logs?str%65am=%31",
+    ] {
+        let uri = target.parse().unwrap();
+        assert!(passive_refresh(&Method::GET, &uri));
+        assert!(!passive_refresh(&Method::POST, &uri));
+        assert!(auth.session_is_current(id));
+        assert_eq!(auth.sessions.lock().unwrap()[&session].idle_until, idle);
+    }
+    for target in [
+        "/logs?node=fixture",
+        "/api/fleet",
+        "/nodes?stream=1",
+        "/logs?stream=0",
+        "/api/logs?stream=0",
+        "/api/logs?stream=01",
+        "/api/logs?node=fixture",
+    ] {
+        assert!(!passive_refresh(&Method::GET, &target.parse().unwrap()));
+    }
+    assert!(auth.session_is_valid(id));
+    assert_eq!(auth.sessions.lock().unwrap()[&session].idle_until, hard);
+    auth.sessions
+        .lock()
+        .unwrap()
+        .get_mut(&session)
+        .unwrap()
+        .idle_until = Instant::now();
+    assert!(!auth.session_is_current(id));
+    assert!(!auth.session_is_valid(id));
+    let expired = auth.create_session();
+    auth.sessions
+        .lock()
+        .unwrap()
+        .get_mut(&expired)
+        .unwrap()
+        .absolute_until = Instant::now();
+    assert!(!auth.session_is_current(Some(&expired)));
+    assert!(auth.sessions.lock().unwrap().is_empty());
+}
+
+#[test]
 fn operator_tokens_are_strong_and_cookie_transport_tracks_deployment() {
     assert!(AuthStore::from_token(&"x".repeat(MIN_OPERATOR_TOKEN_BYTES - 1)).is_err());
     let auth = AuthStore::from_token(TOKEN).expect("strong token");

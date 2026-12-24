@@ -2,7 +2,9 @@
 //! A process count cannot establish voting power or signature availability.
 use crate::{
     events::EventSeverity,
-    observe::{carry_forward, HealthState, NodeSample, SampleClass},
+    observe::{
+        latest_identity, neo_n3, stale_sample_seconds, HealthState, NodeSample, SampleClass,
+    },
     repository::Repository,
     rpc_health::node_rpc_endpoint,
     types::NodeConfig,
@@ -105,36 +107,38 @@ fn evidence(
     period: u64,
 ) -> Result<u64, &'static str> {
     let latest = history.first().ok_or("尚无采样")?;
+    if latest.node_id != node.id {
+        return Err("采样来自其他节点");
+    }
     if node.rpc_port == 0 || latest.endpoint != node_rpc_endpoint(node) {
         return Err("RPC 地址已变化或未启用");
     }
     if now
         .checked_sub(latest.sampled_at_unix)
-        .is_none_or(|age| age > period.max(15) * 3)
+        .is_none_or(|age| age > period.max(15).saturating_mul(3))
     {
         return Err("采样过期或时钟异常");
     }
     if !latest.head_ok {
         return Err("RPC 无响应");
     }
-    let height = latest
-        .block_height
-        .value()
-        .and_then(|n| n.checked_sub(1))
-        .ok_or("缺少区块高度")?;
-    // getversion is sampled much less frequently than getblockcount.
-    let identity_age = period.max(SampleClass::Identity.default_period().as_secs()) * 2;
-    let len = history
-        .iter()
-        .take_while(|s| {
-            s.endpoint == latest.endpoint
-                && now
-                    .checked_sub(s.sampled_at_unix)
-                    .is_some_and(|a| a <= identity_age)
-        })
-        .count();
-    let id = carry_forward(&history[..len], |s| &s.observed_magic).ok_or("缺少网络标识")?;
-    if *id != u64::from(magic) {
+    if latest.headers_trail_blocks() {
+        return Err("区块头计数落后于区块计数，请重新采样");
+    }
+    let height = neo_n3::exact_index(node.node_type, latest.block_height.value())
+        .map(u64::from)
+        .ok_or("无法确定区块高度")?;
+    // Match reference-head identity freshness without relaxing the existing
+    // two-period limit for unusually slow lab monitors.
+    let cadence = SampleClass::Identity.default_period().as_secs();
+    let identity_age = cadence
+        .max(stale_sample_seconds(period))
+        .min(cadence.max(period).saturating_mul(2));
+    let (id, at) = latest_identity(history).ok_or("缺少当前节点的网络标识")?;
+    if now.checked_sub(at).is_none_or(|age| age > identity_age) {
+        return Err("网络标识过期或时钟异常");
+    }
+    if id != u64::from(magic) {
         return Err("网络编号不匹配");
     }
     if multi {
@@ -213,32 +217,77 @@ pub(crate) fn with_samples(
     now: u64,
     sampled: Option<&BTreeMap<String, Vec<NodeSample>>>,
 ) -> Result<BTreeMap<u32, Overview>> {
+    assess(repo, nodes, now, sampled, None, false)
+}
+
+pub(crate) struct MemberReading {
+    pub height: u64,
+    pub peers: Option<u32>,
+    pub sampled_at_unix: u64,
+}
+
+pub(crate) struct MemberStatus {
+    pub magic: u32,
+    pub health: Option<HealthState>,
+    pub reading: Result<MemberReading, &'static str>,
+}
+
+/// The private-network page also lists observers. They can have a current
+/// reading, but never add to the validator count or alignment threshold.
+pub(crate) fn display_overview(
+    repo: &Repository,
+    nodes: &[NodeConfig],
+    now: u64,
+    readings: Option<&mut BTreeMap<String, MemberStatus>>,
+) -> Result<BTreeMap<u32, Overview>> {
+    assess(repo, nodes, now, None, readings, true)
+}
+
+fn assess(
+    repo: &Repository,
+    nodes: &[NodeConfig],
+    now: u64,
+    sampled: Option<&BTreeMap<String, Vec<NodeSample>>>,
+    mut readings: Option<&mut BTreeMap<String, MemberStatus>>,
+    display_only: bool,
+) -> Result<BTreeMap<u32, Overview>> {
     let roster = repo.lab_roster()?;
     let mut reports = BTreeMap::new();
     if roster.is_empty() {
         return Ok(reports);
     }
-    let policy = repo.load_rpc_health_monitor_policy()?.normalized();
     let mut groups = BTreeMap::<u32, Vec<_>>::new();
-    let mut validators = Vec::new();
+    let mut requested = Vec::new();
     for node in nodes {
         if let Some((magic, count, key)) = roster.get(&node.id) {
             groups.entry(*magic).or_default().push((node, *count, key));
-            if sampled.is_none() && key.is_some() && node.status.is_running() {
-                validators.push(node.clone())
+            if sampled.is_none()
+                && (key.is_some() || readings.is_some())
+                && node.status.is_running()
+            {
+                requested.push(node);
             }
         }
     }
-    let loaded;
-    let histories = if let Some(rows) = sampled {
-        rows
-    } else {
-        loaded =
-            repo.fleet_sample_histories(&validators, crate::core::node_health::CHAIN_VIEW_WINDOW)?;
-        &loaded
-    };
-    let health = repo
-        .list_node_health()?
+    let (policy, loaded, health, boundaries, fresh_since) = repo.with_health_snapshot(|view| {
+        let policy = view.monitor()?.normalized();
+        let mut rows =
+            view.fleet_sample_histories(&requested, crate::core::node_health::CHAIN_VIEW_WINDOW)?;
+        // An outage can be current even before a usable block count arrives.
+        // Include lifecycle changes across the verdict window in this same read.
+        let fresh_since = now.saturating_sub(stale_sample_seconds(policy.interval_seconds));
+        let since = if readings.is_some() { fresh_since } else { now };
+        let boundaries = view.retain_current_process_samples(&mut rows, since)?;
+        let health = if display_only {
+            view.display_health(Some(&mut rows))?
+        } else {
+            view.list_node_health()?
+        };
+        Ok((policy, rows, health, boundaries, fresh_since))
+    })?;
+    // The evaluator has already removed samples from previous runs.
+    let histories = sampled.unwrap_or(&loaded);
+    let health = health
         .into_iter()
         .map(|h| (h.node_id.clone(), h))
         .collect::<BTreeMap<_, _>>();
@@ -255,27 +304,42 @@ pub(crate) fn with_samples(
         let mut heights = Vec::new();
         let mut running = 0;
         for (node, _, key) in group {
-            let Some(key) = key else { continue };
-            let result = if !keys.insert(key) {
+            if key.is_none() && readings.is_none() {
+                continue;
+            }
+            let history = histories
+                .get(&node.id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let verdict = health.get(&node.id);
+            // A process verdict can survive without its transition row. Cut the
+            // whole history here so identity cannot be carried over that boundary.
+            let history = if let Some(boundary) =
+                verdict.and_then(crate::core::node_health::process_verdict_boundary)
+            {
+                &history[..history.partition_point(|s| s.sampled_at_unix > boundary)]
+            } else {
+                history
+            };
+            let result = if key.as_ref().is_some_and(|key| !keys.insert(key)) {
                 incomplete = true;
                 Err("重复验证人身份")
             } else if node.status.is_running() {
-                running += 1;
-                let history = histories
-                    .get(&node.id)
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
+                if key.is_some() {
+                    running += 1;
+                }
                 evidence(
                     node,
                     history,
                     magic,
-                    configured > 1,
+                    key.is_some() && configured > 1,
                     now,
                     policy.interval_seconds,
                 )
                 .and_then(|height| {
-                    if health.get(&node.id).is_some_and(|h| {
+                    if verdict.is_some_and(|h| {
                         h.state == HealthState::Stalled
+                            && h.since_unix <= h.evaluated_at_unix
                             && h.evaluated_at_unix >= history[0].sampled_at_unix
                             && h.evaluated_at_unix <= now
                     }) {
@@ -291,6 +355,65 @@ pub(crate) fn with_samples(
             } else {
                 Err("进程异常")
             };
+            if let Some(rows) = readings.as_deref_mut() {
+                let reading = result.map(|height| MemberReading {
+                    height,
+                    peers: history[0].peers_connected.value().copied(),
+                    sampled_at_unix: history[0].sampled_at_unix,
+                });
+                let current = verdict.filter(|h| {
+                    let at = h.evaluated_at_unix;
+                    if !policy.enabled
+                        || h.since_unix > at
+                        || !(fresh_since..=now).contains(&at)
+                        || boundaries.get(&node.id).is_some_and(|&t| at <= t)
+                    {
+                        return false;
+                    }
+                    if matches!(h.state, HealthState::Healthy | HealthState::Syncing) {
+                        return reading
+                            .as_ref()
+                            .is_ok_and(|sample| sample.sampled_at_unix <= at)
+                            && !neo_n3::saturated_count(
+                                node.node_type,
+                                history[0].header_height.value(),
+                            );
+                    }
+                    let latest = history.first();
+                    if latest.is_some_and(|s| {
+                        s.sampled_at_unix > at
+                            || s.node_id != node.id
+                            || s.endpoint != node_rpc_endpoint(node)
+                            || s.observed_magic
+                                .value()
+                                .is_some_and(|&id| id != u64::from(magic))
+                    }) {
+                        return false;
+                    }
+                    match h.state {
+                        HealthState::Unreachable | HealthState::Unknown => true,
+                        HealthState::Stopped | HealthState::Starting => false,
+                        // A stalled or isolated member can lack quorum evidence.
+                        _ => latest.is_some_and(|s| {
+                            s.head_ok
+                                && s.sampled_at_unix >= fresh_since
+                                && neo_n3::exact_index(node.node_type, s.block_height.value())
+                                    .is_some()
+                        }),
+                    }
+                });
+                rows.insert(
+                    node.id.clone(),
+                    MemberStatus {
+                        magic,
+                        health: current.map(|h| h.state),
+                        reading,
+                    },
+                );
+            }
+            if key.is_none() {
+                continue;
+            }
             if let Ok(height) = result {
                 heights.push(height)
             }

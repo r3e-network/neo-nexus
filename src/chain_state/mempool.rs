@@ -16,7 +16,7 @@ use crate::types::ChainFamily;
 
 use super::{
     model::{reply_quantity, ChainQueryError},
-    rpc::{agent, call},
+    rpc::{agent, TelemetryProbe},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,22 +97,28 @@ pub fn mempool_telemetry(
     family: ChainFamily,
     timeout: Duration,
 ) -> Result<MempoolTelemetry, ChainQueryError> {
-    let agent = agent(timeout);
-    match family {
-        ChainFamily::NeoN3 => probe_neo_n3_mempool(&agent, endpoint),
-        ChainFamily::NeoX => probe_neox_mempool(&agent, endpoint),
+    TelemetryProbe::new(endpoint, family, &|| true).mempool(timeout)
+}
+
+impl TelemetryProbe<'_> {
+    pub(crate) fn mempool(&self, timeout: Duration) -> Result<MempoolTelemetry, ChainQueryError> {
+        let agent = agent(timeout);
+        match self.family {
+            ChainFamily::NeoN3 => probe_neo_n3_mempool(&agent, self),
+            ChainFamily::NeoX => probe_neox_mempool(&agent, self),
+        }
     }
 }
 
 fn probe_neo_n3_mempool(
     agent: &ureq::Agent,
-    endpoint: &str,
+    probe: &TelemetryProbe<'_>,
 ) -> Result<MempoolTelemetry, ChainQueryError> {
     // Try detailed query first: getrawmempool [true]
-    if let Ok(res) = call(agent, endpoint, "getrawmempool", json!([true])) {
+    if let Some(res) = probe.preferred(agent, "getrawmempool", json!([true]), "getrawmempool")? {
         if let Some((total_count, verified_count, unverified_count)) = detailed_pool(&res) {
             return Ok(MempoolTelemetry {
-                endpoint: endpoint.to_string(),
+                endpoint: probe.endpoint.to_string(),
                 family: ChainFamily::NeoN3,
                 total_count,
                 verified_count,
@@ -122,7 +128,7 @@ fn probe_neo_n3_mempool(
         }
         if let Some(total_count) = listed_pool(&res) {
             return Ok(MempoolTelemetry {
-                endpoint: endpoint.to_string(),
+                endpoint: probe.endpoint.to_string(),
                 family: ChainFamily::NeoN3,
                 total_count,
                 verified_count: None,
@@ -133,13 +139,13 @@ fn probe_neo_n3_mempool(
     }
 
     // Fallback: getrawmempool []
-    let res = call(agent, endpoint, "getrawmempool", json!([]))?;
+    let res = probe.call(agent, "getrawmempool", json!([]))?;
     let total_count = listed_pool(&res).ok_or_else(|| {
         ChainQueryError::Unexpected("getrawmempool answered without a transaction list".to_string())
     })?;
     let congestion = classify_congestion(total_count);
     Ok(MempoolTelemetry {
-        endpoint: endpoint.to_string(),
+        endpoint: probe.endpoint.to_string(),
         family: ChainFamily::NeoN3,
         total_count,
         verified_count: None,
@@ -150,37 +156,43 @@ fn probe_neo_n3_mempool(
 
 fn probe_neox_mempool(
     agent: &ureq::Agent,
-    endpoint: &str,
+    probe: &TelemetryProbe<'_>,
 ) -> Result<MempoolTelemetry, ChainQueryError> {
     // Try eth_getBlockTransactionCountByNumber(["pending"]). A reply that
     // cannot be read as a count is no more usable than a failed call, so it
     // falls through to txpool_status instead of failing the whole probe while
     // a supported method is still available.
-    let pending = call(
-        agent,
-        endpoint,
-        "eth_getBlockTransactionCountByNumber",
-        json!(["pending"]),
-    )
-    .ok()
-    .and_then(|res| reply_quantity(&res));
+    let pending = probe
+        .preferred(
+            agent,
+            "eth_getBlockTransactionCountByNumber",
+            json!(["pending"]),
+            "txpool_status",
+        )?
+        .and_then(|res| reply_quantity(&res));
     let total_count = match pending {
         Some(total_count) => total_count,
         None => {
             // Fallback: txpool_status
-            let res = call(agent, endpoint, "txpool_status", json!([]))?;
+            let res = probe.call(agent, "txpool_status", json!([]))?;
             let field = |name: &str| {
                 res.get(name).and_then(reply_quantity).ok_or_else(|| {
                     ChainQueryError::Unexpected(format!("txpool_status answered without {name}"))
                 })
             };
-            field("pending")? + field("queued")?
+            field("pending")?
+                .checked_add(field("queued")?)
+                .ok_or_else(|| {
+                    ChainQueryError::Unexpected(
+                        "txpool_status transaction count overflow".to_string(),
+                    )
+                })?
         }
     };
 
     let congestion = classify_congestion(total_count);
     Ok(MempoolTelemetry {
-        endpoint: endpoint.to_string(),
+        endpoint: probe.endpoint.to_string(),
         family: ChainFamily::NeoX,
         total_count,
         verified_count: None,

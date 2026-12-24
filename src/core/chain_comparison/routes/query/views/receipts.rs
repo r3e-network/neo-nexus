@@ -72,22 +72,26 @@ fn n3(node: &NodeConfig, id: &str, pin: &ReadRoute, rpc: &Call<'_>) -> Result<Sa
         ));
     }
     let block = hash(&tx["blockhash"])?;
+    // A fixed tip and a positive confirmation count imply one possible height.
+    let expected_height = tx["confirmations"]
+        .as_u64()
+        .and_then(|count| count.checked_sub(1))
+        .and_then(|distance| pin.height.checked_sub(distance))
+        .context("确认次数与核验高度不符。")?;
     let h = rpc(node, "gettransactionheight", json!([id]))?
         .as_u64()
         .context("缺少交易高度。")?;
-    ensure!(
-        pin.height
-            .checked_sub(h)
-            .and_then(|d| d.checked_add(1))
-            .is_some_and(|c| tx["confirmations"].as_u64() == Some(c)),
-        "确认次数与核验高度不符。"
-    );
-    let (canonical, root) = block_at(node, h, rpc, true)?;
-    let root = root.context("缺少交易区块的状态根。")?;
+    ensure!(h == expected_height, "确认次数与核验高度不符。");
+    let (canonical, _) = block_at(node, h, rpc, false)?;
     ensure!(
         block == canonical
-            && (h != pin.height || (block == pin.block_hash && root == pin.state_root))
+            && (h != pin.height || block == pin.block_hash)
             && (h != 0 || block == pin.genesis),
+        "交易区块不属于核验链。"
+    );
+    let root = n3_root_at(node, h, rpc)?.context("缺少交易区块的状态根。")?;
+    ensure!(
+        h != pin.height || root == pin.state_root,
         "交易区块不属于核验链。"
     );
     let body = rpc(node, "getblock", json!([h, true]))?;
@@ -105,7 +109,7 @@ fn n3(node: &NodeConfig, id: &str, pin: &ReadRoute, rpc: &Call<'_>) -> Result<Sa
     let index = found.context("区块没有包含指定交易。")?;
     let log = rpc(node, "getapplicationlog", json!([id]))
         .context("无法读取执行信息，请检查 ApplicationLogs。")?;
-    let result = execution::n3(log, id).context("交易执行信息不完整或与请求不符。")?;
+    let result = execution::n3(log, id, &block).context("交易执行信息不完整或与请求不符。")?;
     let state = if result.success { "HALT" } else { "FAULT" };
     ensure!(
         tx.get("vmstate").is_none_or(|s| s == state),

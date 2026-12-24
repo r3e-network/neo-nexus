@@ -57,7 +57,7 @@ impl Chat {
             id: id.into(),
         }
     }
-    fn page(&self) -> String {
+    pub(super) fn page(&self) -> String {
         get_page(&self.http, &self.session, &self.url)
             .into_string()
             .unwrap()
@@ -75,6 +75,17 @@ impl Chat {
     pub(super) fn ask(&self, text: &str) -> String {
         self.submit(&format!("question={}", html::urlencoding_lite(text)))
     }
+    pub(super) fn receipt_ticket(&self) -> String {
+        let page = self.ask("交易回执");
+        assert!(page.contains("name=\"lookup\""));
+        page.split_once("name=\"lookup_ticket\" value=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned()
+    }
     pub(super) fn propose(&self, text: &str) -> String {
         let page = self.ask(text);
         let marker = "name=\"confirm\" value=\"";
@@ -90,6 +101,49 @@ impl Chat {
     pub(super) fn confirm(&self, key: &str) -> String {
         self.submit(&format!("confirm={key}"))
     }
+}
+
+#[test]
+fn changing_the_assistant_target_hides_out_of_scope_plans_and_confirmations() {
+    let server = spawn_server();
+    let repo = Repository::open(&server.db_path).unwrap();
+    let first = node(&repo, NodeType::NeoCli);
+    let second = create_node(&server.db_path, "second", 31014);
+    let chat = Chat::new(&server, &first);
+    let nonce = chat.propose("启用插件 ApplicationLogs");
+    let page = |id: &str| {
+        get_page(
+            &chat.http,
+            &chat.session,
+            &format!("{}?node={id}", chat.url),
+        )
+        .into_string()
+        .unwrap()
+    };
+    assert!(!page(&second).contains(&nonce));
+    assert!(!page("deleted").contains(&nonce));
+    assert!(page(&first).contains(&nonce));
+    assert_eq!(
+        post_form_as(
+            &chat.http,
+            &chat.session,
+            &chat.url,
+            &format!("node={second}&shortcut=node.diagnose")
+        )
+        .status(),
+        303
+    );
+    assert!(page(&second).contains("neoos.intent.plan/v1"));
+    assert!(!page(&first).contains("neoos.intent.plan/v1"));
+    rusqlite::Connection::open(&server.db_path)
+        .unwrap()
+        .execute(
+            "UPDATE nodes SET network = 'mainnet' WHERE id = ?1",
+            [&second],
+        )
+        .unwrap();
+    assert!(!page(&second).contains("neoos.intent.plan/v1"));
+    assert!(page(&second).contains("请重新提问"));
 }
 
 #[test]
@@ -567,6 +621,12 @@ fn chat_translates_free_text_but_only_the_operator_can_apply_it() {
         let repo = Repository::open(&server.db_path).unwrap();
         let id = node(&repo, NodeType::NeoCli);
         let chat = Chat::new(&server, &id);
+        // The real model path below has exactly four requests. This reserved
+        // command must never consume a request, even when a model is configured.
+        let preview_id = create_node(&server.db_path, "local-plan", 31014);
+        let preview = Chat::new(&server, &preview_id).ask("node.diagnose");
+        assert!(preview.contains("neoos.intent.plan/v1"));
+        assert!(!preview.contains("name=\"confirm\""));
         let key = chat.propose("请把应用程序日志插件打开");
         assert!(repo
             .list_plugin_states(&id)

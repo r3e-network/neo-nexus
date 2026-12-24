@@ -78,13 +78,26 @@ pub(crate) fn reader(
     node: &NodeConfig,
     source: Option<&Source>,
 ) -> Result<(NodeConfig, u64, u64, String)> {
+    reader_while(repo, node, source, None)
+}
+
+pub(crate) fn reader_while(
+    repo: &Repository,
+    node: &NodeConfig,
+    source: Option<&Source>,
+    active: Option<&dyn Fn() -> bool>,
+) -> Result<(NodeConfig, u64, u64, String)> {
     let groups = repo.lab_groups()?;
     let lab = groups.get(&node.id).copied();
     let peer = if let Some(s) = source {
         ensure!(node.status.is_running(), "请先启动被巡检节点。");
-        let p = repo
-            .node_by_name_or_id(&s.id)
-            .context("无法确定已绑定的巡检来源，请核对来源配置。")?;
+        let p = if active.is_some() {
+            repo.node_by_id(&s.id)?
+                .context("无法确定已绑定的巡检来源，请核对来源配置。")?
+        } else {
+            repo.node_by_name_or_id(&s.id)
+                .context("无法确定已绑定的巡检来源，请核对来源配置。")?
+        };
         ensure!(
             p.id == s.id && Source::stamp(&p)? == s.stamp,
             "巡检来源已发生变化，请重新检查。"
@@ -94,17 +107,18 @@ pub(crate) fn reader(
     } else {
         node.clone()
     };
-    let (magic, height, genesis) = match chain_identity(&peer, lab) {
-        Err(e) if source.is_some() => {
-            let reason = if e.is::<super::chain_comparison::ChainMismatch>() {
-                "独立巡检来源的链身份不符。"
-            } else {
-                "无法核验独立巡检来源的链身份。"
-            };
-            return Err(e.context(reason));
-        }
-        other => other?,
-    };
+    let (magic, height, genesis) =
+        match super::chain_comparison::chain_identity_while(&peer, lab, active) {
+            Err(e) if source.is_some() => {
+                let reason = if e.is::<super::chain_comparison::ChainMismatch>() {
+                    "独立巡检来源的链身份不符。"
+                } else {
+                    "无法核验独立巡检来源的链身份。"
+                };
+                return Err(e.context(reason));
+            }
+            other => other?,
+        };
     if let Some(s) = source {
         super::chain_comparison::require_chain(
             magic == u64::from(s.magic) && genesis == s.genesis,

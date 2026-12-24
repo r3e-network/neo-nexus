@@ -48,6 +48,7 @@ impl Repository {
         nodes: [&NodeConfig; 2],
         audits: &[RouteAudit],
         (method, request_id, difference): (&str, &[u8], Option<&str>),
+        active: Option<&dyn Fn() -> bool>,
     ) -> Result<()> {
         let [target, witness] = nodes;
         let mut db = self.connection()?;
@@ -79,6 +80,8 @@ impl Repository {
                 |row| row.get(0),
             )
             .optional()?;
+        // The request may expire while SQLite is waiting for the writer.
+        ensure!(active.is_none_or(|check| check()), "Read request expired");
         let now = current_unix_time()?;
         let event = if let Some(field) = difference {
             tx.execute("INSERT INTO route_incidents(route,request_id,target,witness,method,height,field,observed)

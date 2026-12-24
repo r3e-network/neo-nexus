@@ -1,7 +1,7 @@
 //! Inclusive range checks for short-lived disagreements. Reuse the identity
 //! and genesis reads across the range. Never extrapolate across missing data.
 use super::*;
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap};
 
 pub(super) const LIMIT: u64 = 64;
 
@@ -108,6 +108,7 @@ pub(crate) struct Audit {
     pub incomplete: Vec<u64>,
     pub rate_limited_nodes: Vec<String>,
     pub skipped: u64,
+    /// Planned heights, including incomplete pairs. This is the coverage denominator.
     pub checked: usize,
     pub sampled_heights: Vec<u64>,
     // A cache writer must pin each staged payload to the exact agreement,
@@ -325,6 +326,45 @@ impl Audit {
     }
 }
 
+/// The same two choices are used when dispatching a monitor job and when
+/// requesting evidence after a disagreement. First-in-order wins equal ranks.
+pub(crate) fn audit_witnesses<'a>(
+    labs: &HashMap<String, u32>,
+    expected: Option<u32>,
+    nodes: &'a [NodeConfig],
+    left: &NodeConfig,
+    right: &NodeConfig,
+    available: impl Fn(&NodeConfig) -> bool,
+) -> impl Iterator<Item = &'a NodeConfig> {
+    let choose = |excluded_port: u16| {
+        nodes
+            .iter()
+            .filter(|n| {
+                n.id != left.id
+                    && n.id != right.id
+                    && n.status.is_running()
+                    && n.rpc_port != 0
+                    && n.rpc_port != left.rpc_port
+                    && n.rpc_port != right.rpc_port
+                    && n.rpc_port != excluded_port
+                    && n.network == left.network
+                    && n.node_type.family() == left.node_type.family()
+                    && labs.get(&n.id).copied() == expected
+                    && available(n)
+            })
+            .min_by_key(|n| {
+                (
+                    n.node_type == left.node_type || n.node_type == right.node_type,
+                    n.runtime_version == left.runtime_version
+                        || n.runtime_version == right.runtime_version,
+                )
+            })
+    };
+    let first = choose(0);
+    let second = first.and_then(|n| choose(n.rpc_port));
+    [first, second].into_iter().flatten()
+}
+
 pub(crate) fn audit(
     labs: &HashMap<String, u32>,
     nodes: &[NodeConfig],
@@ -333,16 +373,38 @@ pub(crate) fn audit(
     window: Window,
     budget: Duration,
 ) -> Result<Audit> {
+    audit_while(labs, nodes, left, right, window, budget, None)
+}
+
+pub(super) fn audit_while(
+    labs: &HashMap<String, u32>,
+    nodes: &[NodeConfig],
+    left: &NodeConfig,
+    right: &NodeConfig,
+    window: Window,
+    budget: Duration,
+    scope: Option<ReadScope<'_>>,
+) -> Result<Audit> {
     let limited = std::cell::RefCell::new(std::collections::BTreeSet::new());
-    let mut report = audit_with(
+    let pair_blocked = Cell::new(false);
+    let mut report = audit_pair(
         labs,
         nodes,
         left,
         right,
         window,
-        &observed_rpc(budget, |n| {
-            limited.borrow_mut().insert(n.id.clone());
-        }),
+        &scoped_rpc(
+            budget,
+            scope.as_ref().map(|s| s.active),
+            |node| scope.as_ref().is_none_or(|s| (s.include)(node)),
+            |n, blocked| {
+                limited.borrow_mut().insert(n.id.clone());
+                if blocked && (n.id == left.id || n.id == right.id) {
+                    pair_blocked.set(true);
+                }
+            },
+        ),
+        &pair_blocked,
     )?;
     report.rate_limited_nodes = limited.into_inner().into_iter().collect();
     Ok(report)
@@ -391,6 +453,7 @@ pub(crate) fn run_audit_pass(
     Ok(report)
 }
 
+#[cfg(test)]
 pub(super) fn audit_with(
     labs: &HashMap<String, u32>,
     nodes: &[NodeConfig],
@@ -398,6 +461,18 @@ pub(super) fn audit_with(
     right: &NodeConfig,
     window: Window,
     rpc: &Call<'_>,
+) -> Result<Audit> {
+    audit_pair(labs, nodes, left, right, window, rpc, &Cell::new(false))
+}
+
+fn audit_pair(
+    labs: &HashMap<String, u32>,
+    nodes: &[NodeConfig],
+    left: &NodeConfig,
+    right: &NodeConfig,
+    window: Window,
+    rpc: &Call<'_>,
+    pair_blocked: &Cell<bool>,
 ) -> Result<Audit> {
     let trace = matches!(window, Window::Trace { .. });
     if matches!(window, Window::Range { .. } | Window::Trace { .. }) {
@@ -465,7 +540,13 @@ pub(super) fn audit_with(
     let mut last_verified = None;
     let mut observations = Vec::new();
     let mut agreed_review_blocks = HashMap::new();
-    for &h in &sampled {
+    for (i, &h) in sampled.iter().enumerate() {
+        // Finish the triggering height: two hashes can still disagree even
+        // when the state root is unavailable. Later heights need both nodes.
+        if pair_blocked.get() {
+            missing.extend_from_slice(&sampled[i..]);
+            break;
+        }
         let (Ok(a), Ok(b)) = (
             point(left, h, lt, &genesis[0]),
             point(right, h, rt, &genesis[1]),
@@ -553,7 +634,7 @@ pub(super) fn audit_with(
         let h = span.from;
         let resolved = if sampled.binary_search(&h).is_ok() {
             !(missing.contains(&h) || blocks.contains(&h) || roots.contains(&h))
-        } else if h > tip {
+        } else if h > tip || pair_blocked.get() {
             false
         } else {
             match (
@@ -641,33 +722,7 @@ pub(super) fn audit_with(
     };
     let mut witnesses = Vec::new();
     if focus.divergence.is_some() || conflict.is_some() {
-        // Only request additional evidence on the same configured chain. Prefer
-        // a different implementation, never count duplicate listeners as peers.
-        let mut eligible = nodes
-            .iter()
-            .filter(|n| {
-                n.id != left.id
-                    && n.id != right.id
-                    && n.status.is_running()
-                    && n.rpc_port != 0
-                    && n.network == left.network
-                    && n.node_type.family() == left.node_type.family()
-                    && labs.get(&n.id).copied() == expected
-            })
-            .collect::<Vec<_>>();
-        eligible.sort_by_key(|n| {
-            (
-                n.node_type == left.node_type || n.node_type == right.node_type,
-                n.runtime_version == left.runtime_version
-                    || n.runtime_version == right.runtime_version,
-            )
-        });
-        let mut seen = vec![left.rpc_port, right.rpc_port];
-        for peer in eligible {
-            if seen.contains(&peer.rpc_port) {
-                continue;
-            }
-            seen.push(peer.rpc_port);
+        for peer in audit_witnesses(labs, expected, nodes, left, right, |_| true) {
             let mut witness = corroborate(peer, &focus, rpc);
             if let Some(conflict) = &conflict {
                 let pinned = &focus.left.block_hash;
@@ -689,9 +744,6 @@ pub(super) fn audit_with(
                 }
             }
             witnesses.push(witness);
-            if witnesses.len() == 2 {
-                break;
-            }
         }
     }
     if track {

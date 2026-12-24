@@ -36,16 +36,19 @@ pub(crate) fn n3_balances(
         let result =
             read(json!([asset.contract(),"balanceOf",[{"type":"Hash160","value":account}]]))?;
         ensure!(
-            result["state"] == "HALT"
+            result["error"].is_null()
+                && result["state"] == "HALT"
                 && result["exception"].is_null()
                 && result["stack"].as_array().is_some_and(|s| s.len() == 1)
+                && result["stack"][0]["error"].is_null()
                 && result["stack"][0]["type"] == "Integer",
             "余额查询未返回有效整数。"
         );
         let value = result["stack"][0]["value"]
             .as_str()
+            // The decimal parser checks the remaining digits but accepts a leading sign.
+            .filter(|s| s.as_bytes().first().is_some_and(u8::is_ascii_digit))
             .and_then(|s| s.parse::<i64>().ok())
-            .filter(|n| *n >= 0)
             .context("余额超出范围。")?;
         Ok(format_amount(asset, value))
     };

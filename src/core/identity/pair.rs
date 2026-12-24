@@ -44,7 +44,7 @@ pub(super) struct Anchor {
 impl Anchor {
     fn resolved(
         &self,
-        repo: &Repository,
+        inspection: Inspection<'_>,
         readers: (&NodeConfig, &NodeConfig),
         left: &Sample,
         right: &Sample,
@@ -59,15 +59,16 @@ impl Anchor {
                 && left.state_root.is_some()
                 && left.state_root == right.state_root;
         }
-        let Ok(groups) = repo.lab_groups() else {
+        let Ok(groups) = inspection.repo.lab_groups() else {
             return false;
         };
-        crate::core::chain_comparison::compare(
+        crate::core::chain_comparison::compare_while(
             &groups,
             readers.0,
             readers.1,
             Some(self.height),
             Duration::from_secs(4),
+            inspection.active,
         )
         .is_ok_and(|c| {
             c.verified()
@@ -84,14 +85,14 @@ impl Trace {
     // A second bounded probe must reproduce both exact blocks. A changed
     // reply can never turn a membership dispute into a verified sample.
     fn gather(
-        repo: &Repository,
+        inspection: Inspection<'_>,
         primary: &NodeConfig,
         witness: &NodeConfig,
         left: &Sample,
         right: &Sample,
         chain: (u64, &str),
     ) -> Self {
-        use crate::core::chain_comparison::{compare, Verdict};
+        use crate::core::chain_comparison::{compare_while, Verdict};
         let mut trace = Self {
             finding: Finding::Unavailable,
             different_client: primary.node_type != witness.node_type,
@@ -99,15 +100,16 @@ impl Trace {
             previous_agreement: None,
             execution_fields: Vec::new(),
         };
-        let Ok(groups) = repo.lab_groups() else {
+        let Ok(groups) = inspection.repo.lab_groups() else {
             return trace;
         };
-        let Ok(report) = compare(
+        let Ok(report) = compare_while(
             &groups,
             primary,
             witness,
             Some(left.height),
             Duration::from_secs(4),
+            inspection.active,
         ) else {
             return trace;
         };
@@ -248,7 +250,7 @@ fn compare(left: &Sample, right: &Sample, focus: Option<&[Watch]>) -> Option<Dis
 }
 
 pub(super) fn verify(
-    repo: &Repository,
+    inspection: Inspection<'_>,
     subject: &NodeConfig,
     snapshot: &Snapshot,
     primary: &NodeConfig,
@@ -262,14 +264,19 @@ pub(super) fn verify(
     if !witness.running {
         return Err(anyhow::Error::msg(Reason::WitnessUnavailable));
     }
-    let (peer, magic, tip, genesis) = crate::core::inspection::reader(repo, subject, Some(witness))
-        .map_err(|error| {
-            if error.is::<crate::core::chain_comparison::ChainMismatch>() {
-                error
-            } else {
-                anyhow::Error::msg(Reason::WitnessUnavailable)
-            }
-        })?;
+    let (peer, magic, tip, genesis) = crate::core::inspection::reader_while(
+        inspection.repo,
+        subject,
+        Some(witness),
+        inspection.active,
+    )
+    .map_err(|error| {
+        if error.is::<crate::core::chain_comparison::ChainMismatch>() {
+            error
+        } else {
+            anyhow::Error::msg(Reason::WitnessUnavailable)
+        }
+    })?;
     ensure!(
         peer.id != primary.id && peer.rpc_port != primary.rpc_port,
         "身份见证与巡检来源重复。"
@@ -284,8 +291,8 @@ pub(super) fn verify(
         tip,
         &genesis,
         focus,
-        snapshot.report.as_ref(),
-        true,
+        snapshot,
+        inspection.active,
     )
     .map_err(|error| {
         if error.is::<history::Conflict>() {
@@ -309,7 +316,7 @@ pub(super) fn verify(
             && left.state_root.is_some()
             && right.state_root.is_some()
             && left.state_root != right.state_root;
-        if !repeated && !anchor.resolved(repo, (primary, &peer), left, &right, chain) {
+        if !repeated && !anchor.resolved(inspection, (primary, &peer), left, &right, chain) {
             return Err(anyhow::Error::msg(Reason::StatePending));
         }
     }
@@ -318,7 +325,9 @@ pub(super) fn verify(
             dispute.reason,
             Reason::MembershipMismatch | Reason::BlockMismatch | Reason::StateMismatch
         ) {
-            dispute.trace = Some(Trace::gather(repo, primary, &peer, left, &right, chain));
+            dispute.trace = Some(Trace::gather(
+                inspection, primary, &peer, left, &right, chain,
+            ));
         }
         return Err(anyhow::Error::msg(dispute));
     }

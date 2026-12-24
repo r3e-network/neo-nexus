@@ -147,7 +147,7 @@ fn read(
                 .ok()
                 .filter(|v| !v.is_null())
                 .ok_or("缺少应用日志，请检查 ApplicationLogs、历史保留范围和 RPC 时限")?;
-            n3(v, id).ok_or("应用日志的交易编号或执行字段无效")
+            n3(v, id, pinned).ok_or("应用日志的交易编号或执行字段无效")
         }
         ChainFamily::NeoX => {
             let v = rpc(node, "eth_getTransactionReceipt", json!([id]))
@@ -341,8 +341,8 @@ pub(super) struct Execution {
     pub(super) events: Value,
 }
 
-pub(super) fn n3(mut log: Value, id: &str) -> Option<Execution> {
-    if hash(&log["txid"]).ok()? != id {
+pub(super) fn n3(mut log: Value, id: &str, block: &str) -> Option<Execution> {
+    if !super::matches_application_log(&log, id, block) {
         return None;
     }
     let [exec] = log.get_mut("executions")?.as_array_mut()?.as_mut_slice() else {
@@ -359,8 +359,7 @@ pub(super) fn n3(mut log: Value, id: &str) -> Option<Execution> {
         "FAULT" => false,
         _ => return None,
     };
-    let gas = &exec["gasconsumed"];
-    let gas = gas.as_u64().or_else(|| gas.as_str()?.parse().ok())?;
+    let gas = super::application_gas(&exec["gasconsumed"])?;
     Some(Execution {
         success,
         gas,

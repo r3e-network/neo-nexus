@@ -10,6 +10,150 @@ fn range(from: u64, through: u64) -> Window<'static> {
 }
 
 #[test]
+fn paired_reads_stop_only_when_backpressure_outlasts_the_audit() -> Result<()> {
+    use axum::{http::StatusCode, routing::post, Json, Router};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::SeqCst},
+        Arc,
+    };
+    #[derive(Clone, Copy)]
+    enum Reply {
+        Normal,
+        Limit(&'static str, usize),
+        OtherId,
+        Missing,
+        DifferentHash,
+    }
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()?;
+    let serve = |id: &'static str, method: &'static str, at: u64, reply: Reply| {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let mut source = node(id, 1);
+        source.rpc_port = runtime.block_on(async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let app = Router::new().route(
+                "/",
+                post(move |Json(req): Json<Value>| {
+                    counter.fetch_add(1, SeqCst);
+                    let attempts = attempts.clone();
+                    async move {
+                        let op = req["method"].as_str().unwrap();
+                        let params = &req["params"];
+                        let result = n3(&node(id, 1), op, params.clone()).unwrap();
+                        let mut body = json!({"jsonrpc":"2.0", "id":req["id"],"result":result});
+                        if op == method && params[0] == at {
+                            match reply {
+                                Reply::Limit(after, times)
+                                    if attempts.fetch_add(1, SeqCst) < times =>
+                                {
+                                    return (
+                                        StatusCode::TOO_MANY_REQUESTS,
+                                        [("Retry-After", after)],
+                                        Json(body),
+                                    );
+                                }
+                                Reply::OtherId => body["id"] = json!("unrelated"),
+                                Reply::Missing => body["result"] = Value::Null,
+                                Reply::DifferentHash => body["result"] = json!("fe".repeat(32)),
+                                _ => {}
+                            }
+                        }
+                        (StatusCode::OK, [("Retry-After", "0")], Json(body))
+                    }
+                }),
+            );
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            port
+        });
+        (source, calls)
+    };
+    let audit = |a: &NodeConfig, b: &NodeConfig, witnesses: &[NodeConfig]| {
+        audit::audit(
+            &Default::default(),
+            witnesses,
+            a,
+            b,
+            range(1, 8),
+            Duration::from_secs(12),
+        )
+    };
+    let (peer, calls) = serve("peer", "getstateroot", 0, Reply::Normal);
+    for (height, method, first) in [
+        (1, "getstateroot", false),
+        (2, "getblockhash", true),
+        (3, "getstateroot", true),
+        (8, "getstateroot", false),
+    ] {
+        let (busy, requests) = serve("busy", method, height, Reply::Limit("60", 1));
+        let (a, b) = if first {
+            (&busy, &peer)
+        } else {
+            (&peer, &busy)
+        };
+        let report = audit(a, b, &[])?;
+        assert_eq!(report.matched, height - 1);
+        assert_eq!(report.checked, 8);
+        assert_eq!(report.sampled_heights, (1..=8).collect::<Vec<_>>());
+        assert_eq!(report.incomplete, (height..=8).collect::<Vec<_>>());
+        assert_eq!(report.rate_limited_nodes, ["busy"]);
+        assert!(!report.verified());
+        let expected = 3 + 2 * height as usize;
+        assert_eq!(calls.swap(0, SeqCst), expected);
+        assert_eq!(
+            requests.swap(0, SeqCst),
+            expected - usize::from(method == "getblockhash")
+        );
+        // The server accepts the next operation on the same listener.
+        assert!(audit(a, b, &[])?.verified());
+        assert_eq!(calls.swap(0, SeqCst), 19);
+        assert_eq!(requests.load(SeqCst), 19);
+    }
+    for reply in [
+        Reply::Limit("0", 3),
+        Reply::OtherId,
+        Reply::Missing,
+        Reply::Limit("5", 1),
+        Reply::Limit("0", 4),
+    ] {
+        let (busy, _) = serve("busy", "getstateroot", 2, reply);
+        let report = audit(&peer, &busy, &[])?;
+        assert_eq!(
+            calls.swap(0, SeqCst),
+            if matches!(reply, Reply::Limit("0", 4)) {
+                7
+            } else {
+                19
+            }
+        );
+        match reply {
+            Reply::Limit("0", 3) => assert!(report.verified()),
+            Reply::OtherId | Reply::Missing => {
+                assert_eq!(report.incomplete, [2]);
+                assert!(report.rate_limited_nodes.is_empty());
+            }
+            _ => {
+                assert_eq!(report.incomplete, (2..=8).collect::<Vec<_>>());
+                assert_eq!(report.rate_limited_nodes, ["busy"]);
+            }
+        }
+    }
+    let (busy, _) = serve("busy", "getstateroot", 3, Reply::Limit("60", 1));
+    let (other, _) = serve("other", "getblockhash", 3, Reply::DifferentHash);
+    let report = audit(&other, &busy, &[peer])?;
+    assert_eq!(report.block_mismatches, [3]);
+    assert_eq!(report.incomplete, [4, 5, 6, 7, 8]);
+    assert_eq!(report.witnesses.len(), 1);
+    assert!(calls.load(SeqCst) > 0);
+    Ok(())
+}
+
+#[test]
 fn reconverged_roots_gaps_and_other_implementations_are_not_lost() -> Result<()> {
     let (left, right) = (node("left", 2001), node("right", 2003));
     let mut third = node("third", 2005);

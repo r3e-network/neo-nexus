@@ -15,7 +15,7 @@ use serde_json::{error::Category, json, Value};
 
 use crate::{
     wallet::TokenPermission,
-    web::{api_tokens::AuthIdentity, WebState},
+    web::{api_tokens::AuthIdentity, control, router::authentication_required, WebState},
 };
 
 #[derive(Deserialize)]
@@ -52,11 +52,85 @@ fn check_node_authorization(identity: Option<&AuthIdentity>, node_id: &str) -> b
     }
 }
 
+#[derive(Clone)]
+pub(in crate::web) struct OperatorSession(pub String);
+
+fn current(state: &WebState, session: Option<&OperatorSession>) -> bool {
+    session.is_none_or(|s| state.auth.session_is_current(Some(&s.0)))
+}
+
+// Tools that already validate a live target own their own grant checks.
+// Keep the remote metrics and signer-audit reads on session checks only.
+fn local_read(tool: &str) -> bool {
+    tool.starts_with("get_")
+        && !matches!(
+            tool,
+            "get_node_status"
+                | "get_peer_health"
+                | "get_mempool_status"
+                | "get_neofs_status"
+                | "get_signer_audit"
+        )
+}
+
+pub(super) async fn publish_read(
+    state: &WebState,
+    session: Option<&OperatorSession>,
+    check: Option<crate::repository::AgentReadCheck>,
+    id: Option<&Value>,
+    reply: Response,
+) -> Response {
+    if !current(state, session) {
+        return authentication_required();
+    }
+    let Some(check) = check else {
+        return reply;
+    };
+    let allowed = control::read_task(move || check.enabled()).await;
+    if !current(state, session) {
+        return authentication_required();
+    }
+    match allowed {
+        Ok(Ok(true)) => reply,
+        Ok(Ok(false)) => (
+            StatusCode::FORBIDDEN,
+            Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32002,
+                "message":"The guest agent is no longer enabled for this instance."}})),
+        )
+            .into_response(),
+        Ok(Err(reason)) => {
+            use crate::repository::AgentReadFailure;
+            let message = match reason {
+                AgentReadFailure::Configuration => {
+                    "The node configuration changed or could not be verified."
+                }
+                AgentReadFailure::Enrolment => "Could not verify the guest agent enrolment.",
+            };
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000, "message":message}})),
+            )
+                .into_response()
+        }
+        Err(error) => error,
+    }
+}
+
 /// POST /api/nodes/{id}/mcp
 pub async fn mcp_endpoint(
+    state: State<WebState>,
+    id: Path<String>,
+    identity: Option<Extension<AuthIdentity>>,
+    body: Bytes,
+) -> Response {
+    routed_mcp_endpoint(state, id, identity, None, body).await
+}
+
+pub(in crate::web) async fn routed_mcp_endpoint(
     State(state): State<WebState>,
     Path(id): Path<String>,
     identity: Option<Extension<AuthIdentity>>,
+    session: Option<Extension<OperatorSession>>,
     body: Bytes,
 ) -> Response {
     // Parsed here rather than through `Json<McpRequest>`: that rejection is an
@@ -115,10 +189,24 @@ pub async fn mcp_endpoint(
     // A workspace that cannot be read does not mean the instance is not
     // registered. Answering 404 here tells a caller its node is gone when
     // the truth is that this process could not look.
-    let nodes = match state.workspace.list_nodes() {
-        Ok(nodes) => nodes,
-        Err(err) => {
-            log::error!("Hermes MCP could not list nodes: {err:#}");
+    let session = session.map(|Extension(s)| s);
+    let workspace = state.workspace.clone();
+    let target = id.clone();
+    let recheck = req.method == "tools/call"
+        && req
+            .params
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(local_read);
+    let read = control::read_task(move || workspace.agent_snapshot(&target, recheck)).await;
+    if !current(&state, session.as_ref()) {
+        return authentication_required();
+    }
+    let snapshot = match read {
+        Err(response) => return response,
+        Ok(Ok(snapshot)) => snapshot,
+        Ok(Err(err)) => {
+            log::error!("Hermes MCP could not load the requested node: {err:#}");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({
@@ -130,8 +218,12 @@ pub async fn mcp_endpoint(
                 .into_response();
         }
     };
-    let node = match nodes.into_iter().find(|n| n.id == id) {
-        Some(n) => n,
+    let crate::repository::AgentSnapshot {
+        node,
+        association,
+        recheck,
+    } = match snapshot {
+        Some(snapshot) => snapshot,
         None => {
             return (
                 StatusCode::NOT_FOUND,
@@ -150,7 +242,7 @@ pub async fn mcp_endpoint(
     // tool surface at all. Holding a credential is not the same as the operator
     // having enabled the agent, and absence must read as off rather than as
     // "not configured, so allow".
-    let association = match state.workspace.load_hermes_agent(&node.id) {
+    let association = match association {
         Ok(association) => association,
         // A workspace this process could not read is not an instance whose
         // agent is switched off. The surface stays closed — refusing is
@@ -185,10 +277,7 @@ pub async fn mcp_endpoint(
                 "id": req.id,
                 "error": {
                     "code": -32002,
-                    "message": format!(
-                        "The guest agent is not enabled for instance {}. Enable it on the instance before its copilot can act.",
-                        node.name
-                    )
+                    "message": "The guest agent is not enabled for this instance."
                 }
             })),
         )
@@ -225,9 +314,25 @@ pub async fn mcp_endpoint(
         }))
         .into_response(),
         "ping" => Json(json!({ "jsonrpc": "2.0", "id": req.id, "result": {} })).into_response(),
-        "tools/list" => super::hermes_tools::list(&req, confined),
+        "tools/list" => {
+            let response = super::hermes_tools::list(&req, confined);
+            if current(&state, session.as_ref()) {
+                response
+            } else {
+                authentication_required()
+            }
+        }
         "tools/call" => {
-            super::hermes_tools::call(&state, &node, &req, confined, association.as_ref()).await
+            super::hermes_tools::call(
+                &state,
+                &node,
+                &req,
+                confined,
+                association.as_ref(),
+                session,
+                recheck,
+            )
+            .await
         }
         other => Json(json!({
             "jsonrpc": "2.0",
@@ -240,17 +345,45 @@ pub async fn mcp_endpoint(
 
 /// POST /api/nodes/{id}/agent/heartbeat
 pub async fn agent_heartbeat(
+    state: State<WebState>,
+    id: Path<String>,
+    identity: Option<Extension<AuthIdentity>>,
+    payload: Json<HeartbeatPayload>,
+) -> Response {
+    routed_heartbeat(state, id, identity, None, payload).await
+}
+
+pub(in crate::web) async fn routed_heartbeat(
     State(state): State<WebState>,
     Path(id): Path<String>,
     identity: Option<Extension<AuthIdentity>>,
+    session: Option<Extension<OperatorSession>>,
     Json(payload): Json<HeartbeatPayload>,
 ) -> Response {
     let auth = identity.as_ref().map(|ext| &ext.0);
     if !check_node_authorization(auth, &id) {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
-    match state.workspace.list_nodes() {
-        Ok(nodes) if !nodes.iter().any(|node| node.id == id) => {
+    let session = session.map(|Extension(s)| s);
+    control::blocking(move || heartbeat(&state, &id, payload, session.as_ref())).await
+}
+
+fn heartbeat(
+    state: &WebState,
+    id: &str,
+    payload: HeartbeatPayload,
+    session: Option<&OperatorSession>,
+) -> Response {
+    let active = || current(state, session);
+    if !active() {
+        return authentication_required();
+    }
+    let node = state.workspace.node_by_id(id);
+    if !active() {
+        return authentication_required();
+    }
+    match node {
+        Ok(None) => {
             return (
                 StatusCode::NOT_FOUND,
                 Json(json!({ "node_id": id, "error": format!("node {id} was not found") })),
@@ -259,7 +392,7 @@ pub async fn agent_heartbeat(
         }
         Ok(_) => {}
         Err(err) => {
-            log::error!("Could not list nodes for the heartbeat of {id}: {err:#}");
+            log::error!("Could not read the heartbeat target {id}: {err:#}");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "the node list could not be read",
@@ -271,22 +404,30 @@ pub async fn agent_heartbeat(
         Ok(version) => version,
         Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
     };
-    match state
-        .commands
-        .record_hermes_heartbeat(&id, agent_version.as_deref())
-    {
-        Ok(true) => {
+    let result = if session.is_some() {
+        state
+            .commands
+            .record_hermes_heartbeat_while(id, agent_version.as_deref(), active)
+    } else {
+        state
+            .commands
+            .record_hermes_heartbeat(id, agent_version.as_deref())
+            .map(Some)
+    };
+    match result {
+        Ok(None) => authentication_required(),
+        Ok(Some(true)) => {
             // Reported, never assumed: an agent reads this to decide whether
             // it is allowed to act on its own, so an absent grant has to come
             // back as false. A grant this process could not read is not an
             // absent grant, though: the beat itself is already stored, so the
             // answer says that and leaves the grant unknown rather than
             // inventing a refusal the operator never made.
-            match state.workspace.load_hermes_agent(&id) {
+            match state.workspace.load_hermes_agent(id) {
                 Ok(assoc) => Json(json!({
                     "status": "ok",
                     "node_id": id,
-                    "autonomous_healing": assoc.is_some_and(|a| a.autonomous_healing),
+                    "autonomous_healing": assoc.is_some_and(|a| a.enabled && a.autonomous_healing),
                 }))
                 .into_response(),
                 Err(e) => {
@@ -309,7 +450,7 @@ pub async fn agent_heartbeat(
         // A heartbeat is a report from an agent the operator enrolled. It is not
         // itself an enrolment: accepting one for an instance with no association
         // used to create that association with self-healing already switched on.
-        Ok(false) => (
+        Ok(Some(false)) => (
             StatusCode::FORBIDDEN,
             format!("the guest agent is not enabled for instance {id}"),
         )
@@ -342,10 +483,14 @@ pub async fn agent_status(
     if !check_node_authorization(auth, &id) {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
-    let nodes = match state.workspace.list_nodes() {
-        Ok(nodes) => nodes,
+    control::blocking_read(move || read_status(&state, &id)).await
+}
+
+fn read_status(state: &WebState, id: &str) -> Response {
+    let snapshot = match state.workspace.agent_snapshot(id, false) {
+        Ok(snapshot) => snapshot,
         Err(err) => {
-            log::error!("Could not list nodes for the agent status of {id}: {err:#}");
+            log::error!("Could not read the agent target {id}: {err:#}");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "the node list could not be read",
@@ -353,13 +498,13 @@ pub async fn agent_status(
                 .into_response();
         }
     };
-    if !nodes.iter().any(|node| node.id == id) {
+    let Some(snapshot) = snapshot else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "node_id": id, "error": format!("node {id} was not found") })),
         )
             .into_response();
-    }
+    };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -369,7 +514,7 @@ pub async fn agent_status(
     // `autonomous_healing: true` for exactly that case — an agent reads this to
     // decide what it may do, so the unenrolled state has to be reported as
     // itself rather than as a permissive default.
-    let association = match state.workspace.load_hermes_agent(&id) {
+    let association = match snapshot.association {
         Ok(association) => association,
         // An instance whose association could not be read is not an instance
         // with no agent. This is what a copilot reads to decide whether it is
@@ -424,6 +569,34 @@ pub async fn agent_status(
 mod tests {
     use super::*;
     use crate::wallet::ApiToken;
+
+    #[test]
+    fn local_reads_recheck_enrolment_without_wrapping_live_or_mutating_tools() {
+        for tool in [
+            "get_workspace_nodes",
+            "get_workspace_events",
+            "get_node_config",
+            "get_private_labs",
+            "get_workspace_identity",
+            "get_node_logs",
+            "get_runtime_events",
+            "get_monitoring_health",
+        ] {
+            assert!(local_read(tool), "{tool}");
+        }
+        for tool in [
+            "get_node_status",
+            "get_peer_health",
+            "get_mempool_status",
+            "get_signer_audit",
+            "get_neofs_status",
+            "restart_node",
+            "take_snapshot",
+            "query_node_rpc",
+        ] {
+            assert!(!local_read(tool), "{tool}");
+        }
+    }
 
     #[test]
     fn session_identity_authorizes_any_node() {

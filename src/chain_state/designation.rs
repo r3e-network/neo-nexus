@@ -13,7 +13,7 @@ use crate::roles::ChainRole;
 
 use super::{
     model::{ChainQueryError, DesignationStatus, RoleDesignation},
-    rpc::{agent, call, invocation_stack},
+    rpc::{agent, invocation_stack, TelemetryProbe},
 };
 
 /// The `RoleManagement` native contract. Its hash is fixed by the protocol and
@@ -30,20 +30,39 @@ pub fn designation_status(
     node_public_key: Option<&str>,
     timeout: Duration,
 ) -> DesignationStatus {
-    let agent = agent(timeout);
-    let height = block_count(&agent, endpoint)?;
-    let result = call(
-        &agent,
-        endpoint,
-        "invokefunction",
-        designation_params(role, height),
-    )?;
-    let designated = designation_keys(&result)?;
-    Ok(RoleDesignation {
+    TelemetryProbe::new(endpoint, crate::types::ChainFamily::NeoN3, &|| true).designation(
         role,
-        includes_node_key: node_public_key.map(|key| key_in_designated(key, &designated)),
-        designated,
-    })
+        node_public_key,
+        timeout,
+    )
+}
+
+impl TelemetryProbe<'_> {
+    pub(crate) fn designation(
+        &self,
+        role: ChainRole,
+        node_public_key: Option<&str>,
+        timeout: Duration,
+    ) -> DesignationStatus {
+        let agent = agent(timeout);
+        // RoleManagement takes the next index, which must also fit in a u32.
+        let height =
+            super::rpc::n3_tip(self.client, &self.call(&agent, "getblockcount", json!([]))?)
+                .filter(|tip| *tip < u64::from(u32::MAX))
+                .ok_or_else(|| {
+                    ChainQueryError::Unexpected(
+                        "No unambiguous N3 index for the next designation.".to_string(),
+                    )
+                })?
+                + 1;
+        let result = self.call(&agent, "invokefunction", designation_params(role, height))?;
+        let designated = designation_keys(&result)?;
+        Ok(RoleDesignation {
+            role,
+            includes_node_key: node_public_key.map(|key| key_in_designated(key, &designated)),
+            designated,
+        })
+    }
 }
 
 pub(crate) fn designation_params(role: ChainRole, height: u64) -> Value {
@@ -81,13 +100,6 @@ pub(super) fn key_in_designated(node_public_key: &str, designated: &[String]) ->
     designated
         .iter()
         .any(|candidate| candidate.eq_ignore_ascii_case(normalized))
-}
-
-fn block_count(agent: &ureq::Agent, endpoint: &str) -> Result<u64, ChainQueryError> {
-    call(agent, endpoint, "getblockcount", json!([]))?
-        .as_u64()
-        .filter(|h| *h > 0 && *h <= u32::MAX as u64)
-        .ok_or_else(|| ChainQueryError::Unexpected("getblockcount is not a number".to_string()))
 }
 
 /// The contract returns an array of ByteString items, each a base64-encoded

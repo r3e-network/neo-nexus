@@ -16,6 +16,22 @@ pub(crate) struct ReadRoute {
     pub guard: Option<RouteGuard>,
 }
 
+impl ReadRoute {
+    /// Reject an impossible public checkpoint before contacting either peer.
+    /// Private chains retain the existing lab and live identity checks.
+    pub(crate) fn check_presets(&self, members: [&NodeConfig; 2]) -> Result<()> {
+        for node in members {
+            if let Some(genesis) = public_genesis(node) {
+                ensure!(
+                    self.network_id == preset_network_id(node) && self.genesis == genesis,
+                    "路由检查点与节点网络不一致，请核对路由和节点的网络配置。"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, serde::Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct RouteGuard {
     pub witness_id: String,
@@ -35,7 +51,9 @@ mod handoff;
 mod query;
 pub(crate) use guard::{configure_guard, recover_automatically};
 pub(crate) use handoff::ProtectedPlan;
-pub(crate) use query::{protected_view, routed_read, RouteIncident, RouteView};
+pub(crate) use query::{
+    protected_view, routed_read, routed_read_while, RouteIncident, RouteRequest, RouteView,
+};
 
 fn validate_name(name: &str) -> Result<()> {
     ensure!(
@@ -134,11 +152,23 @@ fn verified_pair(
     rpc: &Call<'_>,
     audits: &mut Vec<RouteAudit>,
 ) -> Result<Comparison> {
+    verified_pair_while(repo, prior, reference, target, rpc, audits, None)
+}
+
+fn verified_pair_while(
+    repo: &Repository,
+    prior: Option<&ReadRoute>,
+    reference: &NodeConfig,
+    target: &NodeConfig,
+    rpc: &Call<'_>,
+    audits: &mut Vec<RouteAudit>,
+    active: Option<&dyn Fn() -> bool>,
+) -> Result<Comparison> {
     let expected = expected_lab_magic(&repo.lab_groups()?, reference, target)?;
     let mut report = compare_with(reference, target, None, rpc)?;
     verify_lab_magic(expected, report.network_id)?;
     ensure!(report.verified(), "Cannot switch. {}", report.summary());
-    let revision = verify_open_dispute(repo, reference, target, &report)?;
+    let revision = verify_open_dispute_while(repo, reference, target, &report, active)?;
     let [mut first, mut second] = [reference.id.clone(), target.id.clone()];
     if first > second {
         std::mem::swap(&mut first, &mut second);
@@ -199,7 +229,18 @@ fn require_caught_up(
     nodes: &[&NodeConfig],
     audits: &[RouteAudit],
 ) -> Result<()> {
-    if let Some(partial) = advance_prefix(repo, pin, report, nodes, audits)? {
+    require_caught_up_while(repo, pin, report, nodes, audits, None)
+}
+
+fn require_caught_up_while(
+    repo: &Repository,
+    pin: &ReadRoute,
+    report: &Comparison,
+    nodes: &[&NodeConfig],
+    audits: &[RouteAudit],
+    active: Option<&dyn Fn() -> bool>,
+) -> Result<()> {
+    if let Some(partial) = advance_prefix_while(repo, pin, report, nodes, audits, active)? {
         anyhow::bail!("Verified through block {} of {}. Target unchanged. Retry to continue checking the interval.", partial.height, report.left.tip)
     }
     Ok(())
@@ -212,6 +253,17 @@ fn advance_prefix(
     nodes: &[&NodeConfig],
     audits: &[RouteAudit],
 ) -> Result<Option<ReadRoute>> {
+    advance_prefix_while(repo, pin, report, nodes, audits, None)
+}
+
+fn advance_prefix_while(
+    repo: &Repository,
+    pin: &ReadRoute,
+    report: &Comparison,
+    nodes: &[&NodeConfig],
+    audits: &[RouteAudit],
+    active: Option<&dyn Fn() -> bool>,
+) -> Result<Option<ReadRoute>> {
     if report.height == report.left.tip {
         return Ok(None);
     }
@@ -223,7 +275,7 @@ fn advance_prefix(
         .state_root
         .clone()
         .context("Missing checkpoint root")?;
-    repo.save_route(&partial, Some(pin), nodes, audits)?;
+    repo.save_route_while(&partial, Some(pin), nodes, audits, active)?;
     Ok(Some(partial))
 }
 
@@ -243,7 +295,12 @@ fn checkpoint(name: &str, report: Comparison) -> Result<ReadRoute> {
     })
 }
 
-fn verify_target(repo: &Repository, route: &ReadRoute, node: &NodeConfig) -> Result<()> {
+fn verify_target(
+    repo: &Repository,
+    route: &ReadRoute,
+    node: &NodeConfig,
+    active: Option<&dyn Fn() -> bool>,
+) -> Result<()> {
     verify_lab_magic(repo.lab_groups()?.get(&node.id).copied(), route.network_id)?;
     ensure!(
         public_genesis(node).is_none_or(|expected| route.genesis == expected),
@@ -253,7 +310,7 @@ fn verify_target(repo: &Repository, route: &ReadRoute, node: &NodeConfig) -> Res
         node.status.is_running() && node.rpc_port > 0,
         "Read target is offline or RPC is disabled. Check the route on the Compare nodes page"
     );
-    let rpc = bounded_rpc(Duration::from_secs(6));
+    let rpc = scoped_rpc(Duration::from_secs(6), active, |_| true, |_, _| {});
     let (id, tip) = identity(node, &rpc)?;
     ensure!(
         id == route.network_id && tip >= route.height,

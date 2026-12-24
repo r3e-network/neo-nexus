@@ -25,7 +25,8 @@ pub async fn login_page(RawQuery(query): RawQuery) -> Response {
     let flash = super::super::html::query_value(query.as_deref(), "error")
         .map(|_| "That token was not accepted.".to_string())
         .unwrap_or_default();
-    Html(login_html(&flash)).into_response()
+    let expired = html::query_value(query.as_deref(), "expired").as_deref() == Some("1");
+    Html(login_with_status(&flash, expired)).into_response()
 }
 
 pub async fn login_submit(
@@ -69,6 +70,10 @@ pub async fn login_submit(
 }
 
 fn login_html(error: &str) -> String {
+    login_with_status(error, false)
+}
+
+fn login_with_status(error: &str, expired: bool) -> String {
     let accessibility = if error.is_empty() {
         r#" aria-describedby="login-help""#
     } else {
@@ -87,6 +92,7 @@ fn login_html(error: &str) -> String {
 <div class="login-wrap">
 <form class="login-card" method="post" action="/login">
 <h1>NeoNexus</h1>
+{status}
 <p class="muted" id="login-help">Operator sign in. Use the workspace web token.</p>
 {error}
 <label class="field" for="web-token"><span>Web token</span>
@@ -97,6 +103,11 @@ fn login_html(error: &str) -> String {
 </body>
 </html>"#,
         css = super::super::assets::css(),
+        status = if expired {
+            r#"<p role="status">Your operator session expired. Sign in again to refresh data.</p>"#
+        } else {
+            ""
+        },
         error = if error.is_empty() {
             String::new()
         } else {

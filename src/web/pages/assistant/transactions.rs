@@ -165,7 +165,7 @@ impl Flow {
         Ok(())
     }
 
-    pub(super) fn form(&self, nodes: &[NodeConfig]) -> String {
+    pub(super) fn form(&self, nodes: &[crate::types::NodeChoice]) -> String {
         let label = match self.action {
             Action::Transfer => "原生资产转账",
             Action::Vote => "治理投票",
@@ -453,7 +453,8 @@ pub(crate) async fn preview(
     let Ok(mut flow) = Flow::take(&state, &key, &input.nonce, &input.node, false) else {
         return failure();
     };
-    let _reservation = super::Reservation(&state.conversations, &key);
+    let reservation = super::Reservation(&state.conversations, &key);
+    let target = super::Target::from(&flow.node);
     let worker = state.clone();
     let node = input.node.clone();
     // A failed preview keeps the blank form when the request itself is still
@@ -474,9 +475,7 @@ pub(crate) async fn preview(
             }
         })
         .await;
-    let updated = state.conversations.with(&key, |chat| {
-        ensure!(chat.busy, "会话已关闭。");
-        chat.updated = Instant::now();
+    let updated = reservation.finish(|chat| {
         match outcome {
             Ok(Ok(flow)) => chat.transaction = Some(flow),
             Ok(Err(failure)) => {
@@ -489,20 +488,18 @@ pub(crate) async fn preview(
                 if kept {
                     message.push_str(" 表单已保留，可修改后重新提交。");
                 }
-                chat.turns.push_back((
+                chat.remember(
+                    Some(target),
                     "交易预演".into(),
                     crate::redaction::redact_sensitive_text(&message),
-                ));
-                if chat.turns.len() > 6 {
-                    chat.turns.pop_front();
-                }
+                );
             }
             Err(_) => {
-                chat.turns
-                    .push_back(("交易预演".into(), "预演未完成，请重新提问。".into()));
-                if chat.turns.len() > 6 {
-                    chat.turns.pop_front();
-                }
+                chat.remember(
+                    Some(target),
+                    "交易预演".into(),
+                    "预演未完成，请重新提问。".into(),
+                );
             }
         }
         Ok(())
@@ -546,7 +543,7 @@ pub(crate) async fn sign(
     let Ok(flow) = Flow::take(&state, &key, &input.nonce, &input.node, true) else {
         return failure();
     };
-    let _reservation = super::Reservation(&state.conversations, &key);
+    let reservation = super::Reservation(&state.conversations, &key);
     // A mistyped fee or approval is caught before any signer is asked, so it
     // must not cost the operator the plan they already reviewed. The flow is
     // put back and the page shows why it was refused.
@@ -557,10 +554,9 @@ pub(crate) async fn sign(
         None => Err(anyhow::anyhow!("缺少预演。")),
     };
     if let Err(error) = validation {
-        let restored = state
-            .conversations
-            .with(&key, |chat| {
-                let kept = chat.busy && chat.transaction.is_none();
+        let restored = reservation
+            .finish(|chat| {
+                let kept = chat.transaction.is_none();
                 if kept {
                     chat.transaction = Some(flow);
                 }
@@ -579,8 +575,10 @@ pub(crate) async fn sign(
         )
             .into_response();
     }
+    let target = super::Target::from(&flow.node);
     let worker = state.clone();
     let node = input.node.clone();
+    let receipt_target = super::Target::receipt(&flow.node);
     let outcome = tokio::task::spawn_blocking(move || -> Result<Delivery> {
         let quote = flow.quote.as_ref().context("缺少预演。")?;
         flow.check(&worker)?;
@@ -619,15 +617,10 @@ pub(crate) async fn sign(
         ))
     })
     .await;
-    let _ = state.conversations.with(&key, |chat| {
-        ensure!(chat.busy, "会话已关闭。");
-        chat.updated = Instant::now();
+    let _ = reservation.finish(|chat| {
         if let Ok(Ok(Delivery::Submitted(message))) = &outcome {
-            chat.turns.push_back(("提交交易".into(), message.clone()));
-            if chat.turns.len() > 6 {
-                chat.turns.pop_front();
-            }
-            chat.receipt_node = Some(super::ReceiptLookup::Direct(node.clone()));
+            chat.remember(Some(target), "提交交易".into(), message.clone());
+            chat.receipt_node = Some(super::ReceiptLookup::direct(receipt_target));
         }
         Ok(())
     });

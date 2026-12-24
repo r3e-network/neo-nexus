@@ -61,6 +61,87 @@ fn rotates_older_boundaries_without_skipping_held_heights_or_the_tip() -> Result
 }
 
 #[test]
+fn scheduled_cache_checks_pin_the_registered_magic_until_publication() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.db");
+    let repo = Repository::open(&path)?;
+    let db = Connection::open(&path)?;
+    let add = |name: &str, rpc_port: u16| {
+        repo.create_node(NewNode {
+            name: name.into(),
+            network: Network::Private,
+            node_type: NodeType::NeoGo,
+            binary_path: "/opt/neo-go".into(),
+            args: vec![],
+            runtime_version: "test".into(),
+            storage_engine: StorageEngine::LevelDb,
+            rpc_port,
+            p2p_port: rpc_port + 1,
+            ws_port: None,
+        })
+    };
+    let node = add("fixture", 20332)?;
+    let other = add("other", 20334)?;
+    // All checks here are local. No RPC is attempted without a matching tip.
+    assert!(scheduled_tip(&repo, &node)?.is_none());
+    db.execute(
+        "INSERT INTO lab_members (node_id, magic, position, profile) VALUES (?1, 7, 0, '{}')",
+        [&node.id],
+    )?;
+    assert!(scheduled_tip(&repo, &node)?.is_none());
+    let cache = writer(&repo)?;
+    cache.execute(
+        "INSERT INTO n3_blocks VALUES(7,0,'genesis',X'', '',0,0)",
+        [],
+    )?;
+    let tip = scheduled_tip(&repo, &node)?.unwrap();
+    assert_eq!((tip.magic, tip.height), (7, 0));
+    let mut held = prior();
+    held.node_id = node.id.clone();
+    held.issues.push(problem(9));
+    repo.save_cache_review(&node, &held)?;
+    let mut next = prior();
+    next.node_id = node.id.clone();
+    next.revision = 2;
+    db.execute("UPDATE lab_members SET magic=8", [])?;
+    assert!(scheduled_tip(&repo, &node)?.is_none());
+    assert!(repo.save_cache_review(&node, &next).is_err());
+    assert!(repo.cache_review(&node.id, 8)?.is_none());
+    db.execute("UPDATE lab_members SET magic=-1", [])?;
+    assert!(scheduled_tip(&repo, &node).is_err());
+    assert!(repo.save_cache_review(&node, &next).is_err());
+    db.execute("DELETE FROM lab_members", [])?;
+    assert!(scheduled_tip(&repo, &node)?.is_none());
+    assert!(repo.save_cache_review(&node, &next).is_err());
+    assert_eq!(repo.cache_review(&node.id, 7)?.unwrap().revision, 1);
+    db.execute(
+        "INSERT INTO lab_members (node_id, magic, position, profile) VALUES (?1, 7, 0, '{}')",
+        [&node.id],
+    )?;
+    repo.save_cache_review(&node, &next)?;
+    assert_eq!(repo.cache_review(&node.id, 7)?.unwrap().revision, 2);
+
+    // A different member's broken record cannot disable this independent
+    // review. The complete manual inventory remains strict.
+    db.execute(
+        "INSERT INTO lab_members (node_id, magic, position, profile) VALUES (?1, -1, 0, '{}')",
+        [&other.id],
+    )?;
+    assert_eq!(scheduled_tip(&repo, &node)?, Some(tip));
+    assert!(scheduled_tip(&repo, &other).is_err());
+    assert!(status(&repo, &node).is_err());
+    let mut public = node;
+    public.network = Network::Testnet;
+    assert!(scheduled_tip(&repo, &public)?.is_none());
+    cache.execute(
+        "INSERT INTO n3_blocks VALUES(?1,0,'other',X'', '',0,0)",
+        [crate::config::network_magic(public.network)],
+    )?;
+    assert!(scheduled_tip(&repo, &public).is_err());
+    Ok(())
+}
+
+#[test]
 fn stale_pass_cannot_clear_an_incident_or_follow_a_deleted_node() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let repo = Repository::open(dir.path().join("test.db"))?;

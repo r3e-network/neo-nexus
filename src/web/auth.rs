@@ -281,6 +281,15 @@ impl AuthStore {
     }
 
     pub fn session_is_valid(&self, session_id: Option<&str>) -> bool {
+        self.check_session(session_id, true)
+    }
+
+    /// Background polling and a late response must not count as operator activity.
+    pub(super) fn session_is_current(&self, session_id: Option<&str>) -> bool {
+        self.check_session(session_id, false)
+    }
+
+    fn check_session(&self, session_id: Option<&str>, renew: bool) -> bool {
         let Some(session_id) = session_id else {
             return false;
         };
@@ -290,7 +299,9 @@ impl AuthStore {
         let now = Instant::now();
         match sessions.get_mut(session_id) {
             Some(entry) if entry.idle_until > now && entry.absolute_until > now => {
-                entry.idle_until = (now + SESSION_TTL).min(entry.absolute_until);
+                if renew {
+                    entry.idle_until = (now + SESSION_TTL).min(entry.absolute_until);
+                }
                 true
             }
             _ => {

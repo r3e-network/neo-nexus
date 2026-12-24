@@ -36,7 +36,6 @@ mod health;
 mod record;
 mod run;
 mod sample;
-pub(crate) use sample::carry_forward;
 pub(crate) use sample::{latest_identity, measurement_history, neo_n3, neox, probe_n3_head};
 mod schedule;
 

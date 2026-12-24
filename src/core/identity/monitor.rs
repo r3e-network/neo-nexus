@@ -239,7 +239,14 @@ pub(crate) fn run(
         "尚无待核对的身份。请先添加身份关注，或查询「链上身份」。"
     );
     let mut observed = None;
-    let (result, changed) = match collect(repo, registry, node, &before, true, &mut observed) {
+    let (result, changed) = match collect(
+        Inspection { repo, active: None },
+        registry,
+        node,
+        &before,
+        true,
+        &mut observed,
+    ) {
         Ok(data) => {
             let (r, changed) = evaluate(node, &before, data)?;
             (

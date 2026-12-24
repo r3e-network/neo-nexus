@@ -1,8 +1,10 @@
 //! Membership evidence is independent of local launch configuration. No
 //! signer calls beyond public metadata and no authority is granted by a watch.
 use crate::{
-    chain_state::{designation_keys, designation_params, ReadOnlyRpc},
-    core::chain_comparison::chain_identity,
+    chain_state::{
+        designation_keys, designation_params, ChainQueryError, ReadOnlyRpc, TelemetryProbe,
+    },
+    core::chain_comparison::{chain_identity_while, RouteRequest},
     events::{EventKind, EventSeverity, NewRuntimeEvent},
     repository::Repository,
     roles::{ChainRole, NodeRole},
@@ -133,27 +135,34 @@ fn sample(
     tip: u64,
     genesis: &str,
     focus: Option<&[Watch]>,
-    prior: Option<&Report>,
-    paired: bool,
+    snapshot: &Snapshot,
+    active: Option<&dyn Fn() -> bool>,
 ) -> Result<Sample> {
+    let prior = snapshot.report.as_ref();
+    let paired = snapshot.witness.is_some();
     let deadline = Instant::now() + Duration::from_secs(9);
     let endpoint = node_rpc_endpoint(node);
     let rpc = ReadOnlyRpc::new(Duration::from_secs(2));
+    let probe = active.map(|check| TelemetryProbe::new(&endpoint, ChainFamily::NeoN3, check));
     let read = |method: &str, params: Value| -> Option<Value> {
         let remaining = deadline.checked_duration_since(Instant::now())?;
         if remaining.as_millis() < 50 {
             return None;
         }
-        rpc.read(
+        rpc.read_scoped(
             &endpoint,
             ChainFamily::NeoN3,
             method,
             params,
             remaining.min(Duration::from_secs(2)),
+            probe.as_ref(),
         )
         .ok()
     };
-    let count = || read("getblockcount", json!([]))?.as_u64()?.checked_sub(1);
+    let count = || {
+        let raw = read("getblockcount", json!([]))?.as_u64();
+        crate::observe::neo_n3::exact_index(node.node_type, raw.as_ref()).map(u64::from)
+    };
     let block = |height: u64| -> Option<String> {
         let value = read("getblockhash", json!([height]))?;
         let text = value.as_str()?;
@@ -193,6 +202,16 @@ fn sample(
                 {
                     members.insert(duty, tags);
                 }
+            }
+        }
+        if let (Some(committee), Some(validators)) =
+            (members.get(&Duty::Committee), members.get(&Duty::Validator))
+        {
+            // Neither election list can establish membership if they contradict
+            // one another. Other roles have independent on-chain evidence.
+            if !validators.is_subset(committee) {
+                members.remove(&Duty::Committee);
+                members.remove(&Duty::Validator);
             }
         }
         let state_root = if paired {
@@ -239,14 +258,21 @@ struct Evidence {
     genesis: String,
 }
 
+#[derive(Clone, Copy)]
+struct Inspection<'a> {
+    repo: &'a Repository,
+    active: Option<&'a dyn Fn() -> bool>,
+}
+
 fn collect(
-    repo: &Repository,
+    inspection: Inspection<'_>,
     registry: &SignerRegistry,
     node: &NodeConfig,
     snapshot: &Snapshot,
     focused: bool,
     observed_height: &mut Option<u64>,
 ) -> Result<Evidence> {
+    let repo = inspection.repo;
     let source = snapshot.source.clone();
     if source.as_ref().is_some_and(|s| !s.running) {
         return Err(anyhow::Error::msg(Reason::SourceStopped));
@@ -255,7 +281,8 @@ fn collect(
         return Err(anyhow::Error::msg(Reason::RpcDisabled));
     }
     let (reader, magic, tip, genesis) =
-        crate::core::inspection::reader(repo, node, source.as_ref())?;
+        crate::core::inspection::reader_while(repo, node, source.as_ref(), inspection.active)?;
+    ensure!(inspection.active.is_none_or(|valid| valid()), Changed);
     if let Some(old) = &snapshot.report {
         old.check_network(magic, &genesis)?;
     }
@@ -295,13 +322,13 @@ fn collect(
         tip,
         &genesis,
         focus,
-        snapshot.report.as_ref(),
-        snapshot.witness.is_some(),
+        snapshot,
+        inspection.active,
     )?;
     *observed_height = Some(observation.height);
     public["paired"] = json!(snapshot.witness.is_some());
     let state_checked = pair::verify(
-        repo,
+        inspection,
         node,
         snapshot,
         &reader,
@@ -352,7 +379,14 @@ pub(crate) fn inspect(
     node: &NodeConfig,
 ) -> Result<Value> {
     let before = repo.identity_snapshot(node)?;
-    let data = collect(repo, registry, node, &before, false, &mut None)?;
+    let data = collect(
+        Inspection { repo, active: None },
+        registry,
+        node,
+        &before,
+        false,
+        &mut None,
+    )?;
     ensure!(
         repo.identity_binding(node)? == before.binding
             && repo.inspection_source(&node.id)? == data.source
@@ -362,20 +396,72 @@ pub(crate) fn inspect(
     Ok(data.public)
 }
 
-pub(crate) fn governance(repo: &Repository, node: &NodeConfig) -> Result<String> {
+/// A cancelled inspection cannot be treated as ordinary missing membership.
+#[derive(Debug)]
+pub(crate) struct Changed;
+
+impl std::fmt::Display for Changed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("节点、巡检来源、见证或会话已变化，请重新查询。")
+    }
+}
+
+impl std::error::Error for Changed {}
+
+pub(crate) fn inspect_while(
+    repo: &Repository,
+    registry: &SignerRegistry,
+    node: &NodeConfig,
+    request: RouteRequest<'_>,
+) -> Result<Value> {
+    ensure!((request.active)(), Changed);
+    let before = repo.identity_snapshot(node)?;
+    let current = request.guarding(repo.identity_verifier(node, &before)?);
+    let data = collect(
+        Inspection {
+            repo,
+            active: Some(&current),
+        },
+        registry,
+        node,
+        &before,
+        false,
+        &mut None,
+    );
+    ensure!(current(), Changed);
+    Ok(data?.public)
+}
+
+pub(crate) fn governance(
+    repo: &Repository,
+    node: &NodeConfig,
+    active: &dyn Fn() -> bool,
+) -> Result<String> {
     ensure!(
         node.node_type.family() == ChainFamily::NeoN3,
         "治理概览仅适用于 N3。"
     );
-    let lab = repo.lab_groups()?.get(&node.id).copied();
-    let (magic, _, genesis) = chain_identity(node, lab)?;
+    let labs = repo.lab_groups()?;
+    let members = std::cell::RefCell::new(vec![node]);
+    let verify = repo.chain_verifier(&members, &labs)?;
+    let current = RouteRequest::session(active).guarding(verify);
+    let identity = || chain_identity_while(node, labs.get(&node.id).copied(), Some(&current));
+    let (magic, _, genesis) = identity()?;
+    let endpoint = node_rpc_endpoint(node);
+    let probe = TelemetryProbe::for_node(&endpoint, node.node_type, &current);
     let (height, hash, report) =
-        crate::chain_state::governance_at(&node_rpc_endpoint(node), Duration::from_secs(6))
-            .map_err(|err| anyhow::anyhow!("{}", err.message()))?;
-    let (end_magic, _, end_genesis) = chain_identity(node, lab)?;
+        probe
+            .governance_at(Duration::from_secs(6))
+            .map_err(|err| match err {
+                ChainQueryError::RateLimited { .. } => {
+                    anyhow::anyhow!("节点已限流，请稍后再查询治理概览。")
+                }
+                _ => anyhow::anyhow!("治理数据不可用或不一致，请稍后重新查询。"),
+            })?;
+    let (end_magic, _, end_genesis) = identity()?;
     ensure!(
-        magic == end_magic && genesis == end_genesis && repo.node_by_name_or_id(&node.id)? == *node,
-        "采样期间节点或网络已变化。"
+        magic == end_magic && genesis == end_genesis && current(),
+        "采样期间节点、网络或会话已变化。"
     );
     Ok(format!(
         "N3 治理概览 · 网络 {magic} · 高度 {height}\n{hash}\n{}",

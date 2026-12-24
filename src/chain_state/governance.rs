@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use super::{
     model::{CandidateStanding, ChainQueryError, GovernanceSnapshot},
-    rpc::ReadOnlyRpc,
+    rpc::{ReadOnlyRpc, TelemetryProbe},
 };
 
 /// Reads the committee, the next round's validators, and the candidate vote.
@@ -20,40 +20,56 @@ pub fn governance_snapshot(
     endpoint: &str,
     timeout: Duration,
 ) -> Result<GovernanceSnapshot, ChainQueryError> {
-    governance_at(endpoint, timeout).map(|(_, _, report)| report)
+    governance_with(endpoint, timeout, None).map(|(_, _, report)| report)
 }
 
-pub(crate) fn governance_at(
+impl TelemetryProbe<'_> {
+    pub(crate) fn governance(
+        &self,
+        timeout: Duration,
+    ) -> Result<GovernanceSnapshot, ChainQueryError> {
+        self.governance_at(timeout).map(|(_, _, report)| report)
+    }
+
+    pub(crate) fn governance_at(
+        &self,
+        timeout: Duration,
+    ) -> Result<(u64, String, GovernanceSnapshot), ChainQueryError> {
+        governance_with(self.endpoint, timeout, Some(self))
+    }
+}
+
+fn governance_with(
     endpoint: &str,
     timeout: Duration,
+    probe: Option<&TelemetryProbe<'_>>,
 ) -> Result<(u64, String, GovernanceSnapshot), ChainQueryError> {
     let started = Instant::now();
     let pool = ReadOnlyRpc::new(timeout);
-    read_governance(|method, params| {
+    read_governance(probe.and_then(|p| p.client), |method, params| {
         let remaining = timeout
             .checked_sub(started.elapsed())
             .filter(|d| !d.is_zero())
             .ok_or_else(|| {
                 ChainQueryError::Unreachable("Governance query deadline reached".into())
             })?;
-        pool.read(
+        pool.read_scoped(
             endpoint,
             crate::types::ChainFamily::NeoN3,
             method,
             params,
             remaining,
+            probe,
         )
     })
 }
 
 fn read_governance(
+    client: Option<crate::types::NodeType>,
     read: impl Fn(&str, Value) -> Result<Value, ChainQueryError>,
 ) -> Result<(u64, String, GovernanceSnapshot), ChainQueryError> {
     let head = || {
-        let height = read("getblockcount", json!([]))?
-            .as_u64()
-            .and_then(|n| n.checked_sub(1))
-            .filter(|h| u32::try_from(*h).is_ok())
+        let height = super::rpc::n3_tip(client, &read("getblockcount", json!([]))?)
             .ok_or_else(|| ChainQueryError::Unexpected("Invalid governance block count".into()))?;
         let value = read("getblockhash", json!([height]))?;
         let hash = value.as_str().unwrap_or_default();
@@ -72,6 +88,14 @@ fn read_governance(
             &read("getnextblockvalidators", json!([]))?,
             "getnextblockvalidators",
         )?;
+        if let Err(error) = check_memberships(&committee, &next_validators) {
+            // A head change between the two reads may explain the mismatch.
+            // Never request candidate votes for an inconsistent sample.
+            if head()? == before {
+                return Err(error);
+            }
+            continue;
+        }
         let candidates = parse_candidates(&read("getcandidates", json!([]))?)?;
         if head()? == before {
             return Ok((
@@ -88,6 +112,19 @@ fn read_governance(
     Err(ChainQueryError::Unexpected(
         "Chain head changed during both governance samples".into(),
     ))
+}
+
+pub(crate) fn check_memberships(
+    committee: &[String],
+    validators: &[String],
+) -> Result<(), ChainQueryError> {
+    let members = committee.iter().collect::<HashSet<_>>();
+    if validators.iter().any(|key| !members.contains(key)) {
+        return Err(ChainQueryError::Unexpected(
+            "Validator set is inconsistent with the committee".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// `getcommittee` returns bare hex strings; `getnextblockvalidators` returns

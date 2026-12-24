@@ -1,4 +1,4 @@
-use super::{invocation_stack, parse_result};
+use super::{invocation_stack, parse_result, CHAIN_REQUEST_ID};
 use crate::chain_state::ChainQueryError;
 
 #[test]
@@ -31,6 +31,7 @@ fn rate_limit_waits_only_on_the_affected_endpoint_and_stops_at_the_deadline() {
         parse_result(
             "getblock",
             r#"{"error":{"code":-32001,"message":"missing block"}}"#,
+            CHAIN_REQUEST_ID,
         )
     });
     assert!(matches!(result, Err(ChainQueryError::Unexpected(_))));
@@ -112,10 +113,254 @@ fn read_only_rpc_retries_throttled_json_with_identical_params_and_honors_http_re
 }
 
 #[test]
+fn telemetry_only_falls_back_to_an_available_method_with_matching_evidence() {
+    use crate::{
+        chain_state::{mempool_telemetry, peer_telemetry},
+        types::ChainFamily::{NeoN3, NeoX},
+    };
+    use axum::{extract::Path, http::StatusCode, routing::post, Json, Router};
+    use serde_json::{json, Value};
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let record = calls.clone();
+    let endpoint = runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = Router::new().route("/{case}",post(move |Path(case):Path<String>,Json(req): Json<Value>| {
+            record.lock().unwrap().push(req["method"].as_str().unwrap().to_owned());
+            async move {
+                let method = req["method"].as_str().unwrap();
+                let id = &req["id"];
+                let alternate = match method {
+                    "getconnectioncount" => Some(json!(2)),
+                    "getrawmempool" if req["params"] == json!([]) => Some(json!(["a","b"])),
+                    "txpool_status" if case == "overflow" => Some(json!({"pending":u64::MAX,"queued":1})),
+                    "txpool_status" => Some(json!({"pending":"0x1","queued":"0x1"})),
+                    _ => None,
+                };
+                let mut status = StatusCode::OK;
+                let body = if let Some(result) = alternate {
+                    let id = if case == "both-wrong" {json!("other")} else {id.clone()};
+                    json!({"id":id,"result":result})
+                } else {
+                    match case.as_str() {
+                        "http" => {
+                            status = StatusCode::TOO_MANY_REQUESTS;
+                            json!({"id":null,"error":{"code":-32001,"message":"Too many requests"}})
+                        }
+                        "method" => json!({"id":id,"error":{"code":-32001,"message":"Too many requests"}}),
+                        "unsupported" => json!({"id":id,"error":{"code":-32601,"message":"Not supported"}}),
+                        "missing" => json!({"id":id,"result":null}),
+                        _ => json!({"id":"other","result":{"connected":[],"verified":[]}}),
+                    }
+                };
+                (status, Json(body))
+            }
+        }));
+        tokio::spawn(async move {axum::serve(listener, app).await.unwrap()});
+        format!("http://{addr}")
+    });
+    let mut unexpected = Vec::new();
+    let timeout = Duration::from_secs(2);
+    for case in [
+        "http",
+        "method",
+        "unsupported",
+        "missing",
+        "wrong",
+        "both-wrong",
+    ] {
+        let url = format!("{endpoint}/{case}");
+        for (first, fallback) in [
+            ("getpeers", "getconnectioncount"),
+            ("getrawmempool", "getrawmempool"),
+            ("eth_getBlockTransactionCountByNumber", "txpool_status"),
+        ] {
+            let answer = match first {
+                "getpeers" => peer_telemetry(&url, NeoN3, timeout).map(|r| r.connected_count),
+                "getrawmempool" => mempool_telemetry(&url, NeoN3, timeout).map(|r| r.total_count),
+                _ => mempool_telemetry(&url, NeoX, timeout).map(|r| r.total_count),
+            };
+            let asked = std::mem::take(&mut *calls.lock().unwrap());
+            let ok = if case == "http" || (case == "method" && first == fallback) {
+                matches!(answer, Err(ChainQueryError::RateLimited { .. })) && asked == [first]
+            } else {
+                let usable = if case == "both-wrong" {
+                    answer.is_err()
+                } else {
+                    answer == Ok(2)
+                };
+                usable && asked == [first, fallback]
+            };
+            if !ok {
+                unexpected.push((case, first, asked));
+            }
+        }
+    }
+    assert!(mempool_telemetry(&format!("{endpoint}/overflow"), NeoX, timeout).is_err());
+    assert!(unexpected.is_empty(), "{unexpected:?}");
+}
+
+#[test]
+fn ordinary_and_binary_reads_only_accept_their_own_success_response() {
+    use crate::types::ChainFamily;
+    use axum::{http::StatusCode, response::IntoResponse, routing::post, Json, Router};
+    use serde_json::{json, Value};
+    use std::time::Duration;
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let endpoint = runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = Router::new().route(
+            "/",
+            post(|Json(req): Json<Value>| async move {
+                let binary = req["method"] == "getblock";
+                let (own, other) = if binary {
+                    ("n3-cache", "neonexus-chain-state")
+                } else {
+                    ("neonexus-chain-state", "n3-cache")
+                };
+                assert_eq!(req["id"], own);
+                assert_eq!(req["jsonrpc"], "2.0");
+                let n = req["params"][0].as_u64().unwrap();
+                let mut body = json!({"jsonrpc":"2.0","id":own,"result":"fixture"});
+                let mut status = StatusCode::OK;
+                match n {
+                    0 => {}
+                    1 => body = json!({"result":"fixture"}),
+                    2 => body = json!({"id":own,"result":"fixture"}),
+                    3 => body = json!({"jsonrpc":"2.0","result":"fixture"}),
+                    4 => body["id"] = json!(other),
+                    5 => body["id"] = json!(null),
+                    6 => body["id"] = json!(1),
+                    7 => body["id"] = json!("unrelated"),
+                    8 => body["jsonrpc"] = json!("1.0"),
+                    9 => body["jsonrpc"] = json!(null),
+                    10 => body["jsonrpc"] = json!(2),
+                    11 => status = StatusCode::FOUND,
+                    12 => status = StatusCode::SERVICE_UNAVAILABLE,
+                    13 => body["error"] = json!({"code":-32601, "message":"unsupported"}),
+                    14 => {
+                        body["id"] = json!(other);
+                        body["error"] = json!({"code":-32001, "message":"Too many requests"});
+                    }
+                    15 => status = StatusCode::PARTIAL_CONTENT,
+                    16..=20 => {}
+                    21 => {
+                        return axum::response::Html("<html>fixture-private</html>").into_response()
+                    }
+                    22 => status = StatusCode::CREATED,
+                    23 => status = StatusCode::ACCEPTED,
+                    24..=27 => {}
+                    _ => unreachable!(),
+                }
+                let mut reply = (status, Json(body)).into_response();
+                let headers = reply.headers_mut();
+                match n {
+                    16 => headers.insert("content-range", "bytes 0-7/8".parse().unwrap()),
+                    17 => headers.insert("content-range", "".parse().unwrap()),
+                    18 => {
+                        headers.insert("content-type", "Text/HTML; charset=utf-8".parse().unwrap())
+                    }
+                    19 => headers.insert("content-type", "application/json-rpc".parse().unwrap()),
+                    20 => headers.insert("content-type", "text/plain".parse().unwrap()),
+                    24 => {
+                        headers.append("content-type", "text/html".parse().unwrap());
+                        None
+                    }
+                    25 => headers.insert("content-range", "items 0-2/3".parse().unwrap()),
+                    26 => headers.insert("content-type", "application/xhtml+xml".parse().unwrap()),
+                    27 => headers.insert(
+                        "content-type",
+                        "application/json, TEXT/HTML".parse().unwrap(),
+                    ),
+                    _ => None,
+                };
+                reply
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    });
+    let budget = Duration::from_secs(2);
+    let mut unexpected = Vec::new();
+    for n in 0..=27 {
+        let rpc = super::ReadOnlyRpc::new(budget);
+        let normal = rpc.read(
+            &endpoint,
+            ChainFamily::NeoN3,
+            "getstateroot",
+            json!([n]),
+            budget,
+        );
+        let binary = rpc.binary_block(&endpoint, n, budget).map(Value::String);
+        for (path, reply) in [("normal", normal), ("binary", binary)] {
+            if n <= 3 || matches!(n, 19 | 20) {
+                assert_eq!(reply.unwrap(), json!("fixture"));
+            } else if reply.is_ok() || matches!(reply, Err(ChainQueryError::RateLimited { .. })) {
+                unexpected.push((path, n));
+            }
+        }
+    }
+    assert!(unexpected.is_empty(), "{unexpected:?}");
+}
+
+#[test]
+fn large_rpc_errors_omit_data_without_hiding_a_trusted_limit() {
+    use serde_json::json;
+    let mut body = json!({"jsonrpc":"2.0","id":CHAIN_REQUEST_ID,
+        "error":{"code":-32601,"message":"Method not found","data":"fixture-private".repeat(18000)}});
+    let failure = |reply: &serde_json::Value| {
+        parse_result("getstateroot", &reply.to_string(), CHAIN_REQUEST_ID).unwrap_err()
+    };
+    let mut small = json!({"error":{"code":-32601,"message":"small method error","data":""}});
+    let padding = super::MAX_ERROR_REPLY_BYTES - small.to_string().len();
+    for (len, visible) in [(padding - 1, true), (padding, true), (padding + 1, false)] {
+        small["error"]["data"] = json!("a".repeat(len));
+        assert_eq!(
+            failure(&small).message().contains("small method error"),
+            visible
+        );
+    }
+    let large = failure(&body);
+    assert!(matches!(large, ChainQueryError::Unexpected(_)));
+    assert!(large.message().len() < 160);
+    assert!(large.message().contains("-32601"));
+    assert!(large
+        .message()
+        .contains(&body.to_string().len().to_string()));
+    body["error"]["code"] = json!("sensitive-code");
+    assert!(!failure(&body).message().contains("sensitive"));
+    body["error"]["code"] = json!(-32001);
+    body["error"]["message"] = json!("Too many requests");
+    assert!(matches!(
+        failure(&body),
+        ChainQueryError::RateLimited { .. }
+    ));
+    body["id"] = json!("other");
+    assert!(matches!(failure(&body), ChainQueryError::Unexpected(_)));
+}
+
+#[test]
 fn a_result_envelope_is_unwrapped() {
     let value = parse_result(
         "getblockcount",
-        r#"{"jsonrpc":"2.0","id":1,"result":8123456}"#,
+        r#"{"jsonrpc":"2.0","id":"neonexus-chain-state","result":8123456}"#,
+        CHAIN_REQUEST_ID,
     )
     .expect("a result should parse");
     assert_eq!(value.as_u64(), Some(8_123_456));
@@ -127,7 +372,7 @@ fn a_result_envelope_is_unwrapped() {
 fn a_json_rpc_error_is_unexpected_not_unreachable() {
     let error = parse_result(
         "invokefunction",
-        r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}"#,
+        r#"{"jsonrpc":"2.0","id":"neonexus-chain-state","error":{"code":-32601,"message":"Method not found"}}"#, CHAIN_REQUEST_ID,
     )
     .expect_err("an error envelope must not parse as success");
     assert!(matches!(error, ChainQueryError::Unexpected(_)));
@@ -136,15 +381,23 @@ fn a_json_rpc_error_is_unexpected_not_unreachable() {
 
 #[test]
 fn a_missing_result_is_reported_rather_than_defaulted() {
-    let error = parse_result("getcommittee", r#"{"jsonrpc":"2.0","id":1}"#)
-        .expect_err("an envelope with no result is not success");
+    let error = parse_result(
+        "getcommittee",
+        r#"{"jsonrpc":"2.0","id":"neonexus-chain-state"}"#,
+        CHAIN_REQUEST_ID,
+    )
+    .expect_err("an envelope with no result is not success");
     assert!(error.message().contains("no result"));
 }
 
 #[test]
 fn non_json_is_reported_as_unexpected() {
-    let error = parse_result("getversion", "<html>502 Bad Gateway</html>")
-        .expect_err("HTML is not a JSON-RPC response");
+    let error = parse_result(
+        "getversion",
+        "<html>502 Bad Gateway</html>",
+        CHAIN_REQUEST_ID,
+    )
+    .expect_err("HTML is not a JSON-RPC response");
     assert!(matches!(error, ChainQueryError::Unexpected(_)));
 }
 

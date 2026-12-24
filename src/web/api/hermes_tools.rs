@@ -182,12 +182,12 @@ pub(crate) fn catalogue(confined: bool) -> Vec<Value> {
         },
         {
             "name": "get_peer_health",
-            "description": "Probe live P2P peer connectivity and sample peer addresses via local JSON-RPC",
+            "description": "Read a running node's peer counts and connectivity over local RPC. Missing counts are unknown. Peer addresses and endpoints are omitted.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
             "name": "get_mempool_status",
-            "description": "Probe live mempool depth and transaction congestion via local JSON-RPC",
+            "description": "Read a running node's pool depth, optional verified and unverified counts, and congestion over local RPC. Missing counts are unknown. Transaction identifiers and endpoints are omitted.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -500,6 +500,455 @@ fn identity_source_view(
     })
 }
 
+/// Only a local, explicitly requested status probe. No RPC payload goes
+/// into the response. A version without a magic does not verify a network.
+fn read_status(
+    target: &NodeConfig,
+    lab_magic: Option<u32>,
+    current: &dyn Fn() -> bool,
+) -> (&'static str, Option<u64>) {
+    use crate::web::node_diagnosis::{block_index, block_index_from_count, network_compatible};
+    let timeout = std::time::Duration::from_millis(500);
+    if target.node_type.family() == crate::types::ChainFamily::NeoX {
+        let report = crate::rpc_health::probe_while(
+            target.node_type.family(),
+            &crate::rpc_health::node_rpc_endpoint(target),
+            timeout,
+            current,
+        );
+        // A saturating index + 1 has two possible inputs at the limit.
+        if report.block_count == Some(u64::MAX) {
+            return ("Neo X block count saturated", None);
+        }
+        return (
+            report.status.label(),
+            block_index_from_count(target, report.block_count.as_ref()),
+        );
+    }
+    let sample =
+        crate::observe::probe_n3_head(target, timeout, crate::web::time::now_unix(), current);
+    if !sample.head_ok {
+        return ("block count request failed", None);
+    }
+    if !network_compatible(target, &sample, lab_magic) {
+        return ("network mismatch", None);
+    }
+    if crate::observe::neo_n3::saturated_count(target.node_type, sample.block_height.value()) {
+        return ("responding (neo-rs block count saturated)", None);
+    }
+    let Some(index) = block_index(target, &sample) else {
+        return ("invalid block count", None);
+    };
+    if target.network == crate::types::Network::Private || sample.observed_magic.value().is_none() {
+        ("local reading (network unverified)", Some(index))
+    } else {
+        ("responding (network matched)", Some(index))
+    }
+}
+
+fn status_response(
+    state: &WebState,
+    node: &NodeConfig,
+    id: Option<&Value>,
+    healing_status: bool,
+    lab_magic: Option<u32>,
+    current: &dyn Fn() -> bool,
+) -> Response {
+    // Height, peers and sync are the three numbers a healing agent
+    // decides on, so each is reported as measured or named as not
+    // measured. An absent reading is never rendered as a zero: an
+    // agent told "0 peers" restarts a node that is only catching up.
+    let (health, height) = if node.rpc_port == 0 {
+        ("p2p_only_hardened (RPC disabled)", None)
+    } else if !node.status.is_running() {
+        ("not probed (process not running)", None)
+    } else {
+        let reading = read_status(node, lab_magic, current);
+        if !current() {
+            // The live wrapper will return the original reason for cancellation.
+            return LiveReadError::Changed.response(id, "");
+        }
+        reading
+    };
+    let height = height.map_or_else(
+        || "unknown".to_owned(),
+        |index| format!("{index} (zero-based block index)"),
+    );
+    let signer_binding = match state.workspace.load_node_signer_key(&node.id) {
+        Ok(binding) => binding,
+        Err(err) => return read_failed(id, "the signer binding", &err),
+    };
+    let signer_desc = signer_binding.map_or_else(
+        || "unbound".to_string(),
+        |k| {
+            let registry = state.custody().registry();
+            match registry.backend(&k.backend_id) {
+                Ok(backend) if backend.signing_ready() => format!(
+                    "{}/{} ({} backend loaded)",
+                    k.backend_id,
+                    k.key_id,
+                    backend.profile().kind.slug()
+                ),
+                Ok(backend) => format!(
+                    "{}/{} ({} backend loaded, signing identity missing)",
+                    k.backend_id,
+                    k.key_id,
+                    backend.profile().kind.slug()
+                ),
+                Err(_) => format!(
+                    "{}/{} (backend not loaded in this workbench)",
+                    k.backend_id, k.key_id
+                ),
+            }
+        },
+    );
+    let chain_health = match state.workspace.load_node_health(&node.id) {
+        Ok(row) => row.map_or_else(
+            || "not judged".to_string(),
+            |h| match crate::web::time::now_unix().checked_sub(h.evaluated_at_unix) {
+                Some(age) => format!(
+                    "last saved {} ({age}s ago, current state unverified)",
+                    h.state.label()
+                ),
+                None => "unknown (saved verdict dated in the future)".into(),
+            },
+        ),
+        Err(err) => return read_failed(id, "the chain health verdict", &err),
+    };
+    let restart_held = match state.workspace.node_restart_hold(&node.id) {
+        Ok(hold) => hold.is_some(),
+        Err(err) => return read_failed(id, "the restart hold", &err),
+    };
+    let lifecycle_line = match lifecycle_budget(state, node) {
+        LifecycleBudget::Counted { recent, limit } => {
+            format!("{recent}/{limit} used in the last hour")
+        }
+        // The same answer the lifecycle tools act on: a journal that
+        // cannot be read makes them refuse, so it is not a zero.
+        LifecycleBudget::Unknown => {
+            "unknown (the journal could not be read; lifecycle action tools refuse to act)"
+                .to_string()
+        }
+    };
+    let status_text = format!(
+        "Node: {}\nStatus: {}\nChain Health: {}\nRestart Held: {}\nClient: {}\nNetwork: {}\nP2P Port: {}\nRPC Port: {}\nRPC Health: {}\nBlock Height: {}\nPeers / Sync: not measured by this tool; call get_peer_health for live peer connectivity and diagnose_node for block progress\nPID: {:?}\nSigner Lease: {}\nAutonomous Self-Healing: {}\nLifecycle Budget: {}",
+        node.name,
+        node.status.label(),
+        chain_health,
+        restart_held,
+        node.node_type,
+        node.network,
+        node.p2p_port,
+        if node.rpc_port == 0 { "disabled".to_string() } else { node.rpc_port.to_string() },
+        health,
+        height,
+        node.pid,
+        signer_desc,
+        healing_status,
+        lifecycle_line,
+    );
+    Json(json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "content": [{ "type": "text", "text": crate::redaction::hide_model_locations(&crate::redaction::redact_multiline(&status_text)) }]
+        }
+    }))
+    .into_response()
+}
+
+fn compare_chain_tool(
+    state: &WebState,
+    node: &NodeConfig,
+    arguments: &Value,
+    request: crate::core::chain_comparison::RouteRequest<'_>,
+) -> anyhow::Result<Value> {
+    use crate::core::chain_comparison::{InteractivePair, Window};
+    let repo = state.engine_state().repository;
+    let peer_id = arguments["peer_id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("peer_id is required"))?;
+    let peer = repo
+        .node_by_id(peer_id)?
+        .ok_or_else(|| anyhow::anyhow!("peer node not found"))?;
+    let number = |key: &str| {
+        arguments
+            .get(key)
+            .map(|value| {
+                value
+                    .as_u64()
+                    .ok_or_else(|| anyhow::anyhow!("invalid {key}"))
+            })
+            .transpose()
+    };
+    let height = arguments
+        .get("height")
+        .map(|v| {
+            v.as_u64()
+                .ok_or_else(|| anyhow::anyhow!("expected an unsigned block height"))
+        })
+        .transpose()?;
+    let trace = arguments
+        .get("trace")
+        .map(|v| {
+            v.as_bool()
+                .ok_or_else(|| anyhow::anyhow!("expected trace boolean"))
+        })
+        .transpose()?
+        .unwrap_or(false);
+    let pair = InteractivePair {
+        repo: &repo,
+        labs: &repo.lab_groups()?,
+        nodes: &[],
+        left: node,
+        right: &peer,
+        request,
+    };
+    if trace || arguments.get("from_height").is_some() || arguments.get("tx_offset").is_some() {
+        let through = height
+            .ok_or_else(|| anyhow::anyhow!("height is required for a range or transaction page"))?;
+        let from = number("from_height")?.unwrap_or(through);
+        let offset = number("tx_offset")?
+            .map(usize::try_from)
+            .transpose()
+            .map_err(|_| anyhow::anyhow!("invalid tx_offset"))?;
+        let window = Window::selection(from, through, offset, trace)?;
+        return InteractivePair {
+            nodes: &repo.list_nodes()?,
+            ..pair
+        }
+        .audit(window)?
+        .json();
+    }
+    Ok(serde_json::to_value(pair.compare(height)?)?)
+}
+
+fn read_route_tool(
+    state: &WebState,
+    arguments: Value,
+    view: bool,
+    request: crate::core::chain_comparison::RouteRequest<'_>,
+) -> anyhow::Result<Value> {
+    use crate::core::chain_comparison::{routed_read_while, RouteView};
+    let repo = state.engine_state().repository;
+    if view {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Input {
+            route: String,
+            view: String,
+            subject: Option<String>,
+        }
+        let input: Input = serde_json::from_value(arguments)
+            .map_err(|_| anyhow::anyhow!("Expected route, view and optional public subject"))?;
+        let view = match (input.view.as_str(), input.subject.as_deref()) {
+            ("balance", Some(s)) if !s.is_empty() && s.len() <= 42 => RouteView::Balance(s),
+            ("governance", None) => RouteView::Governance,
+            ("receipt", Some(hash)) => RouteView::Receipt { hash, expected:None },
+            _ => anyhow::bail!("Provide the public address for balance, transaction hash for receipt, or no subject for governance"),
+        };
+        return view.read_while(&repo, &input.route, request);
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Request {
+        route: String,
+        method: String,
+        #[serde(default)]
+        params: Vec<Value>,
+    }
+    let input: Request = serde_json::from_value(arguments)
+        .map_err(|_| anyhow::anyhow!("Expected route, read method and public parameter array"))?;
+    Ok(serde_json::to_value(routed_read_while(
+        &repo,
+        &input.route,
+        &input.method,
+        Value::Array(input.params),
+        Some(request),
+    )?)?)
+}
+
+enum LiveReadError {
+    Expired,
+    Disabled,
+    Changed,
+    Unavailable,
+    Failure(String),
+}
+
+impl LiveReadError {
+    fn message(&self) -> &str {
+        match self {
+            Self::Expired => "The operator session expired.",
+            Self::Disabled => "This guest agent is not enabled.",
+            Self::Changed => "The node selection changed. Read its status again.",
+            Self::Unavailable => "The live RPC task is unavailable.",
+            Self::Failure(reason) => reason,
+        }
+    }
+
+    fn response(&self, id: Option<&Value>, warning: &str) -> Response {
+        let (status, code) = match self {
+            Self::Expired => return crate::web::router::authentication_required(),
+            Self::Disabled => (StatusCode::FORBIDDEN, -32002),
+            _ => (StatusCode::OK, -32000),
+        };
+        (
+            status,
+            Json(json!({"jsonrpc":"2.0","id":id,
+                "error":{"code":code,"message":format!("{}{warning}", self.message())}
+            })),
+        )
+            .into_response()
+    }
+}
+
+fn check_live_target(state: &WebState, target: &NodeConfig) -> Result<(), LiveReadError> {
+    let node = state
+        .workspace
+        .node_by_id(&target.id)
+        .map_err(|_| LiveReadError::Unavailable)?;
+    if node.as_ref() != Some(target) {
+        return Err(LiveReadError::Changed);
+    }
+    let guest = state
+        .workspace
+        .load_hermes_agent(&target.id)
+        .map_err(|_| LiveReadError::Unavailable)?;
+    if !guest.is_some_and(|a| a.enabled) {
+        return Err(LiveReadError::Disabled);
+    }
+    Ok(())
+}
+
+async fn live_read<T: Send + 'static>(
+    state: &WebState,
+    node: &NodeConfig,
+    session: Option<super::hermes_mcp::OperatorSession>,
+    read: impl FnOnce(
+            &crate::core::node_chain::TelemetryProbe<'_>,
+        ) -> Result<T, crate::core::node_chain::ChainQueryError>
+        + Send
+        + 'static,
+) -> Result<T, LiveReadError> {
+    use crate::core::node_chain::{rpc_failure, TelemetryProbe};
+    with_live_target(state, node, session, move |_, target, current, _, _| {
+        let endpoint = crate::rpc_health::node_rpc_endpoint(target);
+        let probe = TelemetryProbe::new(&endpoint, target.node_type.family(), current);
+        read(&probe).map_err(|error| LiveReadError::Failure(rpc_failure(error)))
+    })
+    .await?
+}
+
+/// The worker owns one short-lived verifier. Check the request on dequeue,
+/// before each subsequent RPC and again before publishing the result.
+async fn with_live_target<T: Send + 'static>(
+    state: &WebState,
+    node: &NodeConfig,
+    session: Option<super::hermes_mcp::OperatorSession>,
+    read: impl FnOnce(&WebState, &NodeConfig, &dyn Fn() -> bool, &dyn Fn() -> bool, Option<u32>) -> T
+        + Send
+        + 'static,
+) -> Result<T, LiveReadError> {
+    let (state, target) = (state.clone(), node.clone());
+    let (request, _lifetime) = tokio::sync::oneshot::channel::<()>();
+    tokio::task::spawn_blocking(move || {
+        let active = || {
+            !request.is_closed()
+                && session
+                    .as_ref()
+                    .is_none_or(|s| state.auth.session_is_current(Some(&s.0)))
+        };
+        if !active() {
+            return Err(LiveReadError::Expired);
+        }
+        let verify = state
+            .workspace
+            .agent_verifier(&target)
+            .map_err(|_| LiveReadError::Unavailable)?;
+        use crate::repository::AgentCheck;
+        let check = || {
+            if !active() {
+                return Err(LiveReadError::Expired);
+            }
+            let result = verify();
+            if !active() {
+                return Err(LiveReadError::Expired);
+            }
+            match result {
+                Ok(AgentCheck::Granted { lab_magic }) => Ok(lab_magic),
+                Ok(AgentCheck::Disabled) => Err(LiveReadError::Disabled),
+                Ok(AgentCheck::Changed) => Err(LiveReadError::Changed),
+                Err(_) => Err(LiveReadError::Unavailable),
+            }
+        };
+        let lab_magic = check()?;
+        // A failed check is final, even if a grant is later restored.
+        let stopped = std::cell::RefCell::new(None);
+        let current = || {
+            let mut failure = stopped.borrow_mut();
+            if failure.is_none() {
+                *failure = check().err();
+            }
+            failure.is_none()
+        };
+        let live = || stopped.borrow().is_none() && active();
+        let result = read(&state, &target, &current, &live, lab_magic);
+        if let Some(failure) = stopped.into_inner() {
+            return Err(failure);
+        }
+        check()?;
+        Ok(result)
+    })
+    .await
+    .map_err(|_| LiveReadError::Unavailable)?
+}
+
+/// Only typed counts and fixed classifications may leave the local probe.
+/// A peer's address or the RPC server's error text can be arbitrary data.
+async fn live_telemetry(
+    state: &WebState,
+    node: &NodeConfig,
+    id: Option<&Value>,
+    peers: bool,
+    session: Option<super::hermes_mcp::OperatorSession>,
+) -> Response {
+    let fail = |reason: &str| LiveReadError::Failure(reason.into()).response(id, "");
+    if node.rpc_port == 0 {
+        return fail("JSON-RPC is disabled for this node (rpc_port = 0)");
+    }
+    if !node.status.is_running() {
+        return fail("This node is not running. No live probe was sent.");
+    }
+    match live_read(state, node, session, move |probe| {
+        let timeout = std::time::Duration::from_secs(3);
+        if peers {
+            probe.peers(timeout).map(|v| {
+                json!({
+                    "family":v.family,"connected_count":v.connected_count,
+                    "unconnected_count":v.unconnected_count,"bad_count":v.bad_count,
+                    "connectivity":v.connectivity
+                })
+            })
+        } else {
+            probe.mempool(timeout).map(|v| {
+                json!({
+                    "family":v.family,"total_count":v.total_count,
+                    "verified_count":v.verified_count,"unverified_count":v.unverified_count,
+                    "congestion":v.congestion
+                })
+            })
+        }
+    })
+    .await
+    {
+        Ok(report) => Json(json!({"jsonrpc":"2.0","id":id,
+            "result":{"content":[{"type":"text","text":report.to_string()}]}}))
+        .into_response(),
+        Err(error) => error.response(id, ""),
+    }
+}
+
 /// `tools/call`: run one tool by name.
 ///
 /// The name is matched here rather than in the envelope, because an unknown
@@ -517,6 +966,8 @@ pub(super) async fn call(
     req: &McpRequest,
     confined: bool,
     association: Option<&HermesAgentAssociation>,
+    session: Option<super::hermes_mcp::OperatorSession>,
+    mut recheck: Option<crate::repository::AgentReadCheck>,
 ) -> Response {
     let tool_name = req.params.get("name").and_then(Value::as_str).unwrap_or("");
     // A budgeted tool counts this node's journal and then acts. Two calls
@@ -535,7 +986,15 @@ pub(super) async fn call(
     } else {
         None
     };
-    match tool_name {
+    // Early refusals below keep their original scope/argument errors. Only
+    // completed read replies are eligible for the final grant lookup.
+    let read_session =
+        if recheck.is_some() || matches!(tool_name, "get_signer_audit" | "get_neofs_status") {
+            session.clone()
+        } else {
+            None
+        };
+    let reply = match tool_name {
         "diagnose_node"
         | "inspect_consensus_witnesses"
         | "get_alert_status"
@@ -590,6 +1049,29 @@ pub(super) async fn call(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            if tool_name == "diagnose_node" || route_query || route_view || pair || identity {
+                let id = req.id.clone();
+                return with_live_target(state, node, session, move |state, node, authorized, active, _| {
+                    let request = crate::core::chain_comparison::RouteRequest { active, authorized };
+                    let report = if pair {
+                        compare_chain_tool(state, node, &arguments, request)
+                    } else if identity {
+                        super::diagnosis::inspect_identity(state, node, request).map(|report| inspection_view(report, confined))
+                    } else if route_query || route_view {
+                        read_route_tool(state, arguments, route_view, request)
+                    } else {
+                        super::diagnosis::diagnose_evidence(state, node, request)
+                    };
+                    let response = match report {
+                        Ok(report) => json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":report.to_string()}],"structuredContent":report}}),
+                        Err(err) if route_query || route_view || pair || identity => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":crate::redaction::redact_sensitive_text(&err.to_string())}}),
+                        Err(_) => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"Diagnostic evidence unavailable. Check the selected node and retry."}}),
+                    };
+                    Json(response).into_response()
+                })
+                .await
+                .unwrap_or_else(|failure| failure.response(req.id.as_ref(), ""));
+            }
             let state = state.clone();
             let node = node.clone();
             let task = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
@@ -620,20 +1102,6 @@ pub(super) async fn call(
                     anyhow::ensure!(arguments.as_object().is_some_and(|o|o.is_empty()),"This tool accepts no arguments");
                     return crate::core::consensus::monitor::status_for(&state.engine_state().repository,&node,crate::web::time::now_unix(),!confined);
                 }
-                if route_view{
-                    use crate::core::chain_comparison::{protected_view,RouteView};
-                    #[derive(serde::Deserialize)]
-                    #[serde(deny_unknown_fields)]
-                    struct Input{route:String,view:String,subject:Option<String>}
-                    let a:Input=serde_json::from_value(arguments).map_err(|_|anyhow::anyhow!("Expected route, view and optional public subject"))?;
-                    let view=match (a.view.as_str(),a.subject.as_deref()){
-                        ("balance",Some(s)) if !s.is_empty() && s.len()<=42=>RouteView::Balance(s),
-                        ("governance",None)=>RouteView::Governance,
-                        ("receipt",Some(hash))=>RouteView::Receipt{hash,expected:None},
-                        _=>anyhow::bail!("Provide the public address for balance, transaction hash for receipt, or no subject for governance")
-                    };
-                    return protected_view(&state.engine_state().repository,&a.route,view);
-                }
                 if handoff{
                     #[derive(serde::Deserialize)]
                     #[serde(deny_unknown_fields)]
@@ -641,13 +1109,6 @@ pub(super) async fn call(
                     let a:Input=serde_json::from_value(arguments).map_err(|_|anyhow::anyhow!("Expected route and target"))?;
                     let repo=state.engine_state().repository;
                     return Ok(crate::core::chain_comparison::ProtectedPlan::handoff(&repo,&a.route,&node,&repo.node_by_name_or_id(&a.target)?)?.preview());
-                }
-                if route_query{
-                    #[derive(serde::Deserialize)]
-                    #[serde(deny_unknown_fields)]
-                    struct Request{route:String,method:String,#[serde(default)]params:Vec<Value>}
-                    let a:Request=serde_json::from_value(arguments).map_err(|_|anyhow::anyhow!("Expected route, read method and public parameter array"))?;
-                    return Ok(serde_json::to_value(crate::core::chain_comparison::routed_read(&state.engine_state().repository,&a.route,&a.method,Value::Array(a.params))?)?);
                 }
                 if incidents{
                     #[derive(serde::Deserialize)]
@@ -712,68 +1173,7 @@ pub(super) async fn call(
                         .open_chain_disputes(Some(&node.id))?;
                     return Ok(json!({"disputes":records}));
                 }
-                if identity {
-                    return Ok(inspection_view(super::diagnosis::inspect_identity(&state, &node)?, confined));
-                }
-                if !pair {
-                    return super::diagnosis::diagnose(&state, &node);
-                }
-                let peer_id = arguments["peer_id"]
-                    .as_str()
-                    .ok_or_else(|| anyhow::anyhow!("peer_id is required"))?;
-                let peer = state
-                    .workspace
-                    .list_nodes()?
-                    .into_iter()
-                    .find(|n| n.id == peer_id)
-                    .ok_or_else(|| anyhow::anyhow!("peer node not found"))?;
-                let height = arguments
-                    .get("height")
-                    .map(|v| {
-                        v.as_u64()
-                            .ok_or_else(|| anyhow::anyhow!("expected an unsigned block height"))
-                    })
-                    .transpose()?;
-                let trace=arguments.get("trace").map(|v|v.as_bool().ok_or_else(||anyhow::anyhow!("expected trace boolean"))).transpose()?.unwrap_or(false);
-                if trace || arguments.get("from_height").is_some() || arguments.get("tx_offset").is_some() {
-                    use crate::core::chain_comparison::{audit, Window};
-                    let through = height.ok_or_else(|| {
-                        anyhow::anyhow!("height is required for a range or transaction page")
-                    })?;
-                    let from = arguments
-                        .get("from_height")
-                        .map(|v| {
-                            v.as_u64()
-                                .ok_or_else(|| anyhow::anyhow!("invalid from_height"))
-                        })
-                        .transpose()?
-                        .unwrap_or(through);
-                    let offset = arguments
-                        .get("tx_offset")
-                        .map(|v| {
-                            v.as_u64()
-                                .and_then(|n| usize::try_from(n).ok())
-                                .ok_or_else(|| anyhow::anyhow!("invalid tx_offset"))
-                        })
-                        .transpose()?;
-                    let report = audit(
-                        &state.engine_state().repository.lab_groups()?,
-                        &state.workspace.list_nodes()?,
-                        &node,
-                        &peer,
-                        Window::selection(from,through,offset,trace)?,
-                        std::time::Duration::from_secs(12),
-                    )?;
-                    return report.json();
-                }
-                let report = crate::core::chain_comparison::compare(
-                    &state.engine_state().repository.lab_groups()?,
-                    &node,
-                    &peer,
-                    height,
-                    std::time::Duration::from_secs(12),
-                )?;
-                Ok(serde_json::to_value(report)?)
+                anyhow::bail!("Unexpected diagnostic request")
             })
             .await;
             let response = match task {
@@ -787,161 +1187,67 @@ pub(super) async fn call(
                     json!({"jsonrpc":"2.0","id":req.id,"error":{"code":-32000,"message":"diagnostic task unavailable"}})
                 }
             };
+            if response.get("error").is_some() {
+                return Json(response).into_response();
+            }
             Json(response).into_response()
         }
         "get_node_status" => {
-            // Height, peers and sync are the three numbers a healing agent
-            // decides on, so each is reported as measured or named as not
-            // measured. An absent reading is never rendered as a zero: an
-            // agent told "0 peers" restarts a node that is only catching up.
-            let (health, height) = if node.rpc_port > 0 {
-                let node_for_probe = node.clone();
-                match tokio::task::spawn_blocking(move || {
-                    crate::rpc_health::probe_node_rpc(
-                        &node_for_probe,
-                        std::time::Duration::from_millis(500),
-                    )
-                })
-                .await
-                {
-                    Ok(report) => {
-                        let height = report
-                            .block_count
-                            .map_or_else(|| "unknown".to_string(), |value| value.to_string());
-                        (
-                            format!("{} ({})", report.status.label(), report.message()),
-                            height,
-                        )
-                    }
-                    Err(e) => (
-                        format!("probe task failed ({e})"),
-                        "unknown (the probe did not run)".to_string(),
-                    ),
-                }
-            } else {
-                (
-                    "p2p_only_hardened (RPC disabled)".to_string(),
-                    "unknown (JSON-RPC is disabled)".to_string(),
-                )
-            };
-            let healing_status = association.is_some_and(|a| a.autonomous_healing);
-            let signer_binding = match state.workspace.load_node_signer_key(&node.id) {
-                Ok(binding) => binding,
-                Err(err) => return read_failed(req.id.as_ref(), "the signer binding", &err),
-            };
-            let signer_desc = signer_binding.map_or_else(
-                || "unbound".to_string(),
-                |k| {
-                    let registry = state.custody().registry();
-                    match registry.backend(&k.backend_id) {
-                        Ok(backend) if backend.signing_ready() => format!(
-                            "{}/{} ({} backend loaded)",
-                            k.backend_id,
-                            k.key_id,
-                            backend.profile().kind.slug()
-                        ),
-                        Ok(backend) => format!(
-                            "{}/{} ({} backend loaded, signing identity missing)",
-                            k.backend_id,
-                            k.key_id,
-                            backend.profile().kind.slug()
-                        ),
-                        Err(_) => format!(
-                            "{}/{} (backend not loaded in this workbench)",
-                            k.backend_id, k.key_id
-                        ),
-                    }
+            let healing = association.is_some_and(|a| a.autonomous_healing);
+            let id = req.id.clone();
+            with_live_target(
+                state,
+                node,
+                session,
+                move |state, node, current, _, lab_magic| {
+                    status_response(state, node, id.as_ref(), healing, lab_magic, current)
                 },
-            );
-            let chain_health = match state.workspace.list_node_health() {
-                Ok(rows) => rows.into_iter().find(|h| h.node_id == node.id).map_or_else(
-                    || "not judged".to_string(),
-                    |h| format!("{} ({})", h.state.label(), h.reason),
-                ),
-                Err(err) => return read_failed(req.id.as_ref(), "the chain health verdict", &err),
-            };
-            let restart_held = match state.workspace.node_restart_hold(&node.id) {
-                Ok(hold) => hold.is_some(),
-                Err(err) => return read_failed(req.id.as_ref(), "the restart hold", &err),
-            };
-            let lifecycle_line = match lifecycle_budget(state, node) {
-                LifecycleBudget::Counted { recent, limit } => {
-                    format!("{recent}/{limit} used in the last hour")
-                }
-                // The same answer the lifecycle tools act on: a journal that
-                // cannot be read makes them refuse, so it is not a zero.
-                LifecycleBudget::Unknown => {
-                    "unknown (the journal could not be read; lifecycle action tools refuse to act)"
-                        .to_string()
-                }
-            };
-            let status_text = format!(
-                "Node: {}\nStatus: {}\nChain Health: {}\nRestart Held: {}\nClient: {}\nNetwork: {}\nP2P Port: {}\nRPC Port: {}\nRPC Health: {}\nBlock Height: {}\nPeers / Sync: not measured by this tool; call get_peer_health for live peer connectivity and diagnose_node for block progress\nPID: {:?}\nSigner Lease: {}\nAutonomous Self-Healing: {}\nLifecycle Budget: {}",
-                node.name,
-                node.status.label(),
-                chain_health,
-                restart_held,
-                node.node_type,
-                node.network,
-                node.p2p_port,
-                if node.rpc_port == 0 { "disabled".to_string() } else { node.rpc_port.to_string() },
-                health,
-                height,
-                node.pid,
-                signer_desc,
-                healing_status,
-                lifecycle_line,
-            );
-            Json(json!({
-                "jsonrpc": "2.0",
-                "id": req.id,
-                "result": {
-                    "content": [{ "type": "text", "text": status_text }]
-                }
-            }))
-            .into_response()
+            )
+            .await
+            .unwrap_or_else(|failure| failure.response(req.id.as_ref(), ""))
         }
         "get_node_config" => {
-            let role = match state.workspace.load_node_role(&node.id) {
-                Ok(role) => role,
-                Err(err) => return read_failed(req.id.as_ref(), "the node duty", &err),
+            let Some(mut guard) = recheck.take() else {
+                return read_failed(
+                    req.id.as_ref(),
+                    "the node configuration",
+                    &anyhow::anyhow!("Missing read grant"),
+                );
             };
-            let signer = match state.workspace.load_node_signer_key(&node.id) {
-                Ok(signer) => signer,
-                Err(err) => return read_failed(req.id.as_ref(), "the signer binding", &err),
+            let target = node.clone();
+            let reader = state.clone();
+            let read = crate::web::control::read_task(move || {
+                if session
+                    .as_ref()
+                    .is_some_and(|s| !reader.auth.session_is_current(Some(&s.0)))
+                {
+                    return None;
+                }
+                let result = guard.node_settings(&target);
+                Some((guard, result))
+            })
+            .await;
+            let (guard, settings) = match read {
+                Ok(Some(result)) => result,
+                Ok(None) => return crate::web::router::authentication_required(),
+                Err(response) => return response,
             };
-            let wallet_binding = match state.workspace.load_node_wallet(&node.id) {
-                Ok(wallet) => wallet,
-                Err(err) => return read_failed(req.id.as_ref(), "the wallet binding", &err),
-            };
-            let assoc = match state.workspace.load_hermes_agent(&node.id) {
-                Ok(assoc) => assoc,
-                Err(err) => return read_failed(req.id.as_ref(), "the agent enrolment", &err),
-            };
-            let labels = match state.workspace.load_node_labels(&node.id) {
-                Ok(labels) => labels,
-                Err(err) => return read_failed(req.id.as_ref(), "the node grouping labels", &err),
-            };
-            let restart_hold = match state.workspace.node_restart_hold(&node.id) {
-                Ok(hold) => hold,
-                Err(err) => return read_failed(req.id.as_ref(), "the restart hold", &err),
-            };
-            let engine = state.engine_state();
-            let version_pin = match engine.repository.runtime_pin(&node.id) {
-                Ok(pin) => pin,
-                Err(err) => return read_failed(req.id.as_ref(), "the runtime pin", &err),
-            };
-            let inspection_source = match engine.repository.inspection_source(&node.id) {
-                Ok(source) => source,
-                Err(err) => return read_failed(req.id.as_ref(), "the inspection source", &err),
-            };
-            let identity_witness = match engine.repository.identity_witness(&node.id) {
-                Ok(witness) => witness,
-                Err(err) => return read_failed(req.id.as_ref(), "the identity witness", &err),
-            };
-            let identity_watches = match engine.repository.identity_watches(&node.id) {
-                Ok(watches) => watches,
-                Err(err) => return read_failed(req.id.as_ref(), "the identity watches", &err),
+            recheck = Some(guard);
+            let crate::repository::AgentNodeSettings {
+                role,
+                signer,
+                wallet_binding,
+                assoc,
+                labels,
+                peers,
+                restart_hold,
+                version_pin,
+                inspection_source,
+                identity_witness,
+                identity_watches,
+            } = match settings {
+                Ok(settings) => settings,
+                Err((subject, err)) => return read_failed(req.id.as_ref(), subject, &err),
             };
             let (data_directory_known, data_directory_path) =
                 match crate::types::node_workspace_path(
@@ -959,7 +1265,7 @@ pub(super) async fn call(
                     _ => (false, None),
                 };
             let registry = state.custody().registry();
-            let config_json = serde_json::json!({
+            let mut config_json = serde_json::json!({
                 "id": node.id,
                 "name": node.name,
                 "client": node.node_type.to_string(),
@@ -977,6 +1283,7 @@ pub(super) async fn call(
                     "owner": (!labels.owner.is_empty()).then_some(labels.owner.as_str()),
                     "tags": labels.tags.clone(),
                 },
+                "peers": peers,
                 // Where the chain actually lives matters before a snapshot or
                 // backup action. A confined credential learns whether the path
                 // is resolvable without receiving a host path.
@@ -1056,6 +1363,7 @@ pub(super) async fn call(
                 // what secret is on its command line.
                 "args": crate::redaction::redact_sensitive_args(&node.args),
             });
+            crate::redaction::redact_agent_settings(&mut config_json, confined);
             let text =
                 serde_json::to_string_pretty(&config_json).unwrap_or_else(|_| "{}".to_string());
             Json(json!({
@@ -1098,17 +1406,9 @@ pub(super) async fn call(
             let log_dir = state.workspace_child_dir("logs");
             let log_path = crate::core::runtime::log_path_for(log_dir, node);
             let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
-                let snapshot = crate::logs::LogReader::snapshot(&log_path, LOG_WINDOW_BYTES)
+                let snapshot = crate::logs::LogReader::redacted_snapshot(&log_path, LOG_WINDOW_BYTES)
                     .map_err(|e| anyhow::anyhow!("{e}"))?;
-                let lines: Vec<String> = snapshot
-                    .lines
-                    .iter()
-                    .rev()
-                    .take(max_lines)
-                    .rev()
-                    .cloned()
-                    .collect();
-                Ok(if lines.is_empty() {
+                Ok(if snapshot.lines.is_empty() {
                     // A window that ends inside a line is not a node that
                     // wrote nothing. The CLI, the page and the diagnosis all
                     // separate the two; this tool did not, and `diagnose()`
@@ -1123,9 +1423,8 @@ pub(super) async fn call(
                         "No log output recorded for this node.".to_string()
                     }
                 } else {
-                    // Goes to a third-party model. Redact as the
-                    // support bundle and the logs page do.
-                    crate::redaction::redact_multiline(&lines.join("\n"))
+                    let lines = snapshot.lines;
+                    crate::redaction::hide_model_locations(&lines[lines.len().saturating_sub(max_lines)..].join("\n"))
                 })
             })
             .await;
@@ -1817,95 +2116,15 @@ pub(super) async fn call(
                 .into_response(),
             }
         }
-        "get_peer_health" => {
-            if node.rpc_port == 0 {
-                return Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": req.id,
-                    "error": { "code": -32000, "message": "JSON-RPC is disabled for this node (rpc_port = 0)" }
-                }))
-                .into_response();
-            }
-            let endpoint = crate::rpc_health::node_rpc_endpoint(node);
-            let family = node.node_type.family();
-            let result = tokio::task::spawn_blocking(move || {
-                crate::core::node_chain::peer_telemetry(
-                    &endpoint,
-                    family,
-                    std::time::Duration::from_secs(3),
-                )
-            })
-            .await;
-            match result {
-                Ok(Ok(report)) => Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": req.id,
-                    "result": {
-                        "content": [{
-                            "type": "text",
-                            "text": serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string())
-                        }]
-                    }
-                }))
-                .into_response(),
-                Ok(Err(err)) => Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": req.id,
-                    "error": { "code": -32000, "message": format!("Peer health probe failed: {}", err.message()) }
-                }))
-                .into_response(),
-                Err(err) => Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": req.id,
-                    "error": { "code": -32000, "message": format!("Peer health task failed: {err}") }
-                }))
-                .into_response(),
-            }
-        }
-        "get_mempool_status" => {
-            if node.rpc_port == 0 {
-                return Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": req.id,
-                    "error": { "code": -32000, "message": "JSON-RPC is disabled for this node (rpc_port = 0)" }
-                }))
-                .into_response();
-            }
-            let endpoint = crate::rpc_health::node_rpc_endpoint(node);
-            let family = node.node_type.family();
-            let result = tokio::task::spawn_blocking(move || {
-                crate::core::node_chain::mempool_telemetry(
-                    &endpoint,
-                    family,
-                    std::time::Duration::from_secs(3),
-                )
-            })
-            .await;
-            match result {
-                Ok(Ok(report)) => Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": req.id,
-                    "result": {
-                        "content": [{
-                            "type": "text",
-                            "text": serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string())
-                        }]
-                    }
-                }))
-                .into_response(),
-                Ok(Err(err)) => Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": req.id,
-                    "error": { "code": -32000, "message": format!("Mempool probe failed: {}", err.message()) }
-                }))
-                .into_response(),
-                Err(err) => Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": req.id,
-                    "error": { "code": -32000, "message": format!("Mempool task failed: {err}") }
-                }))
-                .into_response(),
-            }
+        "get_peer_health" | "get_mempool_status" => {
+            live_telemetry(
+                state,
+                node,
+                req.id.as_ref(),
+                tool_name == "get_peer_health",
+                session,
+            )
+            .await
         }
         "query_node_rpc" => {
             // The node page has a read-only JSON-RPC console, and an agent
@@ -1914,22 +2133,15 @@ pub(super) async fn call(
             // no method an operator could not already run — and every call is
             // journalled as an agent console command rather than arriving in
             // this node's console history looking like the operator's own.
-            let arguments = req
-                .params
-                .get("arguments")
-                .cloned()
-                .unwrap_or_else(|| json!({}));
+            use crate::core::node_chain;
+            let arguments = req.params.get("arguments");
             let method = arguments
-                .get("method")
+                .and_then(|a| a.get("method"))
                 .and_then(Value::as_str)
                 .unwrap_or("")
-                .trim()
-                .to_string();
-            let params = arguments
-                .get("params")
-                .cloned()
-                .unwrap_or_else(|| json!([]));
-            let params_json = params.to_string();
+                .trim();
+            let empty = json!([]);
+            let params = arguments.and_then(|a| a.get("params")).unwrap_or(&empty);
             let allowed = match node.node_type.family() {
                 crate::types::ChainFamily::NeoN3 => {
                     crate::core::node_chain::NEO_N3_READ_ONLY_RPC_METHODS
@@ -1946,10 +2158,8 @@ pub(super) async fn call(
                     "query_node_rpc needs a method; the node page console lists the ones this node accepts"
                         .to_string(),
                 )
-            } else if !allowed.contains(&method.as_str()) {
-                Some(format!(
-                    "method '{method}' is not permitted in the read-only RPC console"
-                ))
+            } else if !allowed.contains(&method) {
+                Some(node_chain::console_refusal(method))
             } else if !params.is_array() {
                 Some("JSON-RPC params must be a JSON array (e.g. [])".to_string())
             } else if node.rpc_port == 0 {
@@ -1959,74 +2169,66 @@ pub(super) async fn call(
             } else {
                 None
             };
-            let outcome: Result<String, String> = match refusal {
-                Some(reason) => Err(reason),
+            let outcome = match refusal {
+                Some(reason) => Err(LiveReadError::Failure(reason)),
                 None => {
-                    let endpoint = crate::rpc_health::node_rpc_endpoint(node);
-                    let family = node.node_type.family();
-                    let method_for_task = method.clone();
-                    match tokio::task::spawn_blocking(move || {
-                        crate::core::node_chain::call_read_only_rpc(
-                            &endpoint,
-                            family,
-                            &method_for_task,
-                            params,
+                    let task_method = method.to_owned();
+                    let task_params = params.clone();
+                    live_read(state, node, session.clone(), move |probe| {
+                        let value = probe.console(
+                            &task_method,
+                            task_params,
                             std::time::Duration::from_secs(3),
-                        )
-                        .map_err(|err| err.message().to_string())
+                        )?;
+                        node_chain::ConsoleReply::render_tool(&task_method, value)
                     })
                     .await
-                    {
-                        Ok(Ok(mut value)) => {
-                            crate::redaction::redact_rpc_result(&mut value);
-                            Ok(serde_json::to_string_pretty(&value)
-                                .unwrap_or_else(|_| value.to_string()))
-                        }
-                        Ok(Err(err)) => Err(crate::redaction::redact_sensitive_text(&err)),
-                        Err(err) => Err(format!("RPC console task failed: {err}")),
-                    }
                 }
             };
-            // Journalled before the answer is clipped for the tool: the entry
-            // records the size of the rendered answer, which is the whole of it.
-            let warning = state
-                .commands
-                .record_event(crate::core::node_chain::console_event(
-                    node,
-                    "the Hermes agent",
-                    &method,
-                    &params_json,
-                    &outcome,
-                ))
-                .err()
-                .map(|error| journal_failure_note(&error));
-            match outcome {
+            let event = node_chain::console_audit(
+                node,
+                "the Hermes agent",
+                method,
+                node_chain::ConsoleParams::Parsed(params),
+                outcome
+                    .as_ref()
+                    .map(node_chain::ConsoleReply::bytes)
+                    .map_err(LiveReadError::message),
+            );
+            // SQLite may wait for a writer. Recheck a successful answer after
+            // that wait too, without blocking an async request worker.
+            let journal = state.clone();
+            let target = outcome.is_ok().then(|| node.clone());
+            let (recorded, current) = tokio::task::spawn_blocking(move || {
+                let recorded = journal.commands.record_event(event).is_ok();
+                let current = target.map_or(Ok(()), |node| check_live_target(&journal, &node));
+                (recorded, current)
+            })
+            .await
+            .unwrap_or((false, Err(LiveReadError::Unavailable)));
+            let warning = if recorded {
+                ""
+            } else {
+                log::warn!("The Hermes RPC console query was not journalled.");
+                " Warning: the journal entry could not be recorded."
+            };
+            if session
+                .as_ref()
+                .is_some_and(|s| !state.auth.session_is_current(Some(&s.0)))
+            {
+                return crate::web::router::authentication_required();
+            }
+            match outcome.and_then(|body| current.map(|()| body)) {
                 Ok(body) => Json(json!({
                     "jsonrpc": "2.0",
                     "id": req.id,
-                    "result": {
-                        "content": [{
-                            "type": "text",
-                            "text": crate::core::node_chain::bounded_tool_output(&format!(
-                                "{body}{}",
-                                warning.unwrap_or_default()
-                            ))
-                        }]
-                    }
+                    "result": {"content": [{
+                        "type": "text",
+                        "text": body.finish(warning)
+                    }]}
                 }))
                 .into_response(),
-                Err(error) => {
-                    let message = match warning {
-                        Some(warning) => format!("{error}{warning}"),
-                        None => error,
-                    };
-                    Json(json!({
-                        "jsonrpc": "2.0",
-                        "id": req.id,
-                        "error": { "code": -32000, "message": message }
-                    }))
-                    .into_response()
-                }
+                Err(error) => error.response(req.id.as_ref(), warning),
             }
         }
         "get_runtime_events" => {
@@ -2666,16 +2868,17 @@ pub(super) async fn call(
             let workspace = state.workspace.clone();
             let registry = state.custody().registry();
             let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
-                let inventory = workspace.workspace_node_inventory()?;
-                let labs = inventory.lab_groups;
+                let details = workspace.agent_node_inventory()?;
+                let inventory = details.instances;
+                let labs = details.lab_groups;
                 let roles = inventory.roles;
                 let labels = inventory.labels;
-                let wallets = inventory.node_wallets;
+                let wallets = details.node_wallets;
                 let signers = inventory.signer_bindings;
                 let hermes = inventory.hermes_agents;
-                let health = inventory.health;
+                let health = details.health;
                 let holds = inventory.restart_holds;
-                let pins = inventory.runtime_pins;
+                let pins = details.runtime_pins;
                 let now = crate::web::time::now_unix() as i64;
                 let mut running = 0usize;
                 let mut starting = 0usize;
@@ -2710,7 +2913,7 @@ pub(super) async fn call(
                         })
                     });
                     let hermes_agent = hermes.get(&node.id).map(|agent| json!(agent.summary(now)));
-                    rows.push(json!({
+                    let mut row = json!({
                         "id": node.id,
                         "name": node.name,
                         "role": role.map(|role| role.label()),
@@ -2734,7 +2937,9 @@ pub(super) async fn call(
                         "health": health.get(&node.id).map(|row| row.state.label()),
                         "restart_hold": restart_hold,
                         "version_pin": version_pin,
-                    }));
+                    });
+                    crate::redaction::redact_agent_settings(&mut row, false);
+                    rows.push(row);
                 }
                 Ok(json!({
                     "node_count": rows.len(),
@@ -4176,13 +4381,11 @@ pub(super) async fn call(
                 }))
                 .into_response();
             }
-            let workspace = state.workspace.clone();
-            let metrics = state.metrics().clone();
+            let state = state.clone();
             let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
-                let nodes = workspace.list_nodes()?;
-                let snapshot = metrics.snapshot(&nodes);
-                let watchdog = workspace.load_watchdog_policy()?;
-                let exhausted = workspace.nodes_the_watchdog_gave_up_on()?;
+                let (_, snapshot) = crate::web::pages::metrics_page::workspace_snapshot(&state)?;
+                let watchdog = state.workspace.load_watchdog_policy()?;
+                let exhausted = state.workspace.nodes_the_watchdog_gave_up_on()?;
                 Ok(json!({
                     "captured_at_unix": snapshot.captured_at_unix,
                     "system": snapshot.system,
@@ -4500,19 +4703,10 @@ pub(super) async fn call(
                         repository.lab_groups().is_ok(),
                     ),
                 ];
-                let mut rows = Vec::new();
-                for (watch, kind, readable) in watches {
-                    // Warnings only: the same kind also carries the entry
-                    // saying the read works again, and handing that back
-                    // as the last failure would report a recovered monitor
-                    // as a broken one.
-                    let last = workspace
-                        .list_events(
-                            crate::core::operations::RuntimeEventFilter::of_kind(kind, 1)
-                                .at_severity(crate::events::EventSeverity::Warning),
-                        )?
-                        .into_iter()
-                        .next();
+                let warnings =
+                    repository.latest_event_warnings(watches.iter().map(|(_, kind, _)| *kind))?;
+                let mut rows = Vec::with_capacity(watches.len());
+                for ((watch, kind, readable), last) in watches.into_iter().zip(warnings) {
                     rows.push(json!({
                         "watch": watch,
                         "kind": kind.label(),
@@ -4555,13 +4749,26 @@ pub(super) async fn call(
         "list_skills" | "propose_skill" | "record_skill_outcome" => {
             super::hermes_skills::call(state, node, req, confined, tool_name)
         }
-        other => Json(json!({
-            "jsonrpc": "2.0",
-            "id": req.id,
-            "error": { "code": -32601, "message": format!("Unknown tool '{other}'") }
-        }))
-        .into_response(),
+        other => {
+            return Json(json!({
+                "jsonrpc": "2.0",
+                "id": req.id,
+                "error": { "code": -32601, "message": format!("Unknown tool '{other}'") }
+            }))
+            .into_response()
+        }
+    };
+    if recheck.is_none() && read_session.is_none() {
+        return reply;
     }
+    super::hermes_mcp::publish_read(
+        state,
+        read_session.as_ref(),
+        recheck,
+        req.id.as_ref(),
+        reply,
+    )
+    .await
 }
 
 /// A workspace read that failed while a tool was answering.
@@ -4766,13 +4973,9 @@ fn count_recent_actions(
         .unwrap_or_default()
         .as_secs();
     let since = now.saturating_sub(3600);
-    let mut recent = 0usize;
-    for &kind in kinds {
-        recent += state
-            .workspace
-            .count_events_since(kind, Some(&node.id), since)?;
-    }
-    Ok(recent)
+    state
+        .workspace
+        .count_event_kinds_since(kinds, Some(&node.id), since)
 }
 
 /// The refusal once `kinds` reaches `limit` in the last hour.
@@ -4968,7 +5171,8 @@ fn check_restart_hold(
 /// mangles a sentence; that costs an operator a little readability, while the
 /// leak costs the confinement its meaning.
 fn confine_message(message: &str, others: &[NodeConfig]) -> String {
-    let mut text = crate::redaction::redact_sensitive_text(message);
+    let mut text =
+        crate::redaction::hide_model_locations(&crate::redaction::redact_sensitive_text(message));
     for other in others {
         text = text.replace(other.id.as_str(), "another node");
         text = text.replace(other.name.as_str(), "another node");

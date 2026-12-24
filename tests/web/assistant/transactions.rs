@@ -138,9 +138,9 @@ fn sign_only_the_reviewed_native_call_and_keep_the_download_out_of_chat() {
         .contains("17 NEO · 0.00000128 GAS"));
     let hash = format!("0x{:064x}", 42);
     assert!(chat.ask(&format!("交易回执 {hash}")).contains("敏感信息"));
-    assert!(chat.ask("交易回执").contains("name=\"lookup\""));
+    let ticket = chat.receipt_ticket();
     assert!(chat
-        .submit(&format!("lookup={hash}"))
+        .submit(&format!("lookup={hash}&lookup_ticket={ticket}"))
         .contains("已确认 3 次 · 执行失败"));
     let other = Chat::new(&server, &id);
     let review = |action: &str, fields: &str| {
@@ -544,9 +544,9 @@ fn n3_receipt_does_not_turn_a_failed_application_log_read_into_success() {
     repo.update_node_status(&id, NodeStatus::Running, None)
         .unwrap();
     let chat = Chat::new(&server, &id);
-    assert!(chat.ask("交易回执").contains("name=\"lookup\""));
+    let ticket = chat.receipt_ticket();
     let hash = format!("0x{:064x}", 9);
-    let reply = chat.submit(&format!("lookup={hash}"));
+    let reply = chat.submit(&format!("lookup={hash}&lookup_ticket={ticket}"));
     assert!(reply.contains("已确认 3 次 · 执行日志读取失败"), "{reply}");
     assert!(!reply.contains("执行成功"), "{reply}");
 }
@@ -597,8 +597,8 @@ fn neox_receipt_does_not_confuse_absence_or_a_different_transaction_with_success
         .ask(&format!("余额 0x{:040x}", 1))
         .contains("1.000000000000000001 GAS"));
     let check = |id: u8| {
-        chat.ask("交易回执");
-        chat.submit(&format!("lookup=0x{id:064x}"))
+        let ticket = chat.receipt_ticket();
+        chat.submit(&format!("lookup=0x{id:064x}&lookup_ticket={ticket}"))
     };
     assert!(check(0).contains("暂无交易回执"));
     assert!(check(2).contains("回执与请求的交易不匹配"));

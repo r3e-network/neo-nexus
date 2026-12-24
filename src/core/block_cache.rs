@@ -238,7 +238,10 @@ fn tip_at(db: &Connection, magic: u32, limit: u32) -> Result<Option<Tip>> {
 }
 
 pub(crate) fn status(repo: &Repository, node: &NodeConfig) -> Result<Option<Tip>> {
-    let magic = network(repo, node)?;
+    status_for(repo, node, network(repo, node)?)
+}
+
+fn status_for(repo: &Repository, node: &NodeConfig, magic: u32) -> Result<Option<Tip>> {
     if !path(repo)?.try_exists()? {
         return Ok(None);
     }

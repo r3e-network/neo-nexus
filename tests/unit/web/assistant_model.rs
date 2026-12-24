@@ -20,9 +20,20 @@ fn loopback_model_returns_only_an_intent_and_receives_limited_diagnostics() -> R
                 2 => r#"{"action":"restart","confirm":true}"#,
                 3 => r#"{"action":"shell","value":"unknown action"}"#,
                 4 => r#"{"action":"stop","node":"not-selected"}"#,
+                5 => r#"{"action":"set_identity_witness","value":"host=fixture-node"}"#,
+                7 => r#"{"action":"help","value":""}"#,
                 _ => "Insufficient samples",
             };
-            async move { Json(json!({"choices":[{"message":{"content":content}}]})) }
+            let mut headers = axum::http::HeaderMap::new();
+            if calls.len() == 7 {
+                headers.insert("content-range", "bytes 0-40/41".parse().unwrap());
+            }
+            async move {
+                (
+                    headers,
+                    Json(json!({"choices":[{"message":{"content":content}}]})),
+                )
+            }
         }),
     );
     let port = runtime.block_on(async {
@@ -42,16 +53,35 @@ fn loopback_model_returns_only_an_intent_and_receives_limited_diagnostics() -> R
     for _ in 0..3 {
         assert!(local.interpret("unrecognized").is_err());
     }
-    let report = json!({"node_id":"private-fixture","health":{"state":"Stalled","reason":"private-fixture"},"progress":{"height":102},"raw_log":"private-fixture","signer":"private-fixture",
+    for prompt in [
+        "请帮我检查连接到 10.0.0.7 的情况",
+        "check host=fixture-node",
+        "check peer: fixture-node:1234",
+        "请检查 host=fixture-node，当前高度是多少",
+    ] {
+        let result = local.interpret(prompt);
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            4,
+            "location left the interpreter"
+        );
+        assert!(result.err().unwrap().to_string().contains("地址"));
+    }
+    let unsafe_reply = local.interpret("check my selected witness");
+    assert!(unsafe_reply.err().unwrap().to_string().contains("地址"));
+    let report = json!({"node_id":"private-fixture","health":{"state":"Stalled","reason":"private-fixture"},"progress":{"height":102,"sample_age_seconds":7,"network_identity":"prior_match"},"logs":{"detail":"private-fixture.internal:2200 token=fixture-secret"},"raw_log":"private-fixture","signer":"private-fixture",
         "route_differences":{"unresolved":2,"route":"private-fixture","latest_age_seconds":15,"field":"private-fixture"},
         "audit":{"sampled_pairs":3,"pairs_with_disputes":1,"peer_id":"private-fixture","pairs_with_gaps":"private-fixture"}});
     assert_eq!(local.explain(&report)?, "Insufficient samples");
     let requests = calls.lock().unwrap();
-    let last = &requests[4];
+    let last = &requests[5];
     assert_eq!(last["model"], "fixture");
     let evidence = last["messages"][1]["content"].as_str().unwrap();
     assert!(evidence.contains("102") && evidence.contains("Stalled"));
     let evidence_json: Value = serde_json::from_str(evidence)?;
+    assert!(!evidence.contains("fixture-secret"));
+    assert_eq!(evidence_json["sample_age"], 7);
+    assert_eq!(evidence_json["progress"]["network_identity"], "prior_match");
     assert_eq!(evidence_json["audit"]["pairs_with_disputes"], 1);
     assert_eq!(
         evidence_json["route_differences"],
@@ -60,6 +90,8 @@ fn loopback_model_returns_only_an_intent_and_receives_limited_diagnostics() -> R
     assert_eq!(evidence_json["audit"]["sampled_pairs"], 3);
     assert!(evidence_json["audit"]["pairs_with_gaps"].is_null());
     assert!(!evidence.contains("private-fixture"));
+    drop(requests);
+    assert!(local.interpret("check my selected node").is_err());
     Ok(())
 }
 

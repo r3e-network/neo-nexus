@@ -13,10 +13,69 @@ use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::time::Duration;
 
+/// Bind a named read to its actual primary, even when started in the workspace.
+pub(super) fn named_route(
+    state: &WebState,
+    selected: Option<&NodeConfig>,
+    intent: &Intent,
+    active: &dyn Fn() -> bool,
+) -> Result<(super::Target, String)> {
+    use chain_comparison::{RouteRequest, RouteView};
+
+    let repo = state.engine_state().repository;
+    let value = intent.value.trim();
+    let (name, args) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
+    let args = args.trim();
+    let view = match intent.action {
+        RouteBalance => {
+            ensure!(
+                !name.is_empty() && args.split_whitespace().count() <= 1,
+                "用法为「路由余额 路由名 [地址]」。"
+            );
+            Some(RouteView::Balance(args))
+        }
+        RouteGovernance => {
+            ensure!(
+                !name.is_empty() && args.is_empty(),
+                "用法为「路由治理 路由名」。"
+            );
+            Some(RouteView::Governance)
+        }
+        RouteQuery => {
+            ensure!(
+                !name.is_empty() && !args.is_empty(),
+                "用法为「路由查询 路由名 方法 [参数数组]」。"
+            );
+            None
+        }
+        _ => anyhow::bail!("需要只读路由查询。"),
+    };
+    let source = repo.bound_route(name, selected)?;
+    let mut target = super::Target::receipt(&source.primary);
+    target.receipt_mark = Some(source.mark);
+    target.witness = source
+        .witness
+        .as_ref()
+        .map(|node| (node.id.clone(), node.into()));
+    let request = RouteRequest::session(active);
+    let reply = if let Some(view) = view {
+        source.view(&repo, view, request)?["summary"]
+            .as_str()
+            .context("缺少查询摘要。")?
+            .to_owned()
+    } else {
+        let (method, params) = args.split_once(' ').unwrap_or((args, "[]"));
+        let params = serde_json::from_str(params).context("RPC 参数应为 JSON 数组。")?;
+        serde_json::to_string_pretty(&source.query(&repo, method, params, request)?)?
+    };
+    Ok((target, reply))
+}
+
 pub(super) fn read(
     state: &WebState,
     selected: Option<&NodeConfig>,
     intent: &Intent,
+    active: &dyn Fn() -> bool,
 ) -> Result<Option<String>> {
     let ws = &state.workspace;
     let repo = state.engine_state().repository;
@@ -28,57 +87,43 @@ pub(super) fn read(
         DiagnoseFs => crate::neofs::diagnose(&state.engine_state(), value)?,
         Help => HELP.into(),
         Labs | ConsensusOverview => {
-            let groups = repo.lab_groups()?;
-            let roles = ws.list_node_roles()?;
-            let nodes = ws
-                .list_nodes()?
-                .into_iter()
-                .filter(|n| groups.contains_key(&n.id))
-                .collect::<Vec<_>>();
-            if nodes.is_empty() {
+            use crate::core::consensus::quorum;
+            let nodes = ws.list_nodes()?;
+            let now = crate::web::time::now_unix();
+            let mut readings = std::collections::BTreeMap::new();
+            let reports = quorum::display_overview(
+                &repo,
+                &nodes,
+                now,
+                (intent.action == Labs).then_some(&mut readings),
+            )?;
+            if reports.is_empty() {
                 return Ok(Some(
                     "尚无托管私链。可输入「创建私链 1」「创建私链 4」或「创建私链 7」。".into(),
                 ));
             }
-            let now = crate::web::time::now_unix();
-            let reports = crate::core::consensus::quorum::overview(&repo, &nodes, now)?;
             if intent.action == ConsensusOverview {
                 let mut lines = reports.values().map(|r| r.details()).collect::<Vec<_>>();
                 lines.push("仅统计托管私链的验证人。进程余量为运行数减门槛，高度按相差至多一块的最大分组统计。两者都不能证明签名或出块正常。选中成员后可用「共识签名 8」核验区块。".into());
-                return Ok(Some(lines.join("\n\n")));
+                return Ok(Some(crate::redaction::hide_model_locations(&lines.join("\n\n"))));
             }
-            let histories = repo.fleet_sample_histories(&nodes, 1)?;
+            let roles = ws.list_node_roles()?;
             let mut batches = std::collections::BTreeMap::<u32, Vec<String>>::new();
             for node in &nodes {
+                let Some(member) = readings.get(&node.id) else { continue; };
+                let metrics = match &member.reading {
+                    Err(reason) => format!("无当前采样 · {reason}"),
+                    Ok(sample) => {
+                        let peers = sample.peers.map_or_else(|| "未知".into(), |n| n.to_string());
+                        let kind = if reports[&member.magic].monitor_enabled { "采样高度" } else { "监控已关闭 · 历史采样高度" };
+                        format!("{kind} {} · 连接 {peers} · {} 秒前", sample.height, now - sample.sampled_at_unix)
+                    }
+                };
                 let role = roles.get(&node.id).map_or("unknown", |r| r.slug());
-                let sample = histories
-                    .get(&node.id)
-                    .and_then(|rows| rows.first())
-                    .filter(|s| {
-                        node.status.is_running()
-                            && s.endpoint == crate::rpc_health::node_rpc_endpoint(node)
-                    });
-                let metrics = sample.map_or_else(
-                    || "无当前采样".into(),
-                    |s| {
-                        let height = s
-                            .block_height
-                            .value()
-                            .and_then(|n| n.checked_sub(1))
-                            .map_or_else(|| "未知".into(), |n| n.to_string());
-                        let peers = s
-                            .peers_connected
-                            .value()
-                            .map_or_else(|| "未知".into(), u32::to_string);
-                        format!(
-                            "采样高度 {height} · 连接 {peers} · {} 秒前",
-                            now.saturating_sub(s.sampled_at_unix)
-                        )
-                    },
-                );
-                batches.entry(groups[&node.id]).or_default().push(format!(
-                    "{} · {role} · {} · {} · RPC {} · {metrics}",
-                    node.name, node.runtime_version, node.status, node.rpc_port
+                let rpc = if node.rpc_port == 0 { "未启用" } else { "已启用" };
+                batches.entry(member.magic).or_default().push(format!(
+                    "{} · {role} · {} · {} · RPC {rpc} · {metrics}",
+                    node.name, node.runtime_version, node.status
                 ));
             }
             let mut rows = batches
@@ -98,12 +143,18 @@ pub(super) fn read(
                 "选择该组任一成员后，可用「启动私链」「停止私链」或「添加私链副本 安装包ID」。"
                     .into(),
             );
-            rows.join("\n\n")
+            crate::redaction::hide_model_locations(&rows.join("\n\n"))
         }
         Fleet => {
             let roles = ws.list_node_roles()?;
             let labs = repo.lab_groups()?;
-            let health = ws.list_node_health()?;
+            // This compact list has no sample window or process boundaries.
+            // Keep assessments explicitly historical instead of inferring current health.
+            let now = crate::web::time::now_unix();
+            let health = repo.with_health_snapshot(|view| view.display_health(None))?.into_iter()
+                .filter(|h| h.since_unix <= h.evaluated_at_unix && h.evaluated_at_unix <= now)
+                .map(|h| (h.node_id, h.state))
+                .collect::<std::collections::HashMap<_, _>>();
             let rows = ws
                 .list_nodes()?
                 .iter()
@@ -112,12 +163,13 @@ pub(super) fn read(
                     let chain = labs
                         .get(&n.id)
                         .map_or_else(|| n.network.to_string(), |magic| format!("private {magic}"));
-                    let seen = health
-                        .iter()
-                        .find(|h| h.node_id == n.id)
-                        .map_or("未采样", |h| h.state.label());
+                    let (prefix, seen) = health.get(&n.id)
+                        .filter(|&&state| {
+                            n.status.is_running() || state != crate::observe::HealthState::Healthy
+                        })
+                        .map_or(("", "暂无有效评估"), |state| ("历史评估 ", state.label()));
                     format!(
-                        "{} · {chain} · {} {} · {duty} · {} · {seen}",
+                        "{} · {chain} · {} {} · {duty} · {} · {prefix}{seen}",
                         n.name, n.node_type, n.runtime_version, n.status
                     )
                 })
@@ -125,12 +177,12 @@ pub(super) fn read(
             if rows.is_empty() {
                 "工作区尚无节点。请先安装运行版本并创建节点或私链。".into()
             } else {
-                rows.join("\n")
+                crate::redaction::hide_model_locations(&rows.join("\n"))
             }
         }
         Diagnose => {
             let n = node()?;
-            let mut v = crate::web::api::diagnosis::diagnose(state, n)?;
+            let mut v = crate::web::api::diagnosis::diagnose(state, n, active)?;
             let records = repo.chain_progress(Some(&n.id))?;
             let now = crate::web::time::now_unix();
             let disputes = records.iter().filter(|r| r.disputed.is_some()).count();
@@ -291,21 +343,19 @@ pub(super) fn read(
                 "请选择 1 至 {max_lines} 行日志。"
             );
             let path = crate::supervisor::log_path_for(state.workspace_child_dir("logs"), n);
-            let snapshot = crate::logs::LogReader::snapshot(path, 65536)
-                .map_err(|error| anyhow::anyhow!("无法读取日志：{error}"))?;
+            let snapshot = crate::logs::LogReader::redacted_snapshot(path, 65536)
+                .map_err(|_| anyhow::anyhow!("无法读取日志，请检查日志目录和读取权限。"))?;
             if !snapshot.exists {
                 return Ok(Some("该节点还没有日志文件，无法检索日志。".to_string()));
             }
             if snapshot.holds_no_complete_line() {
                 return Ok(Some("最近 64 KiB 窗口内没有完整行：日志最后一行超过窗口大小，无法检索匹配；请在日志页查看或等该行写完后再试。".to_string()));
             }
-            let safe = crate::redaction::redact_multiline(&snapshot.lines.join("\n"));
             if snapshot.lines.is_empty() {
                 return Ok(Some("日志文件为空，没有可检索的行。".to_string()));
             }
             let query = filter.trim().to_lowercase();
-            let mut lines = safe
-                .lines()
+            let mut lines = snapshot.lines.iter().map(String::as_str)
                 .rev()
                 .filter(|s| query.is_empty() || s.to_lowercase().contains(&query))
                 .take(count)
@@ -319,7 +369,7 @@ pub(super) fn read(
             format!(
                 "{window}最近 64 KiB 内匹配 {} 行，已脱敏\n{}",
                 lines.len(),
-                lines.join("\n")
+                crate::redaction::hide_model_locations(&lines.join("\n"))
             )
         }
         Plugins => {
@@ -383,7 +433,6 @@ pub(super) fn read(
             rows.push("委员会成员由链上选举决定。NeoFS 存储节点需独立客户端，Oracle 访问 NeoFS 不代表提供存储服务。".into());
             rows.join("\n")
         }
-        Balance => super::accounts::balance(state, node()?, value)?,
         Signers => {
             let registry = state.custody().registry();
             let current = selected
@@ -491,32 +540,6 @@ pub(super) fn read(
                     serde_json::to_string_pretty(&reports)?
                 )
             }
-        }
-        RouteBalance | RouteGovernance=>{
-            use chain_comparison::{protected_view,RouteView};
-            let args=value.split_whitespace().collect::<Vec<_>>();
-            let view=if intent.action==RouteBalance{
-                ensure!(matches!(args.len(),1|2),"用法为「路由余额 路由名 [地址]」。");
-                RouteView::Balance(args.get(1).copied().unwrap_or_default())
-            }else{
-                ensure!(args.len()==1,"用法为「路由治理 路由名」。");
-                RouteView::Governance
-            };
-            protected_view(&repo,args[0],view)?["summary"].as_str().context("缺少查询摘要。")?.to_owned()
-        }
-        RouteQuery => {
-            let (name, args) = value
-                .split_once(' ')
-                .context("用法为「路由查询 路由名 方法 [参数数组]」。")?;
-            let args = args.trim();
-            let (method, params) = args.split_once(' ').unwrap_or((args, "[]"));
-            let answer = chain_comparison::routed_read(
-                &repo,
-                name,
-                method,
-                serde_json::from_str(params).context("RPC 参数应为 JSON 数组。")?,
-            )?;
-            serde_json::to_string_pretty(&answer)?
         }
         PlanVerifiedReplica => {
             crate::core::block_cache::replica::Replica::parse(&repo, node()?, value)?.summary()
@@ -696,8 +719,9 @@ pub(super) fn read(
             .as_str()
             .unwrap_or_default()
             .to_owned(),
-        Identity => identity_summary(crate::web::api::diagnosis::inspect_identity(state, node()?)?)?,
+        Identity => identity_summary(crate::web::api::diagnosis::inspect_identity(state, node()?, chain_comparison::RouteRequest::session(active))?)?,
         Events => {
+            use crate::web::pages::events::journal_text;
             let limit = if value.trim().is_empty() {
                 20
             } else {
@@ -719,8 +743,8 @@ pub(super) fn read(
                         e.id,
                         e.severity.label(),
                         e.kind.label(),
-                        e.node_name.as_deref().unwrap_or("workspace"),
-                        e.message
+                        journal_text(e.node_name.as_deref().unwrap_or("workspace")),
+                        journal_text(&e.message)
                     )
                 })
                 .collect::<Vec<_>>();
@@ -743,14 +767,15 @@ pub(super) fn read(
             } else {
                 (from, Some(second.parse().context(usage)?))
             };
-            let report = chain_comparison::audit(
-                &repo.lab_groups()?,
-                &repo.list_nodes()?,
-                node()?,
-                &repo.node_by_name_or_id(&peer)?,
-                chain_comparison::Window::selection(from,through,offset,intent.action==TraceExecution)?,
-                Duration::from_secs(12),
-            )?;
+            let window = chain_comparison::Window::selection(from,through,offset,intent.action==TraceExecution)?;
+            let report = chain_comparison::InteractivePair {
+                repo: &repo,
+                labs: &repo.lab_groups()?,
+                nodes: &repo.list_nodes()?,
+                left: node()?,
+                right: &repo.node_by_name_or_id(&peer)?,
+                request: chain_comparison::RouteRequest::session(active),
+            }.audit(window)?;
             format!(
                 "{}\n{}",
                 report.summary(),
@@ -759,20 +784,21 @@ pub(super) fn read(
         }
         Compare => {
             let other = repo.node_by_name_or_id(value)?;
-            let report = chain_comparison::compare(
-                &repo.lab_groups()?,
-                node()?,
-                &other,
-                None,
-                Duration::from_secs(12),
-            )?;
+            let report = chain_comparison::InteractivePair {
+                repo: &repo,
+                labs: &repo.lab_groups()?,
+                nodes: &[],
+                left: node()?,
+                right: &other,
+                request: chain_comparison::RouteRequest::session(active),
+            }.compare(None)?;
             format!(
                 "{}\n{}",
                 report.summary(),
                 serde_json::to_string_pretty(&report)?
             )
         }
-        Governance => crate::core::identity::governance(&repo, node()?)?,
+        Governance => crate::core::identity::governance(&repo, node()?, active)?,
         Rpc | Height | Committee => {
             let n = node()?;
             ensure!(
@@ -785,32 +811,39 @@ pub(super) fn read(
                 Committee => ("getcommittee", "[]"),
                 _ => value.split_once(' ').unwrap_or((value, "[]")),
             };
-            let mut result = crate::chain_state::call_read_only_rpc(
-                &crate::rpc_health::node_rpc_endpoint(n),
-                n.node_type.family(),
-                method,
-                serde_json::from_str(params).context("RPC 参数应为 JSON 数组。")?,
+            use crate::core::node_chain::{ChainQueryError, ConsoleReply, TelemetryProbe};
+            let endpoint = crate::rpc_health::node_rpc_endpoint(n);
+            let current = chain_comparison::RouteRequest::session(active).guarding(repo.node_verifier(n)?);
+            let probe = TelemetryProbe::new(&endpoint, n.node_type.family(), &current);
+            let failure = |err| match err {
+                ChainQueryError::RateLimited { .. } => anyhow::anyhow!("RPC 已限流，请稍后重试。"),
+                ChainQueryError::Unreachable(_) => anyhow::anyhow!("无法连接节点，请检查 RPC 状态。"),
+                ChainQueryError::Unexpected(_) => anyhow::anyhow!("没有可用的 RPC 回复，请检查只读方法和参数。"),
+            };
+            let response = probe.console(
+                method, serde_json::from_str(params).context("RPC 参数应为 JSON 数组。")?,
                 Duration::from_secs(5),
-            )
-            .map_err(|e| anyhow::anyhow!("{}", e.message()))?;
+            );
+            ensure!(current(), "目标节点或会话已变化，请重新查询。");
+            let mut result = response.map_err(failure)?;
             if intent.action == Committee {
                 result = json!(crate::chain_state::public_key_list(&result, "getcommittee")
-                    .map_err(|e| anyhow::anyhow!("{}", e.message()))?);
+                    .map_err(failure)?);
             }
             if intent.action == Height {
                 let height = if n.node_type.family() == ChainFamily::NeoX {
-                    result
-                        .as_str()
-                        .and_then(|v| v.strip_prefix("0x"))
-                        .and_then(|s| u64::from_str_radix(s, 16).ok())
+                    crate::observe::neox::hex_quantity(&result)
                 } else {
-                    result.as_u64().and_then(|n| n.checked_sub(1))
+                    let count = crate::observe::neo_n3::block_count(&result);
+                    if crate::observe::neo_n3::saturated_count(n.node_type, count.as_ref()) {
+                        return Ok(Some("neo-rs 的区块计数已饱和，无法确定最新区块索引。请按区块哈希核对链头。".into()));
+                    }
+                    crate::web::node_diagnosis::block_index_from_count(n, count.as_ref())
                 }
                 .context("无法判断当前区块高度。")?;
-                format!("{} · 最新区块高度 {height}", n.name)
+                format!("{} · 最新区块高度 {height}（本地读数，未核验网络）", n.name)
             } else {
-                crate::redaction::redact_rpc_result(&mut result);
-                serde_json::to_string_pretty(&result)?
+                ConsoleReply::render_chat(method, result, super::ANSWER_CHARS).map_err(failure)?
             }
         }
         _ => return Ok(None),

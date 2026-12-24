@@ -5,13 +5,18 @@ use serde_json::{json, Value};
 
 use crate::{
     core::{
+        chain_comparison::RouteRequest,
         node::NodeConfig,
+        node_health::{prior_identity, SampleNetwork, CHAIN_VIEW_WINDOW},
         runtime::{log_path_for, LogReader},
     },
     observe::NextStep,
     roles::NodeRole,
     types::ChainFamily,
-    web::WebState,
+    web::{
+        node_diagnosis::{block_index, count_notice, expected_magic, reading},
+        WebState,
+    },
 };
 
 /// One thing worth doing next, and what can do it.
@@ -45,22 +50,83 @@ impl NextAction {
     }
 }
 
-pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
+pub(crate) fn diagnose(
+    state: &WebState,
+    node: &NodeConfig,
+    active: &dyn Fn() -> bool,
+) -> Result<Value> {
+    let report = diagnose_evidence(state, node, RouteRequest::session(active))?;
+    // Do not bind a slow diagnostic to a replacement process or network.
+    anyhow::ensure!(
+        state.workspace.node_by_id(&node.id)?.as_ref() == Some(node),
+        "The selected node changed during diagnosis. Select it again."
+    );
+    Ok(report)
+}
+
+/// MCP validates the target and agent grant together after rendering.
+pub(super) fn diagnose_evidence(
+    state: &WebState,
+    node: &NodeConfig,
+    request: RouteRequest<'_>,
+) -> Result<Value> {
     let role = state.workspace.load_node_role(&node.id)?;
     let signer = state.workspace.load_node_signer_key(&node.id)?;
-    let health = state
-        .workspace
-        .list_node_health()?
-        .into_iter()
-        .find(|h| h.node_id == node.id);
-    let history = state.workspace.node_sample_history(&node.id, 12)?;
-    let endpoint = crate::rpc_health::node_rpc_endpoint(node);
-    let mut samples = history.iter().filter(|s| s.endpoint == endpoint);
-    let newest = samples.next();
-    let first = samples.next_back();
-    let height = newest.and_then(|s| s.block_height.value()?.checked_sub(1));
-    let previous = first.and_then(|s| s.block_height.value()?.checked_sub(1));
+    let (health, history, policy, boundary, lab_magic) = state
+        .engine_state()
+        .repository
+        .with_health_snapshot(|view| {
+            let health = view.load_node_health(&node.id)?;
+            let history = view.recent_node_samples(&node.id, CHAIN_VIEW_WINDOW)?;
+            let policy = view.monitor().ok();
+            let since = history
+                .last()
+                .map_or_else(crate::web::time::now_unix, |s| s.sampled_at_unix);
+            let boundary = view
+                .process_boundaries(Some(&node.id), since)?
+                .get(&node.id)
+                .copied();
+            let lab_magic = if node.node_type.family() == ChainFamily::NeoN3 {
+                view.lab_magic(node)?
+            } else {
+                None
+            };
+            Ok((health, history, policy, boundary, lab_magic))
+        })?;
     let now = crate::web::time::now_unix();
+    let observation = |offset: usize| {
+        let rows = &history[offset..];
+        reading(
+            node,
+            rows.first(),
+            policy,
+            health.as_ref(),
+            boundary,
+            SampleNetwork {
+                lab_magic,
+                prior: prior_identity(rows),
+            },
+            now,
+        )
+    };
+    let current = observation(0);
+    let reading = current.as_ref().ok();
+    let identity = reading.map_or("unavailable", |row| row.identity(node));
+    let current_health = health
+        .as_ref()
+        .filter(|h| reading.is_some_and(|row| row.covers_verdict(node, h, now)));
+    let height = current
+        .as_ref()
+        .ok()
+        .and_then(|row| block_index(node, row.sample));
+    // A failed or changed endpoint breaks continuity. Compare adjacent
+    // successful rounds only, even if an older round used the same URL.
+    let previous = current.as_ref().ok().and_then(|row| {
+        height?;
+        let earlier = observation(1).ok()?;
+        (earlier.sample.sampled_at_unix < row.sample.sampled_at_unix).then_some(())?;
+        block_index(node, earlier.sample)
+    });
     // Two producers below take a plain list of sentences. They keep their own
     // sink rather than learning this type for a field only this consumer reads.
     let mut prose: Vec<String> = Vec::new();
@@ -119,15 +185,25 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
                 "本机 RPC 已关闭，请结合本机日志核对同步进度。",
             ));
         }
-    } else if let Some(row) = &health {
-        if row.state.needs_attention() {
-            let step = match &row.next {
-                NextStep::Here { label, .. } => label,
-                NextStep::External { text } => text,
-            };
-            actions.push(NextAction::operator(step.clone()));
-        }
-    } else {
+    } else if let Err(reason) = &current {
+        actions.push(NextAction::operator(reason));
+    } else if let Some(notice) = reading.and_then(|r| count_notice(node, r.sample)) {
+        actions.push(NextAction::operator(notice));
+    } else if height.is_none() {
+        actions.push(NextAction::operator(
+            "Wait for a valid RPC block count before diagnosing progress.",
+        ));
+    } else if let Some(row) = current_health.filter(|h| h.state.needs_attention()) {
+        let step = match &row.next {
+            NextStep::Here { label, .. } => label,
+            NextStep::External { text } => text,
+        };
+        actions.push(NextAction::operator(step.clone()));
+    } else if let Some((hint, _)) = reading.and_then(|row| {
+        row.rollback_check(node, &history[1..], policy, health.as_ref(), boundary, now)
+    }) {
+        actions.push(NextAction::operator(hint));
+    } else if current_health.is_none() {
         actions.push(NextAction::operator(
             "Collect a fresh RPC sample before diagnosing progress.",
         ));
@@ -208,34 +284,26 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
     } else {
         Value::Null
     };
-    // The gate affects every node on this network. Keep other node IDs
-    // and raw observations out of the node-scoped diagnostic.
-    // Null below means "no conflict". A read that failed has not established
-    // that, so the response says whether the check ran at all: a model told
-    // "no conflict" will not consult get_block_cache_review, and the
-    // difference between "checked, clean" and "could not check" is exactly
-    // the one it would act on.
+    // The N3 cache gate affects every node on the network. An unchecked
+    // conflict is distinct from a clean result. Neo X has no such cache.
     let mut cache_conflict = Value::Null;
     let mut cache_conflict_checked = false;
-    match crate::core::block_cache::network(&state.engine_state().repository, node) {
-        Ok(magic) => {
-            cache_conflict_checked = true;
-            if let Some(pin) = state.engine_state().repository.cache_conflict(magic)? {
-                actions.push(NextAction::operator(pin.summary()));
-                cache_conflict =
-                    json!({"height":pin.height,"problem":pin.problem(),"live_pair_agrees":true});
-            }
-        }
-        Err(error) => actions.push(NextAction::operator(format!(
-            "The block cache for this network could not be read ({error}), so a cache conflict could not be ruled out. Use get_block_cache_review."
-        ))),
-    }
     let cache_backfill = if node.node_type.family() == ChainFamily::NeoN3 {
-        crate::core::block_cache::backfill::diagnostic(
-            &state.engine_state().repository,
-            node,
-            &mut prose,
-        )?
+        let repo = state.engine_state().repository;
+        match expected_magic(node,lab_magic) {
+            Some(magic) => {
+                cache_conflict_checked = true;
+                if let Some(pin) = repo.cache_conflict(magic)? {
+                    actions.push(NextAction::operator(pin.summary()));
+                    cache_conflict =
+                        json!({"height":pin.height,"problem":pin.problem(),"live_pair_agrees":true});
+                }
+            }
+            None => actions.push(NextAction::operator(
+                "This private node has no registered lab network. A block cache conflict could not be ruled out. Use get_block_cache_review.",
+            )),
+        }
+        crate::core::block_cache::backfill::diagnostic(&repo, node, &mut prose)?
     } else {
         Value::Null
     };
@@ -268,8 +336,9 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
         // A reader that is down and a node that genuinely has no membership
         // data are indistinguishable in the fields below. The next action
         // already says membership is unknown; this says whether the read ran.
-        let (evidence, identity_inspection_checked) = match inspect_identity(state, node) {
+        let (evidence, identity_inspection_checked) = match inspect_identity(state, node, request) {
             Ok(evidence) => (evidence, true),
+            Err(err) if err.is::<crate::core::identity::Changed>() => return Err(err),
             Err(_) => (Value::Null, false),
         };
         let elected = evidence["validators"]["includes_bound_key"].as_bool();
@@ -288,17 +357,24 @@ pub(crate) fn diagnose(state: &WebState, node: &NodeConfig) -> Result<Value> {
     // here can tell which tool, if any, answers them.
     actions.extend(prose.into_iter().map(NextAction::operator));
 
-    Ok(json!({
+    let mut report = json!({
         "alert_delivery":alert_delivery,"runtime_change":binding,"node_id":node.id, "status":node.status.label(),"role":role.map(|r|r.slug()),
         "cache_conflict":cache_conflict,"cache_conflict_checked":cache_conflict_checked,"cache_backfill":cache_backfill,"signer_bound":bound,"signer_backend_loaded":signer_backend_loaded,"signer_backend_ready":signer_backend_ready,"consensus":consensus,"identity_monitor":identity_monitor,
-        "health":health.map(|h|json!({"state":h.state.label(),"age_seconds":h.evaluated_seconds_ago(now),
-            "reason":crate::redaction::redact_sensitive_text(&h.reason),"suspected_cause":h.cause})),
+        "health":health.as_ref().map(|h|json!({
+            "current":current_health.is_some(),"state":current_health.map(|row|row.state.label()),
+            "age_seconds":now.checked_sub(h.evaluated_at_unix),
+            "reason":current_health.map(|row|&row.reason),"suspected_cause":current_health.and_then(|row|row.cause.as_ref())
+        })),
         "progress":{"height":height,"earlier_height":previous,
-            "sample_age_seconds":newest.map(|s|now.saturating_sub(s.sampled_at_unix)),
-            "peers":newest.and_then(|s|s.peers_connected.value())},
+            "configured_network":node.network.to_string(),"network_identity":identity,
+            "prior_identity_age_seconds":reading.and_then(|row|row.earlier_match_age),
+            "sample_age_seconds":reading.map(|row|row.age),
+            "peers":reading.and_then(|row|row.sample.peers_connected.value())},
         "logs":log,"recommended_checks":actions,
         "recommended_checks_note":"Each entry names the MCP tool that answers it. A null tool means no tool can do it and an operator has to, in the console."
-    }))
+    });
+    crate::redaction::redact_model_evidence(&mut report);
+    Ok(report)
 }
 
 pub(crate) fn consensus_witnesses(
@@ -319,8 +395,12 @@ pub(crate) fn consensus_witnesses(
         })
 }
 
-pub(crate) fn inspect_identity(state: &WebState, node: &NodeConfig) -> Result<Value> {
+pub(crate) fn inspect_identity(
+    state: &WebState,
+    node: &NodeConfig,
+    request: RouteRequest<'_>,
+) -> Result<Value> {
     let engine = state.engine_state();
     let signer_registry = engine.signer_registry();
-    crate::core::identity::inspect(&engine.repository, &signer_registry, node)
+    crate::core::identity::inspect_while(&engine.repository, &signer_registry, node, request)
 }

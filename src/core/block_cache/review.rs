@@ -260,10 +260,41 @@ fn schedule(
     Ok((heights, next))
 }
 
+fn scheduled_tip(repo: &Repository, node: &NodeConfig) -> Result<Option<Tip>> {
+    if node.network != Network::Private || node.node_type.family() != ChainFamily::NeoN3 {
+        return status(repo, node);
+    }
+    // An unmanaged private node has no checkpoint namespace. A broken
+    // registration is still a failed review, not an absent one.
+    let Some(magic) = repo.with_health_snapshot(|reader| reader.lab_magic(node))? else {
+        return Ok(None);
+    };
+    status_for(repo, node, magic)
+}
+
+pub(crate) fn scheduled(repo: &Repository, node: &NodeConfig) -> Result<Option<(Review, bool)>> {
+    let Some(cache) = scheduled_tip(repo, node)? else {
+        return Ok(None);
+    };
+    let previous = repo.cache_review(&node.id, cache.magic)?;
+    review_tip(repo, node, cache, previous, false).map(Some)
+}
+
 pub(crate) fn run(repo: &Repository, node: &NodeConfig, manual: bool) -> Result<(Review, bool)> {
     let magic = network(repo, node)?;
     let previous = repo.cache_review(&node.id, magic)?;
-    let cache = status(repo, node)?.context("当前网络没有缓存。")?;
+    let cache = status_for(repo, node, magic)?.context("当前网络没有缓存。")?;
+    review_tip(repo, node, cache, previous, manual)
+}
+
+fn review_tip(
+    repo: &Repository,
+    node: &NodeConfig,
+    cache: Tip,
+    previous: Option<Review>,
+    manual: bool,
+) -> Result<(Review, bool)> {
+    let magic = cache.magic;
     let (_, height, genesis) = chain_identity(node, Some(magic))?;
     let live_height = u32::try_from(height)?;
     let db = reader(repo)?;

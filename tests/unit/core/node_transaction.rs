@@ -32,6 +32,70 @@ fn amount_conversion_preserves_atomic_units_and_rejects_rounding() {
     assert!(Asset::Neo.parse_amount("1.0").is_err());
 }
 
+#[test]
+fn native_balances_require_two_error_free_unsigned_integer_replies() {
+    let account = "0x3385d9a741308f0694913f116a574e7fd4dd6d91";
+    let calls = std::cell::Cell::new(0usize);
+    let read = |neo: &Value, gas: &Value| {
+        calls.set(0);
+        accounts::n3_balances(account, |params| {
+            let i = calls.get();
+            calls.set(i + 1);
+            let asset = if i == 0 { Asset::Neo } else { Asset::Gas };
+            assert_eq!(
+                params,
+                json!([asset.contract(), "balanceOf", [{"type":"Hash160","value":account}]])
+            );
+            Ok([neo, gas][i].clone())
+        })
+    };
+    let reply = |value: &str| json!({"state":"HALT", "stack":[{"type":"Integer", "value":value}]});
+    let mut valid = reply("00017");
+    valid["error"] = Value::Null;
+    valid["stack"][0]["error"] = Value::Null;
+    assert_eq!(
+        read(&valid, &reply("9223372036854775807")).unwrap(),
+        ("17".to_owned(), "92233720368.54775807".to_owned())
+    );
+    assert_eq!(calls.get(), 2);
+    assert_eq!(
+        read(&reply("0"), &reply("0")).unwrap(),
+        ("0".to_owned(), "0".to_owned())
+    );
+
+    let reject = |bad: Value| {
+        assert!(read(&bad, &valid).is_err());
+        assert_eq!(calls.get(), 1);
+        assert!(read(&valid, &bad).is_err());
+        assert_eq!(calls.get(), 2);
+    };
+    for text in [
+        "",
+        "+17",
+        "-0",
+        "-1",
+        " 1",
+        "１",
+        "1z",
+        "1_",
+        "1e3",
+        "9223372036854775808",
+    ] {
+        reject(reply(text));
+    }
+    let mut numeric = reply("17");
+    numeric["stack"][0]["value"] = json!(17);
+    reject(numeric);
+    for error in [json!({"message":"fixture"}), json!(false), json!(0)] {
+        let mut bad = reply("17");
+        bad["error"] = error.clone();
+        reject(bad);
+        let mut bad = reply("17");
+        bad["stack"][0]["error"] = error;
+        reject(bad);
+    }
+}
+
 fn intent(action: Value) -> Value {
     json!({"sender": SENDER, "nonce": 42, "valid_until_block": 100,
         "network_fee": 1500000, "system_fee": 2000000, "action": action})

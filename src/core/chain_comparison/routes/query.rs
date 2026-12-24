@@ -33,22 +33,103 @@ pub(crate) struct Answer {
     pub result: Value,
 }
 
+/// A session can end without a database commit. MCP also has a grant
+/// stored in the same workspace as the route.
+#[derive(Clone, Copy)]
+pub(crate) struct RouteRequest<'a> {
+    pub active: &'a dyn Fn() -> bool,
+    pub authorized: &'a dyn Fn() -> bool,
+}
+
+impl<'a> RouteRequest<'a> {
+    pub(crate) fn session(active: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            active,
+            authorized: active,
+        }
+    }
+}
+
+/// A live issuer and the original route members must still agree before
+/// each interactive read, including retries and the final publication.
+/// CLI and unattended callers retain their own pacing and checks.
+fn route_scope<'a>(
+    repo: &Repository,
+    route: &'a ReadRoute,
+    members: &'a [&'a NodeConfig],
+    active: Option<RouteRequest<'a>>,
+    since: Option<crate::repository::ReceiptMark>,
+) -> Result<Option<impl Fn() -> bool + 'a>> {
+    active
+        .map(|request| {
+            let verify = repo.route_verifier(route, members, since)?;
+            // A fresh route snapshot must also refresh the grant. If the
+            // workspace has not changed, only the request lifetime can end.
+            Ok(move || match verify() {
+                Ok(true) => (request.authorized)(),
+                Ok(false) => (request.active)(),
+                Err(_) => false,
+            })
+        })
+        .transpose()
+}
+
 pub(crate) fn routed_read(
     repo: &Repository,
     name: &str,
     method: &str,
     params: Value,
 ) -> Result<Answer> {
+    routed_read_while(repo, name, method, params, None)
+}
+
+pub(crate) fn routed_read_while(
+    repo: &Repository,
+    name: &str,
+    method: &str,
+    params: Value,
+    active: Option<RouteRequest<'_>>,
+) -> Result<Answer> {
+    check_params(&params)?;
+    read_members(repo, repo.query_route(name)?, method, params, active, None)
+}
+
+fn check_params(params: &Value) -> Result<()> {
     ensure!(
-        params.is_array() && serde_json::to_vec(&params)?.len() <= 65536,
+        params.is_array() && serde_json::to_vec(params)?.len() <= 65536,
         "Expected a JSON array of public parameters up to 64 KiB"
     );
-    let route = repo.read_route(name)?.context("Unknown read route")?;
-    let nodes = repo.list_nodes()?;
-    let current = nodes
-        .iter()
-        .find(|n| n.id == route.node_id)
-        .context("Target is missing")?;
+    Ok(())
+}
+
+impl crate::repository::BoundRoute {
+    pub(crate) fn query(
+        self,
+        repo: &Repository,
+        method: &str,
+        params: Value,
+        active: RouteRequest<'_>,
+    ) -> Result<Answer> {
+        check_params(&params)?;
+        read_members(
+            repo,
+            (self.route, self.primary, self.witness),
+            method,
+            params,
+            Some(active),
+            Some(self.mark),
+        )
+    }
+}
+
+fn read_members(
+    repo: &Repository,
+    (route, current, witness): (ReadRoute, NodeConfig, Option<NodeConfig>),
+    method: &str,
+    params: Value,
+    active: Option<RouteRequest<'_>>,
+    since: Option<crate::repository::ReceiptMark>,
+) -> Result<Answer> {
     let allowed = match current.node_type.family() {
         ChainFamily::NeoN3 => crate::chain_state::NEO_N3_READ_ONLY_RPC_METHODS,
         ChainFamily::NeoX => crate::chain_state::NEOX_READ_ONLY_RPC_METHODS,
@@ -57,19 +138,42 @@ pub(crate) fn routed_read(
         allowed.contains(&method),
         "Method is not permitted for this read route"
     );
-    let (checked, assurance, query_height, mut result) = if let Some(policy) = &route.guard {
-        let witness = nodes
-            .iter()
-            .find(|n| n.id == policy.witness_id)
-            .context("Missing route witness")?;
-        guarded(repo, &route, current, witness, method, params)?
+    let (checked, assurance, query_height, mut result) = if let Some(witness) = witness.as_ref() {
+        guarded(
+            repo,
+            &route,
+            [&current, witness],
+            method,
+            params,
+            active,
+            since,
+        )?
     } else {
-        verify_target(repo, &route, current)?;
-        let result = bounded_rpc(Duration::from_secs(5))(current, method, params)?;
-        repo.confirm_route(&route, &[current])?;
+        let result = {
+            let nodes = [&current];
+            let scope = route_scope(repo, &route, &nodes, active, since)?;
+            let live = scope.as_ref().map(|f| f as &dyn Fn() -> bool);
+            verify_target(repo, &route, &current, live)?;
+            let rpc = scoped_rpc(Duration::from_secs(5), live, |_| true, |_, _| {});
+            let result = rpc(&current, method, params)?;
+            if let Some(current) = live {
+                ensure!(current(), "Read route changed during request");
+            } else {
+                repo.confirm_route(&route, &nodes)?;
+            }
+            result
+        };
         (route, "single_checkpoint", None, result)
     };
-    crate::redaction::redact_rpc_result(&mut result);
+    ensure!(
+        active.is_none_or(|live| (live.authorized)()),
+        "Read request expired"
+    );
+    if active.is_some() {
+        crate::redaction::redact_web_rpc(method, &mut result);
+    } else {
+        crate::redaction::redact_rpc_result(&mut result);
+    }
     Ok(Answer {
         route: checked.name,
         method: method.to_owned(),
@@ -89,20 +193,23 @@ fn verified_pin(
     repo: &Repository,
     prior: &ReadRoute,
     nodes: [&NodeConfig; 2],
+    active: Option<&dyn Fn() -> bool>,
 ) -> Result<(ReadRoute, u64, Vec<RouteAudit>)> {
+    prior.check_presets(nodes)?;
     let [current, witness] = nodes;
     crate::core::block_cache::replica::require_consistent(repo, &nodes)?;
     let mut audits = Vec::new();
-    let report = verified_pair(
+    let report = verified_pair_while(
         repo,
         Some(prior),
         current,
         witness,
-        &bounded_rpc(Duration::from_secs(8)),
+        &scoped_rpc(Duration::from_secs(8), active, |_| true, |_, _| {}),
         &mut audits,
+        active,
     )?;
     let witness_tip = report.right.tip;
-    require_caught_up(repo, prior, &report, &nodes, &audits)?;
+    require_caught_up_while(repo, prior, &report, &nodes, &audits, active)?;
     let mut pin = checkpoint(&prior.name, report)?;
     pin.node_id = current.id.clone();
     pin.guard = prior.guard.clone();
@@ -124,13 +231,18 @@ fn recheck(pin: &ReadRoute, nodes: [&NodeConfig; 2], live: bool, rpc: &Call<'_>)
 fn guarded(
     repo: &Repository,
     prior: &ReadRoute,
-    current: &NodeConfig,
-    witness: &NodeConfig,
+    nodes: [&NodeConfig; 2],
     method: &str,
     mut params: Value,
+    active: Option<RouteRequest<'_>>,
+    since: Option<crate::repository::ReceiptMark>,
 ) -> Result<(ReadRoute, &'static str, Option<u64>, Value)> {
-    let nodes = [current, witness];
-    let (pin, witness_tip, audits) = verified_pin(repo, prior, nodes)?;
+    // Ineligible methods cannot establish a checkpoint or resolve an incident.
+    let query = plan(method, &params)?;
+    let [current, witness] = nodes;
+    let guard = route_scope(repo, prior, &nodes, active, since)?;
+    let live_route = guard.as_ref().map(|f| f as &dyn Fn() -> bool);
+    let (pin, witness_tip, audits) = verified_pin(repo, prior, nodes, live_route)?;
     // Fingerprint the original request. A later 'latest' sample can
     // acknowledge agreement without claiming a previous block was correct.
     let request_id = Sha256::digest(serde_json::to_vec(&(
@@ -139,7 +251,7 @@ fn guarded(
         method,
         &params,
     ))?);
-    let scope = plan(method, &mut params, &pin)?;
+    let scope = query.at(&mut params, &pin)?;
     let (result, mode, height, delta) = match scope {
         Scope::Checkpoint(value) => (value, "paired_checkpoint", Some(pin.height), None),
         _ => {
@@ -148,10 +260,14 @@ fn guarded(
                 !live || witness_tip == pin.height,
                 "This query requires both nodes at the same height. Retry after synchronization"
             );
-            let rpc = bounded_rpc(Duration::from_secs(8));
+            let rpc = scoped_rpc(Duration::from_secs(8), live_route, |_| true, |_, _| {});
             let left = rpc(current, method, params.clone())?;
             let right = rpc(witness, method, params.clone())?;
-            if left == right
+            let agree = left == right;
+            if agree {
+                compare::validate_agreement(method, &params, &left, &pin)?;
+            }
+            if agree
                 && !left.is_null()
                 && matches!(
                     method,
@@ -181,7 +297,8 @@ fn guarded(
             };
             let valid_left = validate(method, &mut a, query_height, &pin);
             let valid_right = validate(method, &mut b, query_height, &pin);
-            let delta = if a == b {
+            // Normalizing hashes can reconcile initially different replies.
+            let delta = if agree || a == b {
                 valid_left?;
                 valid_right?;
                 None
@@ -206,6 +323,7 @@ fn guarded(
         nodes,
         &audits,
         (method, &request_id, delta.as_deref()),
+        live_route,
     )?;
     if let Some(field) = delta {
         anyhow::bail!("Route {} response mismatch for {method} at {field} (checkpoint {}). Result withheld. Compare both clients and retry.",prior.name,pin.height);

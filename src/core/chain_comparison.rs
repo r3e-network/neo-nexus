@@ -7,7 +7,7 @@ use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::chain_state::ReadOnlyRpc;
+use crate::chain_state::{ReadOnlyRpc, TelemetryProbe};
 mod execution;
 pub(crate) mod upgrade;
 use crate::{
@@ -92,38 +92,169 @@ pub(crate) fn compare(
     height: Option<u64>,
     budget: Duration,
 ) -> Result<Comparison> {
+    compare_while(labs, left, right, height, budget, None)
+}
+
+pub(crate) fn compare_while(
+    labs: &std::collections::HashMap<String, u32>,
+    left: &NodeConfig,
+    right: &NodeConfig,
+    height: Option<u64>,
+    budget: Duration,
+    active: Option<&dyn Fn() -> bool>,
+) -> Result<Comparison> {
     let expected = expected_lab_magic(labs, left, right)?;
-    let report = compare_with(left, right, height, &bounded_rpc(budget))?;
+    let rpc = scoped_rpc(budget, active, |_| true, |_, _| {});
+    let report = compare_with(left, right, height, &rpc)?;
     verify_lab_magic(expected, report.network_id)?;
     Ok(report)
 }
 
-fn bounded_rpc(budget: Duration) -> impl Fn(&NodeConfig, &str, Value) -> Result<Value> {
-    observed_rpc(budget, |_| {})
+/// One read-only request. Only sources actually used for evidence join the
+/// pair; an unrelated replica restart must not invalidate a matching pair.
+pub(crate) struct InteractivePair<'a> {
+    pub repo: &'a crate::repository::Repository,
+    pub labs: &'a std::collections::HashMap<String, u32>,
+    pub nodes: &'a [NodeConfig],
+    pub left: &'a NodeConfig,
+    pub right: &'a NodeConfig,
+    pub request: RouteRequest<'a>,
 }
 
-fn observed_rpc(
+struct ReadScope<'a> {
+    active: &'a dyn Fn() -> bool,
+    include: &'a dyn Fn(&NodeConfig) -> bool,
+}
+
+impl<'a> RouteRequest<'a> {
+    /// A lost session, changed source or revoked grant ends this operation,
+    /// even if the remaining calls would otherwise accept incomplete data.
+    pub(crate) fn guarding(self, verify: impl Fn() -> Result<bool> + 'a) -> impl Fn() -> bool + 'a {
+        let stopped = std::cell::Cell::new(false);
+        move || {
+            let current = !stopped.get()
+                && (self.active)()
+                && match verify() {
+                    Ok(true) => (self.authorized)(),
+                    Ok(false) => (self.active)(),
+                    Err(_) => false,
+                };
+            stopped.set(!current);
+            current
+        }
+    }
+}
+
+impl InteractivePair<'_> {
+    fn read<T>(&self, run: impl FnOnce(ReadScope<'_>) -> Result<T>) -> Result<T> {
+        let members = std::cell::RefCell::new(vec![self.left, self.right]);
+        let verify = self.repo.chain_verifier(&members, self.labs)?;
+        let current = self.request.guarding(verify);
+        let unknown = std::cell::Cell::new(false);
+        let include = |node: &NodeConfig| {
+            if members.borrow().iter().any(|n| n.id == node.id) {
+                return true;
+            }
+            // Audit picks at most two witnesses, and only on disagreement.
+            if let Some(peer) = self.nodes.iter().find(|n| *n == node) {
+                members.borrow_mut().push(peer);
+                true
+            } else {
+                unknown.set(true);
+                false
+            }
+        };
+        let result = run(ReadScope {
+            active: &current,
+            include: &include,
+        });
+        // Incomplete evidence normally yields a partial report. A changed
+        // source or a cancelled request must discard even a partial result.
+        ensure!(
+            !unknown.get() && current(),
+            "Comparison source or access changed. Select the nodes again."
+        );
+        result
+    }
+
+    pub(crate) fn compare(&self, height: Option<u64>) -> Result<Comparison> {
+        self.read(|scope| {
+            compare_while(
+                self.labs,
+                self.left,
+                self.right,
+                height,
+                Duration::from_secs(12),
+                Some(scope.active),
+            )
+        })
+    }
+
+    pub(crate) fn audit(&self, window: Window<'_>) -> Result<Audit> {
+        self.read(|scope| {
+            audit::audit_while(
+                self.labs,
+                self.nodes,
+                self.left,
+                self.right,
+                window,
+                Duration::from_secs(12),
+                Some(scope),
+            )
+        })
+    }
+}
+
+fn bounded_rpc(budget: Duration) -> impl Fn(&NodeConfig, &str, Value) -> Result<Value> {
+    observed_rpc(budget, |_, _| {})
+}
+
+fn observed_rpc<'a>(
     budget: Duration,
-    limited: impl Fn(&NodeConfig),
-) -> impl Fn(&NodeConfig, &str, Value) -> Result<Value> {
+    limited: impl Fn(&NodeConfig, bool) + 'a,
+) -> impl Fn(&NodeConfig, &str, Value) -> Result<Value> + 'a {
+    scoped_rpc(budget, None, |_| true, limited)
+}
+
+/// Interactive queries share the usual deadline and connection pool. A
+/// cancelled session or HTTP gate stops further reads for this operation.
+fn scoped_rpc<'a>(
+    budget: Duration,
+    active: Option<&'a dyn Fn() -> bool>,
+    source_allowed: impl Fn(&NodeConfig) -> bool + 'a,
+    limited: impl Fn(&NodeConfig, bool) + 'a,
+) -> impl Fn(&NodeConfig, &str, Value) -> Result<Value> + 'a {
     let start = Instant::now();
     let client = ReadOnlyRpc::new(budget.min(Duration::from_secs(3)));
+    let stopped = std::cell::Cell::new(false);
     move |node, method, params| {
+        ensure!(!stopped.get(), "RPC limit reached for this read");
         let remaining = budget
             .checked_sub(start.elapsed())
             .context("comparison deadline exceeded")?;
         ensure!(!remaining.is_zero(), "comparison timed out");
+        let endpoint = node_rpc_endpoint(node);
+        let family = node.node_type.family();
+        let allowed = || source_allowed(node) && active.is_none_or(|check| check());
+        let probe = active.map(|_| TelemetryProbe::new(&endpoint, family, &allowed));
         client
-            .read(
-                &node_rpc_endpoint(node),
-                node.node_type.family(),
+            .read_scoped(
+                &endpoint,
+                family,
                 method,
                 params,
                 remaining.min(Duration::from_secs(3)),
+                probe.as_ref(),
             )
             .map_err(|err| {
+                if probe.as_ref().is_some_and(TelemetryProbe::http_limited) {
+                    stopped.set(true);
+                }
                 if matches!(err, crate::chain_state::ChainQueryError::RateLimited { .. }) {
-                    limited(node);
+                    limited(
+                        node,
+                        client.blocked_for(&endpoint, budget.saturating_sub(start.elapsed())),
+                    );
                     anyhow::anyhow!(
                         "{} RPC rate limit reached for {method}. Wait before retrying.",
                         node.name
@@ -220,9 +351,13 @@ fn compare_with(
     Ok(report)
 }
 
+pub(crate) fn distinct_endpoints(left: &NodeConfig, right: &NodeConfig) -> bool {
+    left.id != right.id && left.rpc_port != right.rpc_port
+}
+
 fn pair_identity(left: &NodeConfig, right: &NodeConfig, rpc: &Call<'_>) -> Result<(u64, u64, u64)> {
     ensure!(
-        left.id != right.id && left.rpc_port != right.rpc_port,
+        distinct_endpoints(left, right),
         "select two distinct RPC endpoints"
     );
     ensure!(
@@ -352,11 +487,19 @@ pub(crate) fn public_genesis(node: &NodeConfig) -> Option<&'static str> {
 /// Verify a single RPC listener before attributing live identity observations
 /// to a configured node. Private networks may use a custom network magic.
 pub(crate) fn chain_identity(node: &NodeConfig, lab: Option<u32>) -> Result<(u64, u64, String)> {
+    chain_identity_while(node, lab, None)
+}
+
+pub(crate) fn chain_identity_while(
+    node: &NodeConfig,
+    lab: Option<u32>,
+    active: Option<&dyn Fn() -> bool>,
+) -> Result<(u64, u64, String)> {
     ensure!(
         node.status.is_running() && node.rpc_port != 0,
         "Start the selected node and enable RPC first"
     );
-    let rpc = bounded_rpc(Duration::from_secs(5));
+    let rpc = scoped_rpc(Duration::from_secs(5), active, |_| true, |_, _| {});
     let (id, tip) = identity(node, &rpc)?;
     verify_lab_magic(lab, id)?;
     let genesis = checked_genesis(node, &rpc)?;
@@ -398,8 +541,16 @@ fn checked_genesis(node: &NodeConfig, rpc: &Call<'_>) -> Result<String> {
     Ok(genesis)
 }
 
+fn preset_network_id(node: &NodeConfig) -> u64 {
+    match node.node_type.family() {
+        ChainFamily::NeoN3 => u64::from(network_magic(node.network)),
+        ChainFamily::NeoX => neox_chain_id(node.network, None),
+    }
+}
+
 fn identity(node: &NodeConfig, rpc: &Call<'_>) -> Result<(u64, u64)> {
-    let (id, expected, tip) = match node.node_type.family() {
+    let family = node.node_type.family();
+    let id = match family {
         ChainFamily::NeoN3 => {
             let version = rpc(node, "getversion", json!([]))?;
             let magic = version
@@ -407,22 +558,24 @@ fn identity(node: &NodeConfig, rpc: &Call<'_>) -> Result<(u64, u64)> {
                 .and_then(Value::as_u64)
                 .context("missing Neo N3 network magic")?;
             ensure!(u32::try_from(magic).is_ok(), "invalid N3 network magic");
-            let tip = rpc(node, "getblockcount", json!([]))?
-                .as_u64()
-                .and_then(|c| c.checked_sub(1))
-                .context("invalid block count")?;
-            (magic, u64::from(network_magic(node.network)), tip)
+            magic
         }
-        ChainFamily::NeoX => (
-            quantity(&rpc(node, "eth_chainId", json!([]))?)?,
-            neox_chain_id(node.network, None),
-            quantity(&rpc(node, "eth_blockNumber", json!([]))?)?,
-        ),
+        ChainFamily::NeoX => quantity(&rpc(node, "eth_chainId", json!([]))?)?,
     };
+    let expected = preset_network_id(node);
     require_chain(
         id > 0 && (node.network == Network::Private || id == expected),
         format!("{} reports network ID {id}, expected {expected}", node.name),
     )?;
+    let tip = match family {
+        ChainFamily::NeoN3 => {
+            let count = rpc(node, "getblockcount", json!([]))?.as_u64();
+            crate::observe::neo_n3::exact_index(node.node_type, count.as_ref())
+                .map(u64::from)
+                .context("invalid or ambiguous N3 block count")?
+        }
+        ChainFamily::NeoX => quantity(&rpc(node, "eth_blockNumber", json!([]))?)?,
+    };
     Ok((id, tip))
 }
 
@@ -436,6 +589,45 @@ fn quantity(value: &Value) -> Result<u64> {
         "invalid EVM quantity"
     );
     Ok(u64::from_str_radix(hex, 16)?)
+}
+
+// Some N3 RPC readers echo the bare or upper-case display form.
+fn n3_transaction_id(value: &Value) -> Option<&str> {
+    let raw = value.as_str()?;
+    let digits = raw
+        .strip_prefix("0x")
+        .or_else(|| raw.strip_prefix("0X"))
+        .unwrap_or(raw);
+    (digits.len() == 64 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then_some(digits)
+}
+
+/// The requested ID and known block already passed their respective checks.
+/// A log may echo an old bare / uppercase transaction ID. Optional aliases
+/// must agree and cannot substitute for the transaction's own `txid`.
+pub(crate) fn matches_application_log(log: &Value, id: &str, block: &str) -> bool {
+    let Some(expected) = id.strip_prefix("0x") else {
+        return false;
+    };
+    let same_tx = |value: &Value| {
+        n3_transaction_id(value).is_some_and(|hex| hex.eq_ignore_ascii_case(expected))
+    };
+    same_tx(&log["txid"])
+        && log.get("txId").is_none_or(same_tx)
+        && ["blockhash", "blockHash"].into_iter().all(|field| {
+            log.get(field)
+                .is_none_or(|v| hash(v).is_ok_and(|h| h.eq_ignore_ascii_case(block)))
+        })
+}
+
+/// RPC clients report GAS as either an integer or its decimal digits.
+pub(crate) fn application_gas(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        let digits = value.as_str()?;
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse().ok()
+    })
 }
 
 fn hash(value: &Value) -> Result<String> {
@@ -456,6 +648,20 @@ pub(crate) fn n3_state_root(value: &Value, height: u64) -> Result<String> {
     hash(&value["roothash"])
 }
 
+fn n3_root_at(node: &NodeConfig, height: u64, rpc: &Call<'_>) -> Result<Option<String>> {
+    match rpc(node, "getstateroot", json!([height])) {
+        Ok(value) if !value.is_null() => n3_state_root(&value, height)
+            .with_context(|| {
+                format!(
+                    "{} returned a state root for another height or an invalid hash",
+                    node.name
+                )
+            })
+            .map(Some),
+        _ => Ok(None),
+    }
+}
+
 fn block_at(
     node: &NodeConfig,
     height: u64,
@@ -468,18 +674,7 @@ fn block_at(
             if !want_root {
                 return Ok((block, None));
             }
-            let root = match rpc(node, "getstateroot", json!([height])) {
-                Ok(value) if !value.is_null() => {
-                    Some(n3_state_root(&value, height).with_context(|| {
-                        format!(
-                            "{} returned a state root for another height or an invalid hash",
-                            node.name
-                        )
-                    })?)
-                }
-                _ => None,
-            };
-            Ok((block, root))
+            Ok((block, n3_root_at(node, height, rpc)?))
         }
         ChainFamily::NeoX => {
             let block = rpc(
@@ -521,7 +716,7 @@ fn evidence(node: &NodeConfig, tip: u64, height: u64, rpc: &Call<'_>) -> Result<
 
 mod audit;
 mod coverage;
-pub(crate) use audit::{audit, run_audit_pass, Audit, DisputedRange, Window};
+pub(crate) use audit::{audit, audit_witnesses, run_audit_pass, Audit, DisputedRange, Window};
 pub(crate) use coverage::{AuditCursor, Coverage};
 
 /// A bounded monitor pass can leave unsampled blocks even when all the
@@ -543,6 +738,16 @@ pub(crate) fn verify_open_dispute(
     left: &NodeConfig,
     right: &NodeConfig,
     pair: &Comparison,
+) -> Result<i64> {
+    verify_open_dispute_while(repo, left, right, pair, None)
+}
+
+fn verify_open_dispute_while(
+    repo: &crate::repository::Repository,
+    left: &NodeConfig,
+    right: &NodeConfig,
+    pair: &Comparison,
+    active: Option<&dyn Fn() -> bool>,
 ) -> Result<i64> {
     crate::core::block_cache::review::protect(
         repo,
@@ -576,7 +781,7 @@ pub(crate) fn verify_open_dispute(
     }
     ensure!(through>=from && through-from<audit::LIMIT,
         "Historical review is still in progress at block {from}. Check monitoring and wait for the interval to clear");
-    let old = audit(
+    let old = audit::audit_while(
         &repo.lab_groups()?,
         &[],
         left,
@@ -587,6 +792,10 @@ pub(crate) fn verify_open_dispute(
             offset: None,
         },
         Duration::from_secs(4),
+        active.map(|active| ReadScope {
+            active,
+            include: &|_| true,
+        }),
     )?;
     ensure!(old.verified() && old.focus.network_id==pair.network_id && old.focus.left.genesis==pair.left.genesis,
         "Unresolved historical disagreement in blocks {from}–{through}. Check both clients before continuing");
@@ -638,7 +847,8 @@ pub(crate) fn verify_review_interval(
 mod routes;
 pub(crate) use routes::{
     configure_guard, protected_view, recover_automatically, recover_route, routed_read,
-    switch_route, ProtectedPlan, ReadRoute, RouteAudit, RouteIncident, RouteView,
+    routed_read_while, switch_route, ProtectedPlan, ReadRoute, RouteAudit, RouteIncident,
+    RouteRequest, RouteView,
 };
 
 #[cfg(test)]

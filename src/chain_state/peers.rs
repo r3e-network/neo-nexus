@@ -17,7 +17,7 @@ use crate::types::ChainFamily;
 
 use super::{
     model::{reply_quantity, ChainQueryError},
-    rpc::{agent, call},
+    rpc::{agent, TelemetryProbe},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,21 +124,27 @@ pub fn peer_telemetry(
     family: ChainFamily,
     timeout: Duration,
 ) -> Result<PeerTelemetry, ChainQueryError> {
-    let agent = agent(timeout);
-    match family {
-        ChainFamily::NeoN3 => probe_neo_n3_peers(&agent, endpoint),
-        ChainFamily::NeoX => probe_neox_peers(&agent, endpoint),
+    TelemetryProbe::new(endpoint, family, &|| true).peers(timeout)
+}
+
+impl TelemetryProbe<'_> {
+    pub(crate) fn peers(&self, timeout: Duration) -> Result<PeerTelemetry, ChainQueryError> {
+        let agent = agent(timeout);
+        match self.family {
+            ChainFamily::NeoN3 => probe_neo_n3_peers(&agent, self),
+            ChainFamily::NeoX => probe_neox_peers(&agent, self),
+        }
     }
 }
 
 fn probe_neo_n3_peers(
     agent: &ureq::Agent,
-    endpoint: &str,
+    probe: &TelemetryProbe<'_>,
 ) -> Result<PeerTelemetry, ChainQueryError> {
-    if let Ok(peers_val) = call(agent, endpoint, "getpeers", json!([])) {
+    if let Some(peers_val) = probe.preferred(agent, "getpeers", json!([]), "getconnectioncount")? {
         if let Some(list) = peer_list(&peers_val) {
             return Ok(PeerTelemetry {
-                endpoint: endpoint.to_string(),
+                endpoint: probe.endpoint.to_string(),
                 family: ChainFamily::NeoN3,
                 connected_count: list.connected,
                 unconnected_count: list.unconnected,
@@ -151,14 +157,14 @@ fn probe_neo_n3_peers(
 
     // A reply without a connected list says nothing about the peer count, so
     // ask for the count rather than reporting isolation.
-    let count_val = call(agent, endpoint, "getconnectioncount", json!([]))?;
+    let count_val = probe.call(agent, "getconnectioncount", json!([]))?;
     let connected_count = reply_quantity(&count_val).ok_or_else(|| {
         ChainQueryError::Unexpected("getconnectioncount answered without a peer count".to_string())
     })?;
 
     let connectivity = classify_connectivity(connected_count);
     Ok(PeerTelemetry {
-        endpoint: endpoint.to_string(),
+        endpoint: probe.endpoint.to_string(),
         family: ChainFamily::NeoN3,
         connected_count,
         unconnected_count: None,
@@ -168,15 +174,18 @@ fn probe_neo_n3_peers(
     })
 }
 
-fn probe_neox_peers(agent: &ureq::Agent, endpoint: &str) -> Result<PeerTelemetry, ChainQueryError> {
-    let count_val = call(agent, endpoint, "net_peerCount", json!([]))?;
+fn probe_neox_peers(
+    agent: &ureq::Agent,
+    probe: &TelemetryProbe<'_>,
+) -> Result<PeerTelemetry, ChainQueryError> {
+    let count_val = probe.call(agent, "net_peerCount", json!([]))?;
     let connected_count = reply_quantity(&count_val).ok_or_else(|| {
         ChainQueryError::Unexpected("net_peerCount answered without a peer count".to_string())
     })?;
 
     let connectivity = classify_connectivity(connected_count);
     Ok(PeerTelemetry {
-        endpoint: endpoint.to_string(),
+        endpoint: probe.endpoint.to_string(),
         family: ChainFamily::NeoX,
         connected_count,
         unconnected_count: None,

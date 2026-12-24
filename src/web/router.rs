@@ -489,10 +489,13 @@ pub fn build_router(state: WebState) -> Router {
                 require_permission(req, next, RequiredPermission::ReadFleet)
             })),
         )
-        .route("/api/nodes/{id}/mcp", post(api::hermes_mcp::mcp_endpoint))
+        .route(
+            "/api/nodes/{id}/mcp",
+            post(api::hermes_mcp::routed_mcp_endpoint),
+        )
         .route(
             "/api/nodes/{id}/agent/heartbeat",
-            post(api::hermes_mcp::agent_heartbeat),
+            post(api::hermes_mcp::routed_heartbeat),
         )
         .route("/api/nodes/{id}/agent", get(api::hermes_mcp::agent_status))
         .route_layer(middleware::from_fn_with_state(
@@ -522,6 +525,22 @@ pub fn build_router(state: WebState) -> Router {
         .with_state(state)
 }
 
+pub(super) fn passive_refresh(method: &Method, uri: &axum::http::Uri) -> bool {
+    if method != Method::GET {
+        return false;
+    }
+    match uri.path() {
+        "/api/fleet" => super::html::query_value(uri.query(), "view").as_deref() == Some("process"),
+        // Match Axum's decoded LogQuery for both registrations of logs().
+        "/logs" | "/api/logs" => {
+            url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+                .find(|(name, _)| name == "stream")
+                .is_some_and(|(_, value)| value == "1")
+        }
+        _ => false,
+    }
+}
+
 async fn require_session(
     State(state): State<WebState>,
     mut request: Request,
@@ -532,7 +551,13 @@ async fn require_session(
     let is_api =
         request.uri().path().starts_with("/api/") || request.uri().path() == "/public-metrics";
 
-    if state.auth.session_is_valid(session_id) {
+    let passive = passive_refresh(request.method(), request.uri());
+    let valid = if passive {
+        state.auth.session_is_current(session_id)
+    } else {
+        state.auth.session_is_valid(session_id)
+    };
+    if valid {
         if is_unsafe_method(request.method())
             && !state
                 .web_security()
@@ -544,8 +569,56 @@ async fn require_session(
             )
                 .into_response();
         }
+        // A slow read can finish after logout or expiry in another tab. Do
+        // not release that response or refresh the session a second time.
+        let path = request.uri().path();
+        let guard = passive
+            || (matches!(path, "/compare" | "/events" | "/private-network")
+                && request.method() == Method::GET)
+            || matches!(
+                path,
+                "/" | "/assistant"
+                    | "/logs"
+                    | "/api/logs"
+                    | "/nodes"
+                    | "/monitor"
+                    | "/metrics"
+                    | "/api/fleet"
+                    | "/api/metrics-prometheus"
+                    | "/public-metrics"
+            )
+            || (path.starts_with("/api/nodes/")
+                && (path.ends_with("/logs/tail")
+                    || path.ends_with("/metrics")
+                    || path.ends_with("/agent")
+                    || path.ends_with("/agent/heartbeat")))
+            || (path.starts_with("/nodes/")
+                && (request.method() == Method::GET || path.ends_with("/rpc")));
+        let guarded_session = session_id.filter(|_| guard).map(str::to_owned);
+        if path.starts_with("/api/nodes/")
+            && (path.ends_with("/mcp") || path.ends_with("/agent/heartbeat"))
+        {
+            // Only an authenticated browser session can supply this context.
+            // Operator bearer tokens also have AuthIdentity::Session.
+            if let Some(id) = session_id.map(str::to_owned) {
+                request
+                    .extensions_mut()
+                    .insert(api::hermes_mcp::OperatorSession(id));
+            }
+        }
         request.extensions_mut().insert(AuthIdentity::Session);
-        return next.run(request).await;
+        let response = next.run(request).await;
+        if let Some(id) = guarded_session {
+            if !state.auth.session_is_current(Some(&id)) {
+                state.conversations.forget(&id);
+                return if is_api {
+                    authentication_required()
+                } else {
+                    Redirect::to("/login?expired=1").into_response()
+                };
+            }
+        }
+        return response;
     }
 
     // Try Bearer token authentication
@@ -609,14 +682,18 @@ async fn require_session(
 
     // No valid authentication found
     if is_api {
-        (
-            axum::http::StatusCode::UNAUTHORIZED,
-            r#"{"error":"authentication required"}"#,
-        )
-            .into_response()
+        authentication_required()
     } else {
         Redirect::to("/login").into_response()
     }
+}
+
+pub(super) fn authentication_required() -> Response {
+    (
+        axum::http::StatusCode::UNAUTHORIZED,
+        r#"{"error":"authentication required"}"#,
+    )
+        .into_response()
 }
 
 fn is_unsafe_method(method: &Method) -> bool {

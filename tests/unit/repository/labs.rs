@@ -72,8 +72,45 @@ fn guarded_route_rechecks_monitors_inside_the_publication_transaction() -> Resul
     swap.node_id = b.id.clone();
     swap.guard.as_mut().unwrap().witness_id = a.id.clone();
     let publish = || repo.save_route(&swap, Some(&pin), &[&b, &a], &proofs);
-    let finish =
-        || repo.finish_route_read(&pin, &next, [&a, &b], &proofs, ("getcommittee", b"q", None));
+    let finish = || {
+        repo.finish_route_read(
+            &pin,
+            &next,
+            [&a, &b],
+            &proofs,
+            ("getcommittee", b"q", None),
+            None,
+        )
+    };
+    for difference in [None, Some("$[0]")] {
+        assert!(repo
+            .finish_route_read(
+                &pin,
+                &next,
+                [&a, &b],
+                &proofs,
+                ("getcommittee", b"q", difference),
+                Some(&|| false)
+            )
+            .is_err());
+        assert!(repo.route_incidents(&pin.name)?.is_empty());
+    }
+    assert!(repo
+        .save_route_while(&next, Some(&pin), &[&a, &b], &proofs, Some(&|| false))
+        .is_err());
+    assert_eq!(repo.read_route("checked")?, Some(pin.clone()));
+    // Only the first check and external commits need a new grant review.
+    let members = [&a, &b];
+    let verify = repo.route_verifier(&pin, &members, None)?;
+    assert!(verify()?);
+    assert!(!verify()?);
+    repo.connection()?.execute(
+        "INSERT INTO runtime_events(occurred_at_unix,node_id,kind,severity,message)
+         VALUES (0,?1,'rpc-health-changed','info','unrelated')",
+        [&a.id],
+    )?;
+    assert!(verify()?);
+    assert!(!verify()?);
     // Simulate the monitor committing after a clean RPC check.
     let monitor = repo.connection()?;
     let held = cache_conflicts::Conflict {
@@ -87,6 +124,7 @@ fn guarded_route_rechecks_monitors_inside_the_publication_transaction() -> Resul
         baseline: 2,
     };
     held.retain(&monitor)?;
+    assert!(verify().is_err());
     assert!(publish().is_err());
     assert!(finish().is_err());
     assert!(repo.confirm_route(&pin, &[&a]).is_err());
@@ -135,12 +173,20 @@ fn guarded_route_rechecks_monitors_inside_the_publication_transaction() -> Resul
         [&a, &b],
         &proofs,
         ("getcommittee", b"q", Some("$[0]")),
+        None,
     )?;
     assert!(
         publish().is_err(),
         "a new reply incident must also stop a pending swap"
     );
-    repo.finish_route_read(&pin, &pin, [&a, &b], &proofs, ("getcommittee", b"q", None))?;
+    repo.finish_route_read(
+        &pin,
+        &pin,
+        [&a, &b],
+        &proofs,
+        ("getcommittee", b"q", None),
+        None,
+    )?;
     publish()?;
     assert!(
         finish().is_err(),

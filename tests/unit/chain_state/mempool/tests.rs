@@ -94,7 +94,10 @@ fn rpc_stub(
             assert_eq!(request["method"], method, "{body}");
             asked.push(request["method"].as_str().unwrap_or("").to_string());
             let result = result.unwrap_or("null");
-            let reply = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{result}}}"#);
+            let reply = format!(
+                r#"{{"jsonrpc":"2.0","id":{},"result":{result}}}"#,
+                request["id"]
+            );
             write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
