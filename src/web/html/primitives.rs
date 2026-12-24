@@ -1,12 +1,38 @@
 //! Fundamental HTML building blocks: escaping, URL encoding, badges, tables, and notices.
 
+use std::fmt::{self, Write};
+
+/// Escape formatted fragments straight into their destination. Every byte
+/// that delimits a replacement is ASCII and therefore a UTF-8 boundary.
+struct HtmlText<'a>(&'a mut String);
+
+impl fmt::Write for HtmlText<'_> {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
+        let mut start = 0;
+        for (index, byte) in value.bytes().enumerate() {
+            let entity = match byte {
+                b'&' => "&amp;",
+                b'<' => "&lt;",
+                b'>' => "&gt;",
+                b'"' => "&quot;",
+                b'\'' => "&#39;",
+                _ => continue,
+            };
+            self.0.push_str(&value[start..index]);
+            self.0.push_str(entity);
+            start = index + 1;
+        }
+        self.0.push_str(&value[start..]);
+        Ok(())
+    }
+}
+
 pub fn escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
+    let mut escaped = String::with_capacity(value.len());
+    HtmlText(&mut escaped)
+        .write_str(value)
+        .expect("write to String");
+    escaped
 }
 
 /// A live node status badge. `data-node-status` lets the polling script swap
@@ -360,5 +386,13 @@ pub fn empty_state_at(level: u8, title: &str, body: &str, actions: &str) -> Stri
 /// A block of log or report text. The content is escaped; the browser preserves
 /// the line breaks the node wrote.
 pub fn text_block(content: &str) -> String {
-    format!("<pre>{}</pre>", escape(content))
+    let mut output = String::with_capacity(content.len() + 11);
+    output.push_str("<pre>");
+    escape_into(&mut output, content);
+    output.push_str("</pre>");
+    output
+}
+
+pub(crate) fn escape_into(output: &mut String, content: impl fmt::Display) {
+    write!(HtmlText(output), "{content}").expect("write to String");
 }

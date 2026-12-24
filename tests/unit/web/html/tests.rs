@@ -15,6 +15,23 @@ fn escape_neutralises_every_markup_character() {
 }
 
 #[test]
+fn text_blocks_escape_each_fragment_once_and_preserve_unicode() {
+    let mut out = String::from("before");
+    let source = "Привет 🦀 &lt; <> 中文 ' \"\n".to_owned() + &"日志".repeat(1024);
+    let expected = source
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;");
+    let (first, rest) = source.split_at("Привет".len());
+    html::escape_into(&mut out, format_args!("{first}{rest}"));
+    assert_eq!(html::escape(&source), expected);
+    assert_eq!(html::text_block(&source), format!("<pre>{expected}</pre>"));
+    assert_eq!(out, format!("before{expected}"));
+}
+
+#[test]
 fn escape_leaves_ordinary_operator_text_intact() {
     assert_eq!(
         html::escape("seed-1 running on 10.0.0.5:10332"),

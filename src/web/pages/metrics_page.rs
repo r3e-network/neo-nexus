@@ -12,26 +12,27 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 
-use crate::metrics::MetricsSnapshot;
+use crate::{metrics::MetricsSnapshot, types::NodeConfig};
 
 use super::super::{html, WebState};
 
 pub async fn metrics(State(state): State<WebState>) -> Response {
-    match render(&state) {
+    crate::web::control::blocking_read(move || match render(&state) {
         Ok(body) => Html(html::layout("Metrics", "metrics", "", &body)).into_response(),
-        Err(error) => Html(html::layout(
+        Err(_) => Html(html::layout(
             "Metrics",
             "metrics",
-            html::Flash::danger(format!("failed to collect metrics: {error}")),
+            html::Flash::danger("Metrics unavailable. Check the workspace and retry.".to_owned()),
             "",
         ))
         .into_response(),
-    }
+    })
+    .await
 }
 
 fn render(state: &WebState) -> anyhow::Result<String> {
-    let snapshot = collect_snapshot(state)?;
-    let prom = crate::web::api::collect_metrics_snapshot(state)?;
+    let (nodes, snapshot) = workspace_snapshot(state)?;
+    let prom = crate::web::api::metrics_exposition(state, &nodes, &snapshot)?;
     Ok(format!(
         r#"<h1>Metrics</h1>
 <h2>Snapshot</h2>
@@ -46,6 +47,36 @@ fn render(state: &WebState) -> anyhow::Result<String> {
 
 /// The server's current reading, shared with the JSON API and every page.
 pub fn collect_snapshot(state: &WebState) -> anyhow::Result<MetricsSnapshot> {
+    Ok(workspace_snapshot(state)?.1)
+}
+
+/// Read configuration once. A cached host sample can still refer to a
+/// process that stopped or was replaced since the last supervision tick.
+pub(crate) fn workspace_snapshot(
+    state: &WebState,
+) -> anyhow::Result<(Vec<NodeConfig>, MetricsSnapshot)> {
     let nodes = state.workspace.list_nodes()?;
-    Ok(state.metrics().snapshot(&nodes))
+    let mut snapshot = state.metrics().snapshot(&nodes);
+    let active = nodes
+        .iter()
+        .filter(|n| n.status.is_running())
+        .filter_map(|n| Some((n.id.as_str(), n.pid?)))
+        .collect::<std::collections::HashMap<_, _>>();
+    let current = crate::web::time::now_unix()
+        .checked_sub(snapshot.captured_at_unix)
+        .is_some_and(|age| age <= crate::metrics::PROCESS_MAX_AGE);
+    let boundaries = state
+        .engine_state()
+        .repository
+        .process_boundaries(None, snapshot.captured_at_unix)?;
+    let matches = |id: &str, pid: u32| {
+        current && active.get(id) == Some(&pid) && !boundaries.contains_key(id)
+    };
+    snapshot
+        .node_processes
+        .retain(|row| matches(&row.node_id, row.pid));
+    snapshot
+        .missing_processes
+        .retain(|row| matches(&row.node_id, row.pid));
+    Ok((nodes, snapshot))
 }

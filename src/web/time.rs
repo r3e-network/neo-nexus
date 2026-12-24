@@ -65,7 +65,7 @@ pub fn time_cell(unix: Option<u64>) -> String {
 }
 
 /// The same value as a machine-readable attribute for browsers and tools.
-fn iso8601(unix: u64) -> String {
+pub(super) fn iso8601(unix: u64) -> String {
     let seconds = unix as i64;
     let days = seconds.div_euclid(86_400);
     let time_of_day = seconds.rem_euclid(86_400);

@@ -125,6 +125,9 @@ fn a_node_with_no_reference_head_reports_no_lag_rather_than_zero() {
         },
     );
     let cell = chain_cell(&alone);
+    assert!(cell.contains(r#"class="mono">41</div>"#), "{cell}");
+    let genesis = view(Some(answering(1, None)), None, Derived::default());
+    assert!(chain_cell(&genesis).contains(r#"class="mono">0</div>"#));
     assert!(cell.contains("nothing to compare against"), "{cell}");
     assert!(!cell.contains("0 behind"), "{cell}");
 
@@ -174,6 +177,37 @@ fn the_panel_never_prints_an_unmeasured_value_as_a_number() {
     );
     // And the figures that need history say they lack it rather than showing 0.
     assert!(panel.contains("not enough history"), "{panel}");
+}
+
+#[test]
+fn stored_steps_are_safe_text_or_local_navigation_for_the_same_node() {
+    let advice = "Review http://fixture-unpublished.invalid/hidden-marker token=hidden-marker";
+    for href in [
+        "/nodes",
+        "/logs",
+        "/nodes/node-1",
+        "/nodes/node-1/edit",
+        "/logs?node=node-1",
+    ] {
+        let step = next_step("node-1", &NextStep::here(advice, href));
+        assert!(step.contains(&format!(r#"href="{href}""#)));
+        assert!(step.contains("Review"));
+        assert!(!step.contains("fixture-unpublished") && !step.contains("hidden-marker"));
+    }
+    for href in [
+        "//fixture-unpublished.invalid",
+        "https://fixture-unpublished.invalid",
+        "/nodes/node-2",
+        "/nodes/node-1/delete",
+        "/logs?node=node-2",
+        "/logs?node=node-1&token=hidden-marker",
+    ] {
+        let step = next_step("node-1", &NextStep::here(advice, href));
+        assert!(step.contains("Review") && !step.contains("href="));
+        assert!(!step.contains("fixture-unpublished") && !step.contains("hidden-marker"));
+    }
+    let step = next_step("node-1", &NextStep::external(advice));
+    assert!(!step.contains("fixture-unpublished") && !step.contains("hidden-marker"));
 }
 
 /// Advice this console cannot act on stays a sentence. A link that goes

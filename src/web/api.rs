@@ -29,10 +29,18 @@ use self::jobs as api_jobs;
 /// Collect Prometheus-formatted metrics from all nodes.
 /// Shared by both authenticated (/api/metrics-prometheus) and public (/public-metrics) routes.
 pub fn collect_metrics_snapshot(state: &crate::web::WebState) -> anyhow::Result<String> {
-    let snapshot = crate::web::pages::metrics_page::collect_snapshot(state)?;
+    let (nodes, snapshot) = crate::web::pages::metrics_page::workspace_snapshot(state)?;
+    metrics_exposition(state, &nodes, &snapshot)
+}
+
+pub(crate) fn metrics_exposition(
+    state: &WebState,
+    nodes: &[crate::types::NodeConfig],
+    snapshot: &crate::metrics::MetricsSnapshot,
+) -> anyhow::Result<String> {
     Ok(crate::metrics::exposition(
-        &snapshot,
-        &chain_metric_rows(state)?,
+        snapshot,
+        &chain_rows_for(state, nodes)?,
     ))
 }
 
@@ -46,24 +54,63 @@ pub fn chain_metric_rows(
     state: &crate::web::WebState,
 ) -> anyhow::Result<Vec<crate::metrics::ChainMetricRow>> {
     let nodes = state.workspace.list_nodes()?;
+    chain_rows_for(state, &nodes)
+}
+
+fn chain_rows_for(
+    state: &WebState,
+    nodes: &[crate::types::NodeConfig],
+) -> anyhow::Result<Vec<crate::metrics::ChainMetricRow>> {
     let now = crate::web::time::now_unix();
-    let views = state.workspace.fleet_chain_view(&nodes, now)?;
+    let views = state.workspace.fleet_chain_details(nodes, now)?;
     Ok(nodes
         .iter()
-        .map(|node| {
-            let view = views.iter().find(|view| view.node_id == node.id);
+        .zip(&views)
+        .map(|(node, row)| {
+            let network = row.network;
+            let prior = network
+                .prior
+                .filter(|&(_, at)| {
+                    network.lab_magic.is_none()
+                        || now.checked_sub(at).is_some_and(|age| {
+                            age <= crate::core::node_health::identity_period(
+                                row.monitor.unwrap_or_else(
+                                    crate::rpc_health::RpcHealthMonitorPolicy::enabled_default,
+                                ),
+                            )
+                        })
+                })
+                .map(|(magic, _)| magic);
+            // Preserve historical counts and timestamps only for the endpoint
+            // these labels describe. A port edit must not relabel old samples.
+            let view = Some(&row.view).filter(|view| {
+                view.latest.as_ref().is_none_or(|sample| {
+                    sample.node_id == node.id
+                        && sample.endpoint == crate::rpc_health::node_rpc_endpoint(node)
+                        && super::node_diagnosis::network_compatible(
+                            node,
+                            sample,
+                            network.lab_magic,
+                        )
+                        && super::node_diagnosis::magic_compatible(node, prior, network.lab_magic)
+                })
+            });
+            let health = view.and_then(|view| view.health.as_ref()).filter(|h| {
+                row.last_process_change
+                    .is_none_or(|at| h.evaluated_at_unix > at)
+                    && (h.state != crate::observe::HealthState::Healthy
+                        || row.view.latest.as_ref().is_none_or(|sample| {
+                            super::node_diagnosis::count_notice(node, sample).is_none()
+                        }))
+            });
             let latest = view.and_then(|view| view.latest.as_ref());
             crate::metrics::ChainMetricRow {
                 node_id: node.id.clone(),
                 node_name: node.name.clone(),
                 client: node.node_type.to_string(),
                 network: node.network.to_string(),
-                health_state: view
-                    .and_then(|view| view.health.as_ref())
-                    .map(|health| health.state.persist_key().to_string()),
-                health_judged_at_unix: view
-                    .and_then(|view| view.health.as_ref())
-                    .map(|health| health.evaluated_at_unix),
+                health_state: health.map(|health| health.state.persist_key().to_string()),
+                health_judged_at_unix: health.map(|health| health.evaluated_at_unix),
                 process_running: node.status.is_running(),
                 block_height: latest.and_then(|latest| latest.block_height.value().copied()),
                 header_height: latest.and_then(|latest| latest.header_height.value().copied()),
@@ -78,9 +125,14 @@ pub fn chain_metric_rows(
                     .and_then(|view| view.derived.height_unchanged_seconds),
                 seconds_since_head_block: view.and_then(|view| view.derived.chain_lag_seconds),
                 observed_magic: view.and_then(|view| {
-                    view.derived
-                        .observed_magic
-                        .or_else(|| latest.and_then(|l| l.observed_magic.value().copied()))
+                    let carried = if network.lab_magic.is_some() {
+                        prior
+                    } else {
+                        view.derived.observed_magic
+                    };
+                    latest
+                        .and_then(|l| l.observed_magic.value().copied())
+                        .or(carried)
                 }),
                 sampled_at_unix: latest.map(|latest| latest.sampled_at_unix),
             }
@@ -144,6 +196,7 @@ pub struct FleetNode {
     pub hermes_connected: bool,
     pub hermes_agent: Option<crate::agents::HermesAgentSummary>,
     pub labels: FleetLabels,
+    pub peers: Vec<crate::types::NodePeer>,
     pub restart_hold: Option<FleetRestartHold>,
     pub version_pin: Option<FleetVersionPin>,
 }
@@ -153,7 +206,43 @@ pub struct FleetPayload {
     pub nodes: Vec<FleetNode>,
 }
 
-pub async fn fleet(State(state): State<WebState>) -> Response {
+pub async fn fleet(
+    State(state): State<WebState>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> Response {
+    let process_only =
+        super::html::query_value(query.as_deref(), "view").as_deref() == Some("process");
+    super::control::blocking_read(move || {
+        if process_only {
+            // Status refreshes never need inventory, signer or wallet bindings.
+            #[derive(Serialize)]
+            struct Process {
+                id: String,
+                status: &'static str,
+            }
+            #[derive(Serialize)]
+            struct Processes {
+                nodes: Vec<Process>,
+            }
+            let rows = match state.workspace.node_processes() {
+                Ok(nodes) => nodes,
+                Err(error) => return error_response(&error),
+            };
+            let nodes = rows
+                .into_iter()
+                .map(|(id, status)| Process {
+                    id,
+                    status: status.label(),
+                })
+                .collect();
+            return Json(Processes { nodes }).into_response();
+        }
+        fleet_inventory(&state)
+    })
+    .await
+}
+
+fn fleet_inventory(state: &WebState) -> Response {
     // One connection reads every per-node fact this endpoint publishes. A
     // failed read fails the whole answer: a monitor polling through a database
     // stall must not see every signer unbound and every agent offline.
@@ -203,11 +292,18 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                 let signer_backend_label = backend.map(|backend| backend.profile().label.clone());
                 let signer_backend_kind = backend.map(|backend| backend.profile().kind.slug());
                 let wallet_binding = inventory.node_wallets.get(&row.node.id).cloned();
-                let hermes = inventory.hermes_agents.get(&row.node.id);
-                let hermes_connected = hermes.is_some_and(|h| h.is_alive(now));
-                let hermes_agent = hermes.map(|h| h.summary(now));
+                let hermes_agent = inventory
+                    .hermes_agents
+                    .get(&row.node.id)
+                    .map(|h| h.summary(now));
+                let hermes_connected = hermes_agent.as_ref().is_some_and(|h| h.is_alive);
                 let labels = inventory
                     .labels
+                    .get(&row.node.id)
+                    .cloned()
+                    .unwrap_or_default();
+                let peers = inventory
+                    .peers
                     .get(&row.node.id)
                     .cloned()
                     .unwrap_or_default();
@@ -257,6 +353,7 @@ pub async fn fleet(State(state): State<WebState>) -> Response {
                     hermes_connected,
                     hermes_agent,
                     labels: FleetLabels::from(labels),
+                    peers,
                     restart_hold,
                     version_pin,
                 }
@@ -320,7 +417,7 @@ pub async fn readiness(State(state): State<WebState>) -> Response {
 }
 
 pub async fn metrics_prometheus(State(state): State<WebState>) -> Response {
-    match collect_metrics_snapshot(&state) {
+    super::control::blocking_read(move || match collect_metrics_snapshot(&state) {
         Ok(snapshot) => (
             [(
                 axum::http::header::CONTENT_TYPE,
@@ -330,7 +427,8 @@ pub async fn metrics_prometheus(State(state): State<WebState>) -> Response {
         )
             .into_response(),
         Err(error) => error_response(&error),
-    }
+    })
+    .await
 }
 
 fn error_response(error: &anyhow::Error) -> Response {
@@ -369,21 +467,13 @@ pub async fn node_metrics(
     State(state): State<WebState>,
     axum::extract::Path(node_id): axum::extract::Path<String>,
 ) -> Response {
-    match state.workspace.list_nodes() {
-        Ok(nodes) => {
-            let node = match nodes.iter().find(|n| n.id == node_id) {
-                Some(n) => n,
-                None => {
-                    return (
-                        StatusCode::NOT_FOUND,
-                        Json(serde_json::json!({
-                            "error": format!("Node {} not found", node_id)
-                        })),
-                    )
-                        .into_response()
-                }
-            };
-
+    super::control::blocking_read(move || match state.workspace.node_by_id(&node_id) {
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": format!("Node {node_id} not found") })),
+        )
+            .into_response(),
+        Ok(Some(node)) => {
             let supervisor = state.supervisor();
             let adapters = supervisor.adapters();
 
@@ -404,7 +494,7 @@ pub async fn node_metrics(
             // Read sync progress from the same-source observations snapshot the
             // collection worker publishes. This avoids re-reading the log file under
             // lock; an unknown value simply stays absent rather than being invented.
-            if let Some(sync) = supervisor.observations().sync_progress(node) {
+            if let Some(sync) = supervisor.observations().sync_progress(&node) {
                 response.sync_progress = Some(SyncProgressResponse {
                     current_height: sync.current_height,
                     target_height: sync.target_height,
@@ -415,11 +505,9 @@ pub async fn node_metrics(
 
             Json(response).into_response()
         }
-        Err(error) => {
-            error!("Failed to list nodes for metrics: {error:#}");
-            error_response(&error)
-        }
-    }
+        Err(error) => error_response(&error),
+    })
+    .await
 }
 
 // ============================================================================
@@ -509,31 +597,34 @@ pub async fn node_logs_tail(
     axum::extract::Path(node_id): axum::extract::Path<String>,
     axum::extract::Query(query): axum::extract::Query<LogsTailQuery>,
 ) -> Response {
-    let nodes = match state.workspace.list_nodes() {
-        Ok(nodes) => nodes,
+    super::control::blocking_read(move || log_tail(&state, &node_id, query)).await
+}
+
+fn log_tail(state: &WebState, node_id: &str, query: LogsTailQuery) -> Response {
+    let node = match state.workspace.node_by_id(node_id) {
+        Ok(Some(node)) => node,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": format!("node {node_id} not found") })),
+            )
+                .into_response()
+        }
         Err(error) => return error_response(&error),
-    };
-    let Some(node) = nodes.into_iter().find(|n| n.id == node_id) else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": format!("node {node_id} not found") })),
-        )
-            .into_response();
     };
     let max_lines = query.lines.unwrap_or(50).clamp(1, 200);
     let log_path = crate::core::runtime::log_path_for(state.workspace_child_dir("logs"), &node);
     const API_LOG_READ_BUDGET_BYTES: usize = 64 * 1024;
-    let snapshot =
-        match crate::core::runtime::LogReader::snapshot(&log_path, API_LOG_READ_BUDGET_BYTES) {
-            Ok(snapshot) => snapshot,
-            Err(error) => return error_response(&error),
-        };
+    let snapshot = match crate::core::runtime::LogReader::redacted_snapshot(
+        &log_path,
+        API_LOG_READ_BUDGET_BYTES,
+    ) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return error_response(&error),
+    };
     let total_lines = snapshot.lines.len();
     let start = total_lines.saturating_sub(max_lines);
-    let lines = snapshot.lines[start..]
-        .iter()
-        .map(|line| crate::redaction::redact_sensitive_text(line))
-        .collect();
+    let lines = snapshot.lines.into_iter().skip(start).collect();
     Json(NodeLogsTailResponse {
         node_id: node.id,
         node_name: node.name,

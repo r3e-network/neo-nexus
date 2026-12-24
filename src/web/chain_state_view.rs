@@ -16,8 +16,9 @@
 //! freshness as reassurance.
 
 use crate::{
-    core::node_health::NodeChainView,
+    core::node_health::{NodeChainDetail, NodeChainView},
     observe::{HealthState, HealthTone, HealthTransition, NextStep, NodeHealth, ReferenceHead},
+    types::NodeConfig,
 };
 
 use super::{html, time};
@@ -52,7 +53,7 @@ fn tone_class(tone: HealthTone) -> &'static str {
 /// wrong" when it means "nothing known".
 pub fn not_judged_badge() -> String {
     format!(
-        r#"{badge} <span class="muted" style="font-size: 11px;">no verdict yet</span>"#,
+        r#"{badge} <span class="muted">no verdict yet</span>"#,
         badge = health_badge(HealthState::Unknown),
     )
 }
@@ -63,7 +64,7 @@ pub fn health_cell(view: &NodeChainView, now_unix: u64) -> String {
         return not_judged_badge();
     };
     format!(
-        r#"{badge}<div class="muted" style="font-size: 11px;">{held}</div>"#,
+        r#"{badge}<div class="muted">{held}</div>"#,
         badge = health_badge(health.state),
         held = html::escape(&held_for(health, now_unix)),
     )
@@ -89,6 +90,63 @@ fn held_for(health: &NodeHealth, now_unix: u64) -> String {
 /// set without meaning "watch this loosely".
 const STALE_VERDICT_SECONDS: u64 = 120;
 
+/// A fleet row reuses the same monitor policy and identity observation as
+/// Health, without reloading history separately for each node.
+pub(crate) fn fleet_cells(
+    node: &NodeConfig,
+    detail: Option<&NodeChainDetail>,
+    now: u64,
+) -> (String, String) {
+    let Some(detail) = detail else {
+        return (
+            not_judged_badge(),
+            r#"<span class="muted">not checked yet</span>"#.into(),
+        );
+    };
+    let view = &detail.view;
+    let reading = super::node_diagnosis::detail_reading(node, Some(detail), now, None);
+    let current = reading.as_ref().ok().and_then(|row| {
+        super::node_diagnosis::block_index(node, row.sample).map(|index| (row, index))
+    });
+    let health = match super::node_diagnosis::current_verdict(node, detail, now, None) {
+        Some((_, ttl)) => format!(
+            r#"<div data-sample-ttl="{ttl}">{}</div>"#,
+            health_cell(view, now)
+        ),
+        None if view.health.is_some() => {
+            r#"<span class="muted">No current verdict</span>"#.to_owned()
+        }
+        None => not_judged_badge(),
+    };
+    let Some((current, index)) = current else {
+        let message = match reading {
+            Err(reason) => reason,
+            Ok(row) => super::node_diagnosis::count_notice(node, row.sample)
+                .unwrap_or("Block count unavailable.")
+                .to_owned(),
+        };
+        return (
+            health,
+            format!(r#"<span class="muted">{}</span>"#, html::escape(&message)),
+        );
+    };
+    let note = if current.identity(node) == "unverified" {
+        r#"<div class="muted">Local reading · network unverified</div>"#
+    } else {
+        ""
+    };
+    let ttl = current.ttl;
+    let value = match super::node_diagnosis::count_notice(node, current.sample) {
+        Some(notice) => format!(
+            r#"<div class="mono">{index}</div><div class="muted">{}</div>"#,
+            html::escape(notice)
+        ),
+        None => chain_cell(view),
+    };
+    let chain = format!(r#"<div data-sample-ttl="{ttl}">{value}{note}</div>"#);
+    (health, chain)
+}
+
 /// One table cell: where the node is on its chain.
 ///
 /// Shows the height and — only where there is something to compare against —
@@ -99,7 +157,17 @@ pub fn chain_cell(view: &NodeChainView) -> String {
     let Some(latest) = &view.latest else {
         return r#"<span class="muted">not checked yet</span>"#.to_string();
     };
-    let height = latest.block_height.render(|height| format!("{height}"));
+    let height = match latest
+        .block_height
+        .value()
+        .and_then(|count| count.checked_sub(1))
+    {
+        Some(index) if latest.head_ok => index,
+        _ if latest.endpoint.is_empty() => {
+            return r#"<span class="muted">RPC is disabled</span>"#.into()
+        }
+        _ => return r#"<span class="muted">Block index unavailable</span>"#.into(),
+    };
     let detail = match (&view.reference, view.derived.head_lag) {
         (ReferenceHead::Known { source, .. }, Some(0)) => {
             format!("at the head of {}", html::escape(source))
@@ -114,16 +182,42 @@ pub fn chain_cell(view: &NodeChainView) -> String {
             _ => "nothing to compare against".to_string(),
         },
     };
-    let measured = latest.block_height.is_known();
-    format!(
-        r#"<div class="{class}">{height}</div><div class="muted" style="font-size: 11px;">{detail}</div>"#,
-        class = if measured { "mono" } else { "muted" },
-        height = html::escape(&height),
-    )
+    format!(r#"<div class="mono">{height}</div><div class="muted">{detail}</div>"#)
+}
+
+/// Stored explanations may include a node's own RPC error text.
+pub(crate) fn assessment_text(text: &str) -> String {
+    html::escape(&crate::redaction::hide_model_locations(
+        &crate::redaction::redact_sensitive_text(text),
+    ))
 }
 
 /// The full verdict, with its reason, its suspected cause and one way forward.
 pub fn verdict_panel(view: &NodeChainView, now_unix: u64) -> String {
+    render_verdict(view, now_unix, measurements(view))
+}
+
+/// Historical transitions remain available in the timeline. Do not present
+/// an earlier explanation or action as advice about the current process.
+pub(crate) fn recorded_verdict(view: &NodeChainView, now_unix: u64, ttl: Option<u64>) -> String {
+    let Some(health) = &view.health else {
+        return render_verdict(view, now_unix, String::new());
+    };
+    let Some(ttl) = ttl else {
+        return html::note("No current chain verdict. Check the timeline for earlier assessments.");
+    };
+    let numbers = match health.state {
+        HealthState::Stopped
+        | HealthState::Starting
+        | HealthState::Unreachable
+        | HealthState::Unknown => String::new(),
+        _ => measurements(view),
+    };
+    let panel = render_verdict(view, now_unix, numbers);
+    format!(r#"<div data-sample-ttl="{ttl}">{panel}</div>"#)
+}
+
+fn render_verdict(view: &NodeChainView, now_unix: u64, numbers: String) -> String {
     let Some(health) = &view.health else {
         return html::notice(
             "info",
@@ -134,12 +228,7 @@ pub fn verdict_panel(view: &NodeChainView, now_unix: u64) -> String {
     let cause = health
         .cause
         .as_deref()
-        .map(|cause| {
-            format!(
-                r#"<p class="muted" style="margin: 6px 0 0;">{}</p>"#,
-                html::escape(cause)
-            )
-        })
+        .map(|cause| format!(r#"<p class="muted">{}</p>"#, assessment_text(cause)))
         .unwrap_or_default();
     let scope = health
         .scope
@@ -152,19 +241,18 @@ pub fn verdict_panel(view: &NodeChainView, now_unix: u64) -> String {
         .unwrap_or_default();
     format!(
         r#"<section class="surface">
-<div class="section-head"><h2>Chain health</h2><span class="muted" style="font-size: 11px;">judged {judged}</span></div>
-<div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">{badge}{scope}<span class="muted" style="font-size: 12px;">held for {held}</span></div>
-<p style="margin: 10px 0 0;">{reason}</p>
+<div class="section-head"><h2>Chain health</h2><span class="muted">Last judged {judged}</span></div>
+<div class="actions">{badge}{scope}<span class="muted">held for {held}</span></div>
+<p>{reason}</p>
 {cause}
-<div style="margin-top: 12px;">{next}</div>
+<div>{next}</div>
 {numbers}
 </section>"#,
         judged = time::relative(health.evaluated_at_unix, now_unix),
         badge = health_badge(health.state),
         held = html::escape(&duration_label(health.held_for_seconds(now_unix))),
-        reason = html::escape(&health.reason),
-        next = next_step(&health.next),
-        numbers = measurements(view),
+        reason = assessment_text(&health.reason),
+        next = next_step(&view.node_id, &health.next),
     )
 }
 
@@ -173,17 +261,26 @@ pub fn verdict_panel(view: &NodeChainView, now_unix: u64) -> String {
 /// A step this console can take is a button. One it cannot is a sentence that
 /// says what can — never a link that goes nowhere, which is how advice becomes
 /// a dead end at three in the morning.
-fn next_step(next: &NextStep) -> String {
+pub(crate) fn next_step(node_id: &str, next: &NextStep) -> String {
+    // The classifier emits only workspace lists and this node's own routes.
+    // Persisted recommendations are not arbitrary navigation targets.
+    let local = |href: &str| {
+        matches!(href, "/nodes" | "/logs")
+            || (crate::types::validate_node_id(node_id).is_ok()
+                && (href.strip_prefix("/logs?node=") == Some(node_id)
+                    || href.strip_prefix("/nodes/").is_some_and(|path| {
+                        path == node_id || path.strip_suffix("/edit") == Some(node_id)
+                    })))
+    };
     match next {
-        NextStep::Here { label, href } => format!(
+        NextStep::Here { label, href } if local(href) => format!(
             r#"<a class="btn small primary" href="{href}">{label}</a>"#,
             href = html::escape(href),
-            label = html::escape(label),
+            label = assessment_text(label),
         ),
-        NextStep::External { text } => format!(
-            r#"<p class="muted" style="margin: 0;">{}</p>"#,
-            html::escape(text)
-        ),
+        NextStep::Here { label: text, .. } | NextStep::External { text } => {
+            format!(r#"<span class="muted">{}</span>"#, assessment_text(text))
+        }
     }
 }
 
@@ -199,20 +296,17 @@ fn measurements(view: &NodeChainView) -> String {
         return String::new();
     };
     let rows = [
-        ("Block height", latest.block_height.cell(|h| h.to_string())),
         (
-            "Header height",
+            "RPC block count",
+            latest.block_height.cell(|h| h.to_string()),
+        ),
+        (
+            "RPC header count",
             latest.header_height.cell(|h| h.to_string()),
         ),
         (
             "Peers",
-            if latest.peers_connected.is_known() {
-                latest.peers_connected.cell(|peers| peers.to_string())
-            } else {
-                view.derived
-                    .peers_connected
-                    .map_or_else(|| latest.peers_connected.cell(|peers| peers.to_string()), |p| p.to_string())
-            },
+            latest.peers_connected.cell(|peers| peers.to_string()),
         ),
         (
             "RPC round trip",
@@ -223,7 +317,11 @@ fn measurements(view: &NodeChainView) -> String {
         ),
         (
             "Blocks per minute",
-            optional(view.derived.blocks_per_minute.map(|rate| format!("{rate:.1}"))),
+            optional(
+                view.derived
+                    .blocks_per_minute
+                    .map(|rate| format!("{rate:.1}")),
+            ),
         ),
         (
             "Newest block age",
@@ -238,53 +336,52 @@ fn measurements(view: &NodeChainView) -> String {
             },
         ),
         (
-            "Height last moved",
-            optional(
-                view.derived
-                    .height_unchanged_seconds
-                    .map(|seconds| format!("{} ago", duration_label(seconds))),
-            ),
+            "Block count unchanged",
+            optional(view.derived.height_unchanged_seconds.map(duration_label)),
         ),
         (
             "Network magic",
-            if latest.observed_magic.is_known() {
-                latest.observed_magic.cell(|magic| magic.to_string())
-            } else {
-                view.derived
-                    .observed_magic
-                    .map_or_else(|| latest.observed_magic.cell(|magic| magic.to_string()), |m| m.to_string())
-            },
-        ),
-        (
-            "Client",
-            latest.client_version.cell(|version| version.clone()),
+            latest.observed_magic.cell(|magic| magic.to_string()),
         ),
         (
             "Mempool",
             match (
                 latest.mempool_verified.value(),
-                view.derived.mempool_utilisation,
+                latest.mempool_unverified.value(),
             ) {
-                (Some(verified), Some(share)) => {
-                    format!("{verified} queued · {:.0}% of capacity", share * 100.0)
+                (None, None) => "not measured".to_string(),
+                (verified, unverified) => {
+                    let count =
+                        |n: Option<&u64>| n.map_or_else(|| "unknown".to_string(), u64::to_string);
+                    let mut text = format!(
+                        "{} verified · {} unverified",
+                        count(verified),
+                        count(unverified)
+                    );
+                    if let (Some(_), Some(_), Some(share)) =
+                        (verified, unverified, view.derived.mempool_utilisation)
+                    {
+                        if share > 0.0 && share < 0.01 {
+                            text.push_str(" · <1% of capacity");
+                        } else {
+                            text.push_str(&format!(" · {:.0}% of capacity", share * 100.0));
+                        }
+                    }
+                    text
                 }
-                (Some(verified), None) => format!("{verified} queued"),
-                (None, _) => latest.mempool_verified.cell(|depth| depth.to_string()),
             },
         ),
     ]
     .into_iter()
     .map(|(label, value)| {
         format!(
-            r#"<div><div class="muted" style="font-size: 11px;">{label}</div><div class="mono">{value}</div></div>"#,
+            r#"<div><div class="muted">{label}</div><div class="mono">{value}</div></div>"#,
             label = html::escape(label),
             value = html::escape(&value),
         )
     })
     .collect::<String>();
-    format!(
-        r#"<div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px;">{rows}</div>"#
-    )
+    format!(r#"<div class="grid head-facts">{rows}</div>"#)
 }
 
 /// A value that may not have been derivable, in the same voice as an
@@ -308,7 +405,7 @@ pub fn timeline(transitions: &[HealthTransition], now_unix: u64) -> String {
             format!(
                 r#"<li><div><strong>{to}</strong><p>{summary}</p></div><span class="muted">{when}</span></li>"#,
                 to = html::escape(transition.to.label()),
-                summary = html::escape(&transition.summary()),
+                summary = assessment_text(&transition.summary()),
                 when = html::escape(&time::relative(transition.at_unix, now_unix)),
             )
         })

@@ -23,6 +23,7 @@ pub mod health;
 pub mod html;
 pub mod jobs;
 pub mod nav;
+mod node_diagnosis;
 pub mod node_form;
 pub mod pages;
 pub mod plugin_ops;

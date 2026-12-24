@@ -35,6 +35,36 @@ pub use settings::{
     DensityForm, MonitorForm, RuntimeUpgradeForm, WatchdogForm,
 };
 
+/// Dropping a read request cancels its queued work. Tokio lets a blocking
+/// closure that already started finish. Never use this for a mutation.
+pub(crate) async fn blocking_read(work: impl FnOnce() -> Response + Send + 'static) -> Response {
+    read_task(work).await.unwrap_or_else(std::convert::identity)
+}
+
+/// The same cancellation boundary for read snapshots followed by async dispatch.
+pub(crate) async fn read_task<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Response> {
+    struct PendingRead<T>(tokio::task::JoinHandle<T>);
+    impl<T> Drop for PendingRead<T> {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let mut task = PendingRead(tokio::task::spawn_blocking(work));
+    (&mut task.0).await.map_err(|_| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "The requested snapshot is unavailable. Please reload.",
+        )
+            .into_response()
+    })
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/web/blocking_read.rs"]
+mod blocking_read_tests;
+
 /// Run blocking work off the async executor.
 ///
 /// Exporting a support bundle, writing a backup archive, clearing the log

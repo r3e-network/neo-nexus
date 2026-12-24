@@ -44,6 +44,7 @@ impl Fleet {
         nodes: Vec<NodeConfig>,
         latest: &std::collections::BTreeMap<String, RpcHealthRecord>,
     ) -> Self {
+        let now = super::time::now_unix();
         let rows = nodes
             .into_iter()
             .map(|node| {
@@ -52,6 +53,11 @@ impl Fleet {
                 } else {
                     latest
                         .get(&node.id)
+                        .filter(|record| {
+                            record.node_id == node.id
+                                && record.checked_at_unix <= now
+                                && record.endpoint == crate::rpc_health::node_rpc_endpoint(&node)
+                        })
                         .map(rpc_health_label)
                         .unwrap_or_else(|| "no probe yet".to_string())
                 };

@@ -78,15 +78,21 @@ impl EventsQuery {
 }
 
 pub async fn events(State(state): State<WebState>, Query(params): Query<EventsQuery>) -> Response {
-    let body = match render(&state, &params) {
-        Ok(body) => body,
-        Err(error) => format!(
-            "{}{}",
-            page_header(),
-            html::notice("danger", &format!("failed to load event journal: {error}"))
-        ),
-    };
-    Html(html::layout("Events", "events", "", &body)).into_response()
+    crate::web::control::blocking_read(move || {
+        let body = match render(&state, &params) {
+            Ok(body) => body,
+            Err(_) => format!(
+                "{}{}",
+                page_header(),
+                html::notice(
+                    "danger",
+                    "failed to load event journal. Reload to try again."
+                )
+            ),
+        };
+        Html(html::layout("Events", "events", "", &body)).into_response()
+    })
+    .await
 }
 
 fn render(state: &WebState, params: &EventsQuery) -> anyhow::Result<String> {
@@ -157,7 +163,7 @@ fn scope_label(nodes: &[NodeConfig], filter: &RuntimeEventFilter) -> String {
             .iter()
             .find(|node| &node.id == node_id)
             .map_or_else(|| node_id.clone(), |node| node.name.clone());
-        parts.push(name);
+        parts.push(journal_text(&name));
     }
     if let Some(severity) = filter.severity {
         parts.push(severity.label().to_string());
@@ -239,13 +245,13 @@ fn filter_form(
             format!(
                 r#"<option value="{id}"{selected}>{name}</option>"#,
                 id = html::escape(&node.id),
-                name = html::escape(&node.name),
+                name = html::escape(&journal_text(&node.name)),
             )
         }))
         .collect::<String>();
 
     let export = format!(
-        r#"<form method="post" action="/events/export" style="display: inline;">
+        r#"<form method="post" action="/events/export" class="actions">
 <input type="hidden" name="severity" value="{severity}">
 <input type="hidden" name="query" value="{query}">
 <input type="hidden" name="limit" value="{limit}">
@@ -268,9 +274,15 @@ fn filter_form(
 <label class="field"><span>Rows</span><select name="limit">{limits}</select></label>
 <button type="submit">Apply</button>
 </form>
-<div style="margin: -6px 0 14px;">{export}</div>"#,
+{export}"#,
         query = html::escape(params.search()),
     ))
+}
+
+/// Older journal rows may contain untrusted diagnostics or endpoint names.
+/// Preserve the recorded event and redact only its displayed text.
+pub(super) fn journal_text(value: &str) -> String {
+    crate::redaction::hide_model_locations(&crate::redaction::redact_multiline(value))
 }
 
 fn journal(events: &[RuntimeEvent]) -> String {
@@ -291,8 +303,8 @@ fn journal(events: &[RuntimeEvent]) -> String {
                 html::raw_cell(&time::time_cell(Some(event.occurred_at_unix))),
                 html::raw_cell(&severity_badge(event.severity)),
                 html::cell(event.kind.label()),
-                html::cell(scope),
-                html::cell(&event.message),
+                html::cell(&journal_text(scope)),
+                html::cell(&journal_text(&event.message)),
             ])
         })
         .collect::<Vec<_>>();
