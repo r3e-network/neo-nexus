@@ -2,13 +2,11 @@
 //! original source need not be online for a replica to be evaluated.
 use super::{advisor::Advisor, EngineState, EventKind, EventSeverity, JoinHandle, NodeConfig};
 use crate::{
-    core::block_cache::{
-        self,
-        review::{self, Review},
-    },
-    types::{ChainFamily, Network},
+    core::block_cache::review::{self, Review},
+    observe::Scheduler,
+    types::ChainFamily,
 };
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Instant};
 
 type Outcome = (NodeConfig, anyhow::Result<Option<(Review, bool)>>);
 
@@ -33,7 +31,39 @@ impl Checks {
         };
     }
 
-    pub fn poll(&mut self, state: &EngineState, nodes: &[NodeConfig], advisor: &mut Advisor) {
+    pub(super) fn next_target<'a>(
+        &mut self,
+        nodes: &'a [NodeConfig],
+        scheduler: &Scheduler,
+    ) -> Option<&'a NodeConfig> {
+        if self.remaining == 0 {
+            return None;
+        }
+        let targets = nodes.iter().filter(|n| eligible(n)).collect::<Vec<_>>();
+        if targets.is_empty() {
+            self.remaining = 0;
+            return None;
+        }
+        let now = Instant::now();
+        while self.remaining > 0 {
+            let node = targets[self.cursor % targets.len()];
+            self.cursor = self.cursor.wrapping_add(1);
+            self.remaining -= 1;
+            // Deferring this replica is not a review outcome or a recovery.
+            if scheduler.can_compare(node, now) {
+                return Some(node);
+            }
+        }
+        None
+    }
+
+    pub fn poll(
+        &mut self,
+        state: &EngineState,
+        nodes: &[NodeConfig],
+        advisor: &mut Advisor,
+        scheduler: &Scheduler,
+    ) {
         if self.pending.as_ref().is_some_and(|t| !t.is_finished()) {
             return;
         }
@@ -72,32 +102,14 @@ impl Checks {
                 _ => {}
             }
         }
-        if self.remaining == 0 {
+        let Some(node) = self.next_target(nodes, scheduler).cloned() else {
             return;
-        }
-        let targets = nodes.iter().filter(|n| eligible(n)).collect::<Vec<_>>();
-        if targets.is_empty() {
-            self.remaining = 0;
-            return;
-        }
-        let node = targets[self.cursor % targets.len()].clone();
-        self.cursor = self.cursor.wrapping_add(1);
-        self.remaining -= 1;
+        };
         let repo = state.repository.clone();
         self.pending = std::thread::Builder::new()
             .name("neonexus-checkpoints".into())
             .spawn(move || {
-                let outcome = (|| {
-                    if node.network == Network::Private
-                        && !repo.lab_groups()?.contains_key(&node.id)
-                    {
-                        return Ok(None);
-                    }
-                    if block_cache::status(&repo, &node)?.is_none() {
-                        return Ok(None);
-                    }
-                    review::run(&repo, &node, false).map(Some)
-                })();
+                let outcome = review::scheduled(&repo, &node);
                 (node, outcome)
             })
             .map_err(|e| log::warn!("Unable to schedule cache review: {e}"))

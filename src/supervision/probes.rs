@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use log::warn;
 
-use crate::federation::RemoteFederationClient;
+use crate::federation::{RemoteFederationClient, RemoteServerProfile};
 
 use super::state::EngineState;
 use std::collections::BTreeMap;
@@ -24,18 +24,13 @@ pub(super) struct Federation {
     last: BTreeMap<String, (Instant, String)>,
 }
 impl Federation {
-    pub(super) fn probe(&mut self, state: &EngineState) {
-        let Ok(policy) = state.repository.load_remote_federation_monitor_policy() else {
-            return;
-        };
+    fn next_profile(&mut self, state: &EngineState) -> Option<RemoteServerProfile> {
+        let (policy, profiles) = state.repository.federation_monitor_snapshot().ok()?;
         if !policy.enabled {
-            return;
+            return None;
         }
         let interval = policy.interval_duration();
         let now = Instant::now();
-        let Ok(profiles) = state.repository.list_remote_servers() else {
-            return;
-        };
         let active: std::collections::HashSet<_> = profiles
             .iter()
             .filter(|p| p.enabled)
@@ -44,8 +39,8 @@ impl Federation {
         self.last.retain(|id, _| active.contains(id.as_str()));
         // Oldest due first. A slow first endpoint must not indefinitely
         // starve the tail of a fleet whose scan takes longer than an interval.
-        let Some(profile) = profiles
-            .iter()
+        let (_, profile) = profiles
+            .into_iter()
             .filter(|p| p.enabled)
             .filter_map(|p| {
                 let last = self
@@ -56,15 +51,17 @@ impl Federation {
                 last.is_none_or(|t| now.duration_since(t) >= interval)
                     .then_some((last, p))
             })
-            .min_by_key(|(last, _)| *last)
-            .map(|(_, p)| p)
-        else {
-            return;
-        };
+            .min_by_key(|(last, _)| *last)?;
         self.last
             .insert(profile.id.clone(), (now, profile.base_url.clone()));
+        Some(profile)
+    }
 
-        let report = match RemoteFederationClient::probe(profile, FEDERATION_TIMEOUT) {
+    pub(super) fn probe(&mut self, state: &EngineState) {
+        let Some(profile) = self.next_profile(state) else {
+            return;
+        };
+        let report = match RemoteFederationClient::probe(&profile, FEDERATION_TIMEOUT) {
             Ok(report) => report,
             Err(error) => {
                 warn!(
@@ -74,8 +71,12 @@ impl Federation {
                 return;
             }
         };
-        if let Err(e) = state.repository.finish_remote_probe(profile, &report) {
+        if let Err(e) = state.repository.finish_remote_probe(&profile, &report) {
             warn!("Cannot save remote status: {e}");
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/supervision/probes.rs"]
+mod tests;

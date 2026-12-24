@@ -1,8 +1,8 @@
 //! Run one bounded comparison at a time, off the liveness and restart paths.
 use crate::{
-    core::chain_comparison::{audit, Audit, Verdict, Window},
+    core::chain_comparison::{audit, audit_witnesses, Audit, Verdict, Window},
     events::{EventKind, EventSeverity, NewRuntimeEvent},
-    observe::HealthState,
+    observe::{HealthState, Scheduler},
     roles::NodeRole,
     supervision::state::EngineState,
     types::NodeConfig,
@@ -10,13 +10,17 @@ use crate::{
 use std::{
     collections::{BTreeMap, HashMap},
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 type PairResult = (NodeConfig, NodeConfig, anyhow::Result<Audit>);
 mod cache;
 mod identity;
 mod witness;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/supervision/observation/consistency_tests.rs"]
+mod tests;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Condition {
@@ -107,11 +111,45 @@ impl Tracker {
         }
     }
 
+    fn next_comparison(
+        &mut self,
+        nodes: &[NodeConfig],
+        labs: &HashMap<String, u32>,
+        scheduler: &Scheduler,
+    ) -> Option<(NodeConfig, NodeConfig, Vec<NodeConfig>)> {
+        // Keep the original cohort, including its outstanding work and alerts.
+        // Skip blocked pairs in place rather than promoting another anchor.
+        let pairs = cohorts(nodes, labs, &self.unfinished);
+        if pairs.is_empty() {
+            self.remaining = 0;
+            return None;
+        }
+        let now = Instant::now();
+        let available = |node: &NodeConfig| scheduler.can_compare(node, now);
+        while self.remaining > 0 {
+            let (a, b) = pairs[self.cursor % pairs.len()];
+            self.cursor = self.cursor.wrapping_add(1);
+            self.remaining -= 1;
+            if available(a) && available(b) {
+                let peers = audit_witnesses(labs, labs.get(&a.id).copied(), nodes, a, b, available)
+                    .cloned()
+                    .collect();
+                return Some((a.clone(), b.clone(), peers));
+            }
+        }
+        None
+    }
+
     // Drain an entire pass between monitoring intervals, one bounded worker at
     // a time. Publish a finished incident on the next wake, even if no new
     // monitoring round is due.
-    pub(super) fn poll(&mut self, state: &EngineState, nodes: &[NodeConfig]) {
-        self.cache.poll(state, nodes, &mut self.advisor);
+    pub(super) fn poll(
+        &mut self,
+        state: &EngineState,
+        nodes: &[NodeConfig],
+        scheduler: &Scheduler,
+    ) {
+        self.cache.poll(state, nodes, &mut self.advisor, scheduler);
         self.identity.poll(state, nodes, &mut self.advisor);
         self.witness.poll(state, nodes, &mut self.advisor);
         if self.pending.as_ref().is_some_and(|t| !t.is_finished()) {
@@ -137,17 +175,10 @@ impl Tracker {
                 return;
             }
         };
-        let pairs = cohorts(nodes, &labs, &self.unfinished);
-        if pairs.is_empty() {
-            self.remaining = 0;
+        let Some((left, right, peers)) = self.next_comparison(nodes, &labs, scheduler) else {
             return;
-        }
-        let (a, b) = pairs[self.cursor % pairs.len()];
-        self.cursor = self.cursor.wrapping_add(1);
-        let (left, right) = (a.clone(), b.clone());
-        self.remaining -= 1;
+        };
         let repository = state.repository.clone();
-        let peers = nodes.to_vec();
         self.pending = std::thread::Builder::new()
             .name("neonexus-comparison".into())
             .spawn(move || {

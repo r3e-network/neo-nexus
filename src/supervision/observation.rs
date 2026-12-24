@@ -23,7 +23,7 @@ pub(super) use consistency::advisor::Advisor as UpgradeAdvisor;
 mod evaluate;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -38,9 +38,9 @@ use crate::{
         automatic_rpc_health_event_is_due, rpc_health_event_severity, rpc_health_notice,
     },
     observe::{
-        forget_missing, head_method, run_pass, NodeSample, ObservationPolicy, Scheduler,
-        SAMPLES_KEPT_PER_NODE,
+        head_method, run_pass_for, NodeSample, ObservationPolicy, Scheduler, SAMPLES_KEPT_PER_NODE,
     },
+    repository::{ObservationWrite, ObservationWriter, StoredObservation},
     rpc_health::{RpcHealthReport, RpcHealthStatus, RpcMethodHealth},
     types::NodeConfig,
 };
@@ -88,6 +88,28 @@ pub(super) struct ObservationState {
     health_read_failing: bool,
 }
 
+impl ObservationState {
+    /// Only membership is stable across wakes. The scheduler still compares
+    /// the current running processes and RPC sources on every pass.
+    fn sync_membership(&mut self, nodes: &[NodeConfig]) {
+        if self.known.iter().eq(nodes.iter().map(|node| &node.id)) {
+            return;
+        }
+        if !self.known.is_empty() {
+            let current: BTreeSet<_> = nodes.iter().map(|node| node.id.as_str()).collect();
+            for id in &self.known {
+                if !current.contains(id.as_str()) {
+                    self.scheduler.forget(id);
+                    self.health.forget(id);
+                    self.announced_rpc_health.remove(id);
+                }
+            }
+        }
+        self.known.clear();
+        self.known.extend(nodes.iter().map(|node| node.id.clone()));
+    }
+}
+
 /// Sample the fleet until told to stop.
 pub(super) fn run_observation_loop(state: EngineState, stop: Arc<AtomicBool>) {
     let mut observation = ObservationState::default();
@@ -101,20 +123,22 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
     // The monitor policy and the observation budget are one decision about how
     // the loop runs, so a failure to read either skips the pass rather than
     // running it with a batch size or timeout nobody chose.
-    let policy_read = state
+    let mut due = Vec::new();
+    let snapshot = state
         .repository
-        .load_rpc_health_monitor_policy()
-        .and_then(|monitor| {
-            state
-                .repository
-                .load_observation_budget()
-                .map_err(|error| {
-                    anyhow::anyhow!("failed to read the observation batch and timeout: {error}")
-                })
-                .map(|budget| (monitor, budget))
+        .observation_snapshot_for(|nodes, monitor, budget| {
+            let policy = ObservationPolicy {
+                enabled: monitor.enabled,
+                max_nodes_per_tick: budget.max_nodes_per_tick,
+                probe_timeout: budget.probe_timeout_duration(),
+                min_period: monitor.interval_duration(),
+            };
+            let running = nodes.iter().filter(|node| node.status.is_running());
+            due = observation.scheduler.plan_pass(running, &policy);
+            !due.is_empty()
         });
-    let (monitor, budget) = match policy_read {
-        Ok((monitor, budget)) => {
+    let snapshot = match snapshot {
+        Ok(snapshot) => {
             if observation.policy_read_failing {
                 observation.policy_read_failing = false;
                 log::info!(
@@ -131,7 +155,7 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
                     );
                 }
             }
-            (monitor.normalized(), budget)
+            snapshot
         }
         Err(error) => {
             // Everything below hangs off this one read: sampling, the fleet
@@ -163,51 +187,46 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
             return;
         }
     };
-    let policy = ObservationPolicy {
-        enabled: monitor.enabled,
-        max_nodes_per_tick: budget.max_nodes_per_tick,
-        probe_timeout: budget.probe_timeout_duration(),
-        min_period: monitor.interval_duration(),
-    };
+    let monitor = snapshot.monitor;
+    if !monitor.enabled {
+        // Instances may be removed or replaced while monitoring is off. A new
+        // pass must rediscover them rather than inherit pending verdicts or
+        // backoff. Other monitors own their own work and remain paused.
+        observation.scheduler = Scheduler::default();
+        observation.known.clear();
+        observation.health = HealthTracker::default();
+        observation.announced_rpc_health.clear();
+        observation.last_evaluation = None;
+        return;
+    }
 
-    // A failed read is not an empty fleet: `forget_missing` would drop
+    // A failed read is not an empty fleet: `sync_membership` would drop
     // everything the loop remembers about every node, and the next pass would
     // rebuild it from scratch.
-    let nodes = match state.nodes() {
+    let nodes = match snapshot.nodes {
         Ok(nodes) => nodes,
         Err(error) => {
             log::warn!(
-                "neo-nexus: could not read the node list, skipping this observation pass: {error}"
+                "neo-nexus: could not read the observation sources, skipping this pass: {error}"
             );
             return;
         }
     };
-    // Done before the pass and regardless of whether sampling is enabled, so a
-    // workspace that churns nodes does not grow the loop's maps for the life of
-    // the process just because monitoring is switched off.
-    forget_missing(&mut observation.scheduler, &nodes, &mut observation.known);
-    observation.health.retain(&nodes);
-    observation
-        .announced_rpc_health
-        .retain(|id, _| nodes.iter().any(|node| &node.id == id));
-
-    let running: Vec<NodeConfig> = nodes
-        .iter()
-        .filter(|node| node.status.is_running())
-        .cloned()
-        .collect();
+    observation.sync_membership(&nodes);
+    let running = nodes.iter().filter(|node| node.status.is_running());
     let Some(now_unix) = current_unix_time() else {
         return;
     };
 
-    let round = run_pass(&mut observation.scheduler, &running, &policy, now_unix);
-    for sample in &round.samples {
-        let Some(node) = running.iter().find(|node| node.id == sample.node_id) else {
-            continue;
-        };
-        record(state, node, sample, observation);
-    }
-    if !round.samples.is_empty() {
+    let round = run_pass_for(
+        &mut observation.scheduler,
+        running,
+        due,
+        snapshot.budget.probe_timeout_duration(),
+        now_unix,
+    );
+    let writes = record_round(state, snapshot.writer, &nodes, &round.samples, observation);
+    if writes.wrote_sample {
         if let Err(error) = state
             .repository
             .prune_node_samples_keep_recent_per_node(SAMPLES_KEPT_PER_NODE)
@@ -215,15 +234,18 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
             log::warn!("neo-nexus: failed to prune node samples: {error}");
         }
     }
+    if writes.source_changed {
+        // The rest of this pass needs a complete current inventory. Omitting
+        // one member could create a false quorum alarm. Leave evaluation due
+        // for the next ordinary wake, without polling unchanged nodes again.
+        return;
+    }
 
     // Judged on the monitoring interval rather than on every wake, which is
     // what makes "a state must be seen twice" mean two intervals instead of two
     // seconds. Every node is judged, not only the ones sampled: nothing polls a
     // node the workspace believes is down, so a crashed node would otherwise
     // keep the verdict it held when it died.
-    if !policy.enabled {
-        return;
-    }
     let due = observation
         .last_evaluation
         .is_none_or(|last| last.elapsed() >= monitor.interval_duration());
@@ -248,6 +270,7 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
             &nodes,
             &mut observation.health,
             now_unix,
+            monitor.interval_seconds,
         ) {
             Ok(histories) => {
                 if observation.health_read_failing {
@@ -301,109 +324,145 @@ fn observe_once(state: &EngineState, observation: &mut ObservationState) {
             }
         }
     }
-    observation.consistency.poll(state, &nodes);
+    observation
+        .consistency
+        .poll(state, &nodes, &observation.scheduler);
 }
 
-fn record(
-    state: &EngineState,
-    node: &NodeConfig,
-    sample: &NodeSample,
-    observation: &mut ObservationState,
-) {
-    if let Err(error) = state.repository.record_node_sample(sample) {
-        log::warn!(
-            "neo-nexus: failed to record sample for {}: {error}",
-            node.id
-        );
-        return;
-    }
-    // A node with no RPC port has nothing to say in the legacy table, and the
-    // probe this replaces skipped those nodes entirely. Writing an
-    // endpoint-less `unreachable` row for one would turn "we cannot ask" into
-    // "it did not answer" on every surface that still reads it.
-    if node.rpc_port == 0 {
-        return;
-    }
+#[derive(Default)]
+struct RoundWrites {
+    wrote_sample: bool,
+    source_changed: bool,
+}
 
-    let report = legacy_report(node, sample);
-    let previous = state
-        .repository
-        .latest_rpc_health(&node.id)
-        .map(|record| record.map(|record| record.status));
-    if let Err(error) = state.repository.record_rpc_health(node, &report) {
-        log::warn!(
-            "neo-nexus: failed to record rpc health for {}: {error}",
-            node.id
-        );
-        return;
-    }
-    if let Err(error) = state
-        .repository
-        .prune_rpc_health_keep_recent_per_node(super::probes::RPC_HEALTH_RETAIN_PER_NODE)
-    {
-        log::warn!(
-            "neo-nexus: failed to prune rpc health for {}: {error}",
-            node.id
-        );
-    }
-    let previous = match previous {
-        Ok(previous) => previous,
-        Err(error) => {
+fn record_round(
+    state: &EngineState,
+    writer: ObservationWriter,
+    nodes: &[NodeConfig],
+    samples: &[NodeSample],
+    observation: &mut ObservationState,
+) -> RoundWrites {
+    let rows: Vec<_> = samples
+        .iter()
+        .filter_map(|sample| {
+            let node = nodes.iter().find(|node| node.id == sample.node_id)?;
+            if crate::types::validate_node_id(&node.id).is_err() {
+                log::warn!("neo-nexus: ignoring observation with invalid node ID");
+                return None;
+            }
+            Some(ObservationWrite {
+                node,
+                sample,
+                // No endpoint is not evidence of a failed RPC call.
+                rpc: (node.rpc_port != 0).then(|| legacy_report(node, sample)),
+                read_previous: !observation.announced_rpc_health.contains_key(&node.id),
+            })
+        })
+        .collect();
+    let Ok(saved) = writer.record_observations(&rows) else {
+        log::warn!("neo-nexus: could not commit the automatic observation round");
+        return RoundWrites::default();
+    };
+
+    let mut writes = RoundWrites::default();
+    let mut wrote_rpc = false;
+    for (row, outcome) in rows.into_iter().zip(saved) {
+        let node = row.node;
+        if let StoredObservation::Superseded { sample_saved } = outcome {
+            writes.wrote_sample |= sample_saved;
+            writes.source_changed = true;
+            observation.scheduler.forget(&node.id);
+            observation.health.forget(&node.id);
+            observation.announced_rpc_health.remove(&node.id);
+            continue;
+        }
+        if matches!(outcome, StoredObservation::Rejected) {
+            log::warn!("neo-nexus: failed to record sample for {}", node.id);
+            continue;
+        }
+        writes.wrote_sample = true;
+        let (Some(report), StoredObservation::WithRpc(previous)) = (row.rpc, outcome) else {
+            continue;
+        };
+        wrote_rpc = true;
+        let Ok(previous) = previous else {
             log::warn!(
-                "neo-nexus: could not read the previous RPC health for {}; skipping the automatic transition check: {error}",
+                "neo-nexus: could not read the previous RPC health for {}; skipping the automatic transition check",
                 node.id
             );
-            return;
-        }
-    };
-    let announced = *observation
-        .announced_rpc_health
-        .entry(node.id.clone())
-        .or_insert(previous);
-    if automatic_rpc_health_event_is_due(
-        announced,
-        report.status,
-        observation.scheduler.consecutive_failures(&node.id),
-    ) {
-        state.journal(
-            node,
-            EventKind::RpcHealthChecked,
-            rpc_health_event_severity(report.status),
-            format!("Automatic RPC health: {}", rpc_health_notice(&report)),
-        );
-        observation
+            continue;
+        };
+        let announced = observation
             .announced_rpc_health
-            .insert(node.id.clone(), Some(report.status));
+            .entry(node.id.clone())
+            .or_insert(previous);
+        if automatic_rpc_health_event_is_due(
+            *announced,
+            report.status,
+            observation.scheduler.consecutive_failures(&node.id),
+        ) {
+            state.journal(
+                node,
+                EventKind::RpcHealthChecked,
+                rpc_health_event_severity(report.status),
+                format!("Automatic RPC health: {}", rpc_health_notice(&report)),
+            );
+            *announced = Some(report.status);
+        }
     }
+    // This cleanup covers the entire workspace, not just this round's nodes.
+    if wrote_rpc {
+        if let Err(error) = state
+            .repository
+            .prune_rpc_health_keep_recent_per_node(super::probes::RPC_HEALTH_RETAIN_PER_NODE)
+        {
+            log::warn!("neo-nexus: failed to prune RPC health history: {error}");
+        }
+    }
+    writes
 }
 
 /// The same round, in the shape the console still reads.
 ///
-/// Deliberately only two statuses. The old probe called a node `Degraded` when
-/// one of its two calls failed, which meant a Neo X node — with no `getversion`
-/// at all — permanently read as degraded while serving every request put to it.
-/// Here the node either answered its liveness call or it did not; the classes
-/// that were not due this round are absent, not evidence of ill health.
+/// Liveness controls scheduling. A reply without a usable count cannot
+/// announce a recovery. Classes that were not due have no bearing on it.
 fn legacy_report(node: &NodeConfig, sample: &NodeSample) -> RpcHealthReport {
+    use crate::observe::{NotSampled, Observation};
     let method = head_method(node.node_type.family());
+    let block_count = sample
+        .block_height
+        .value()
+        .copied()
+        .filter(|_| sample.head_ok);
+    let status = if !sample.head_ok {
+        RpcHealthStatus::Unreachable
+    } else if block_count.is_some() {
+        RpcHealthStatus::Healthy
+    } else {
+        RpcHealthStatus::Degraded
+    };
+    // This compatibility report also feeds operator events. Never echo an
+    // RPC error, connection string or arbitrary user-agent into its text.
+    let detail = match &sample.block_height {
+        Observation::Known(count, _) => format!("block count {count}"),
+        Observation::Unknown(NotSampled::MethodUnsupported { .. }) => "method unsupported".into(),
+        Observation::Unknown(NotSampled::CallFailed { detail, .. })
+            if !sample.head_ok && detail.contains("connection refused") =>
+        {
+            "connection refused".into()
+        }
+        _ if !sample.head_ok => "RPC request failed".into(),
+        _ => "block count unavailable".into(),
+    };
     RpcHealthReport {
         endpoint: sample.endpoint.clone(),
-        status: if sample.head_ok {
-            RpcHealthStatus::Healthy
-        } else {
-            RpcHealthStatus::Unreachable
-        },
-        version: sample.client_version.value().cloned(),
-        block_count: sample.block_height.value().copied(),
+        status,
+        version: None,
+        block_count,
         methods: vec![RpcMethodHealth {
             method,
-            ok: sample.head_ok,
-            // On failure this is the sampler's own reason — "connection
-            // refused", "HTTP 502" — carried through rather than re-derived, so
-            // the row says what actually happened.
-            detail: sample
-                .block_height
-                .render(|height| format!("block height {height}")),
+            ok: status == RpcHealthStatus::Healthy,
+            detail,
         }],
     }
 }

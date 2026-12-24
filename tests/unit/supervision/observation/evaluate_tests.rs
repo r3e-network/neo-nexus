@@ -6,7 +6,7 @@ use std::{
 use super::*;
 use crate::{
     events::{EventKind, RuntimeEventFilter},
-    observe::{Evidence, HealthState, NodeSample, Observation},
+    observe::{derive, Evidence, HealthState, NodeSample, Observation},
     repository::Repository,
     signing::SignerRegistry,
     supervisor::ProcessSupervisor,
@@ -14,6 +14,7 @@ use crate::{
 };
 
 const NOW: u64 = 1_770_000_000;
+const INTERVAL: u64 = crate::rpc_health::RpcHealthMonitorPolicy::DEFAULT_INTERVAL_SECONDS;
 
 fn workspace(directory: &std::path::Path) -> EngineState {
     let repository = Repository::open(directory.join("workspace.db")).unwrap();
@@ -83,7 +84,7 @@ fn evaluate_fleet(
     tracker: &mut HealthTracker,
     now_unix: u64,
 ) -> BTreeMap<String, Vec<NodeSample>> {
-    super::evaluate_fleet(state, scheduler, nodes, tracker, now_unix).unwrap()
+    super::evaluate_fleet(state, scheduler, nodes, tracker, now_unix, INTERVAL).unwrap()
 }
 
 /// Run the evaluator enough times to get past the two-evaluation debounce.
@@ -91,6 +92,496 @@ fn settle(state: &EngineState, nodes: &[NodeConfig], tracker: &mut HealthTracker
     let scheduler = Scheduler::default();
     evaluate_fleet(state, &scheduler, nodes, tracker, now_unix);
     evaluate_fleet(state, &scheduler, nodes, tracker, now_unix);
+}
+
+fn record_start(state: &EngineState, node: &NodeConfig, at: u64) {
+    state
+        .repository
+        .record_health_transition(&HealthTransition {
+            node_id: node.id.clone(),
+            at_unix: at,
+            from: None,
+            to: HealthState::Starting,
+            reason: "fixture process change".to_string(),
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_busy_health_refresh_waits_once_and_recovers_on_the_next_round() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let nodes: Vec<_> = (0..4)
+        .map(|i| {
+            node(
+                &state,
+                &format!("busy-{i}"),
+                33500 + i * 2,
+                NodeStatus::Stopped,
+            )
+        })
+        .collect();
+    let mut tracker = HealthTracker::default();
+    let scheduler = Scheduler::default();
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW);
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let started = std::time::Instant::now();
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 10);
+    // Even one regular five-second connection timeout would exceed this.
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
+    assert_eq!(tracker.unrecorded.len(), nodes.len());
+    assert!(state
+        .repository
+        .list_node_health()
+        .unwrap()
+        .iter()
+        .all(|h| h.evaluated_at_unix == NOW));
+    db.execute_batch("ROLLBACK").unwrap();
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 11);
+    assert!(tracker.unrecorded.is_empty());
+    assert!(state
+        .repository
+        .list_node_health()
+        .unwrap()
+        .iter()
+        .all(|h| h.evaluated_at_unix == NOW + 11));
+}
+
+#[test]
+fn a_partial_history_read_still_filters_process_boundaries_and_old_endpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let mut nodes: Vec<_> = (0..3)
+        .map(|i| {
+            node(
+                &state,
+                &format!("partial-{i}"),
+                34500 + i * 2,
+                NodeStatus::Running,
+            )
+        })
+        .collect();
+    for n in &nodes {
+        state
+            .repository
+            .record_node_sample(&answered(n, 42, NOW, 42))
+            .unwrap();
+    }
+    record_start(&state, &nodes[1], NOW);
+    nodes[2].rpc_port = 35000;
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+    db.execute(
+        "UPDATE node_samples SET block_height = 'not-a-number' WHERE node_id = ?1",
+        [&nodes[0].id],
+    )
+    .unwrap();
+    let mut tracker = HealthTracker::default();
+    let histories = evaluate_fleet(&state, &Scheduler::default(), &nodes, &mut tracker, NOW + 1);
+    assert!(!histories.contains_key(&nodes[0].id));
+    assert!(histories[&nodes[1].id].is_empty());
+    assert!(histories[&nodes[2].id].is_empty());
+}
+
+#[test]
+fn the_verdict_uses_the_interval_chosen_before_sampling() {
+    use crate::rpc_health::RpcHealthMonitorPolicy;
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let nodes = [node(&state, "sampled", 30332, NodeStatus::Running)];
+    let repo = &state.repository;
+    repo.save_rpc_health_monitor_policy(RpcHealthMonitorPolicy {
+        enabled: true,
+        interval_seconds: 120,
+    })
+    .unwrap();
+    let monitor = repo.observation_snapshot().unwrap().monitor;
+    let age = stale_sample_seconds(INTERVAL) + 1;
+    assert!(age < stale_sample_seconds(monitor.interval_seconds));
+    repo.record_node_sample(&answered(&nodes[0], 42, NOW - age, 1_230_000))
+        .unwrap();
+
+    // A later settings edit applies to the next pass. Re-reading here would
+    // retroactively expire this measurement while judging it.
+    repo.save_rpc_health_monitor_policy(RpcHealthMonitorPolicy::enabled_default())
+        .unwrap();
+    let mut tracker = HealthTracker::default();
+    for _ in 0..2 {
+        super::evaluate_fleet(
+            &state,
+            &Scheduler::default(),
+            &nodes,
+            &mut tracker,
+            NOW,
+            monitor.interval_seconds,
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        repo.load_node_health(&nodes[0].id).unwrap().unwrap().state,
+        HealthState::Healthy
+    );
+}
+
+#[test]
+fn unchanged_verdicts_refresh_in_one_commit_and_keep_their_start_time() {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let path = dir.path().join("workspace.db");
+    let nodes: Vec<_> = (0..4)
+        .map(|i| {
+            node(
+                &state,
+                &format!("refresh-{i}"),
+                33000 + i * 2,
+                NodeStatus::Stopped,
+            )
+        })
+        .collect();
+    let mut tracker = HealthTracker::default();
+    let scheduler = Scheduler::default();
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW);
+    // In rollback mode SQLite increments the file change counter once per
+    // write transaction. No other connection is writing this fixture.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("PRAGMA journal_mode=DELETE")
+        .unwrap();
+    let change_counter = || {
+        let mut file = std::fs::File::open(&path).unwrap();
+        file.seek(SeekFrom::Start(24)).unwrap();
+        let mut bytes = [0u8; 4];
+        file.read_exact(&mut bytes).unwrap();
+        u32::from_be_bytes(bytes)
+    };
+    let before = change_counter();
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 30);
+    assert_eq!(change_counter().wrapping_sub(before), 1);
+    let health = state.repository.list_node_health().unwrap();
+    assert_eq!(health.len(), nodes.len());
+    assert!(health.iter().all(|h| h.state == HealthState::Stopped
+        && h.since_unix == NOW
+        && h.evaluated_at_unix == NOW + 30));
+    let before = change_counter();
+    evaluate_fleet(&state, &scheduler, &[], &mut tracker, NOW + 30);
+    assert_eq!(change_counter(), before);
+}
+
+#[test]
+fn a_failed_refresh_is_isolated_from_other_refreshes_and_real_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let mut nodes: Vec<_> = (0..4)
+        .map(|i| {
+            node(
+                &state,
+                &format!("partial-{i}"),
+                34000 + i * 2,
+                NodeStatus::Stopped,
+            )
+        })
+        .collect();
+    let mut tracker = HealthTracker::default();
+    let scheduler = Scheduler::default();
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW);
+    nodes[3].status = NodeStatus::Running;
+    state
+        .repository
+        .record_node_sample(&answered(&nodes[3], 42, NOW + 1, 123))
+        .unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+    db.execute_batch(&format!("CREATE TRIGGER refuse_one BEFORE UPDATE ON node_health_state WHEN NEW.node_id='{}' BEGIN SELECT RAISE(ABORT, 'fixture refusal'); END;", nodes[1].id)).unwrap();
+    for at in [NOW + 1, NOW + 2] {
+        evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, at);
+    }
+    for (i, node) in nodes.iter().enumerate() {
+        let health = state
+            .repository
+            .load_node_health(&node.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(health.evaluated_at_unix, if i == 1 { NOW } else { NOW + 2 });
+        assert_eq!(health.since_unix, if i == 3 { NOW + 2 } else { NOW });
+        assert_eq!(
+            health.state,
+            if i == 3 {
+                HealthState::Healthy
+            } else {
+                HealthState::Stopped
+            }
+        );
+    }
+    assert_eq!(tracker.unrecorded.len(), 1);
+    let events = state
+        .repository
+        .list_events(RuntimeEventFilter::default())
+        .unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == EventKind::NodeHealthUnrecorded)
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == EventKind::NodeHealthChanged)
+            .count(),
+        5
+    );
+    db.execute_batch("DROP TRIGGER refuse_one").unwrap();
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 3);
+    assert!(tracker.unrecorded.is_empty());
+    assert!(state
+        .repository
+        .list_node_health()
+        .unwrap()
+        .iter()
+        .all(|h| h.evaluated_at_unix == NOW + 3));
+}
+
+#[test]
+fn a_sustained_rollback_and_recovery_each_need_two_evaluations() {
+    for (network, magic) in [
+        (Network::Mainnet, 860_833_102),
+        (Network::Testnet, 894_710_606),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = workspace(dir.path());
+        let repo = &state.repository;
+        let mut n = node(&state, "rollback", 33000, NodeStatus::Running);
+        n.node_type = NodeType::NeoRs;
+        n.network = network;
+        let nodes = std::slice::from_ref(&n);
+        let mut tracker = HealthTracker::default();
+        let scheduler = Scheduler::default();
+        repo.record_node_sample(&answered(&n, 2, NOW, magic))
+            .unwrap();
+        settle(&state, nodes, &mut tracker, NOW);
+        use HealthState::{Degraded, Healthy};
+        for (elapsed, count, expected, pending, transitions) in [
+            (30, 1, Healthy, Some(Degraded), 1),
+            (60, 1, Degraded, None, 2),
+            (90, 2, Degraded, Some(Healthy), 2),
+            (120, 3, Healthy, None, 3),
+        ] {
+            let now = NOW + elapsed;
+            repo.record_node_sample(&answered(&n, count, now, magic))
+                .unwrap();
+            evaluate_fleet(&state, &scheduler, nodes, &mut tracker, now);
+            let stored = repo.load_node_health(&n.id).unwrap().unwrap();
+            assert_eq!(stored.state, expected, "{network:?}, t+{elapsed}");
+            assert_eq!(tracker.pending.get(&n.id).map(|p| p.state), pending);
+            assert_eq!(
+                repo.recent_health_transitions(&n.id, 10).unwrap().len(),
+                transitions
+            );
+            let views = crate::core::node_health::fleet_chain_view(repo, nodes, now).unwrap();
+            assert_eq!(
+                views[0].derived.height_regressed,
+                (count < 2).then_some((2, 1))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_rollback_cannot_be_confirmed_across_a_restart_or_expired_peak() {
+    use crate::rpc_health::RpcHealthMonitorPolicy;
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let repo = &state.repository;
+    let nodes = [
+        node(&state, "ongoing", 33200, NodeStatus::Running),
+        node(&state, "restarted", 33202, NodeStatus::Running),
+        node(&state, "expired", 33204, NodeStatus::Running),
+        node(&state, "recovered", 33206, NodeStatus::Running),
+    ];
+    let interval = 60;
+    repo.save_rpc_health_monitor_policy(RpcHealthMonitorPolicy {
+        enabled: true,
+        interval_seconds: interval,
+    })
+    .unwrap();
+    let mut tracker = HealthTracker::default();
+    let scheduler = Scheduler::default();
+    for (i, n) in nodes.iter().enumerate() {
+        // At the second low reading the third node's peak is one second too old.
+        let at = if i == 2 { NOW - interval - 1 } else { NOW };
+        repo.record_node_sample(&answered(n, 5, at, 123)).unwrap();
+    }
+    settle(&state, &nodes, &mut tracker, NOW);
+    for step in 1..=2 {
+        let now = NOW + step * interval;
+        for (i, n) in nodes.iter().enumerate() {
+            let count = if step == 1 {
+                2
+            } else if i == 3 {
+                5
+            } else {
+                3
+            };
+            repo.record_node_sample(&answered(n, count, now, 123))
+                .unwrap();
+        }
+        super::evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, now, interval).unwrap();
+        if step == 1 {
+            assert_eq!(tracker.pending.len(), nodes.len());
+            record_start(&state, &nodes[1], now);
+        }
+    }
+    let views =
+        crate::core::node_health::fleet_chain_view(repo, &nodes, NOW + 2 * interval).unwrap();
+    for view in views {
+        let ongoing = view.node_id == nodes[0].id;
+        assert_eq!(view.derived.height_regressed, ongoing.then_some((5, 3)));
+        let expected = if ongoing {
+            HealthState::Degraded
+        } else {
+            HealthState::Healthy
+        };
+        assert_eq!(view.health.unwrap().state, expected);
+    }
+    assert!(tracker.pending.is_empty());
+}
+
+#[test]
+fn the_evaluator_and_chain_view_share_the_strict_process_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let mut nodes = Vec::new();
+    for (i, (network, magic)) in [
+        (Network::Mainnet, 860_833_102),
+        (Network::Testnet, 894_710_606),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (j, start) in [NOW - 11, NOW - 10, NOW - 1, NOW].into_iter().enumerate() {
+            let mut n = node(
+                &state,
+                &format!("fixture-{i}-{j}"),
+                31000 + (i * 8 + j * 2) as u16,
+                NodeStatus::Running,
+            );
+            n.node_type = NodeType::NeoRs;
+            n.network = network;
+            let mut old = answered(&n, 9000, NOW - 10, magic);
+            let evidence = old.block_height.evidence().unwrap().clone();
+            old.peers_connected = Observation::Known(0, evidence.clone());
+            old.head_block_time_unix = Observation::Known(NOW - 430, evidence);
+            state.repository.record_node_sample(&old).unwrap();
+            record_start(&state, &n, start);
+            let mut latest = answered(&n, 9001, NOW, magic);
+            latest.peers_connected = Observation::Unknown(crate::observe::NotSampled::NotRecorded);
+            latest.observed_magic = Observation::Unknown(crate::observe::NotSampled::NotRecorded);
+            latest.head_block_time_unix =
+                Observation::Unknown(crate::observe::NotSampled::NotRecorded);
+            state.repository.record_node_sample(&latest).unwrap();
+            nodes.push(n);
+        }
+    }
+    let mut tracker = HealthTracker::default();
+    let scheduler = Scheduler::default();
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 1);
+    let histories = evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 2);
+    let views =
+        crate::core::node_health::fleet_chain_view(&state.repository, &nodes, NOW + 2).unwrap();
+    for (index, n) in nodes.iter().enumerate() {
+        let history = &histories[&n.id];
+        let view = views.iter().find(|view| view.node_id == n.id).unwrap();
+        let latest = derive(history, &ReferenceHead::SelfOnly, NOW + 2);
+        assert_eq!(history.len(), [2, 1, 1, 0][index % 4]);
+        assert_eq!(latest.observed_magic, view.derived.observed_magic);
+        assert_eq!(latest.peers_connected, view.derived.peers_connected);
+        assert_eq!(latest.chain_lag_seconds, view.derived.chain_lag_seconds);
+        assert_eq!(view.reference, ReferenceHead::SelfOnly);
+        assert_eq!(
+            view.health.as_ref().unwrap().state,
+            [
+                HealthState::Isolated,
+                HealthState::Healthy,
+                HealthState::Healthy,
+                HealthState::Unknown
+            ][index % 4]
+        );
+    }
+}
+
+#[test]
+fn a_first_sighting_does_not_confirm_a_replacement_process_or_network() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let mut nodes = Vec::new();
+    for i in 0..6 {
+        let n = node(
+            &state,
+            &format!("source-{i}"),
+            32000 + i * 2,
+            NodeStatus::Running,
+        );
+        state
+            .repository
+            .record_node_sample(&answered(&n, 42, NOW, 123))
+            .unwrap();
+        nodes.push(n);
+    }
+    let scheduler = Scheduler::default();
+    let mut tracker = HealthTracker::default();
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW);
+    record_start(&state, &nodes[0], NOW + 1);
+    nodes[1].pid = Some(4322);
+    nodes[2].network = Network::Mainnet;
+    nodes[3].node_type = NodeType::NeoRs;
+    nodes[4].rpc_port = 32500;
+    for (i, n) in nodes.iter().enumerate() {
+        state
+            .repository
+            .record_node_sample(&answered(n, 43, NOW + 2, if i == 5 { 124 } else { 123 }))
+            .unwrap();
+    }
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 2);
+    assert!(state.repository.list_node_health().unwrap().is_empty());
+    evaluate_fleet(&state, &scheduler, &nodes, &mut tracker, NOW + 3);
+    let health = state.repository.list_node_health().unwrap();
+    assert_eq!(health.len(), nodes.len());
+    assert!(health
+        .iter()
+        .all(|h| h.state == HealthState::Healthy && h.since_unix == NOW + 3));
+}
+
+#[test]
+fn unreadable_process_boundaries_prevent_an_unscoped_verdict() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let nodes = [node(&state, "boundary", 30332, NodeStatus::Running)];
+    state
+        .repository
+        .record_node_sample(&answered(&nodes[0], 42, NOW, 123))
+        .unwrap();
+    let mut tracker = HealthTracker::default();
+    let db = rusqlite::Connection::open(dir.path().join("workspace.db")).unwrap();
+    db.execute_batch("ALTER TABLE node_health_transitions RENAME TO hidden_transitions")
+        .unwrap();
+    assert!(super::evaluate_fleet(
+        &state,
+        &Scheduler::default(),
+        &nodes,
+        &mut tracker,
+        NOW,
+        INTERVAL
+    )
+    .is_err());
+    assert!(tracker.pending.is_empty());
+    db.execute_batch("ALTER TABLE hidden_transitions RENAME TO node_health_transitions")
+        .unwrap();
+    settle(&state, &nodes, &mut tracker, NOW);
+    assert_eq!(state.repository.list_node_health().unwrap().len(), 1);
 }
 
 /// One late round must not put an entry in a node's timeline and a webhook in
@@ -152,6 +643,7 @@ fn unreadable_lab_membership_stops_the_evaluation_instead_of_dropping_expectatio
         &nodes,
         &mut HealthTracker::default(),
         NOW,
+        INTERVAL,
     )
     .expect_err("a lab membership that cannot be read must stop the evaluation");
     assert!(
@@ -469,6 +961,93 @@ fn a_reading_too_old_to_judge_a_node_cannot_be_the_reference_head() {
     );
 }
 
+#[test]
+fn fleet_references_require_a_current_running_source_and_consistent_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let mut a = node(&state, "a", 30332, NodeStatus::Running);
+    let b = node(&state, "b", 30432, NodeStatus::Running);
+    // Configuration labels can differ. Compare the magic actually observed.
+    a.network = Network::Mainnet;
+    let reference = answered(&b, 11, NOW, 42);
+    let heads = |candidate: &NodeConfig, readings: Vec<NodeSample>| {
+        let histories = std::collections::BTreeMap::from([
+            (a.id.clone(), vec![answered(&a, 10, NOW, 42)]),
+            (b.id.clone(), readings),
+        ]);
+        reference_heads(&[a.clone(), candidate.clone()], &histories, NOW, 90)
+    };
+    assert_eq!(heads(&b, vec![reference.clone()]).len(), 2);
+    for case in 0..8 {
+        let mut sample = reference.clone();
+        let mut candidate = b.clone();
+        match case {
+            0 => candidate.status = NodeStatus::Stopped,
+            1 => candidate.rpc_port += 2,
+            2 => sample.node_id = a.id.clone(),
+            3 => sample.endpoint.clear(),
+            4 => sample.head_ok = false,
+            5 => sample.sampled_at_unix = NOW + 1,
+            6 => sample = answered(&b, 11, NOW, 41),
+            _ => sample = answered(&b, u64::MAX, NOW, 42),
+        }
+        assert!(heads(&candidate, vec![sample]).is_empty(), "case {case}");
+    }
+    let mut sparse = answered(&b, 12, NOW, 42);
+    sparse.observed_magic = Observation::Unknown(crate::observe::NotSampled::NotRecorded);
+    let prior = answered(&b, 11, NOW - 15, 42);
+    assert_eq!(heads(&b, vec![sparse.clone(), prior.clone()]).len(), 2);
+    let mut failure = answered(&b, 11, NOW - 5, 42);
+    failure.head_ok = false;
+    assert!(heads(&b, vec![sparse, failure, prior]).is_empty());
+}
+
+#[test]
+fn saturated_neo_rs_count_is_not_a_fleet_reference_or_a_stall() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = workspace(dir.path());
+    let mut rs = node(&state, "rs", 30482, NodeStatus::Running);
+    rs.node_type = NodeType::NeoRs;
+    let go = node(&state, "go", 30484, NodeStatus::Running);
+    let max = u64::from(u32::MAX);
+    let nodes = [rs.clone(), go.clone()];
+    for ago in [420, 0] {
+        state
+            .repository
+            .record_node_sample(&answered(&rs, max, NOW - ago, 42))
+            .unwrap();
+    }
+    state
+        .repository
+        .record_node_sample(&answered(&go, max, NOW, 42))
+        .unwrap();
+    let mut tracker = HealthTracker::default();
+    settle(&state, &nodes, &mut tracker, NOW);
+    let health = |n: &NodeConfig| {
+        state
+            .repository
+            .load_node_health(&n.id)
+            .unwrap()
+            .unwrap()
+            .state
+    };
+    assert_eq!(health(&rs), HealthState::Unknown);
+    assert_eq!(health(&go), HealthState::Healthy);
+    let views = crate::core::node_health::fleet_chain_view(&state.repository, &nodes, NOW).unwrap();
+    assert!(views.iter().all(|v| v.reference == ReferenceHead::SelfOnly));
+    assert!(views[0].derived.height_unchanged_seconds.is_none());
+    assert_eq!(views[1].derived.height_unchanged_seconds, Some(0));
+    state
+        .repository
+        .record_node_sample(&answered(&rs, max + 1, NOW + 15, 42))
+        .unwrap();
+    settle(&state, &nodes, &mut tracker, NOW + 15);
+    assert_eq!(health(&rs), HealthState::Healthy);
+    let views =
+        crate::core::node_health::fleet_chain_view(&state.repository, &nodes, NOW + 15).unwrap();
+    assert_eq!(views[1].derived.head_lag, Some(1));
+}
+
 /// Deleting a node must not leave the debounce holding its id for the life of
 /// the process.
 #[test]
@@ -486,8 +1065,12 @@ fn a_deleted_node_is_dropped_from_the_debounce() {
     evaluate_fleet(&state, &Scheduler::default(), &nodes, &mut tracker, NOW);
     assert_eq!(tracker.pending.len(), 1, "held, awaiting confirmation");
 
-    tracker.retain(&[]);
+    tracker.unrecorded.insert(node.id.clone());
+    tracker.unreadable_history.insert(node.id.clone());
+    tracker.forget(&node.id);
     assert!(tracker.pending.is_empty());
+    assert!(tracker.unrecorded.is_empty());
+    assert!(tracker.unreadable_history.is_empty());
 }
 
 /// A round that judged a node and could not store the verdict leaves every

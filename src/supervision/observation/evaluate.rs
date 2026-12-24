@@ -17,9 +17,9 @@ use anyhow::Context;
 use crate::{
     events::{EventKind, EventSeverity},
     observe::{
-        classify, derive, reference_heads, stale_sample_seconds, HealthInputs, HealthPolicy,
-        HealthState, HealthTransition, NodeHealth, NodeSample, ReferenceHead, Scheduler, Verdict,
-        SAMPLES_KEPT_PER_NODE, TRANSITIONS_KEPT_PER_NODE,
+        classify, derive_with_rollback_window, reference_heads, stale_sample_seconds, HealthInputs,
+        HealthPolicy, HealthState, HealthTransition, NodeHealth, NodeSample, ReferenceHead,
+        Scheduler, Verdict, SAMPLES_KEPT_PER_NODE, TRANSITIONS_KEPT_PER_NODE,
     },
     types::NodeConfig,
 };
@@ -42,6 +42,14 @@ const STARTUP_GRACE_SECONDS: u64 = 180;
 /// longer than the window still accumulates a duration rather than resetting.
 const DERIVE_WINDOW: usize = 64;
 
+struct PendingVerdict {
+    state: HealthState,
+    seen: u32,
+    at: u64,
+    instance: crate::observe::Instance,
+    magic: Option<u64>,
+}
+
 /// What the loop remembers between evaluations.
 ///
 /// Only the debounce. The committed state lives in the database, so a restart
@@ -50,7 +58,7 @@ const DERIVE_WINDOW: usize = 64;
 #[derive(Default)]
 pub(super) struct HealthTracker {
     /// A state seen but not yet held long enough to replace the stored one.
-    pending: BTreeMap<String, (HealthState, u32)>,
+    pending: BTreeMap<String, PendingVerdict>,
     /// Nodes whose last verdict write failed. One failure is reported once,
     /// not on every monitoring interval, until the storage answers again.
     unrecorded: BTreeSet<String>,
@@ -61,13 +69,10 @@ pub(super) struct HealthTracker {
 
 impl HealthTracker {
     /// Drop anything remembered about nodes that no longer exist.
-    pub(super) fn retain(&mut self, nodes: &[NodeConfig]) {
-        self.pending
-            .retain(|id, _| nodes.iter().any(|node| &node.id == id));
-        self.unrecorded
-            .retain(|id| nodes.iter().any(|node| &node.id == id));
-        self.unreadable_history
-            .retain(|id| nodes.iter().any(|node| &node.id == id));
+    pub(super) fn forget(&mut self, id: &str) {
+        self.pending.remove(id);
+        self.unrecorded.remove(id);
+        self.unreadable_history.remove(id);
     }
 
     /// Skip a node whose sample history could not be read, naming the failure
@@ -149,6 +154,7 @@ pub(super) fn evaluate_fleet(
     nodes: &[NodeConfig],
     tracker: &mut HealthTracker,
     now_unix: u64,
+    monitor_interval_secs: u64,
 ) -> anyhow::Result<BTreeMap<String, Vec<NodeSample>>> {
     // Every surface reads these verdicts back as current, so a round that
     // could not read them judged nothing — and must not be mistaken for a
@@ -160,7 +166,7 @@ pub(super) fn evaluate_fleet(
         .map(|health| (health.node_id.clone(), health))
         .collect();
 
-    let histories = match state
+    let mut histories = match state
         .repository
         .fleet_sample_histories(nodes, DERIVE_WINDOW)
     {
@@ -203,27 +209,44 @@ pub(super) fn evaluate_fleet(
         .lab_expected_peers()
         .context("failed to read the private lab membership expected peers")?;
 
-    let monitor_interval_secs = state.repository.load_rpc_health_monitor_policy().map_or(
-        crate::rpc_health::RpcHealthMonitorPolicy::DEFAULT_INTERVAL_SECONDS,
-        |policy| policy.normalized().interval_seconds,
-    );
     // The same threshold the guard chain applies to each node below, so a
     // reading too old to judge a node is also too old to measure its peers by.
-    let references = reference_heads(
-        nodes,
-        &histories,
-        now_unix,
-        stale_sample_seconds(monitor_interval_secs),
-    );
+    let lifetime = stale_sample_seconds(monitor_interval_secs);
+    let boundaries = state
+        .repository
+        .retain_current_process_samples(&mut histories, now_unix.saturating_sub(lifetime))
+        .context("failed to read process changes for the fleet")?;
+    tracker.pending.retain(|id, pending| {
+        now_unix
+            .checked_sub(pending.at)
+            .is_some_and(|age| age <= lifetime)
+            && boundaries.get(id).is_none_or(|&at| pending.at > at)
+    });
+    for node in nodes {
+        if let Some(history) = histories.get_mut(&node.id) {
+            if history.first().is_some_and(|sample| {
+                if node.rpc_port == 0 {
+                    !sample.endpoint.is_empty()
+                } else {
+                    sample.endpoint != crate::rpc_health::node_rpc_endpoint(node)
+                }
+            }) {
+                history.clear();
+            }
+        }
+    }
+    let references = reference_heads(nodes, &histories, now_unix, lifetime);
 
     let mut changed = false;
+    let mut refreshes = Vec::new();
     for node in nodes {
         if tracker.history_unreadable(&node.id) {
             continue;
         }
         let history = histories.get(&node.id).map(Vec::as_slice).unwrap_or(&[]);
         let reference = references.get(&node.id).unwrap_or(&ReferenceHead::SelfOnly);
-        let derived = derive(history, reference, now_unix);
+        let measured = crate::observe::measurement_history(node.node_type, history);
+        let derived = derive_with_rollback_window(&measured, reference, now_unix, Some(lifetime));
         let policy = HealthPolicy::for_block_interval(derived.block_interval_seconds)
             .with_monitor_interval(monitor_interval_secs);
         let uptime = state
@@ -241,22 +264,33 @@ pub(super) fn evaluate_fleet(
             wants_running: !matches!(node.status, crate::types::NodeStatus::Stopped),
             uptime_seconds: uptime,
             starting_grace_seconds: STARTUP_GRACE_SECONDS,
-            latest: history.first(),
+            latest: measured.first(),
             derived: &derived,
             consecutive_failures: scheduler.consecutive_failures(&node.id),
             // A solitary lab creates blocks itself and has no peer to dial.
             expected_peers: labs.get(&node.id).copied(),
             policy,
         });
-        changed |= commit(
-            state,
-            tracker,
-            stored.get(&node.id),
-            node,
-            &verdict,
-            now_unix,
-        );
+        let previous = stored.get(&node.id);
+        if let Some(previous) = previous.filter(|stored| stored.state == verdict.state()) {
+            tracker.pending.remove(&node.id);
+            refreshes.push((
+                node,
+                NodeHealth::from_verdict(&node.id, &verdict, previous.since_unix, now_unix),
+            ));
+        } else {
+            changed |= commit_change(
+                state,
+                tracker,
+                previous,
+                node,
+                &verdict,
+                derived.observed_magic,
+                now_unix,
+            );
+        }
     }
+    refresh_unchanged(state, tracker, &refreshes);
 
     if changed {
         if let Err(error) = state
@@ -269,50 +303,97 @@ pub(super) fn evaluate_fleet(
     Ok(histories)
 }
 
-/// Store the verdict, and say so if it is new.
-///
-/// Returns whether a transition was recorded.
-fn commit(
+/// Only unchanged states can share one transaction. Their original start
+/// time remains valid. Each actual change still owns its timeline and alert.
+fn refresh_unchanged(
     state: &EngineState,
     tracker: &mut HealthTracker,
-    stored: Option<&NodeHealth>,
-    node: &NodeConfig,
-    verdict: &Verdict,
-    now_unix: u64,
-) -> bool {
-    let unchanged = stored.is_some_and(|stored| stored.state == verdict.state());
-    if unchanged {
-        tracker.pending.remove(&node.id);
-        // The state held, so its start time holds with it — that is the number
-        // an operator reads as "stalled for twelve minutes". Only the reason
-        // and the freshness are refreshed.
-        let since = stored.map_or(now_unix, |stored| stored.since_unix);
-        let health = NodeHealth::from_verdict(&node.id, verdict, since, now_unix);
-        if let Err(error) = state.repository.save_node_health(&health) {
+    refreshes: &[(&NodeConfig, NodeHealth)],
+) {
+    if refreshes.is_empty() {
+        return;
+    }
+    let failures = match state
+        .repository
+        .refresh_node_healths(refreshes.iter().map(|(_, h)| h))
+    {
+        Ok(failures) => failures,
+        Err(_) => {
+            // A workspace-wide lock or I/O error is not N independent row
+            // errors. Bound the journal attempt too, then retry next round.
+            let count = refreshes
+                .iter()
+                .filter(|(node, _)| tracker.unrecorded.insert(node.id.clone()))
+                .count();
+            if count != 0 {
+                let message = format!("The workspace could not refresh {count} stored health verdicts. Their previous judgement times remain in effect. Check database access.");
+                log::warn!("neo-nexus: {message}");
+                if state
+                    .repository
+                    .record_event_batch(&[crate::events::NewRuntimeEvent {
+                        node_id: None,
+                        node_name: None,
+                        kind: EventKind::NodeHealthUnrecorded,
+                        severity: EventSeverity::Warning,
+                        message,
+                    }])
+                    .is_err()
+                {
+                    log::error!("neo-nexus: could not journal the health refresh outage");
+                }
+            }
+            return;
+        }
+    };
+    for (node, health) in refreshes {
+        if let Some(error) = failures.get(&node.id) {
             tracker.note_unrecorded(
                 state,
                 node,
                 format!(
                     "{} is {}, but the workspace could not refresh its stored verdict ({error:#}); every surface keeps showing the previous saved verdict and its older judgement time",
-                    node.name,
-                    verdict.state()
+                    node.name, health.state
                 ),
             );
-            return false;
+        } else {
+            tracker.note_recorded(node);
         }
-        tracker.note_recorded(node);
-        return false;
     }
+}
 
+/// Store a changed verdict only after consecutive sightings on this source.
+fn commit_change(
+    state: &EngineState,
+    tracker: &mut HealthTracker,
+    stored: Option<&NodeHealth>,
+    node: &NodeConfig,
+    verdict: &Verdict,
+    magic: Option<u64>,
+    now_unix: u64,
+) -> bool {
     if needs_confirmation(verdict.state()) {
-        let held = match tracker.pending.get(&node.id) {
-            Some((candidate, seen)) if *candidate == verdict.state() => seen + 1,
+        let instance = crate::observe::Instance::from(node);
+        let seen = match tracker.pending.get(&node.id) {
+            Some(pending)
+                if pending.state == verdict.state()
+                    && pending.instance == instance
+                    && pending.magic == magic =>
+            {
+                pending.seen + 1
+            }
             _ => 1,
         };
-        if held < CONFIRM_EVALUATIONS {
-            tracker
-                .pending
-                .insert(node.id.clone(), (verdict.state(), held));
+        if seen < CONFIRM_EVALUATIONS {
+            tracker.pending.insert(
+                node.id.clone(),
+                PendingVerdict {
+                    state: verdict.state(),
+                    seen,
+                    at: now_unix,
+                    instance,
+                    magic,
+                },
+            );
             return false;
         }
     }
